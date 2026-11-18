@@ -1,6 +1,7 @@
 #include <cstddef>
 #include "costume_shaders_xbox360.hpp"
 #include "gpu_stats_xbox360.hpp"
+#include "pen_layout_xbox360.hpp"
 #include "pen_shaders_xbox360.hpp"
 #include "texture_shaders_xbox360.hpp"
 #include <algorithm>
@@ -274,14 +275,15 @@ void Renderer_Xbox360::releasePen() {
 
 bool Renderer_Xbox360::initPen() {
     if (penInitialized_) return true;
-    int penW = Scratch::projectWidth > 0 ? Scratch::projectWidth : 480;
-    int penH = Scratch::projectHeight > 0 ? Scratch::projectHeight : 360;
-    if (Scratch::hqpen) {
-        penW = surface_->getWidth();
-        penH = surface_->getHeight();
-    }
-    penW = std::clamp(penW, 1, int(XSDK_TEXTURE_MAX_SIZE));
-    penH = std::clamp(penH, 1, int(XSDK_TEXTURE_MAX_SIZE));
+    const auto penDims = xbox360_pen::computePenDimensions(
+        Scratch::projectWidth,
+        Scratch::projectHeight,
+        surface_->getWidth(),
+        surface_->getHeight(),
+        Scratch::hqpen,
+        int(XSDK_TEXTURE_MAX_SIZE));
+    const int penW = penDims.width;
+    const int penH = penDims.height;
 
     if (!NT_SUCCESS(xsdk_texture_create(&penTexture_, XSDK_FORMAT_R8G8B8A8, penW, penH, 1, true))) {
         Log::logError("Xbox 360 pen texture creation failed");
@@ -322,7 +324,8 @@ bool Renderer_Xbox360::initPen() {
     }
 
     XsdkSampler sampler{};
-    sampler.mag_filter = sampler.min_filter = XSDK_FILTER_LINEAR;
+    // Match GLCore's nearest-neighbor pen sampling so 480x360 pen curves and stamps stay crisp on 720p.
+    sampler.mag_filter = sampler.min_filter = XSDK_FILTER_POINT;
     sampler.mip_filter = XSDK_FILTER_POINT;
     sampler.address_u = sampler.address_v = XSDK_ADDRESS_CLAMP;
     xsdk_texture_sampler_state(&penSampler_, &sampler);
@@ -641,19 +644,9 @@ void Renderer_Xbox360::addPenCircle(float cx, float cy, float radius, float r, f
 void Renderer_Xbox360::renderPenLayer() {
     if (!penInitialized_) return;
     if (!hasFrameBegan) return;
-    const float screenW = float(getWidth());
-    const float screenH = float(getHeight());
-    const float projW = float(Scratch::projectWidth > 0 ? Scratch::projectWidth : 480);
-    const float projH = float(Scratch::projectHeight > 0 ? Scratch::projectHeight : 360);
-    float renderX = 0.0f, renderY = 0.0f, renderW = screenW, renderH = screenH;
-    if (screenW / screenH > projW / projH) {
-        renderW = projW * (screenH / projH);
-        renderX = (screenW - renderW) * 0.5f;
-    } else {
-        renderH = projH * (screenW / projW);
-        renderY = (screenH - renderH) * 0.5f;
-    }
-    drawPenQuad(renderX, renderY, renderW, renderH, getWidth(), getHeight(), false);
+    const auto vp = xbox360_pen::computeStageViewport(
+        Scratch::projectWidth, Scratch::projectHeight, getWidth(), getHeight());
+    drawPenQuad(vp.x, vp.y, vp.width, vp.height, getWidth(), getHeight(), false);
 }
 
 void Renderer_Xbox360::penMoveFast(double x1, double y1, double x2, double y2, Sprite *sprite) {
@@ -739,13 +732,15 @@ void Renderer_Xbox360::penStamp(Sprite *sprite) {
         penTargetActive_ = true;
     }
 
-    const bool prevFrameBegan = hasFrameBegan;
-    targetWidth_ = penW_;
-    targetHeight_ = penH_;
-    hasFrameBegan = true;
+    auto &image = *found->second;
+    sprite->spriteWidth = image.getWidth();
+    sprite->spriteHeight = image.getHeight();
+    sprite->spriteWidthExact = image.getExactWidth();
+    sprite->spriteHeightExact = image.getExactHeight();
 
+    // Compute position and scale in window space before switching Render::getWidth()/getHeight() to penW_ x penH_.
     Render::calculateRenderPosition(sprite, costume.isSVG);
-    const auto coords = Scratch::screenToScratchCoords(sprite->renderInfo.renderX, sprite->renderInfo.renderY, penW_, penH_);
+    const auto coords = Scratch::screenToScratchCoords(sprite->renderInfo.renderX, sprite->renderInfo.renderY, getWidth(), getHeight());
     const float projW = float(Scratch::projectWidth > 0 ? Scratch::projectWidth : 480);
     const float projH = float(Scratch::projectHeight > 0 ? Scratch::projectHeight : 360);
     float penX = coords.first + projW * 0.5f;
@@ -762,6 +757,13 @@ void Renderer_Xbox360::penStamp(Sprite *sprite) {
         }
     }
 
+    const bool prevFrameBegan = hasFrameBegan;
+    const int prevTargetW = targetWidth_;
+    const int prevTargetH = targetHeight_;
+    targetWidth_ = penW_;
+    targetHeight_ = penH_;
+    hasFrameBegan = true;
+
     ImageRenderParams p;
     p.x = penX;
     p.y = penY;
@@ -775,7 +777,7 @@ void Renderer_Xbox360::penStamp(Sprite *sprite) {
     p.whirlEffect = sprite->whirlEffect;
     p.pixelateEffect = sprite->pixelateEffect;
     p.mosaicEffect = sprite->mosaicEffect;
-    found->second->render(p);
+    image.render(p);
     static unsigned stampLogs = 0;
     if (stampLogs < 8) {
         Log::log("Renderer_Xbox360::penStamp costume=" + costume.fullName +
@@ -783,8 +785,8 @@ void Renderer_Xbox360::penStamp(Sprite *sprite) {
         ++stampLogs;
     }
 
-    targetWidth_ = 0;
-    targetHeight_ = 0;
+    targetWidth_ = prevTargetW;
+    targetHeight_ = prevTargetH;
     hasFrameBegan = prevFrameBegan;
     penReadbackDirty_ = true;
 }
@@ -839,8 +841,9 @@ void Renderer_Xbox360::preparePenColorQuery(float minX, float minY, float maxX, 
 
 bool Renderer_Xbox360::samplePenColor(float x, float y, uint8_t &r, uint8_t &g, uint8_t &b, uint8_t &a) {
     if (!penInitialized_ || penReadback_.empty()) return false;
-    const int px = int(std::floor(x * penScaleY_ + penW_ * 0.5));
-    const int py = int(std::floor(-y * penScaleY_ + penH_ * 0.5));
+    const auto pt = xbox360_pen::scratchToPenPixel(x, y, penScaleY_, penW_, penH_);
+    const int px = pt.x;
+    const int py = pt.y;
     if (px < 0 || py < 0 || px >= penW_ || py >= penH_) return false;
     if (py < penReadbackRowStart_ || py > penReadbackRowEnd_) return false;
 
