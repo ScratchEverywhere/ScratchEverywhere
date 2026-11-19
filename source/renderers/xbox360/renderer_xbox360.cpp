@@ -1,5 +1,6 @@
 #include <cstddef>
 #include "costume_shaders_xbox360.hpp"
+#include "gpu_state_cache_xbox360.hpp"
 #include "gpu_stats_xbox360.hpp"
 #include "pen_layout_xbox360.hpp"
 #include "pen_shaders_xbox360.hpp"
@@ -14,6 +15,10 @@
 #include <renderer_xbox360.hpp>
 #include <runtime/color.hpp>
 #include <runtime/runtime.hpp>
+#ifdef SE_SMART_TEXTURES
+#include <renderers/xbox360/texture_backend_xenos.hpp>
+#include <runtime/texture_manager.hpp>
+#endif
 #include <stdexcept>
 #include <time.h>
 #include <xsdk/gpu.h>
@@ -44,6 +49,7 @@ NTSTATUS timedGpuWait(uint32_t fence, uint32_t timeoutMs) {
 
 Renderer_Xbox360::Renderer_Xbox360() {
     xbox360GpuStats().reset();
+    xbox360GpuStateCache().reset();
     window = createWindow(1280, 720, "Scratch Everywhere!", WindowingBackends::Xbox360);
     surface_ = static_cast<WindowXbox360 *>(window);
     if (!surface_ || surface_->error) {
@@ -68,8 +74,20 @@ Renderer_Xbox360::Renderer_Xbox360() {
     lastXsdkDwords_ = baseGpu.dwords;
     lastXsdkKicks_ = baseGpu.kicks;
     Log::log("Xbox 360 renderer initialized");
+#ifdef SE_SMART_TEXTURES
+    smartTextureBackend_ = std::make_unique<se::XenosTextureBackend>();
+    smartTextureScope_ = std::make_unique<se::ScopedTextureBackend>();
+    smartTextureScope_->attach(smartTextureBackend_.get());
+#endif
 }
 Renderer_Xbox360::~Renderer_Xbox360() {
+#ifdef SE_SMART_TEXTURES
+    if (smartTextureScope_) {
+        smartTextureScope_->detach();
+        smartTextureScope_.reset();
+    }
+    smartTextureBackend_.reset();
+#endif
     if (hasFrameBegan) endFrame(false);
     harvestGpuFrameClocks();
     if (xbox360GpuStats().frames > lastReportedFrames_) {
@@ -77,6 +95,7 @@ Renderer_Xbox360::~Renderer_Xbox360() {
     }
     destroySpeechManager();
     releasePen();
+    xbox360GpuStateCache().reset();
     if (frameClocks_) {
         if (NT_SUCCESS(timedGpuWait(xsdk_gpu_fence(), 5000))) {
             xsdk_gpu_free(frameClocks_);
@@ -110,9 +129,9 @@ void Renderer_Xbox360::logGpuStatsSummary(const char *reason) {
     const auto &s = xbox360GpuStats();
     XsdkGpuStats gpu{};
     xsdk_gpu_stats(&gpu);
-    char line[320];
+    char line[512];
     snprintf(line, sizeof line,
-             "[XenosStats:%s] frames=%llu draws=%llu (fast=%llu full=%llu penQ=%llu penB=%llu) shaders=%llu const=%llu/%llur lit=%llu/%llur state=%llu tex=%llu up=%llu res=%llu wait=%llu/%lluus cpuPrepUs=%llu gpuDrawUs=%llu/%lluf xsdk(dw=%llu k=%u w=%u/%lluus)",
+             "[XenosStats:%s] frames=%llu draws=%llu (fast=%llu full=%llu penQ=%llu penB=%llu) shaders=%llu/%llu(skip=%llu) const=%llu/%llu(%llu/%llur) lit=%llu/%llu(%llu/%llur) state=%llu/%llu(skip=%llu) tex=%llu/%llu(skip=%llu) up=%llu res=%llu wait=%llu/%lluus cpuPrepUs=%llu gpuDrawUs=%llu/%lluf xsdk(dw=%llu k=%u w=%u/%lluus)",
              reason,
              static_cast<unsigned long long>(s.frames),
              static_cast<unsigned long long>(s.drawCalls),
@@ -121,12 +140,22 @@ void Renderer_Xbox360::logGpuStatsSummary(const char *reason) {
              static_cast<unsigned long long>(s.penQuadDraws),
              static_cast<unsigned long long>(s.penBatchDraws),
              static_cast<unsigned long long>(s.shaderSwitches),
+             static_cast<unsigned long long>(s.shaderRequests),
+             static_cast<unsigned long long>(s.shaderSkipped),
              static_cast<unsigned long long>(s.constantUploads),
+             static_cast<unsigned long long>(s.constantRequests),
              static_cast<unsigned long long>(s.constantRegisters),
+             static_cast<unsigned long long>(s.constantRegistersRequested),
              static_cast<unsigned long long>(s.literalUploads),
+             static_cast<unsigned long long>(s.literalRequests),
              static_cast<unsigned long long>(s.literalRegisters),
+             static_cast<unsigned long long>(s.literalRegistersRequested),
              static_cast<unsigned long long>(s.stateChanges),
+             static_cast<unsigned long long>(s.stateRequests),
+             static_cast<unsigned long long>(s.stateSkipped),
              static_cast<unsigned long long>(s.textureBindings),
+             static_cast<unsigned long long>(s.textureRequests),
+             static_cast<unsigned long long>(s.textureSkipped),
              static_cast<unsigned long long>(s.textureUploads),
              static_cast<unsigned long long>(s.resolves),
              static_cast<unsigned long long>(s.gpuWaits),
@@ -146,6 +175,7 @@ void Renderer_Xbox360::beginFrame(int, int r, int g, int b) {
     if (hasFrameBegan) return;
     if (penTargetActive_) {
         xsdk_gpu_resolve_texture(&penTexture_, 0x00000000);
+        xbox360GpuStateCache().invalidateTargetAndTexture(&penTexture_);
         ++xbox360GpuStats().resolves;
         penTargetActive_ = false;
         penReadbackDirty_ = true;
@@ -169,6 +199,7 @@ void Renderer_Xbox360::beginFrame(int, int r, int g, int b) {
     xsdk_gpu_resolve(surface_->frameAddress(), getWidth(), getHeight(), background_);
     ++xbox360GpuStats().resolves;
     xsdk_gpu_set_target(getWidth(), getHeight());
+    xbox360GpuStateCache().invalidateAll();
     if (frameClocks_ && !clockPending_[clockSlot_]) {
         volatile uint32_t *const slotBase = frameClocks_ + clockSlot_ * 2 * XSDK_GPU_CLOCK_WORDS;
         xsdk_gpu_write_clock(xsdk_gpu_address(slotBase), false);
@@ -195,6 +226,7 @@ void Renderer_Xbox360::endFrame(bool) {
     xsdk_gpu_resolve(surface_->frameAddress(), getWidth(), getHeight(), background_);
     ++xbox360GpuStats().resolves;
     surface_->swapBuffers();
+    xbox360GpuStateCache().invalidateAll();
     if (recordEndClock) {
         XsdkGpuStats gpu{};
         xsdk_gpu_stats(&gpu);
@@ -206,6 +238,9 @@ void Renderer_Xbox360::endFrame(bool) {
     ++stats.frames;
     if (stats.frames - lastReportedFrames_ >= kStatsReportIntervalFrames) {
         harvestGpuFrameClocks();
+#ifdef SE_TRACE_LOG_HOST
+        Log::pollNetworkTrace();
+#endif
         logGpuStatsSummary("interval");
     }
     hasFrameBegan = false;
@@ -218,7 +253,8 @@ void Renderer_Xbox360::fillRect(int x, int y, int w, int h, uint8_t r, uint8_t g
     const int bottom = int(std::min<int64_t>(getHeight(), int64_t(y) + h));
     if (left >= right || top >= bottom) return;
     const uint32_t argb = (uint32_t(a) << 24) | (uint32_t(r) << 16) | (uint32_t(g) << 8) | b;
-    xsdk_gpu_set_scissor(left, top, right - left, bottom - top);
+    auto &cache = xbox360GpuStateCache();
+    cache.bindScissor(left, top, right - left, bottom - top);
     // Fill with the SDK's full-block glyph, clipped to exact box bounds. This uses
     // its existing GPU text shaders and avoids an unrelated shader compiler dependency.
     const int columns = (right - left + 79) / 80;
@@ -227,8 +263,8 @@ void Renderer_Xbox360::fillRect(int x, int y, int w, int h, uint8_t r, uint8_t g
         blocks += "\u2588";
     for (int row = top; row < bottom; row += 160)
         xsdk_text_draw(left, row, 8, argb, blocks.c_str());
-    xsdk_gpu_set_scissor(0, 0, getWidth(), getHeight());
-    xbox360GpuStats().stateChanges += 2;
+    cache.invalidateAfterTextDraw();
+    cache.bindScissor(0, 0, getWidth(), getHeight());
 }
 void Renderer_Xbox360::drawBox(int w, int h, int x, int y, uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
     fillRect(x - w / 2, y - h / 2, w, h, r, g, b, a);
@@ -260,6 +296,8 @@ void Renderer_Xbox360::releasePen() {
     xsdk_shader_free(&penVert_);
     xsdk_shader_free(&penTexFrag_);
     xsdk_shader_free(&penTexVert_);
+    xbox360GpuStateCache().invalidateTexture(&penTexture_);
+    xbox360GpuStateCache().invalidateShaders();
     xsdk_texture_free(&penTexture_);
     penVerts_.clear();
     penReadback_.clear();
@@ -383,6 +421,7 @@ bool Renderer_Xbox360::initPen() {
 void Renderer_Xbox360::setRenderTarget(void *renderTarget, int width, int height) {
     if (overrideTarget_ && overrideTarget_ != renderTarget) {
         xsdk_gpu_resolve_texture(overrideTarget_, 0x00000000);
+        xbox360GpuStateCache().invalidateTexture(overrideTarget_);
         ++xbox360GpuStats().resolves;
     }
     if (!renderTarget && width <= 0 && height <= 0) {
@@ -396,16 +435,19 @@ void Renderer_Xbox360::setRenderTarget(void *renderTarget, int width, int height
     targetWidth_ = width;
     targetHeight_ = height;
     xsdk_gpu_set_target(uint32_t(width), uint32_t(height));
+    xbox360GpuStateCache().invalidateTargetState();
 }
 void Renderer_Xbox360::clearRenderTarget() {
     if (overrideTarget_) {
         xsdk_gpu_resolve_texture(overrideTarget_, 0x00000000);
+        xbox360GpuStateCache().invalidateTexture(overrideTarget_);
         ++xbox360GpuStats().resolves;
         overrideTarget_ = nullptr;
     }
     targetWidth_ = 0;
     targetHeight_ = 0;
     xsdk_gpu_set_target(uint32_t(surface_->getWidth()), uint32_t(surface_->getHeight()));
+    xbox360GpuStateCache().invalidateTargetState();
 }
 bool Renderer_Xbox360::createSpeechManager() {
     if (!speechManager_) speechManager_ = new SpeechManagerXbox360();
@@ -511,6 +553,9 @@ void Renderer_Xbox360::renderSprites() {
         xbox360GpuStats().cpuPrepUs += (totalPrepUs > waitDeltaUs) ? (totalPrepUs - waitDeltaUs) : 0;
     }
     endFrame();
+#ifdef SE_SMART_TEXTURES
+    se::globalTextureManager().clearPinFlagsAll(se::TEXTURE_PIN_IN_FLIGHT_GPU);
+#endif
 }
 void Renderer_Xbox360::drawPenQuad(float x, float y, float w, float h, int sw, int sh, bool opaque) {
     if (penQuadUsed_[penQuadSlot_] && !xsdk_gpu_fence_done(penQuadFences_[penQuadSlot_])) {
@@ -538,23 +583,15 @@ void Renderer_Xbox360::drawPenQuad(float x, float y, float w, float h, int sw, i
     xsdk_gpu_invalidate(xsdk_gpu_address(slot), sizeof data);
 
     auto &stats = xbox360GpuStats();
-    xsdk_gpu_set_shaders(&penTexVert_, &penTexFrag_);
-    ++stats.shaderSwitches;
-    xsdk_built_shader_set_literals(&costume_fast_frag);
-    if (costume_fast_frag.literal_count > 0) {
-        ++stats.literalUploads;
-        stats.literalRegisters += costume_fast_frag.literal_count;
-    }
+    auto &cache = xbox360GpuStateCache();
+    cache.bindShaders(&penTexVert_, &penTexFrag_);
+    cache.uploadLiterals(&costume_fast_frag);
     const float effects[4] = {1.0f, 0.0f, 0.0f, 0.0f};
-    xsdk_gpu_set_pixel_constants(COSTUME_FAST_FRAG_PUSH, effects, COSTUME_FAST_FRAG_PUSH_REGISTERS);
-    ++stats.constantUploads;
-    stats.constantRegisters += COSTUME_FAST_FRAG_PUSH_REGISTERS;
-    xsdk_gpu_set_blend(opaque ? &penBlendOpaque_ : &penBlend_);
-    xsdk_gpu_set_depth_stencil(&penDepth_);
-    xsdk_gpu_set_raster(&penRaster_);
-    stats.stateChanges += 3;
-    xsdk_gpu_set_texture(0, &penTexture_, opaque ? &penPointSampler_ : &penSampler_);
-    ++stats.textureBindings;
+    cache.uploadPixelPush(COSTUME_FAST_FRAG_PUSH, effects, COSTUME_FAST_FRAG_PUSH_REGISTERS);
+    cache.bindBlend(opaque ? &penBlendOpaque_ : &penBlend_);
+    cache.bindDepthStencil(&penDepth_);
+    cache.bindRaster(&penRaster_);
+    cache.bindTexture0(&penTexture_, opaque ? &penPointSampler_ : &penSampler_);
     xsdk_gpu_set_vertices(0, xsdk_gpu_address(slot), sizeof data);
     xsdk_gpu_draw(XSDK_PRIMITIVE_TRIANGLE_LIST, 6);
     ++stats.penQuadDraws;
@@ -573,6 +610,7 @@ void Renderer_Xbox360::flushPen() {
     }
     if (!penTargetActive_) {
         xsdk_gpu_set_target(penW_, penH_);
+        xbox360GpuStateCache().invalidateTargetState();
         drawPenQuad(0.0f, 0.0f, float(penW_), float(penH_), penW_, penH_, true);
         penTargetActive_ = true;
     }
@@ -592,12 +630,11 @@ void Renderer_Xbox360::flushPen() {
         xsdk_gpu_invalidate(xsdk_gpu_address(penDrawVerts_), bytes);
 
         auto &stats = xbox360GpuStats();
-        xsdk_gpu_set_shaders(&penVert_, &penFrag_);
-        ++stats.shaderSwitches;
-        xsdk_gpu_set_blend(&penBlend_);
-        xsdk_gpu_set_depth_stencil(&penDepth_);
-        xsdk_gpu_set_raster(&penRaster_);
-        stats.stateChanges += 3;
+        auto &cache = xbox360GpuStateCache();
+        cache.bindShaders(&penVert_, &penFrag_);
+        cache.bindBlend(&penBlend_);
+        cache.bindDepthStencil(&penDepth_);
+        cache.bindRaster(&penRaster_);
         xsdk_gpu_set_vertices(0, xsdk_gpu_address(penDrawVerts_), uint32_t(bytes));
         xsdk_gpu_draw(XSDK_PRIMITIVE_TRIANGLE_LIST, uint32_t(count));
         ++stats.penBatchDraws;
@@ -728,6 +765,7 @@ void Renderer_Xbox360::penStamp(Sprite *sprite) {
     flushPen();
     if (!penTargetActive_) {
         xsdk_gpu_set_target(penW_, penH_);
+        xbox360GpuStateCache().invalidateTargetState();
         drawPenQuad(0.0f, 0.0f, float(penW_), float(penH_), penW_, penH_, true);
         penTargetActive_ = true;
     }
@@ -777,7 +815,13 @@ void Renderer_Xbox360::penStamp(Sprite *sprite) {
     p.whirlEffect = sprite->whirlEffect;
     p.pixelateEffect = sprite->pixelateEffect;
     p.mosaicEffect = sprite->mosaicEffect;
+#ifdef SE_SMART_TEXTURES
+    se::globalTextureManager().setPinFlags(costume.fullName, se::TEXTURE_PIN_PEN_OR_COLLISION, true);
     image.render(p);
+    se::globalTextureManager().setPinFlags(costume.fullName, se::TEXTURE_PIN_PEN_OR_COLLISION, false);
+#else
+    image.render(p);
+#endif
     static unsigned stampLogs = 0;
     if (stampLogs < 8) {
         Log::log("Renderer_Xbox360::penStamp costume=" + costume.fullName +
@@ -798,10 +842,12 @@ void Renderer_Xbox360::penClear() {
     xsdk_gpu_set_target(penW_, penH_);
     xsdk_gpu_resolve_texture(&penTexture_, 0x00000000);
     xsdk_gpu_resolve_texture(&penTexture_, 0x00000000);
+    xbox360GpuStateCache().invalidateTargetAndTexture(&penTexture_);
     xbox360GpuStats().resolves += 2;
     penTargetActive_ = false;
     if (hasFrameBegan) {
         xsdk_gpu_set_target(uint32_t(getWidth()), uint32_t(getHeight()));
+        xbox360GpuStateCache().invalidateTargetState();
     }
     penReadbackDirty_ = true;
 }
@@ -811,6 +857,7 @@ void Renderer_Xbox360::preparePenColorQuery(float minX, float minY, float maxX, 
     if (!penVerts_.empty()) flushPen();
     if (penTargetActive_) {
         xsdk_gpu_resolve_texture(&penTexture_, 0x00000000);
+        xbox360GpuStateCache().invalidateTargetAndTexture(&penTexture_);
         ++xbox360GpuStats().resolves;
         penTargetActive_ = false;
         penReadbackDirty_ = true;

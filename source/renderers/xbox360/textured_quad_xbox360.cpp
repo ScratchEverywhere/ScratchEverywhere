@@ -1,5 +1,6 @@
 #include "costume_shader_select_xbox360.hpp"
 #include "costume_shaders_xbox360.hpp"
+#include "gpu_state_cache_xbox360.hpp"
 #include "gpu_stats_xbox360.hpp"
 #include "texture_shaders_xbox360.hpp"
 #include <algorithm>
@@ -70,6 +71,7 @@ void releaseQuadShaders() {
     if (sharedQuadShaderRefs == 0) return;
     --sharedQuadShaderRefs;
     if (sharedQuadShaderRefs == 0) {
+        xbox360GpuStateCache().invalidateShaders();
         xsdk_shader_free(&sharedQuadPixelFast);
         xsdk_shader_free(&sharedQuadPixelFull);
         xsdk_shader_free(&sharedQuadVertex);
@@ -85,6 +87,7 @@ TexturedQuadXbox360::TexturedQuadXbox360(const ImageData &image, int, int, bool 
         checked(xsdk_texture_create(&texture_, XSDK_FORMAT_R8G8B8A8, image.width, image.height, 1, false), "texture_create");
         // This SDK format explicitly consumes R,G,B,A bytes, not host-native packed words.
         xsdk_texture_upload(&texture_, 0, image.pixels, image.pitch);
+        xbox360GpuStateCache().invalidateTexture(&texture_);
         ++xbox360GpuStats().textureUploads;
         acquireQuadShaders();
         shadersAcquired_ = true;
@@ -124,15 +127,12 @@ TexturedQuadXbox360::TexturedQuadXbox360(const ImageData &image, int, int, bool 
 }
 void TexturedQuadXbox360::render() {
     auto &stats = xbox360GpuStats();
+    auto &cache = xbox360GpuStateCache();
     const bool useFull = xbox360_shader::requiresFullCostumeShader(
         colorEffect_, mosaicEffect_, pixelateEffect_, whirlEffect_, fisheyeEffect_);
     if (useFull) {
-        xsdk_gpu_set_shaders(&sharedQuadVertex, &sharedQuadPixelFull);
-        xsdk_built_shader_set_literals(&costume_frag);
-        if (costume_frag.literal_count > 0) {
-            ++stats.literalUploads;
-            stats.literalRegisters += costume_frag.literal_count;
-        }
+        cache.bindShaders(&sharedQuadVertex, &sharedQuadPixelFull);
+        cache.uploadLiterals(&costume_frag);
         const float effects[12] = {
             opacity_,
             brightness_,
@@ -147,30 +147,19 @@ void TexturedQuadXbox360::render() {
             0.0f,
             0.0f,
         };
-        xsdk_gpu_set_pixel_constants(COSTUME_FRAG_PUSH, effects, COSTUME_FRAG_PUSH_REGISTERS);
-        ++stats.constantUploads;
-        stats.constantRegisters += COSTUME_FRAG_PUSH_REGISTERS;
+        cache.uploadPixelPush(COSTUME_FRAG_PUSH, effects, COSTUME_FRAG_PUSH_REGISTERS);
         ++stats.fullQuadDraws;
     } else {
-        xsdk_gpu_set_shaders(&sharedQuadVertex, &sharedQuadPixelFast);
-        xsdk_built_shader_set_literals(&costume_fast_frag);
-        if (costume_fast_frag.literal_count > 0) {
-            ++stats.literalUploads;
-            stats.literalRegisters += costume_fast_frag.literal_count;
-        }
+        cache.bindShaders(&sharedQuadVertex, &sharedQuadPixelFast);
+        cache.uploadLiterals(&costume_fast_frag);
         const float fastEffects[4] = {opacity_, brightness_, 0.0f, 0.0f};
-        xsdk_gpu_set_pixel_constants(COSTUME_FAST_FRAG_PUSH, fastEffects, COSTUME_FAST_FRAG_PUSH_REGISTERS);
-        ++stats.constantUploads;
-        stats.constantRegisters += COSTUME_FAST_FRAG_PUSH_REGISTERS;
+        cache.uploadPixelPush(COSTUME_FAST_FRAG_PUSH, fastEffects, COSTUME_FAST_FRAG_PUSH_REGISTERS);
         ++stats.fastQuadDraws;
     }
-    ++stats.shaderSwitches;
-    xsdk_gpu_set_blend(blendEnabled_ ? &blend_ : &blendOpaque_);
-    xsdk_gpu_set_depth_stencil(&depth_);
-    xsdk_gpu_set_raster(&raster_);
-    stats.stateChanges += 3;
-    xsdk_gpu_set_texture(0, &texture_, &sampler_);
-    ++stats.textureBindings;
+    cache.bindBlend(blendEnabled_ ? &blend_ : &blendOpaque_);
+    cache.bindDepthStencil(&depth_);
+    cache.bindRaster(&raster_);
+    cache.bindTexture0(&texture_, &sampler_);
     xsdk_gpu_set_vertices(0, xsdk_gpu_address(vertices_ + vertexSlot_ * 36), 144);
     xsdk_gpu_draw(XSDK_PRIMITIVE_TRIANGLE_LIST, 6);
     ++stats.drawCalls;
@@ -187,6 +176,7 @@ void TexturedQuadXbox360::release() {
         releaseQuadShaders();
         shadersAcquired_ = false;
     }
+    xbox360GpuStateCache().invalidateTexture(&texture_);
     xsdk_texture_free(&texture_);
 }
 TexturedQuadXbox360::~TexturedQuadXbox360() {

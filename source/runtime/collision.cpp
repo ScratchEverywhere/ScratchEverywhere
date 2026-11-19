@@ -4,6 +4,7 @@
 #include "math.hpp"
 #include "renderer.hpp"
 #include "runtime.hpp"
+#include "runtime/texture_manager.hpp"
 #include "types.hpp"
 #include <algorithm>
 #include <cmath>
@@ -459,11 +460,32 @@ static bool colorAt(Sprite *sprite, float x, float y, uint8_t &outR, uint8_t &ou
     // to that reduced grid. NXDK roundf also rounds -0.5 to zero, which made a
     // query one unit outside a backdrop read its first colored column.
     const auto &image = mask->image;
-    if (!image || !image->ensureColorData()) return false;
+#ifdef SE_SMART_TEXTURES
+    const std::string &senseId = costume.fullName;
+    if (!senseId.empty()) {
+        se::globalTextureManager().setPinFlags(senseId, se::TEXTURE_PIN_PEN_OR_COLLISION, true);
+    }
+#endif
+    if (!image || !image->ensureColorData()) {
+#ifdef SE_SMART_TEXTURES
+        if (!senseId.empty()) se::globalTextureManager().setPinFlags(senseId, se::TEXTURE_PIN_PEN_OR_COLLISION, false);
+#endif
+        return false;
+    }
     const int px = static_cast<int>(std::floor((localX + costume.rotationCenterX) * mask->sourceScale));
     const int py = static_cast<int>(std::floor((localY + costume.rotationCenterY) * mask->sourceScale));
-    if (px < 0 || py < 0 || px >= image->getPixelWidth() || py >= image->getPixelHeight() || image->getAlphaAt(px, py) == 0) return false;
+    if (px < 0 || py < 0 || px >= image->getPixelWidth() || py >= image->getPixelHeight() || image->getAlphaAt(px, py) == 0) {
+#ifdef SE_SMART_TEXTURES
+        if (!senseId.empty()) se::globalTextureManager().setPinFlags(senseId, se::TEXTURE_PIN_PEN_OR_COLLISION, false);
+#endif
+        return false;
+    }
     image->getColorAt(px, py, outR, outG, outB);
+#ifdef SE_SMART_TEXTURES
+    if (!senseId.empty()) {
+        se::globalTextureManager().setPinFlags(senseId, se::TEXTURE_PIN_PEN_OR_COLLISION, false);
+    }
+#endif
 #else
     float finalX, finalY;
     if (!silhouettePixel(*mask, sprite, localX, localY, finalX, finalY)) return false;

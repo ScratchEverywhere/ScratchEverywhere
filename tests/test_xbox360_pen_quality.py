@@ -52,9 +52,9 @@ enum { XSDK_TEXTURE_MAX_SIZE = 4096 };
 enum { XSDK_FORMAT_R8G8B8A8 = 0 };
 enum { XSDK_FILTER_POINT = 1, XSDK_FILTER_LINEAR = 2 };
 enum { XSDK_ADDRESS_CLAMP = 1 };
-typedef struct { int width, height; } XsdkTexture;
+typedef struct { int width, height; uint32_t fetch[6]; } XsdkTexture;
 typedef struct { uint32_t mag_filter, min_filter, mip_filter, address_u, address_v; } XsdkSampler;
-typedef struct { XsdkSampler desc; uint32_t id; } XsdkSamplerState;
+typedef struct { XsdkSampler desc; uint32_t id; uint32_t fetch[6]; } XsdkSamplerState;
 struct MockPenState {
     int createdPenW = 0;
     int createdPenH = 0;
@@ -66,6 +66,8 @@ inline MockPenState &mockPenState() { static MockPenState s; return s; }
 inline NTSTATUS xsdk_texture_create(XsdkTexture *t, uint32_t, int w, int h, int, bool) {
     t->width = w;
     t->height = h;
+    t->fetch[0] = uint32_t(w);
+    t->fetch[1] = uint32_t(h);
     mockPenState().createdPenW = w;
     mockPenState().createdPenH = h;
     return 0;
@@ -75,6 +77,11 @@ inline void xsdk_texture_free(XsdkTexture *) {}
 inline void xsdk_texture_download_rows(const XsdkTexture *, uint32_t, uint32_t, uint32_t, void *, uint32_t) {}
 inline void xsdk_texture_sampler_state(XsdkSamplerState *out, const XsdkSampler *s) {
     out->desc = *s;
+    out->fetch[0] = s->mag_filter;
+    out->fetch[1] = s->min_filter;
+    out->fetch[2] = s->mip_filter;
+    out->fetch[3] = s->address_u;
+    out->fetch[4] = s->address_v;
     out->id = static_cast<uint32_t>(mockPenState().samplers.size() + 1);
     mockPenState().samplers.push_back(*s);
 }

@@ -3,6 +3,7 @@
 #include "bytecode_jit.hpp"
 #endif
 #include "os.hpp"
+#include "platforms/capabilities.hpp"
 #include "renderer.hpp"
 #include "runtime.hpp"
 #include "types.hpp"
@@ -94,3 +95,41 @@ SCRATCH_BLOCK(SE, exitProject) {
     return BlockResult::RETURN;
 }
 SCRATCH_BLOCK_SIGNATURE(SE, exitProject);
+
+SCRATCH_BLOCK_BOOLEAN(SE, hasCapability) {
+    std::string cap;
+    if (!Scratch::getInputValueAs(block, "CAPABILITY", thread, sprite, cap)) return BlockResult::REPEAT;
+    *outValue = Capabilities::isAvailable(cap);
+    return BlockResult::CONTINUE;
+}
+SCRATCH_BLOCK_SIGNATURE(SE, hasCapability, {"CAPABILITY", BytecodeStackKind::String});
+
+SCRATCH_BLOCK_BOOLEAN(SE, capabilityCompiled) {
+    std::string cap;
+    if (!Scratch::getInputValueAs(block, "CAPABILITY", thread, sprite, cap)) return BlockResult::REPEAT;
+    *outValue = Capabilities::isCompiled(cap);
+    return BlockResult::CONTINUE;
+}
+SCRATCH_BLOCK_SIGNATURE(SE, capabilityCompiled, {"CAPABILITY", BytecodeStackKind::String});
+
+SCRATCH_BLOCK_STRING(SE, capabilityState) {
+    std::string cap;
+    if (!Scratch::getInputValueAs(block, "CAPABILITY", thread, sprite, cap)) return BlockResult::REPEAT;
+    *outValue = Capabilities::stateToString(Capabilities::query(cap).state);
+    return BlockResult::CONTINUE;
+}
+SCRATCH_BLOCK_SIGNATURE(SE, capabilityState, {"CAPABILITY", BytecodeStackKind::String});
+
+SCRATCH_BLOCK_STRING(SE, metadata) {
+    std::string key;
+    if (!Scratch::getInputValueAs(block, "KEY", thread, sprite, key)) return BlockResult::REPEAT;
+    *outValue = Capabilities::metadata(key);
+    return BlockResult::CONTINUE;
+}
+SCRATCH_BLOCK_SIGNATURE(SE, metadata, {"KEY", BytecodeStackKind::String});
+
+SCRATCH_BLOCK_STRING(SE, capabilitySnapshot) {
+    *outValue = Capabilities::snapshot();
+    return BlockResult::CONTINUE;
+}
+SCRATCH_BLOCK_SIGNATURE(SE, capabilitySnapshot);

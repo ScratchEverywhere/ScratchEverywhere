@@ -34,4 +34,5 @@ class TexturedQuadXbox360 {
     TexturedQuadXbox360(const TexturedQuadXbox360 &) = delete;
     TexturedQuadXbox360 &operator=(const TexturedQuadXbox360 &) = delete;
     void render(const ImageRenderParams &params, int imageWidth, int imageHeight, int screenWidth, int screenHeight);
+    size_t gpuTextureBytes() const { return texWidth_ > 0 && texHeight_ > 0 ? size_t(texWidth_) * size_t(texHeight_) * 4 : 0; }
 };

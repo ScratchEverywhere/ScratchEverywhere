@@ -3,7 +3,15 @@
 #include <renderer.hpp>
 #include <se_export.hpp>
 #include <cstdint>
+#include <memory>
 #include <vector>
+
+#ifdef SE_SMART_TEXTURES
+namespace se {
+class Nv2aTextureBackend;
+class ScopedTextureBackend;
+} // namespace se
+#endif
 
 #ifndef AV_PACK_NONE
 #define AV_PACK_NONE 0
@@ -189,4 +197,10 @@ class SE_EXPORT Renderer_Xbox : public Renderer {
     void cleanupPen() override;
     void preparePenColorQuery(float minX, float minY, float maxX, float maxY) override;
     bool samplePenColor(float x, float y, uint8_t &r, uint8_t &g, uint8_t &b, uint8_t &a) override;
+
+#ifdef SE_SMART_TEXTURES
+  private:
+    std::unique_ptr<se::Nv2aTextureBackend> smartTextureBackend_;
+    std::unique_ptr<se::ScopedTextureBackend> smartTextureScope_;
+#endif
 };

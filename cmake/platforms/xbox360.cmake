@@ -34,6 +34,16 @@ set(SE_HAS_KEYBOARD OFF)
 set(SE_HAS_CONTROLLER ON)
 set(SE_HAS_THREADS ON)
 
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/udp_trace_config.cmake")
+se_configure_udp_trace(XBOX360
+    SOURCES
+        "${CMAKE_CURRENT_SOURCE_DIR}/source/platforms/xbox360/log.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/source/platforms/xbox360/os.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/source/renderers/xbox360/renderer_xbox360.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/source/runtime/unzip.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/source/runtime/udp_trace.cpp"
+)
+
 enable_language(ASM)
 
 set(SE_MENU ON CACHE BOOL "Build application menus")

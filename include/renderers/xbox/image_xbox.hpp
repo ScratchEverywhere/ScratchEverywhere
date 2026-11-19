@@ -25,8 +25,13 @@ class SE_EXPORT Image_Xbox : public Image {
 
   private:
     std::vector<Tile> tiles;
+    uint64_t lastUploadPrepUs_ = 0;
+    uint64_t lastGpuUploadUs_ = 0;
 
     nonstd::expected<void, std::string> setInitialTexture();
+    bool tryLoadAnyCache(const std::string &filePath);
+    void finishInitialTextureSetup(uint64_t decodeUs = 0);
+    nonstd::expected<void, std::string> refreshTextureWithMode(bool isRestore, bool *outUsedXbt = nullptr);
     nonstd::expected<void, std::string> buildTiles();
     void destroyTiles();
     void renderTiled(ImageRenderParams &params, bool gpuHue = false);
@@ -75,6 +80,11 @@ class SE_EXPORT Image_Xbox : public Image {
     void renderNineslice(double xPos, double yPos, double width, double height, double padding, bool centered = false) override;
 
     void *getNativeTexture() override;
+    bool ensureColorData() override;
+    size_t getGpuResidentBytes() const override;
+    bool releaseGpuResource() override;
+    bool restoreGpuResource() override;
+    bool compressAndReleaseCpuPixels() override;
 
     std::string cachedAssetPath;
 

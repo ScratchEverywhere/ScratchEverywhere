@@ -142,9 +142,9 @@ enum { XSDK_TEXTURE_MAX_SIZE = 4096 };
 enum { XSDK_FORMAT_R8G8B8A8 = 0 };
 enum { XSDK_FILTER_POINT = 0, XSDK_FILTER_LINEAR = 1 };
 enum { XSDK_ADDRESS_CLAMP = 0 };
-typedef struct { int w, h; } XsdkTexture;
+typedef struct { int w, h; uint32_t fetch[6]; } XsdkTexture;
 typedef struct { uint32_t mag_filter, min_filter, mip_filter, address_u, address_v; } XsdkSampler;
-typedef struct { uint32_t dummy; } XsdkSamplerState;
+typedef struct { uint32_t dummy; uint32_t fetch[6]; } XsdkSamplerState;
 inline NTSTATUS xsdk_texture_create(XsdkTexture *t, uint32_t, int w, int h, int, bool) { t->w = w; t->h = h; return 0; }
 inline void xsdk_texture_upload(XsdkTexture *, int, const void *, int) {}
 inline void xsdk_texture_free(XsdkTexture *) {}
@@ -214,6 +214,7 @@ inline void xsdk_gpu_depth_stencil_state(XsdkDepthStencilState *, const XsdkDept
 inline void xsdk_gpu_set_depth_stencil(const XsdkDepthStencilState *) {}
 inline void xsdk_gpu_raster_state(XsdkRasterState *, const XsdkRaster *) {}
 inline void xsdk_gpu_set_raster(const XsdkRasterState *) {}
+inline void xsdk_gpu_set_scissor(uint32_t, uint32_t, uint32_t, uint32_t) {}
 inline void xsdk_gpu_set_texture(uint32_t, const XsdkTexture *, const XsdkSamplerState *) {}
 inline void xsdk_gpu_set_vertices(uint32_t, uint32_t, uint32_t) {}
 inline void xsdk_gpu_draw(uint32_t, uint32_t) { mockDrawTraces().push_back(mockPendingDraw()); }
@@ -249,6 +250,7 @@ struct ImageData { int width = 0, height = 0; ImageFormat format = IMAGE_FORMAT_
 #include <limits>
 #include <vector>
 #include <xsdk/gpu.h>
+#include "gpu_state_cache_xbox360.hpp"
 #include "gpu_stats_xbox360.hpp"
 #include "costume_shader_select_xbox360.hpp"
 #include "textured_quad_xbox360.hpp"
@@ -266,6 +268,7 @@ int main() {
 
     // 2. Production TexturedQuadXbox360 shader selection & fast/full switching
     xbox360GpuStats().reset();
+    xbox360GpuStateCache().reset();
     std::vector<uint8_t> pixels(32 * 32 * 4, 255);
     ImageData img{};
     img.width = 32;
@@ -327,27 +330,41 @@ int main() {
     assert(std::abs(traces[3].pushValues[0] - 0.4f) < 1e-6f);
     assert(std::abs(traces[3].pushValues[1] - 0.50f) < 1e-6f);
 
-    // Verify Draw 2 & 4 used full shader with 3 push registers & 25 literals
+    // Verify Draw 2 uploaded 25 literals and Draw 4 reused the cached literals from Draw 2
     for (size_t idx : {size_t(2), size_t(4)}) {
         assert(traces[idx].pixelShaderId == fullId);
         assert(traces[idx].pushCount == 3);
-        assert(traces[idx].literalWrites == 25);
     }
+    assert(traces[2].literalWrites == 25);
+    assert(traces[4].literalWrites == 0);
     assert(std::abs(traces[2].pushValues[5] - 90.0f) < 1e-6f);
     assert(std::abs(traces[4].pushValues[2] - 75.0f) < 1e-6f);
 
-    // Verify telemetry counters
+    // Verify requested vs actual vs skipped telemetry counters
     const auto &stats = xbox360GpuStats();
     assert(stats.drawCalls == 5);
     assert(stats.fastQuadDraws == 3);
     assert(stats.fullQuadDraws == 2);
-    assert(stats.shaderSwitches == 5);
+    assert(stats.shaderRequests == 5);
+    assert(stats.shaderSwitches == 4);
+    assert(stats.shaderSkipped == 1);
+    assert(stats.constantRequests == 5);
     assert(stats.constantUploads == 5);
+    assert(stats.constantSkipped == 0);
+    assert(stats.constantRegistersRequested == 3 * 1 + 2 * 3);
     assert(stats.constantRegisters == 3 * 1 + 2 * 3);
-    assert(stats.literalUploads == 2);
-    assert(stats.literalRegisters == 50);
-    assert(stats.stateChanges == 15);
-    assert(stats.textureBindings == 5);
+    assert(stats.literalRequests == 2);
+    assert(stats.literalUploads == 1);
+    assert(stats.literalSkipped == 1);
+    assert(stats.literalRegistersRequested == 50);
+    assert(stats.literalRegisters == 25);
+    assert(stats.literalRegistersSkipped == 25);
+    assert(stats.stateRequests == 15);
+    assert(stats.stateChanges == 5);
+    assert(stats.stateSkipped == 10);
+    assert(stats.textureRequests == 5);
+    assert(stats.textureBindings == 1);
+    assert(stats.textureSkipped == 4);
     return 0;
 }
 """,

@@ -21,6 +21,23 @@ bool init() {
     Xbox360Diagnostics::open();
     const auto directory = FileSystem::createDirectory(getConfigFolderLocation());
     if (!directory) Log::logWarning("Configuration directory unavailable: " + directory.error());
+#ifdef SE_TRACE_LOG_HOST
+    // Bounded non-blocking readiness check: skip sleeping if Ethernet link is absent.
+    uint32_t link = 0;
+    if (xsdk_net_link(&link) == 0 && (link & XSDK_NET_LINK_ACTIVE) != 0) {
+        struct in_addr addr{};
+        int addrErr = EAGAIN;
+        for (int attempt = 0; attempt < 10; ++attempt) {
+            addrErr = xsdk_net_address(&addr);
+            if (addrErr != EAGAIN) break;
+            xsdk_thread_sleep(50);
+        }
+        if (addrErr == 0) {
+            netReady = true;
+            Log::initNetworkTrace();
+        }
+    }
+#endif
     return true;
 }
 void deinit() {
@@ -28,6 +45,7 @@ void deinit() {
     customProjectsPath = nullptr;
     loadedSettings = false;
     Log::log("Xbox 360 platform shutdown complete");
+    Log::closeNetworkTrace();
     Xbox360Diagnostics::close();
 }
 std::string getFilesystemRootPrefix() { return "game:"; }
@@ -70,6 +88,9 @@ bool initWifi() {
     }
     netReady = true;
     Log::log("Xbox 360 network initialized");
+#ifdef SE_TRACE_LOG_HOST
+    Log::initNetworkTrace();
+#endif
     return true;
 }
 void deInitWifi() { netReady = false; }
