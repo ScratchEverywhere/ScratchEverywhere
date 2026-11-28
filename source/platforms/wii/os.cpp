@@ -4,6 +4,9 @@
 #include <ogc/conf.h>
 #include <os.hpp>
 
+extern "C" int socInit(void);
+extern "C" int socExit(void);
+
 namespace OS {
 bool toExit = false;
 bool loadedSettings = false;
@@ -63,6 +66,7 @@ bool OS::initWifi() {
 #if defined(ENABLE_DOWNLOAD) || defined(ENABLE_CLOUDVARS)
     if (networkUp) return true;
     if (net_init() < 0) return false;
+    socInit();
     networkUp = true;
     return true;
 #else
@@ -72,6 +76,7 @@ bool OS::initWifi() {
 
 void OS::deInitWifi() {
     if (!networkUp) return;
+    socExit();
     net_deinit();
     networkUp = false;
 }
