@@ -1,5 +1,6 @@
 #include <fat.h>
 #include <gccore.h>
+#include <log.hpp>
 #include <network.h>
 #include <ogc/conf.h>
 #include <os.hpp>
@@ -65,7 +66,11 @@ static bool networkUp = false;
 bool OS::initWifi() {
 #if defined(ENABLE_DOWNLOAD) || defined(ENABLE_CLOUDVARS)
     if (networkUp) return true;
-    if (net_init() < 0) return false;
+    s32 ret = net_init();
+    if (ret < 0) {
+        Log::logError("initWifi: net_init failed: " + std::to_string(ret));
+        return false;
+    }
     socInit();
     networkUp = true;
     return true;

@@ -117,6 +117,7 @@ bool NetStream::open(const NetUrl &url, int timeoutMs) {
         tls = std::make_unique<TlsStream>(socket);
         if (!tls->handshake(url.host, timeoutMs)) {
             lastError = "TLS handshake failed" + (tls->error().empty() ? std::string() : " (" + tls->error() + ")");
+            if (!socket.lastError().empty()) lastError += ": " + socket.lastError();
             close();
             return false;
         }

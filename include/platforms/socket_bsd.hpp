@@ -84,10 +84,12 @@ static bool se_readUrandom(void *buf, size_t len) {
 }
 #define SE_NET_RANDOM(buf, len) se_readUrandom(buf, len)
 #endif
+#ifndef SE_NET_SEND_FLAGS
 #ifdef MSG_NOSIGNAL
 #define SE_NET_SEND_FLAGS MSG_NOSIGNAL
 #else
 #define SE_NET_SEND_FLAGS 0
+#endif
 #endif
 #endif
 
@@ -329,6 +331,8 @@ int SE_Socket::send(const void *buf, size_t len, int timeoutMs) {
             int w = se_waitFor(impl->fd, POLLOUT, deadline.msLeft());
             if (w > 0) continue;
             impl->timedOut = w == 0;
+        } else if (r < 0) {
+            impl->lastError = "send failed (error " + std::to_string(SE_NET_LAST_ERROR()) + ")";
         }
         return -1;
     }
@@ -343,7 +347,10 @@ int SE_Socket::recv(void *buf, size_t len, int timeoutMs) {
     for (;;) {
         int r = (int)SE_NET_RECV(impl->fd, static_cast<char *>(buf), (int)len, 0);
         if (r >= 0) return r;
-        if (!SE_NET_IS_BLOCKED(SE_NET_LAST_ERROR())) return -1;
+        if (!SE_NET_IS_BLOCKED(SE_NET_LAST_ERROR())) {
+            impl->lastError = "recv failed (error " + std::to_string(SE_NET_LAST_ERROR()) + ")";
+            return -1;
+        }
 
         int w = se_waitFor(impl->fd, POLLIN, deadline.msLeft());
         if (w > 0) continue;
