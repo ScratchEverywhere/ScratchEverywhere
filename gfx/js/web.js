@@ -49,7 +49,15 @@
 		Promise.resolve().then(callback);
 	});
 
-	host.tick = () => {
+	const frameHooks = [];
+	host.tick = (...frameState) => {
+		for (const hook of frameHooks) {
+			try {
+				hook(...frameState);
+			} catch (error) {
+				console.error(error);
+			}
+		}
 		if (timers.size === 0) return;
 		const time = now();
 		for (const [id, timer] of Array.from(timers)) {
@@ -465,6 +473,8 @@
 
 	const invalidURL = (input) => new TypeError(`Invalid URL: ${input}`);
 
+	const blobUrls = new Map();
+
 	class URL {
 		constructor(input, base) {
 			input = String(input).trim();
@@ -703,10 +713,17 @@
 				return false;
 			}
 		}
-		static createObjectURL() {
-			throw new TypeError("Blob URLs are not supported.");
+		static createObjectURL(object) {
+			if (!(object instanceof Blob)) {
+				throw new TypeError("URL.createObjectURL() needs a Blob.");
+			}
+			const url = "blob:" + location.origin + "/" + crypto.randomUUID();
+			blobUrls.set(url, object);
+			return url;
 		}
-		static revokeObjectURL() {}
+		static revokeObjectURL(url) {
+			blobUrls.delete(String(url));
+		}
 	}
 	define("URL", URL);
 	define("URLSearchParams", URLSearchParams);
@@ -726,7 +743,7 @@
 			return [locale()];
 		},
 		getGamepads() {
-			return [];
+			return gamepadSlots.slice();
 		},
 	});
 
@@ -947,6 +964,17 @@
 		if (body instanceof ArrayBuffer || ArrayBuffer.isView(body)) {
 			return new Uint8Array(toUint8Array(body));
 		}
+		if (body instanceof Blob) {
+			if (body.type && !headers.has("content-type")) {
+				headers.set("content-type", body.type);
+			}
+			return body._bytes.slice();
+		}
+		if (body instanceof FormData) {
+			const encoded = encodeFormData(body);
+			headers.set("content-type", encoded.contentType);
+			return encoded.bytes;
+		}
 		throw new TypeError(
 			"Unsupported request/response body type (only strings, URLSearchParams and binary data).",
 		);
@@ -977,7 +1005,9 @@
 				return new Uint8Array(await this.arrayBuffer());
 			}
 			async blob() {
-				throw new TypeError("Blob is not supported.");
+				return new Blob([await this.arrayBuffer()], {
+					type: this.headers.get("content-type") || "",
+				});
 			}
 			async formData() {
 				throw new TypeError("FormData is not supported.");
@@ -1086,6 +1116,10 @@
 				reject(signal.reason);
 				return;
 			}
+			if (/^(blob|data):/i.test(request.url)) {
+				resolveLocalURL(request.url).then(resolve, reject);
+				return;
+			}
 			if (!/^https?:/i.test(request.url)) {
 				reject(
 					fetchFailure(`unsupported URL scheme in '${request.url}'`),
@@ -1128,4 +1162,818 @@
 		response.type = "basic";
 		entry.resolve(response);
 	};
+
+	let nextFrameId = 1;
+	const frameCallbacks = new Map();
+	define("requestAnimationFrame", (callback) => {
+		const id = nextFrameId++;
+		frameCallbacks.set(id, callback);
+		return id;
+	});
+	define("cancelAnimationFrame", (id) => {
+		frameCallbacks.delete(id);
+	});
+	frameHooks.push(() => {
+		if (frameCallbacks.size === 0) return;
+		const time = g.performance.now();
+		const batch = Array.from(frameCallbacks.values());
+		frameCallbacks.clear();
+		for (const callback of batch) {
+			try {
+				callback(time);
+			} catch (error) {
+				console.error(error);
+			}
+		}
+	});
+
+	define("dispatchEvent", (event) => {
+		const result = globalTarget.dispatchEvent(event);
+		const handler = g["on" + event.type];
+		if (typeof handler === "function") handler.call(g, event);
+		return result;
+	});
+
+	class ProgressEvent extends Event {
+		constructor(type, init = {}) {
+			super(type, init);
+			this.lengthComputable = !!init.lengthComputable;
+			this.loaded = init.loaded || 0;
+			this.total = init.total || 0;
+		}
+	}
+	define("ProgressEvent", ProgressEvent);
+
+	const partToBytes = (part) => {
+		if (part instanceof Blob) return part._bytes;
+		if (typeof part === "string") return new TextEncoder().encode(part);
+		if (part instanceof ArrayBuffer || ArrayBuffer.isView(part)) {
+			return toUint8Array(part);
+		}
+		return new TextEncoder().encode(String(part));
+	};
+
+	class Blob {
+		constructor(parts = [], options = {}) {
+			const chunks = Array.from(parts, partToBytes);
+			const bytes = new Uint8Array(
+				chunks.reduce((sum, chunk) => sum + chunk.length, 0),
+			);
+			let offset = 0;
+			for (const chunk of chunks) {
+				bytes.set(chunk, offset);
+				offset += chunk.length;
+			}
+			Object.defineProperty(this, "_bytes", { value: bytes });
+			this.type = options.type ? String(options.type).toLowerCase() : "";
+		}
+		get size() {
+			return this._bytes.length;
+		}
+		slice(start = 0, end = this.size, type = "") {
+			const clamp = (
+				value,
+			) => (value < 0
+				? Math.max(this.size + value, 0)
+				: Math.min(value, this.size));
+			const from = clamp(start);
+			return new Blob([
+				this._bytes.subarray(from, Math.max(clamp(end), from)),
+			], { type });
+		}
+		async text() {
+			return new TextDecoder().decode(this._bytes);
+		}
+		async arrayBuffer() {
+			return this._bytes.slice().buffer;
+		}
+		async bytes() {
+			return this._bytes.slice();
+		}
+		stream() {
+			throw new TypeError("Blob.stream() is not supported.");
+		}
+	}
+
+	class File extends Blob {
+		constructor(parts, name, options = {}) {
+			super(parts, options);
+			this.name = String(name);
+			this.lastModified = options.lastModified === undefined
+				? Date.now()
+				: options.lastModified;
+		}
+	}
+	define("Blob", Blob);
+	define("File", File);
+
+	const bytesToBase64 = (bytes) => {
+		let binary = "";
+		for (let i = 0; i < bytes.length; i += 0x8000) {
+			binary += String.fromCharCode.apply(
+				null,
+				bytes.subarray(i, i + 0x8000),
+			);
+		}
+		return btoa(binary);
+	};
+	const bytesFromBase64 = (text) => {
+		const binary = atob(text);
+		const bytes = new Uint8Array(binary.length);
+		for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+		return bytes;
+	};
+
+	class FileReader extends EventTarget {
+		constructor() {
+			super();
+			this.readyState = 0;
+			this.result = null;
+			this.error = null;
+			this.onloadstart =
+				this.onload =
+				this.onerror =
+				this.onabort =
+				this.onloadend =
+				this.onprogress =
+					null;
+			this._token = 0;
+		}
+		_start(blob, convert) {
+			if (!(blob instanceof Blob)) {
+				throw new TypeError("Argument is not a Blob.");
+			}
+			if (this.readyState === 1) {
+				const error = new Error("The FileReader is already reading.");
+				error.name = "InvalidStateError";
+				throw error;
+			}
+			const token = ++this._token;
+			this.readyState = 1;
+			this.result = null;
+			this.dispatchEvent(
+				new ProgressEvent("loadstart", { total: blob.size }),
+			);
+			setTimeout(() => {
+				if (token !== this._token) return;
+				try {
+					this.result = convert(blob._bytes);
+					this.readyState = 2;
+					this.dispatchEvent(
+						new ProgressEvent("load", {
+							lengthComputable: true,
+							loaded: blob.size,
+							total: blob.size,
+						}),
+					);
+				} catch (error) {
+					this.readyState = 2;
+					this.error = error;
+					this.dispatchEvent(new ProgressEvent("error"));
+				}
+				this.dispatchEvent(
+					new ProgressEvent("loadend", {
+						loaded: blob.size,
+						total: blob.size,
+					}),
+				);
+			}, 0);
+		}
+		readAsText(blob) {
+			this._start(blob, (bytes) => new TextDecoder().decode(bytes));
+		}
+		readAsArrayBuffer(blob) {
+			this._start(blob, (bytes) => bytes.slice().buffer);
+		}
+		readAsBinaryString(blob) {
+			this._start(
+				blob,
+				(bytes) =>
+					Array.from(bytes, (byte) => String.fromCharCode(byte)).join(
+						"",
+					),
+			);
+		}
+		readAsDataURL(blob) {
+			this._start(
+				blob,
+				(bytes) =>
+					`data:${blob.type || "application/octet-stream"};base64,${
+						bytesToBase64(bytes)
+					}`,
+			);
+		}
+		abort() {
+			if (this.readyState !== 1) return;
+			this._token++;
+			this.readyState = 2;
+			this.result = null;
+			this.dispatchEvent(new ProgressEvent("abort"));
+			this.dispatchEvent(new ProgressEvent("loadend"));
+		}
+	}
+	FileReader.EMPTY = 0;
+	FileReader.LOADING = 1;
+	FileReader.DONE = 2;
+	define("FileReader", FileReader);
+
+	class FormData {
+		constructor() {
+			this._entries = [];
+		}
+		_value(value, filename) {
+			if (!(value instanceof Blob)) return String(value);
+			if (value instanceof File && filename === undefined) return value;
+			return new File(
+				[value],
+				filename === undefined ? "blob" : String(filename),
+				{ type: value.type },
+			);
+		}
+		append(name, value, filename) {
+			this._entries.push([String(name), this._value(value, filename)]);
+		}
+		set(name, value, filename) {
+			name = String(name);
+			const index = this._entries.findIndex((entry) => entry[0] === name);
+			const entry = [name, this._value(value, filename)];
+			if (index < 0) this._entries.push(entry);
+			else {
+				this._entries[index] = entry;
+				this._entries = this._entries.filter((e, i) =>
+					i <= index || e[0] !== name
+				);
+			}
+		}
+		delete(name) {
+			this._entries = this._entries.filter((entry) =>
+				entry[0] !== String(name)
+			);
+		}
+		get(name) {
+			const entry = this._entries.find((e) => e[0] === String(name));
+			return entry ? entry[1] : null;
+		}
+		getAll(name) {
+			return this._entries.filter((e) => e[0] === String(name)).map((e) =>
+				e[1]
+			);
+		}
+		has(name) {
+			return this._entries.some((e) => e[0] === String(name));
+		}
+		forEach(callback, thisArg) {
+			for (const [name, value] of this._entries) {
+				callback.call(thisArg, value, name, this);
+			}
+		}
+		*entries() {
+			for (const entry of this._entries) yield [entry[0], entry[1]];
+		}
+		*keys() {
+			for (const entry of this._entries) yield entry[0];
+		}
+		*values() {
+			for (const entry of this._entries) yield entry[1];
+		}
+		[Symbol.iterator]() {
+			return this.entries();
+		}
+	}
+	define("FormData", FormData);
+
+	const encodeFormData = (formData) => {
+		const boundary = "----SEFormBoundary" +
+			Math.random().toString(16).slice(2);
+		const encoder = new TextEncoder();
+		const escapeName = (text) =>
+			text.replace(/"/g, "%22").replace(/\r?\n/g, " ");
+		const chunks = [];
+		for (const [name, value] of formData._entries) {
+			if (typeof value === "string") {
+				chunks.push(
+					encoder.encode(
+						`--${boundary}\r\nContent-Disposition: form-data; name="${
+							escapeName(name)
+						}"\r\n\r\n${value}\r\n`,
+					),
+				);
+			} else {
+				chunks.push(encoder.encode(
+					`--${boundary}\r\nContent-Disposition: form-data; name="${
+						escapeName(name)
+					}"; filename="${escapeName(value.name)}"\r\n` +
+						`Content-Type: ${
+							value.type || "application/octet-stream"
+						}\r\n\r\n`,
+				));
+				chunks.push(value._bytes);
+				chunks.push(encoder.encode("\r\n"));
+			}
+		}
+		chunks.push(encoder.encode(`--${boundary}--\r\n`));
+		const bytes = new Uint8Array(
+			chunks.reduce((sum, chunk) => sum + chunk.length, 0),
+		);
+		let offset = 0;
+		for (const chunk of chunks) {
+			bytes.set(chunk, offset);
+			offset += chunk.length;
+		}
+		return {
+			bytes,
+			contentType: `multipart/form-data; boundary=${boundary}`,
+		};
+	};
+
+	const resolveLocalURL = async (url) => {
+		if (/^blob:/i.test(url)) {
+			const blob = blobUrls.get(url);
+			if (!blob) throw fetchFailure("blob URL not found");
+			const response = new Response(blob._bytes.slice(), {
+				status: 200,
+				headers: blob.type ? { "content-type": blob.type } : {},
+			});
+			response.url = url;
+			return response;
+		}
+		const match = /^data:([^,]*),(.*)$/s.exec(url);
+		if (!match) throw fetchFailure("invalid data URL");
+		const base64 = /;base64$/i.test(match[1]);
+		const type = match[1].replace(/;base64$/i, "") ||
+			"text/plain;charset=US-ASCII";
+		const payload = decodeURIComponent(match[2]);
+		const response = new Response(
+			base64
+				? bytesFromBase64(payload)
+				: new TextEncoder().encode(payload),
+			{
+				status: 200,
+				headers: { "content-type": type },
+			},
+		);
+		response.url = url;
+		return response;
+	};
+
+	class MessageEvent extends Event {
+		constructor(type, init = {}) {
+			super(type, init);
+			this.data = init.data === undefined ? null : init.data;
+			this.origin = init.origin || "";
+			this.lastEventId = init.lastEventId || "";
+			this.source = null;
+			this.ports = [];
+		}
+	}
+	class CloseEvent extends Event {
+		constructor(type, init = {}) {
+			super(type, init);
+			this.code = init.code || 0;
+			this.reason = init.reason || "";
+			this.wasClean = !!init.wasClean;
+		}
+	}
+	define("MessageEvent", MessageEvent);
+	define("CloseEvent", CloseEvent);
+
+	const webSockets = new Map();
+	let nextSocketId = 1;
+
+	const domError = (name, message) => {
+		const error = new Error(message);
+		error.name = name;
+		return error;
+	};
+
+	class WebSocket extends EventTarget {
+		constructor(url, protocols) {
+			super();
+			let parsed;
+			try {
+				parsed = new URL(String(url));
+			} catch (e) {
+				throw domError(
+					"SyntaxError",
+					`Failed to construct 'WebSocket': The URL '${url}' is invalid.`,
+				);
+			}
+			if (parsed.protocol === "http:") parsed.protocol = "ws:";
+			else if (parsed.protocol === "https:") parsed.protocol = "wss:";
+			if (parsed.protocol !== "ws:" && parsed.protocol !== "wss:") {
+				throw domError(
+					"SyntaxError",
+					`Failed to construct 'WebSocket': The URL's scheme must be either 'ws' or 'wss'.`,
+				);
+			}
+			parsed.hash = "";
+			const list = protocols === undefined
+				? []
+				: typeof protocols === "string"
+				? [protocols]
+				: Array.from(protocols);
+
+			this.url = parsed.href;
+			this.readyState = 0;
+			this.bufferedAmount = 0;
+			this.extensions = "";
+			this.protocol = list[0] || "";
+			this.binaryType = "blob";
+			this.onopen =
+				this.onmessage =
+				this.onerror =
+				this.onclose =
+					null;
+			this._id = nextSocketId++;
+			webSockets.set(this._id, this);
+
+			if (!host.hasWebSocket()) {
+				setTimeout(
+					() =>
+						host.wsEvent(
+							this._id,
+							"error",
+							"WebSocket is not available in this build.",
+							0,
+						),
+					0,
+				);
+				setTimeout(
+					() => host.wsEvent(this._id, "close", undefined, 1006),
+					0,
+				);
+				return;
+			}
+			host.wsOpen(this._id, this.url, JSON.stringify(list));
+		}
+		send(data) {
+			if (this.readyState === 0) {
+				throw domError(
+					"InvalidStateError",
+					"WebSocket is still in CONNECTING state.",
+				);
+			}
+			if (this.readyState !== 1) return;
+			let payload;
+			if (typeof data === "string") payload = data;
+			else if (data instanceof Blob) payload = data._bytes;
+			else if (data instanceof ArrayBuffer || ArrayBuffer.isView(data)) {
+				payload = toUint8Array(data);
+			} else payload = String(data);
+			host.wsSend(this._id, payload);
+		}
+		close(code = 1000) {
+			if (this.readyState >= 2) return;
+			if (code !== 1000 && !(code >= 3000 && code <= 4999)) {
+				throw domError(
+					"InvalidAccessError",
+					"The close code must be either 1000, or between 3000 and 4999.",
+				);
+			}
+			this.readyState = 2;
+			host.wsClose(this._id, code);
+		}
+	}
+	WebSocket.CONNECTING = 0;
+	WebSocket.OPEN = 1;
+	WebSocket.CLOSING = 2;
+	WebSocket.CLOSED = 3;
+	for (
+		const [name, value] of [
+			["CONNECTING", 0],
+			["OPEN", 1],
+			["CLOSING", 2],
+			["CLOSED", 3],
+		]
+	) {
+		Object.defineProperty(WebSocket.prototype, name, {
+			value,
+			enumerable: true,
+		});
+	}
+	define("WebSocket", WebSocket);
+
+	host.wsEvent = (id, kind, data, code) => {
+		const socket = webSockets.get(id);
+		if (!socket) return;
+		if (kind === "open") {
+			socket.readyState = 1;
+			socket.dispatchEvent(new Event("open"));
+		} else if (kind === "message") {
+			const payload =
+				typeof data === "string" || socket.binaryType === "arraybuffer"
+					? data
+					: new Blob([data]);
+			socket.dispatchEvent(
+				new MessageEvent("message", {
+					data: payload,
+					origin: socket.url,
+				}),
+			);
+		} else if (kind === "error") {
+			console.warn("WebSocket error: " + data);
+			socket.dispatchEvent(new Event("error"));
+		} else if (kind === "close") {
+			socket.readyState = 3;
+			webSockets.delete(id);
+			socket.dispatchEvent(
+				new CloseEvent("close", {
+					code,
+					reason: typeof data === "string" ? data : "",
+					wasClean: code !== 1006,
+				}),
+			);
+		}
+	};
+
+	class GamepadButton {
+		constructor() {
+			this.pressed = false;
+			this.touched = false;
+			this.value = 0;
+		}
+	}
+	class Gamepad {
+		constructor() {
+			this.id = "ScratchEverywhere Controller (STANDARD GAMEPAD)";
+			this.index = 0;
+			this.connected = true;
+			this.mapping = "standard";
+			this.timestamp = 0;
+			this.axes = [0, 0, 0, 0];
+			this.buttons = Array.from(
+				{ length: 17 },
+				() => new GamepadButton(),
+			);
+			this.vibrationActuator = null;
+			this.hapticActuators = [];
+		}
+	}
+	class GamepadEvent extends Event {
+		constructor(type, init = {}) {
+			super(type, init);
+			this.gamepad = init.gamepad;
+		}
+	}
+	define("Gamepad", Gamepad);
+	define("GamepadButton", GamepadButton);
+	define("GamepadEvent", GamepadEvent);
+
+	const gamepadSlots = [null, null, null, null];
+
+	frameHooks.push((connected, buttons, ...axes) => {
+		if (connected === undefined) return;
+		if (connected) {
+			let pad = gamepadSlots[0];
+			const isNew = !pad;
+			if (isNew) {
+				pad = new Gamepad();
+				gamepadSlots[0] = pad;
+			}
+			pad.timestamp = g.performance.now();
+			pad.axes = axes.slice(0, 4);
+			for (let i = 0; i < 16; i++) {
+				const pressed = ((buttons >>> i) & 1) === 1;
+				const button = pad.buttons[i];
+				button.pressed = button.touched = pressed;
+				button.value = pressed ? 1 : 0;
+			}
+			if (isNew) {
+				g.dispatchEvent(
+					new GamepadEvent("gamepadconnected", { gamepad: pad }),
+				);
+			}
+		} else if (gamepadSlots[0]) {
+			const pad = gamepadSlots[0];
+			pad.connected = false;
+			gamepadSlots[0] = null;
+			g.dispatchEvent(
+				new GamepadEvent("gamepaddisconnected", { gamepad: pad }),
+			);
+		}
+	});
+
+	class PersistentStorage extends Storage {
+		constructor(initial) {
+			super();
+			for (const key of Object.keys(initial)) {
+				this._items.set(key, String(initial[key]));
+			}
+			this._dirty = false;
+		}
+		setItem(key, value) {
+			super.setItem(key, value);
+			this._dirty = true;
+		}
+		removeItem(key) {
+			super.removeItem(key);
+			this._dirty = true;
+		}
+		clear() {
+			super.clear();
+			this._dirty = true;
+		}
+		flush() {
+			if (!this._dirty) return;
+			this._dirty = false;
+			host.storageSave(JSON.stringify(Object.fromEntries(this._items)));
+		}
+	}
+	let storedItems = {};
+	try {
+		const text = host.storageLoad();
+		if (text) storedItems = JSON.parse(text);
+	} catch (e) {
+		console.warn("Could not read the saved localStorage: " + e);
+	}
+	const persistentStorage = new PersistentStorage(storedItems);
+	define("localStorage", persistentStorage);
+	let lastStorageFlush = now();
+	frameHooks.push(() => {
+		if (persistentStorage._dirty && now() - lastStorageFlush > 1000) {
+			lastStorageFlush = now();
+			persistentStorage.flush();
+		}
+	});
+	host.flush = () => persistentStorage.flush();
+
+	if (typeof g.Intl === "undefined") {
+		const CURRENCIES = {
+			USD: "$",
+			EUR: "\u20ac",
+			GBP: "\u00a3",
+			JPY: "\u00a5",
+			CNY: "\u00a5",
+			KRW: "\u20a9",
+			INR: "\u20b9",
+		};
+
+		class NumberFormat {
+			constructor(locales, options = {}) {
+				this.format = this.format.bind(this);
+				this._style = options.style || "decimal";
+				this._currency = options.currency;
+				const defaultMin = this._style === "currency" ? 2 : 0;
+				this._min = options.minimumFractionDigits === undefined
+					? Math.min(
+						defaultMin,
+						options.maximumFractionDigits ?? defaultMin,
+					)
+					: options.minimumFractionDigits;
+				this._max = options.maximumFractionDigits === undefined
+					? Math.max(
+						this._min,
+						this._style === "currency"
+							? 2
+							: this._style === "percent"
+							? 0
+							: 3,
+					)
+					: options.maximumFractionDigits;
+				this._grouping = options.useGrouping !== false;
+			}
+			format(value) {
+				let number = Number(value);
+				if (Number.isNaN(number)) return "NaN";
+				if (!Number.isFinite(number)) {
+					return (number < 0 ? "-" : "") + "\u221e";
+				}
+				if (this._style === "percent") number *= 100;
+				const negative = number < 0 || Object.is(number, -0);
+				let text = Math.abs(number).toFixed(this._max);
+				if (text.indexOf(".") >= 0) {
+					let [whole, fraction] = text.split(".");
+					while (
+						fraction.length > this._min && fraction.endsWith("0")
+					) fraction = fraction.slice(0, -1);
+					text = fraction ? whole + "." + fraction : whole;
+				}
+				let [whole, fraction] = text.split(".");
+				if (this._grouping) {
+					whole = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+				}
+				text = fraction ? whole + "." + fraction : whole;
+				if (this._style === "percent") text += "%";
+				else if (this._style === "currency") {
+					text = (CURRENCIES[this._currency] ||
+						this._currency + "\u00a0") + text;
+				}
+				return negative && Number(text.replace(/[^0-9.]/g, "")) !== 0
+					? "-" + text
+					: text;
+			}
+			resolvedOptions() {
+				return {
+					locale: locale(),
+					numberingSystem: "latn",
+					style: this._style,
+					minimumFractionDigits: this._min,
+					maximumFractionDigits: this._max,
+					useGrouping: this._grouping,
+				};
+			}
+			static supportedLocalesOf(locales) {
+				return [].concat(locales || []);
+			}
+		}
+
+		class DateTimeFormat {
+			constructor(locales, options = {}) {
+				this.format = this.format.bind(this);
+				this._options = options;
+			}
+			format(date = new Date()) {
+				const d = new Date(date);
+				const pad = (n) => String(n).padStart(2, "0");
+				const day = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${
+					pad(d.getDate())
+				}`;
+				const time = `${pad(d.getHours())}:${pad(d.getMinutes())}:${
+					pad(d.getSeconds())
+				}`;
+				const o = this._options;
+				if (o.dateStyle || o.year || o.month || o.day) return day;
+				if (o.timeStyle || o.hour || o.minute) return time;
+				return day + ", " + time;
+			}
+			resolvedOptions() {
+				return {
+					locale: locale(),
+					calendar: "gregory",
+					numberingSystem: "latn",
+					timeZone: "UTC",
+				};
+			}
+			static supportedLocalesOf(locales) {
+				return [].concat(locales || []);
+			}
+		}
+
+		class Collator {
+			constructor(locales, options = {}) {
+				this.compare = this.compare.bind(this);
+				this._numeric = !!options.numeric;
+				this._base = options.sensitivity === "base" ||
+					options.sensitivity === "accent";
+			}
+			compare(a, b) {
+				a = String(a);
+				b = String(b);
+				if (this._base) {
+					a = a.toLowerCase();
+					b = b.toLowerCase();
+				}
+				if (this._numeric) {
+					const left = a.split(/(\d+)/);
+					const right = b.split(/(\d+)/);
+					for (
+						let i = 0;
+						i < Math.min(left.length, right.length);
+						i++
+					) {
+						if (left[i] === right[i]) continue;
+						if (i % 2 === 1) {
+							return Number(left[i]) - Number(right[i]) ||
+								(left[i] < right[i] ? -1 : 1);
+						}
+						return left[i] < right[i] ? -1 : 1;
+					}
+					return left.length - right.length;
+				}
+				return a < b ? -1 : a > b ? 1 : 0;
+			}
+			resolvedOptions() {
+				return {
+					locale: locale(),
+					usage: "sort",
+					sensitivity: this._base ? "base" : "variant",
+					numeric: this._numeric,
+				};
+			}
+		}
+
+		class PluralRules {
+			constructor(locales, options = {}) {
+				this._ordinal = options.type === "ordinal";
+			}
+			select(n) {
+				n = Number(n);
+				if (!this._ordinal) return n === 1 ? "one" : "other";
+				const ten = n % 10;
+				const hundred = n % 100;
+				if (ten === 1 && hundred !== 11) return "one";
+				if (ten === 2 && hundred !== 12) return "two";
+				if (ten === 3 && hundred !== 13) return "few";
+				return "other";
+			}
+		}
+
+		define("Intl", {
+			NumberFormat,
+			DateTimeFormat,
+			Collator,
+			PluralRules,
+			getCanonicalLocales: (locales) => [].concat(locales || []),
+		});
+	}
 })();

@@ -1,11 +1,14 @@
 #include <jsext/manager.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <blockExecutor.hpp>
 #include <chrono>
 #include <cstdlib>
+#include <deque>
 #include <filesystem.hpp>
 #include <fstream>
+#include <input.hpp>
 #include <js/context.hpp>
 #include <log.hpp>
 #include <map>
@@ -16,6 +19,11 @@
 #include <parser/parser.hpp>
 #include <settings.hpp>
 #include <translation.hpp>
+#ifdef ENABLE_CLOUDVARS
+#include <net/websocket.hpp>
+#include <thread.hpp>
+#define SE_JS_HAS_WEBSOCKET 1
+#endif
 #ifdef ENABLE_DOWNLOAD
 #include <net/http.hpp>
 #include <thread.hpp>
@@ -57,10 +65,45 @@ struct FetchJob {
 #endif
 };
 
+#ifdef SE_JS_HAS_WEBSOCKET
+struct WebSocketEvent {
+    std::string kind; // open, message, error, close
+    std::string data;
+    bool binary = false;
+    int code = 0;
+};
+
+struct WebSocketJob {
+    uint64_t id = 0;
+    std::string url;
+    std::vector<std::string> protocols;
+    std::atomic<bool> closeRequested{false};
+    std::atomic<uint16_t> closeCode{1000};
+    std::atomic<bool> finished{false};
+    bool threadStarted = false;
+
+    SE_Mutex mutex;
+    std::deque<WebSocketEvent> events;
+    WebSocket socket;
+    SE_Thread thread;
+
+    WebSocketJob() { mutex.init(); }
+
+    void push(WebSocketEvent event) {
+        mutex.lock();
+        events.push_back(std::move(event));
+        mutex.unlock();
+    }
+};
+#endif
+
 struct LoadedFile {
     std::string filename;
     int networkDecision = -1;
     std::vector<std::shared_ptr<FetchJob>> fetches;
+#ifdef SE_JS_HAS_WEBSOCKET
+    std::vector<std::shared_ptr<WebSocketJob>> sockets;
+#endif
     js::Context context;
 
     ~LoadedFile() {
@@ -70,6 +113,12 @@ struct LoadedFile {
             if (job->threadStarted) job->thread.join();
 #endif
         }
+#ifdef SE_JS_HAS_WEBSOCKET
+        for (auto &job : sockets) {
+            job->closeRequested = true;
+            if (job->threadStarted) job->thread.join();
+        }
+#endif
     }
 };
 
@@ -262,6 +311,96 @@ void startFetch(LoadedFile &file, uint64_t id, const std::string &method, const 
 #endif
 }
 
+#ifdef SE_JS_HAS_WEBSOCKET
+void webSocketThreadMain(void *arg) {
+    auto *job = static_cast<WebSocketJob *>(arg);
+
+    job->socket.onMessage([job](const std::string &message, bool binary) {
+        WebSocketEvent event;
+        event.kind = "message";
+        event.data = message;
+        event.binary = binary;
+        job->push(std::move(event));
+    });
+
+    if (!job->socket.connect(job->url, job->protocols)) {
+        job->push({"error", job->socket.error(), false, 0});
+        job->push({"close", "", false, 1006});
+        job->finished = true;
+        return;
+    }
+    job->push({"open", "", false, 0});
+
+    while (!job->closeRequested && job->socket.pump(50)) {
+    }
+
+    const bool received = job->socket.receivedClose();
+    const bool clean = received || job->closeRequested || job->socket.error() == "Connection closed";
+    if (!clean) job->push({"error", job->socket.error(), false, 0});
+    const int code = received ? job->socket.closeCode() : clean ? static_cast<int>(job->closeCode.load())
+                                                                : 1006;
+    const std::string reason = received ? job->socket.closeReason() : std::string();
+    job->socket.close(job->closeCode.load());
+    job->push({"close", reason, false, code});
+    job->finished = true;
+}
+
+void startWebSocket(LoadedFile &file, uint64_t id, const std::string &url, const nlohmann::json &protocols) {
+    auto job = std::make_shared<WebSocketJob>();
+    job->id = id;
+    job->url = url;
+    for (const auto &protocol : protocols)
+        if (protocol.is_string()) job->protocols.push_back(protocol.get<std::string>());
+    file.sockets.push_back(job);
+
+    if (!networkAllowed(file)) {
+        job->push({"error", "Permission to use the network was denied.", false, 0});
+        job->push({"close", "", false, 1006});
+        job->finished = true;
+        return;
+    }
+    job->threadStarted = job->thread.create(webSocketThreadMain, job.get(), 256 * 1024, 1, -2, "jsWebSocket");
+    if (!job->threadStarted) {
+        job->push({"error", "Could not start a network thread.", false, 0});
+        job->push({"close", "", false, 1006});
+        job->finished = true;
+    }
+}
+#endif
+
+struct GamepadSnapshot {
+    bool connected = false;
+    double buttons = 0;
+    float axes[4] = {0, 0, 0, 0};
+};
+
+GamepadSnapshot readGamepad() {
+    static constexpr std::pair<const char *, int> buttonBits[] = {
+        {"A", 0}, {"B", 1}, {"X", 2}, {"Y", 3}, {"shoulderL", 4}, {"shoulderR", 5}, {"LT", 6}, {"RT", 7}, {"back", 8}, {"start", 9}, {"LeftStickPressed", 10}, {"RightStickPressed", 11}, {"dpadUp", 12}, {"dpadDown", 13}, {"dpadLeft", 14}, {"dpadRight", 15}};
+
+    GamepadSnapshot snapshot;
+    snapshot.connected = Input::hasConnectedGamepad();
+    if (!snapshot.connected) return snapshot;
+
+    uint32_t mask = 0;
+    for (const auto &[name, bit] : buttonBits) {
+        if (std::find(Input::inputButtons.begin(), Input::inputButtons.end(), name) != Input::inputButtons.end()) mask |= 1u << bit;
+    }
+    snapshot.buttons = mask;
+    snapshot.axes[0] = Input::leftJoystick.first;
+    snapshot.axes[1] = Input::leftJoystick.second;
+    snapshot.axes[2] = Input::rightJoystick.first;
+    snapshot.axes[3] = Input::rightJoystick.second;
+    return snapshot;
+}
+
+std::string storagePath(const std::string &filename) {
+    std::string safe = filename;
+    for (char &c : safe)
+        if (!std::isalnum(static_cast<unsigned char>(c)) && c != '.' && c != '-' && c != '_') c = '_';
+    return OS::getScratchFolderLocation() + "extension-data/" + safe + ".json";
+}
+
 } // namespace
 
 bool jsext::loadSource(const std::string &source, const std::string &filename) {
@@ -317,6 +456,56 @@ bool jsext::loadSource(const std::string &source, const std::string &filename) {
         for (auto &job : rawFile->fetches)
             if (static_cast<double>(job->id) == id) job->cancelled = true;
         return std::monostate{};
+    });
+
+#ifdef SE_JS_HAS_WEBSOCKET
+    file->context.defineNative("__se.wsOpen", [rawFile](const std::vector<js::Scalar> &args) -> js::Scalar {
+        if (args.size() < 3 || !std::holds_alternative<double>(args[0])) return std::monostate{};
+        const auto *url = std::get_if<std::string>(&args[1]);
+        const auto *protocols = std::get_if<std::string>(&args[2]);
+        startWebSocket(*rawFile, static_cast<uint64_t>(std::get<double>(args[0])), url ? *url : std::string(), nlohmann::json::parse(protocols ? *protocols : "[]", nullptr, false));
+        return std::monostate{};
+    });
+    file->context.defineNative("__se.wsSend", [rawFile](const std::vector<js::Scalar> &args) -> js::Scalar {
+        if (args.size() < 2 || !std::holds_alternative<double>(args[0])) return false;
+        for (auto &job : rawFile->sockets) {
+            if (static_cast<double>(job->id) != std::get<double>(args[0])) continue;
+            if (const auto *text = std::get_if<std::string>(&args[1])) return job->socket.sendText(*text);
+            if (const auto *bytes = std::get_if<js::Bytes>(&args[1])) return job->socket.sendBinary(std::string(bytes->data.begin(), bytes->data.end()));
+        }
+        return false;
+    });
+    file->context.defineNative("__se.wsClose", [rawFile](const std::vector<js::Scalar> &args) -> js::Scalar {
+        if (args.empty() || !std::holds_alternative<double>(args[0])) return std::monostate{};
+        const uint16_t code = args.size() > 1 && std::holds_alternative<double>(args[1]) ? static_cast<uint16_t>(std::get<double>(args[1])) : 1000;
+        for (auto &job : rawFile->sockets) {
+            if (static_cast<double>(job->id) != std::get<double>(args[0])) continue;
+            job->closeCode = code;
+            job->closeRequested = true;
+        }
+        return std::monostate{};
+    });
+#else
+    file->context.defineNative("__se.wsOpen", [](const std::vector<js::Scalar> &) -> js::Scalar { return std::monostate{}; });
+#endif
+    file->context.defineNative("__se.hasWebSocket", [](const std::vector<js::Scalar> &) -> js::Scalar {
+#ifdef SE_JS_HAS_WEBSOCKET
+        return true;
+#else
+        return false;
+#endif
+    });
+    file->context.defineNative("__se.storageLoad", [filename](const std::vector<js::Scalar> &) -> js::Scalar {
+        auto content = readTextFile(storagePath(filename));
+        return content ? *content : std::string();
+    });
+    file->context.defineNative("__se.storageSave", [filename](const std::vector<js::Scalar> &args) -> js::Scalar {
+        const auto *json = args.empty() ? nullptr : std::get_if<std::string>(&args[0]);
+        if (!json) return false;
+        (void)FileSystem::createDirectory(OS::getScratchFolderLocation() + "extension-data/");
+        std::ofstream out(storagePath(filename), std::ios::binary | std::ios::trunc);
+        out << *json;
+        return out.good();
     });
 
     for (const char *name : {"web.js", "scratch.js"}) {
@@ -404,7 +593,36 @@ void jsext::update() {
             if (!r.has_value()) Log::logError("[" + file->filename + "] " + r.error());
         }
 
-        auto r = file->context.call("__se.tick");
+#ifdef SE_JS_HAS_WEBSOCKET
+        for (size_t i = 0; i < file->sockets.size();) {
+            auto job = file->sockets[i];
+            job->mutex.lock();
+            std::deque<WebSocketEvent> events;
+            events.swap(job->events);
+            job->mutex.unlock();
+
+            for (auto &event : events) {
+                js::Arg payload = std::monostate{};
+                if (event.kind == "message") payload = event.binary ? js::Arg(js::Bytes{std::vector<uint8_t>(event.data.begin(), event.data.end())}) : js::Arg(event.data);
+                else if (event.kind == "error" || event.kind == "close") payload = event.data;
+                auto r = file->context.call("__se.wsEvent", {static_cast<double>(job->id), event.kind, std::move(payload), static_cast<double>(event.code)});
+                if (!r.has_value()) Log::logError("[" + file->filename + "] " + r.error());
+            }
+
+            job->mutex.lock();
+            const bool drained = job->events.empty();
+            job->mutex.unlock();
+            if (job->finished && drained) {
+                if (job->threadStarted) job->thread.join();
+                job->threadStarted = false;
+                file->sockets.erase(file->sockets.begin() + i);
+            } else {
+                i++;
+            }
+        }
+#endif
+        const GamepadSnapshot pad = readGamepad();
+        auto r = file->context.call("__se.tick", {pad.connected, pad.buttons, static_cast<double>(pad.axes[0]), static_cast<double>(pad.axes[1]), static_cast<double>(pad.axes[2]), static_cast<double>(pad.axes[3])});
         if (!r.has_value()) Log::logError("[" + file->filename + "] " + r.error());
         (void)file->context.runPendingJobs();
     }
@@ -415,5 +633,7 @@ bool jsext::active() {
 }
 
 void jsext::cleanup() {
+    for (const auto &file : loadedFiles())
+        (void)file->context.call("__se.flush");
     loadedFiles().clear();
 }
