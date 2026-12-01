@@ -51,6 +51,177 @@
 	const BlockShape = { HEXAGONAL: 1, ROUND: 2, SQUARE: 3 };
 	const TargetType = { SPRITE: "sprite", STAGE: "stage" };
 
+	const isNotActuallyZero = (value) => {
+		if (typeof value !== "string") return false;
+		for (let i = 0; i < value.length; i++) {
+			const code = value.charCodeAt(i);
+			if ((code >= 48 && code <= 57) || code === 9) return false;
+		}
+		return true;
+	};
+
+	const hexToRgb = (hex) => {
+		const match = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(hex);
+		if (!match) return null;
+		let digits = match[1];
+		if (digits.length === 3) {
+			digits = digits.split("").map((c) => c + c).join("");
+		}
+		const n = parseInt(digits, 16);
+		return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 };
+	};
+
+	const Cast = {
+		toNumber(value) {
+			if (typeof value === "number") {
+				return Number.isNaN(value) ? 0 : value;
+			}
+			const n = Number(value);
+			return Number.isNaN(n) ? 0 : n;
+		},
+
+		toBoolean(value) {
+			if (typeof value === "boolean") return value;
+			if (typeof value === "string") {
+				return !(value === "" || value === "0" ||
+					value.toLowerCase() === "false");
+			}
+			return Boolean(value);
+		},
+
+		toString(value) {
+			return String(value);
+		},
+
+		toRgbColorObject(value) {
+			if (typeof value === "string" && value.charAt(0) === "#") {
+				const rgb = hexToRgb(value);
+				return rgb ? { ...rgb, a: 255 } : { r: 0, g: 0, b: 0, a: 255 };
+			}
+			const decimal = Cast.toNumber(value);
+			const a = (decimal >> 24) & 255;
+			return {
+				r: (decimal >> 16) & 255,
+				g: (decimal >> 8) & 255,
+				b: decimal & 255,
+				a: a > 0 ? a : 255,
+			};
+		},
+
+		toRgbColorList(value) {
+			const color = Cast.toRgbColorObject(value);
+			return [color.r, color.g, color.b];
+		},
+
+		isWhiteSpace(value) {
+			return value === null ||
+				(typeof value === "string" && value.trim().length === 0);
+		},
+
+		compare(v1, v2) {
+			let n1 = Number(v1);
+			let n2 = Number(v2);
+			if (n1 === 0 && isNotActuallyZero(v1)) n1 = NaN;
+			else if (n2 === 0 && isNotActuallyZero(v2)) n2 = NaN;
+
+			if (Number.isNaN(n1) || Number.isNaN(n2)) {
+				const s1 = String(v1).toLowerCase();
+				const s2 = String(v2).toLowerCase();
+				if (s1 < s2) return -1;
+				if (s1 > s2) return 1;
+				return 0;
+			}
+			if (
+				(n1 === Infinity && n2 === Infinity) ||
+				(n1 === -Infinity && n2 === -Infinity)
+			) return 0;
+			return n1 - n2;
+		},
+
+		isInt(value) {
+			if (typeof value === "number") {
+				return Number.isNaN(value) || value === Math.floor(value);
+			}
+			if (typeof value === "boolean") return true;
+			if (typeof value === "string") return value.indexOf(".") < 0;
+			return false;
+		},
+
+		LIST_INVALID: "INVALID",
+		LIST_ALL: "ALL",
+
+		toListIndex(index, length, acceptAll) {
+			if (typeof index !== "number") {
+				if (index === "all") {
+					return acceptAll ? Cast.LIST_ALL : Cast.LIST_INVALID;
+				}
+				if (index === "last") {
+					return length > 0 ? length : Cast.LIST_INVALID;
+				}
+				if (index === "random" || index === "any") {
+					return length > 0
+						? 1 + Math.floor(Math.random() * length)
+						: Cast.LIST_INVALID;
+				}
+			}
+			index = Math.floor(Cast.toNumber(index));
+			return index < 1 || index > length ? Cast.LIST_INVALID : index;
+		},
+	};
+
+	const getLocale =
+		() => (typeof host.locale === "function" ? host.locale() : "en");
+
+	const createTranslate = () => {
+		let translations = {};
+
+		const lookup = (id) => {
+			const locale = getLocale().toLowerCase();
+			const candidates = [locale, locale.split("-")[0]];
+			for (const candidate of candidates) {
+				for (const key of Object.keys(translations)) {
+					const keyLower = key.toLowerCase().replace(/_/g, "-");
+					if (
+						keyLower === candidate && translations[key] &&
+						typeof translations[key][id] === "string"
+					) {
+						return translations[key][id];
+					}
+				}
+			}
+			return null;
+		};
+
+		const translate = (message, args) => {
+			if (typeof message === "string") message = { default: message };
+			else if (!message || typeof message !== "object") {
+				throw new Error("unsupported data type in translate()");
+			}
+			const id = typeof message.id === "string"
+				? message.id
+				: `_${message.default}`;
+			const text = lookup(id) ?? String(message.default);
+			if (!args) return text;
+			return text.replace(
+				/\{\s*([^{},\s]+)\s*\}/g,
+				(whole, name) =>
+					Object.prototype.hasOwnProperty.call(args, name)
+						? String(args[name])
+						: whole,
+			);
+		};
+
+		translate.setup = (newTranslations) => {
+			if (newTranslations) translations = newTranslations;
+		};
+		Object.defineProperty(translate, "language", {
+			configurable: true,
+			enumerable: true,
+			get: getLocale,
+		});
+		return translate;
+	};
+
 	const registered = [];
 
 	const Scratch = {
@@ -58,6 +229,8 @@
 		BlockType,
 		BlockShape,
 		TargetType,
+		Cast,
+		translate: createTranslate(),
 		extensions: {
 			unsandboxed: true,
 			register(extensionObject) {

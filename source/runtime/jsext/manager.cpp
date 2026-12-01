@@ -12,6 +12,7 @@
 #include <parser/parser.hpp>
 #include <runtime.hpp>
 #include <sstream>
+#include <translation.hpp>
 #include <types.hpp>
 #include <vector>
 
@@ -110,6 +111,13 @@ bool jsext::loadSource(const std::string &source, const std::string &filename) {
         else if (level == "warn") Log::logWarning(message);
         else Log::log(message);
         return std::monostate{};
+    });
+
+    file->context.defineNative("__se.locale", [](const std::vector<js::Scalar> &) -> js::Scalar {
+        std::string locale = TranslationManager::getLoadedLanguage().key;
+        for (char &c : locale)
+            if (c == '_') c = '-';
+        return locale.empty() ? std::string("en") : locale;
     });
 
     const auto shim = readAsset(OS::getRomFSLocation() + "gfx/js/scratch.js");
