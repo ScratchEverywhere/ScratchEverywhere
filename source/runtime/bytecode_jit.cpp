@@ -14,7 +14,6 @@
 #include "runtime.hpp"
 #include "runtime/data/blueprint.hpp"
 #include "timer.hpp"
-#include <thread.hpp>
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -28,6 +27,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <thread.hpp>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -611,6 +611,22 @@ Result run(const BytecodeChunk &chunk, BytecodeThread &thread, uint32_t entryId,
     ctx.timerStarted = &sliceTimerStarted;
     if (thread.link != nullptr && thread.link->lists.size() >= chunk.listSlots.size()) ctx.lists = thread.link->lists.data();
     const Code &code = *selected;
+    static const long hotEntries = [] {
+        if (const char *value = std::getenv("SE_JIT_TIERUP_ENTRIES"); value != nullptr) return std::atol(value);
+        return tierUpPolls() > 0 ? 50L : 0L;
+    }();
+    if (hotEntries > 0 && codeIndex == 0 && thread.link != nullptr && thread.pc < chunk.instructions.size()) {
+        if (code.loopHeat.size() != chunk.instructions.size()) {
+            code.loopHeat.assign(chunk.instructions.size(), 0);
+            code.loopTried.assign(chunk.instructions.size(), 0);
+        }
+        const size_t pc = thread.pc;
+        if (code.loopHeat[pc] < 0xffff) code.loopHeat[pc]++;
+        if (code.loopHeat[pc] >= hotEntries && !code.loopTried[pc]) {
+            code.loopTried[pc] = 1;
+            requestTierUp(chunk, *thread.link, static_cast<BytecodeIndex>(pc));
+        }
+    }
     if (!code.pool.empty()) std::memcpy(ctx.pool, code.pool.data(), code.pool.size() * sizeof(double));
     const Result result = static_cast<Result>(code.fn(&ctx, entryId));
 
