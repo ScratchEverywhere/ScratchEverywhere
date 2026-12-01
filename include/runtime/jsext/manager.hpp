@@ -9,6 +9,8 @@ SE_EXPORT bool loadById(const std::string &extensionId);
 
 SE_EXPORT bool loadSource(const std::string &source, const std::string &filename);
 
+SE_EXPORT void update();
+
 SE_EXPORT bool active();
 
 SE_EXPORT void cleanup();

@@ -231,6 +231,26 @@
 		TargetType,
 		Cast,
 		translate: createTranslate(),
+		canFetch: async () => true,
+		fetch: async (url, options) => g.fetch(url, options),
+		canOpenWindow: async () => false,
+		canRedirect: async () => false,
+		canDownload: async () => false,
+		canEmbed: async () => false,
+		canRecordAudio: async () => false,
+		canRecordVideo: async () => false,
+		canReadClipboard: async () => false,
+		canNotify: async () => false,
+		canGeolocate: async () => false,
+		openWindow: async (url) => {
+			throw new Error(`Permission to open tab ${url} rejected.`);
+		},
+		redirect: async (url) => {
+			throw new Error(`Permission to redirect to ${url} rejected.`);
+		},
+		download: async (_url, name) => {
+			throw new Error(`Permission to download ${name} rejected.`);
+		},
 		extensions: {
 			unsandboxed: true,
 			register(extensionObject) {
@@ -271,12 +291,48 @@
 			};
 		}));
 
-	host.runBlock = (index, opcode, args) => {
+	const PENDING = "\u0000pending";
+	const slots = new Map();
+
+	const isThenable = (value) =>
+		value !== null &&
+		(typeof value === "object" || typeof value === "function") &&
+		typeof value.then === "function";
+
+	host.runBlock = (index, opcode, args, key) => {
 		const extension = registered[index];
 		const func = extension[opcode];
 		if (typeof func !== "function") {
 			throw new Error(`Extension has no function '${opcode}'.`);
 		}
-		return func.call(extension, args, { stackFrame: {} });
+		const result = func.call(extension, args, { stackFrame: {} });
+		if (!isThenable(result)) return result;
+
+		const slot = { state: "pending", value: undefined, error: undefined };
+		slots.set(key, slot);
+		result.then(
+			(value) => {
+				slot.state = "done";
+				slot.value = value;
+			},
+			(error) => {
+				slot.state = "error";
+				slot.error = error;
+			},
+		);
+		return PENDING;
+	};
+
+	host.pollBlock = (key) => {
+		const slot = slots.get(key);
+		if (!slot) {
+			throw new Error(
+				"Lost the pending result of an asynchronous block.",
+			);
+		}
+		if (slot.state === "pending") return PENDING;
+		slots.delete(key);
+		if (slot.state === "error") throw slot.error;
+		return slot.value;
 	};
 })();

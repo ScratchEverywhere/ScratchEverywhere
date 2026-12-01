@@ -3,6 +3,7 @@
 
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <nonstd/expected.hpp>
 #include <string>
@@ -17,11 +18,15 @@ namespace js {
 
 struct ContextImpl;
 
-using Scalar = std::variant<std::monostate, bool, double, std::string>;
+struct Bytes {
+    std::vector<uint8_t> data;
+};
+
+using Scalar = std::variant<std::monostate, bool, double, std::string, Bytes>;
 
 using ObjectArg = std::vector<std::pair<std::string, Scalar>>;
 
-using Arg = std::variant<std::monostate, bool, double, std::string, ObjectArg>;
+using Arg = std::variant<std::monostate, bool, double, std::string, Bytes, ObjectArg>;
 
 using NativeFn = std::function<Scalar(const std::vector<Scalar> &)>;
 

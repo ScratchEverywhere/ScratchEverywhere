@@ -49,6 +49,7 @@ static JSValue toJs(JSContext *ctx, const Scalar &value) {
             if constexpr (std::is_same_v<T, std::monostate>) return JS_UNDEFINED;
             else if constexpr (std::is_same_v<T, bool>) return JS_NewBool(ctx, v);
             else if constexpr (std::is_same_v<T, double>) return JS_NewFloat64(ctx, v);
+            else if constexpr (std::is_same_v<T, Bytes>) return JS_NewArrayBufferCopy(ctx, v.data.data(), v.data.size());
             else return JS_NewStringLen(ctx, v.data(), v.size());
         },
         value);
@@ -68,6 +69,7 @@ static JSValue toJs(JSContext *ctx, const Arg &arg) {
             else if constexpr (std::is_same_v<T, std::monostate>) return JS_UNDEFINED;
             else if constexpr (std::is_same_v<T, bool>) return JS_NewBool(ctx, v);
             else if constexpr (std::is_same_v<T, double>) return JS_NewFloat64(ctx, v);
+            else if constexpr (std::is_same_v<T, Bytes>) return JS_NewArrayBufferCopy(ctx, v.data.data(), v.data.size());
             else return JS_NewStringLen(ctx, v.data(), v.size());
         },
         arg);
@@ -80,6 +82,15 @@ static Scalar fromJs(JSContext *ctx, JSValueConst value) {
         double d = 0;
         JS_ToFloat64(ctx, &d, value);
         return d;
+    }
+    if (JS_IsObject(value)) {
+        size_t size = 0;
+        uint8_t *bytes = JS_IsArrayBuffer(value) ? JS_GetArrayBuffer(ctx, &size, value) : JS_GetUint8Array(ctx, &size, value);
+        if (bytes || size == 0) {
+            JSValue ignored = JS_GetException(ctx); // a failed probe above leaves a TypeError pending
+            JS_FreeValue(ctx, ignored);
+            if (bytes) return Bytes{std::vector<uint8_t>(bytes, bytes + size)};
+        }
     }
     size_t len = 0;
     const char *s = JS_ToCStringLen(ctx, &len, value);
@@ -103,7 +114,10 @@ static JSValue nativeTrampoline(JSContext *ctx, JSValueConst, int argc, JSValueC
     args.reserve(argc);
     for (int i = 0; i < argc; i++)
         args.push_back(fromJs(ctx, argv[i]));
-    return toJs(ctx, impl->natives[index](args));
+    const auto started = std::chrono::steady_clock::now();
+    Scalar result = impl->natives[index](args);
+    impl->deadline += std::chrono::steady_clock::now() - started;
+    return toJs(ctx, result);
 }
 
 Context::Context(const ContextLimits &limits) : impl(new ContextImpl()) {
