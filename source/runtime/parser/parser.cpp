@@ -14,6 +14,9 @@
 #include <whb/sdcard.h>
 #endif
 
+#ifdef ENABLE_JS_EXTENSIONS
+#include <jsext/manager.hpp>
+#endif
 #ifdef ENABLE_CUSTOM_EXTENSIONS
 #include <extensions/interface.hpp>
 #include <extensions/meta.hpp>
@@ -176,7 +179,7 @@ static constexpr std::array<std::string_view, 13> builtInExtensions = {"music", 
 
 bool Parser::loadExtensions(const nlohmann::json &json) {
     bool hasNativeExts = false;
-#if defined(ENABLE_NATIVE_EXTENSIONS) || defined(ENABLE_CUSTOM_EXTENSIONS)
+#if defined(ENABLE_NATIVE_EXTENSIONS) || defined(ENABLE_CUSTOM_EXTENSIONS) || defined(ENABLE_JS_EXTENSIONS)
     const std::string folder = OS::getScratchFolderLocation() + "extensions/";
 
 #ifdef __APPLE__
@@ -200,6 +203,9 @@ bool Parser::loadExtensions(const nlohmann::json &json) {
             }
             continue;
         }
+#endif
+#ifdef ENABLE_JS_EXTENSIONS
+        if (jsext::loadById(targetID)) continue;
 #endif
 #ifdef ENABLE_CUSTOM_EXTENSIONS
         std::unique_ptr<extensions::Extension> loadedExt = nullptr;

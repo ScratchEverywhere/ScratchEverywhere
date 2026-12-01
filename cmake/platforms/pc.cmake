@@ -10,6 +10,7 @@ set(SE_RENDERER_VALID_OPTIONS "sdl3" "sdl2" "opengl" "opengl_core")
 set(SE_AUDIO_ENGINE_VALID_OPTIONS  "sdl2" "sdl3")
 set(SE_DEPS_VALID_OPTIONS "source" "fallback" "system")
 set(SE_LUA_BACKEND_VALID_OPTIONS "fallback" "lua51" "luajit")
+set(SE_ALLOW_JS_EXTENSIONS ON)
 
 if(CMAKE_SYSTEM_NAME MATCHES "^(Linux|FreeBSD|DragonFly|NetBSD|OpenBSD|SunOS)$")
 	list(APPEND SE_AUDIO_ENGINE_VALID_OPTIONS "libpulse")

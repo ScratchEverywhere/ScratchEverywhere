@@ -152,6 +152,8 @@ else()
 endif()
 cmake_dependent_option(SE_CUSTOM_EXTENSIONS "Enables support for custom extensions." ON "SE_ALLOW_CUSTOM_EXTENSIONS" OFF)
 
+cmake_dependent_option(SE_JS_EXTENSIONS "Enables support for JavaScript extensions (quickjs-ng)." ON "SE_ALLOW_JS_EXTENSIONS" OFF)
+
 option(SE_SVG "Enable support for SVG images." ON)
 option(SE_BITMAP "Enable support for Bitmap images." ON)
 
@@ -417,6 +419,11 @@ if(NOT SE_SVG)
     list(FILTER GFXFILES EXCLUDE REGEX ".*/gfx/ingame/fonts/.*")
 endif()
 
+if(SE_JS_EXTENSIONS)
+    file(GLOB_RECURSE SE_JS_GFXFILES "${CMAKE_CURRENT_SOURCE_DIR}/gfx/js/*")
+    list(APPEND GFXFILES ${SE_JS_GFXFILES})
+endif()
+
 if(NINTENDO_DS OR NINTENDO_3DS OR NINTENDO_GAMECUBE OR PSP OR XBOX OR (SE_PLATFORM STREQUAL "xbox"))
     list(FILTER GFXFILES EXCLUDE REGEX ".*/gfx/menu/Ubuntu-Bold.ttf")
 endif()
@@ -481,6 +488,10 @@ endif()
 
 if(SE_CUSTOM_EXTENSIONS)
     list(APPEND SOURCES "source/runtime/extensions")
+endif()
+
+if(SE_JS_EXTENSIONS)
+    list(APPEND SOURCES "source/runtime/js" "source/runtime/jsext")
 endif()
 
 if(SE_MENU)
@@ -835,6 +846,11 @@ if(DEFINED SE_WINDOWING AND (CMAKE_SYSTEM_NAME MATCHES "^(Windows|Darwin|Linux|F
     else()
         cl_add_dep(se-interface libdlgmod)
     endif()
+endif()
+
+if(SE_JS_EXTENSIONS)
+    cl_add_dep(se-interface quickjs-ng OPTIONS QJS_BUILD_LIBC OFF)
+    target_compile_definitions(se-interface INTERFACE ENABLE_JS_EXTENSIONS)
 endif()
 
 if(SE_CUSTOM_EXTENSIONS)

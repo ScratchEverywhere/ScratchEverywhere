@@ -1,0 +1,55 @@
+#pragma once
+#include <se_export.hpp>
+
+#include <chrono>
+#include <cstddef>
+#include <functional>
+#include <nonstd/expected.hpp>
+#include <string>
+#include <utility>
+#include <variant>
+#include <vector>
+
+struct JSRuntime;
+struct JSContext;
+
+namespace js {
+
+struct ContextImpl;
+
+using Scalar = std::variant<std::monostate, bool, double, std::string>;
+
+using ObjectArg = std::vector<std::pair<std::string, Scalar>>;
+
+using Arg = std::variant<std::monostate, bool, double, std::string, ObjectArg>;
+
+using NativeFn = std::function<Scalar(const std::vector<Scalar> &)>;
+
+struct ContextLimits {
+    size_t memoryBytes = 16 * 1024 * 1024;
+    size_t stackBytes = 512 * 1024;
+    std::chrono::milliseconds maxRunTime{2000}; // for infinite loops
+};
+
+class SE_EXPORT Context {
+  public:
+    explicit Context(const ContextLimits &limits = {});
+    ~Context();
+    Context(const Context &) = delete;
+    Context &operator=(const Context &) = delete;
+
+    nonstd::expected<std::string, std::string> eval(const std::string &source, const std::string &filename = "<eval>");
+
+    void defineNative(const std::string &path, NativeFn fn);
+
+    nonstd::expected<Scalar, std::string> call(const std::string &path, const std::vector<Arg> &args = {});
+
+    nonstd::expected<int, std::string> runPendingJobs();
+
+    size_t memoryUsed() const;
+
+  private:
+    ContextImpl *impl;
+};
+
+} // namespace js

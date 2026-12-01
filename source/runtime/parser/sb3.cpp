@@ -1,3 +1,6 @@
+#ifdef ENABLE_JS_EXTENSIONS
+#include <jsext/manager.hpp>
+#endif
 #include "blockExecutor.hpp"
 #include "bytecode_cache.hpp"
 #include "bytecode_compiler.hpp"
@@ -85,6 +88,9 @@ void logBytecodeAnalysis() {
     for (int warpKeeps = 0; warpKeeps < 2; warpKeeps++) {
         BytecodeProgramAnalysis::Environment environment;
         environment.customExtensions = !Scratch::extensions.empty();
+#ifdef ENABLE_JS_EXTENSIONS
+        environment.customExtensions = environment.customExtensions || jsext::active();
+#endif
         for (const auto &[id, monitor] : Render::monitors) {
             if (monitor.mode == "slider") environment.sliderVariables.insert(id);
         }

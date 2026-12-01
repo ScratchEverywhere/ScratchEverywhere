@@ -1,3 +1,6 @@
+#ifdef ENABLE_JS_EXTENSIONS
+#include <jsext/manager.hpp>
+#endif
 #include "bytecode_jit.hpp"
 #include "bytecode_disassembler.hpp"
 
@@ -63,6 +66,9 @@ BytecodeAnalysis *programAnalysisFor(const BytecodeChunk &chunk, std::shared_ptr
         BytecodeProgramAnalysis::Environment environment;
 #ifdef ENABLE_CUSTOM_EXTENSIONS
         environment.customExtensions = !Scratch::extensions.empty();
+#endif
+#ifdef ENABLE_JS_EXTENSIONS
+        environment.customExtensions = environment.customExtensions || jsext::active();
 #endif
         for (const auto &[id, monitor] : Render::monitors) {
             if (monitor.mode == "slider") environment.sliderVariables.insert(id);

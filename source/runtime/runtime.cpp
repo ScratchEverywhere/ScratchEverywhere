@@ -49,6 +49,9 @@
 #include <emscripten.h>
 #endif
 
+#ifdef ENABLE_JS_EXTENSIONS
+#include <jsext/manager.hpp>
+#endif
 #ifdef ENABLE_CUSTOM_EXTENSIONS
 #include <extensions/interface.hpp>
 #include <extensions/meta.hpp>
@@ -196,6 +199,9 @@ void Scratch::cleanupScratchProject() {
 #endif
 #ifdef ENABLE_CUSTOM_EXTENSIONS
     extensions::cleanup();
+#endif
+#ifdef ENABLE_JS_EXTENSIONS
+    jsext::cleanup();
 #endif
 
     Input::draggingSprite = nullptr;
