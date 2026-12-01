@@ -105,8 +105,10 @@ void InputHandler::update(Pool &pool, bool keyboardNav) {
     updateHighlight(pool, pointer, hovered);
     handleWheel(pool, pointer);
 
-    if (activate != NONE && pool.elements[activate].onClickId != NONE)
-        pool.callbacks[pool.elements[activate].onClickId]();
+    if (activate != NONE && pool.elements[activate].onClickId != NONE) {
+        const std::function<void()> callback = pool.callbacks[pool.elements[activate].onClickId];
+        callback();
+    }
 }
 
 void InputHandler::beginSlide(Pool &pool, const Pointer &pointer) {
