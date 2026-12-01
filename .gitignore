@@ -78,6 +78,7 @@ main.code-workspace
 *.xbe
 *.dmg
 
+# Executables but gzip
 *.exe.gz
 *.out.gz
 *.app.gz
@@ -139,3 +140,7 @@ CMakeSettings.json
 
 # Debug files
 perf.data*
+
+# Replay Recordings
+*.rec.json
+*.recording.json

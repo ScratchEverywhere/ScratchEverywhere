@@ -1,5 +1,6 @@
 #ifndef LIBRETRO
 #include "image.hpp"
+#include "replay.hpp"
 #include "translation.hpp"
 
 #if (defined(__linux__) && !defined(__ANDROID__) && !defined(WEBOS) && !defined(LIBRETRO)) || (defined(__FreeBSD__) && !defined(__PS4__)) || defined(__NetBSD__) || defined(__OpenBSD__) || defined(__DragonFly__) || (defined(__sun) && defined(__SVR4))
@@ -243,6 +244,8 @@ int main(int argc, char **argv) {
 #endif
 
     bool enableInspector = false;
+    std::string replayFile, replayId, recordFile;
+    double replayBudget = 0;
     std::string unpackToDest;
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
@@ -250,6 +253,14 @@ int main(int argc, char **argv) {
             enableInspector = true;
         } else if (arg == "--unpack-to" && i + 1 < argc) {
             unpackToDest = argv[++i];
+        } else if (arg == "--replay" && i + 1 < argc) {
+            replayFile = argv[++i];
+        } else if (arg == "--replay-id" && i + 1 < argc) {
+            replayId = argv[++i];
+        } else if (arg == "--replay-budget" && i + 1 < argc) {
+            replayBudget = std::atof(argv[++i]);
+        } else if (arg == "--record" && i + 1 < argc) {
+            recordFile = argv[++i];
         } else if (arg == "--glcore") {
             Render::currentRenderer = Renderers::OpenGLCore;
         } else if (arg == "--opengl") {
@@ -297,6 +308,7 @@ int main(int argc, char **argv) {
     }
 
     srand(time(NULL));
+    Replay::configure(replayFile, replayId, replayBudget, recordFile);
 
     Discord::init();
 
@@ -394,6 +406,11 @@ int main(int argc, char **argv) {
             exitApp();
             return 0;
         }
+    }
+
+    if (!Replay::begin()) {
+        exitApp();
+        return 1;
     }
 
 #ifdef __EMSCRIPTEN__

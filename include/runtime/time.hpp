@@ -21,4 +21,6 @@ class SE_EXPORT TimeSE {
     static int getYear();
 
     static double getDaysSince2000();
+
+    static void setVirtualUnixMs(int64_t unixMs);
 };
