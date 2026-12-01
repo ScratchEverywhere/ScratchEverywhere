@@ -376,16 +376,13 @@ void Renderer_SDL2::penMoveAccurate(double x1, double y1, double x2, double y2, 
     }
 
     const unsigned int circleSegments = std::max(8.0, 8.0f * (sprite->penData.size / 150.0f));
-    const double angleStep = 2.0 * M_PI / circleSegments;
+    const auto &unit = Render::penCircleUnitTable(circleSegments);
 
-    for (int i = 0; i < circleSegments; ++i) {
-        const double angle1 = i * angleStep;
-        const double angle2 = (i + 1) * angleStep;
-
-        float x1_c = sx1 + static_cast<float>(cos(angle1) * drawWidth);
-        float y1_c = sy1 + static_cast<float>(sin(angle1) * drawWidth);
-        float x2_c = sx1 + static_cast<float>(cos(angle2) * drawWidth);
-        float y2_c = sy1 + static_cast<float>(sin(angle2) * drawWidth);
+    for (unsigned int i = 0; i < circleSegments; ++i) {
+        float x1_c = sx1 + static_cast<float>(unit[i].first * drawWidth);
+        float y1_c = sy1 + static_cast<float>(unit[i].second * drawWidth);
+        float x2_c = sx1 + static_cast<float>(unit[i + 1].first * drawWidth);
+        float y2_c = sy1 + static_cast<float>(unit[i + 1].second * drawWidth);
 
         const SDL_Vertex cv0 = {{sx1, sy1}, sdlColor, {0.0f, 0.0f}};
         const SDL_Vertex cv1 = {{x1_c, y1_c}, sdlColor, {0.0f, 0.0f}};
@@ -395,10 +392,10 @@ void Renderer_SDL2::penMoveAccurate(double x1, double y1, double x2, double y2, 
         penVerts.push_back(cv1);
         penVerts.push_back(cv2);
 
-        x1_c = sx2 + static_cast<float>(cos(angle1) * drawWidth);
-        y1_c = sy2 + static_cast<float>(sin(angle1) * drawWidth);
-        x2_c = sx2 + static_cast<float>(cos(angle2) * drawWidth);
-        y2_c = sy2 + static_cast<float>(sin(angle2) * drawWidth);
+        x1_c = sx2 + static_cast<float>(unit[i].first * drawWidth);
+        y1_c = sy2 + static_cast<float>(unit[i].second * drawWidth);
+        x2_c = sx2 + static_cast<float>(unit[i + 1].first * drawWidth);
+        y2_c = sy2 + static_cast<float>(unit[i + 1].second * drawWidth);
 
         const SDL_Vertex cv3 = {{sx2, sy2}, sdlColor, {0.0f, 0.0f}};
         const SDL_Vertex cv4 = {{x1_c, y1_c}, sdlColor, {0.0f, 0.0f}};
@@ -432,16 +429,13 @@ void Renderer_SDL2::penDotAccurate(Sprite *sprite) {
         static_cast<uint8_t>(alpha)};
 
     const unsigned int circleSegments = std::max(16.0, 16.0f * (sprite->penData.size / 150.0f));
-    const double angleStep = 2.0 * M_PI / circleSegments;
+    const auto &unit = Render::penCircleUnitTable(circleSegments);
 
-    for (int i = 0; i < circleSegments; ++i) {
-        const double angle1 = i * angleStep;
-        const double angle2 = (i + 1) * angleStep;
-
-        const float x1 = sx + static_cast<float>(cos(angle1) * radius);
-        const float y1 = sy + static_cast<float>(sin(angle1) * radius);
-        const float x2 = sx + static_cast<float>(cos(angle2) * radius);
-        const float y2 = sy + static_cast<float>(sin(angle2) * radius);
+    for (unsigned int i = 0; i < circleSegments; ++i) {
+        const float x1 = sx + static_cast<float>(unit[i].first * radius);
+        const float y1 = sy + static_cast<float>(unit[i].second * radius);
+        const float x2 = sx + static_cast<float>(unit[i + 1].first * radius);
+        const float y2 = sy + static_cast<float>(unit[i + 1].second * radius);
 
         const SDL_Vertex v0 = {{sx, sy}, sdlColor, {0.0f, 0.0f}};
         const SDL_Vertex v1 = {{x1, y1}, sdlColor, {0.0f, 0.0f}};

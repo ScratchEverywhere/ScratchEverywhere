@@ -36,9 +36,16 @@ void drawCircle(float x, float y, float radius, ColorRGBA color, uint8_t alpha) 
     glBegin(GL_TRIANGLE_FAN);
     glColor4ub((uint8_t)color.r, (uint8_t)color.g, (uint8_t)color.b, alpha);
     glVertex2f(x, y);
+    static const std::vector<std::pair<float, float>> unit = [segments] {
+        std::vector<std::pair<float, float>> table;
+        for (int i = 0; i <= segments; i++) {
+            float angle = i * 2.0f * M_PI / segments;
+            table.emplace_back(std::cos(angle), std::sin(angle));
+        }
+        return table;
+    }();
     for (int i = 0; i <= segments; i++) {
-        float angle = i * 2.0f * M_PI / segments;
-        glVertex2f(x + std::cos(angle) * radius, y + std::sin(angle) * radius);
+        glVertex2f(x + unit[i].first * radius, y + unit[i].second * radius);
     }
     glEnd();
 }
