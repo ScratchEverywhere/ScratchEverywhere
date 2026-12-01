@@ -147,6 +147,17 @@ void LIR_FUNC jitStringCompare(Context *ctx, const StringOp *op) {
             return;
         }
     }
+    if (op->compare == BytecodeCompareKind::Equals) {
+        const auto neverNumber = [](const std::string &text) {
+            if (text.empty()) return false;
+            const unsigned char c = static_cast<unsigned char>(text.front());
+            return !((c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.' || c == 'I' || c >= 0x80 || c <= ' ');
+        };
+        if ((op->b.kind == StrEntry::Const && neverNumber(y)) || (op->a.kind == StrEntry::Const && neverNumber(x))) {
+            setBoolean(Math::caseInsensitiveEqual(x, y));
+            return;
+        }
+    }
     setBoolean(Value::compareStrings(static_cast<int>(op->compare), x, y));
     return;
 }
