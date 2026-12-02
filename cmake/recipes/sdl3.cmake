@@ -8,7 +8,7 @@ endfunction()
 
 function(_recipe_SDL3_system)
     if(XBOX)
-        return() # nxdk provides its own SDL3 port; never use the host's
+        return() # XODK provides its own SDL interfaces; never use the host's
     endif()
 
     cl_format_pkgconfig_req("sdl3" "${CL_VERSION_REQ}" PKG_SPEC)
@@ -57,20 +57,8 @@ function(_recipe_SDL3_package)
 endfunction()
 
 function(_recipe_SDL3_source)
-    if(XBOX)
-        set(NXDK_SDL3_REPO "https://github.com/Ryzee119/nxdk-sdl3.git")
-        set(NXDK_SDL3_REF "ea09abc9164d8142414d482af011c4904cc61b53")
-        if(DEFINED ENV{NXDK_SDL3_DIR} AND EXISTS "$ENV{NXDK_SDL3_DIR}")
-            set(NXDK_SDL3_REPO "$ENV{NXDK_SDL3_DIR}")
-        endif()
-
-        cl_import_source(
-            NAME SDL3
-            REPO "${NXDK_SDL3_REPO}"
-            REF "${NXDK_SDL3_REF}"
-            PATCHES "${CMAKE_CURRENT_SOURCE_DIR}/cmake/patches/nxdk-sdl3.patch"
-        )
-        return()
+    if(XODK)
+        message(FATAL_ERROR "XODK supplies SDL interfaces in its runtime; a separate SDL3 port must not be linked")
     endif()
 
     set(SDL_BUILD_SHARED "ON")

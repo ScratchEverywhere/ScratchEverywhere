@@ -1,4 +1,4 @@
-# Custom FindThreads module for cross-compiling platforms like Xbox (NXDK)
+# Runtime thread support for the Original Xbox SDK
 # which provide threading via WinAPI instead of POSIX pthreads and where
 # CMAKE_SYSTEM_NAME is not "Windows".
 
