@@ -40,7 +40,8 @@ FROM sdk_builder AS main_builder
 WORKDIR /app
 COPY . .
 ARG SE_BUILD_COMMIT
-ENV SE_BUILD_COMMIT=${SE_BUILD_COMMIT}
+ARG SE_BUILD_CHANNEL=nightly
+ENV SE_BUILD_COMMIT=${SE_BUILD_COMMIT} SE_BUILD_CHANNEL=${SE_BUILD_CHANNEL}
 
 RUN test -n "$SE_BUILD_COMMIT" && scripts/ci/build-console.sh xbox360 /app/build-xbox360
 

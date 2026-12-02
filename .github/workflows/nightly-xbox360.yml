@@ -37,6 +37,7 @@ jobs:
           outputs: type=local,dest=dist-xbox360
           build-args: |
             SE_BUILD_COMMIT=${{ github.sha }}
+            SE_BUILD_CHANNEL=${{ github.event_name == 'release' && 'release' || 'nightly' }}
             JOBS=2
       - name: Verify distribution
         run: cd dist-xbox360 && sha256sum -c SHA256SUMS.txt
