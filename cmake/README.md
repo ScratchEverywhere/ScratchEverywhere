@@ -61,3 +61,9 @@ recommend just looking at the existing configs.
 This is where we actually load the backends and link them to our main target.
 This file also handles most of SE!'s build options like `SE_CLOUDVARS` and will
 manage the dependencies related to those.
+
+Platform configs opt into optional features with `SE_ALLOW_<FEATURE>` (for
+example `SE_ALLOW_CLOUDVARS`, `SE_ALLOW_DOWNLOAD` and `SE_ALLOW_SOUND_CACHE`);
+the matching `SE_<FEATURE>` option then defaults to ON and can still be turned
+off by the user. Easiest way to find these is by searching for `SE_ALLOW_` in
+`CMakeLists.txt`.
