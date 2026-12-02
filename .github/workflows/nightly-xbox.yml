@@ -13,6 +13,7 @@ on:
       - scripts/ci/**
       - scripts/xodk/**
       - docker/Dockerfile.xbox
+      - docker/Dockerfile.xbox.dockerignore
       - .dockerignore
       - .github/workflows/nightly-xbox.yml
   pull_request:

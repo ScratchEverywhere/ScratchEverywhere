@@ -31,6 +31,7 @@ if a.platform=='xbox':
 else:
  if cache.get('SE_CUSTOM_EXTENSIONS','OFF')!='OFF':raise RuntimeError('Xbox 360 custom extensions differ from frozen platform policy')
  if cache.get('SE_SMART_TEXTURES')!='OFF' or cache.get('SE_SOUND_CACHE_MB')!='48' or cache.get('SE_SOUND_CACHE')!='ON':raise RuntimeError('Frozen production policy mismatch')
+ if {p.name for p in (build/'romfs').iterdir()}!={'gfx','certificates'}:raise RuntimeError('Unexpected production ROMFS inputs; build from a clean console Docker context')
  shutil.copy2(build/'scratch-xbox360.xex',out/'scratch-xbox360.xex');shutil.copy2(build/'scratch-xbox360',out/'symbols/scratch-xbox360.elf');shutil.copytree(build/'romfs',out/'romfs')
  for name in ['xsdk-LICENSE.txt','xsdk-THIRD_PARTY_NOTICES.md']:shutil.copy2(build/name,out/name)
  for name in ['mozilla_ca_bundle.pem','MPL-2.0.txt','README.txt']:
