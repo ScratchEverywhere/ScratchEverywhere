@@ -39,7 +39,12 @@ for base in [build/'inputs',build/'inputs/cache',build/'.cache/catalog']:
     if f.is_file():
      dest=out/'licenses/dependencies'/directory.name/f.relative_to(directory);dest.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(f,dest)
 shutil.copy2(build/'version_config.h',out/'symbols/version_config.h')
-manifest={'source_commit':cache.get('SE_BUILD_COMMIT',''),'platform':a.platform,'hardware_validation':'pending','configuration':{k:v for k,v in cache.items() if k.startswith('SE_')},'artifacts':{}}
+sdk_provenance={}
+if a.platform=='xbox':sdk_provenance=meta
+else:
+ sdk_root=pathlib.Path(cache['XSDK_ROOT'])
+ sdk_provenance={'commit':subprocess.check_output(['git','-C',str(sdk_root),'rev-parse','HEAD'],text=True).strip(),'libxsdk_sha256':hashlib.sha256((sdk_root/'build/libxsdk.a').read_bytes()).hexdigest(),'compiler':subprocess.check_output([cache['CMAKE_CXX_COMPILER'],'--version'],text=True).splitlines()[0]}
+manifest={'sdk':sdk_provenance,'source_commit':cache.get('SE_BUILD_COMMIT',''),'platform':a.platform,'hardware_validation':'pending','configuration':{k:v for k,v in cache.items() if k.startswith('SE_')},'artifacts':{}}
 if (build/'inputs/INPUTS.json').exists():manifest['dependency_inputs']=json.loads((build/'inputs/INPUTS.json').read_text())
 for f in sorted(out.rglob('*')):
  if f.is_file():manifest['artifacts'][str(f.relative_to(out))]={'bytes':f.stat().st_size,'sha256':hashlib.sha256(f.read_bytes()).hexdigest()}
