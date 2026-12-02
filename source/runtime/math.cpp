@@ -625,11 +625,14 @@ std::string Math::toString(double number) {
     if (std::isinf(number)) return std::signbit(number) ? "-Infinity" : "Infinity";
     if (number == 0) return "0";
     char buffer[32];
-    if (number == std::trunc(number) && std::fabs(number) < 1e15) {
-        char *end = buffer;
-        if (number < 0) *end++ = '-';
-        end = writeUnsigned(end, static_cast<uint64_t>(std::fabs(number)));
-        return std::string(buffer, end);
+    if (std::fabs(number) < 1e15) {
+        const int64_t whole = static_cast<int64_t>(number);
+        if (static_cast<double>(whole) == number) {
+            char *end = buffer;
+            if (whole < 0) *end++ = '-';
+            end = writeUnsigned(end, static_cast<uint64_t>(whole < 0 ? -whole : whole));
+            return std::string(buffer, end);
+        }
     }
     size_t shortLength;
     if (formatShortDecimal(number, buffer, shortLength)) return std::string(buffer, shortLength);

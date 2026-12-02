@@ -185,6 +185,7 @@ void LIR_FUNC jitListItemAny(Context *ctx, const ListOpDescriptor *op);
 void LIR_FUNC jitStoreShadow(Context *ctx, const ShadowDescriptor *shadow);
 void LIR_FUNC jitSetNaN(Context *ctx, BytecodeJitLir::Word k);
 void LIR_FUNC jitStoreBoolean(Context *ctx, BytecodeJitLir::Word k, BytecodeJitLir::Word value);
+BytecodeJitLir::Word LIR_FUNC jitPushVarBoolean(Context *ctx, BytecodeJitLir::Word k);
 BytecodeJitLir::Word LIR_FUNC jitCompareValues(Context *ctx, const CompareDescriptor *compare);
 void LIR_FUNC jitListReplace(Context *ctx, const ListOpDescriptor *op);
 void LIR_FUNC jitListAdd(Context *ctx, const ListOpDescriptor *op);

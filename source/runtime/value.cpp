@@ -42,12 +42,12 @@ std::array<uint32_t, 128> &StringPool::asciiIdsRef() {
         std::array<uint32_t, 128> arr{};
         auto &pool = storageRef();
         auto &lookup = lookupRef();
-        
+
         for (unsigned int c = 0; c < 128; ++c) {
             std::string text(1, static_cast<char>(c));
             const auto hash = std::hash<std::string_view>{}(std::string_view(text));
             const uint32_t id = static_cast<uint32_t>(pool.size());
-            
+
             Entry e;
             e.data = std::move(text);
             e.refCount = 1;
@@ -55,7 +55,7 @@ std::array<uint32_t, 128> &StringPool::asciiIdsRef() {
             e.utf16State = Entry::Utf16State::ASCII;
             e.deduped = true;
             e.hash = hash;
-            
+
             pool.push_back(std::move(e));
             arr[c] = id;
             lookup.emplace(Key{std::string_view(pool[id].data), hash}, id);
@@ -446,6 +446,14 @@ bool Value::equalsSlow(const Value &other) const {
     double number;
     if (isDouble() && !isNaN() && other.isString() && other.plainNumber(number)) return storage.d == number;
     if (other.isDouble() && !other.isNaN() && isString() && plainNumber(number)) return number == other.storage.d;
+
+    const auto cannotBeNumberText = [](std::string_view text) {
+        if (text.empty()) return true;
+        const unsigned char first = static_cast<unsigned char>(text.front());
+        return !((first >= '0' && first <= '9') || first == '-' || first == 'I' || first == 'i');
+    };
+    if (isDouble() && !isNaN() && other.isString() && !other.isNumeric() && cannotBeNumberText(StringPool::get(other.storage.stringId))) return false;
+    if (other.isDouble() && !other.isNaN() && isString() && !isNumeric() && cannotBeNumberText(StringPool::get(storage.stringId))) return false;
 
     std::string scratchA, scratchB;
     std::string_view svA = asStringView(scratchA);
