@@ -246,6 +246,24 @@ void LIR_FUNC jitLetterOfVariable(Context *ctx, const StringOp *op) {
     return;
 }
 
+namespace {
+bool allAscii(const std::string &text) {
+    const char *data = text.data();
+    size_t n = text.size();
+    while (n >= 8) {
+        uint64_t word;
+        std::memcpy(&word, data, 8);
+        if (word & 0x8080808080808080ULL) return false;
+        data += 8;
+        n -= 8;
+    }
+    while (n-- > 0) {
+        if (static_cast<unsigned char>(*data++) >= 0x80) return false;
+    }
+    return true;
+}
+} // namespace
+
 void LIR_FUNC jitStringOp(Context *ctx, const StringOp *op) {
     const Code &code = *ctx->code;
     Sprite *sprite = static_cast<Sprite *>(ctx->sprite);
@@ -342,6 +360,26 @@ void LIR_FUNC jitStringOp(Context *ctx, const StringOp *op) {
         std::string letter;
         if (index >= 0 && index < static_cast<double>(text.utf16Length())) letter = text.utf16CharAt(static_cast<size_t>(index));
         setString(ctx, op->outPosition, std::move(letter));
+        return;
+    }
+    case StringOp::LetterOfString: {
+        const std::string &text = stringOf(ctx, op->a, op->aPosition);
+        const double index = std::floor(number(op->numberIn)) - 1;
+        std::string letter;
+        if (index >= 0) {
+            const bool ascii = allAscii(text);
+            if (ascii) {
+                if (index < static_cast<double>(text.size())) letter.assign(1, text[static_cast<size_t>(index)]);
+            } else if (index < static_cast<double>(Math::utf16Length(std::string_view(text)))) {
+                letter = Math::utf16CharAt(std::string_view(text), static_cast<size_t>(index));
+            }
+        }
+        setString(ctx, op->outPosition, std::move(letter));
+        return;
+    }
+    case StringOp::LengthOfString: {
+        const std::string &text = stringOf(ctx, op->a, op->aPosition);
+        setNumber(static_cast<double>(allAscii(text) ? text.size() : Math::utf16Length(std::string_view(text))));
         return;
     }
     case StringOp::LengthOf: {

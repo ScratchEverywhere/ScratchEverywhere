@@ -91,6 +91,8 @@ struct StringOp {
                           LengthOfVariable,
                           LetterOf,
                           LengthOf,
+                          LetterOfString,
+                          LengthOfString,
                           ValueToString,
                           StringToValue };
     Kind kind = PushVariable;

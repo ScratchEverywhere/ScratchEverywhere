@@ -67,3 +67,8 @@ example `SE_ALLOW_CLOUDVARS`, `SE_ALLOW_DOWNLOAD` and `SE_ALLOW_SOUND_CACHE`);
 the matching `SE_<FEATURE>` option then defaults to ON and can still be turned
 off by the user. Easiest way to find these is by searching for `SE_ALLOW_` in
 `CMakeLists.txt`.
+
+Memory-for-speed trade-offs are plain numbers with a platform default, for example
+`SE_SOUND_CACHE_MB_DEFAULT` and `SE_SVG_GROWTH_PERCENT_DEFAULT` (how far past the
+previous scale a vector costume is rasterised when it grows; 100, the default, turns
+it off). Platforms with little memory just leave these alone.

@@ -813,6 +813,18 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
         return;
     }
     case BytecodeOp::LengthOf: {
+        if (fusedStringToValue_ == pc) {
+            StringOp &op = newStringOp(StringOp::LengthOfString);
+            op.a = state_.strings.back();
+            op.aPosition = static_cast<uint32_t>(state_.strings.size()) - 1;
+            op.numberOut = numberSlot(state_.numbers);
+            state_.strings.pop_back();
+            state_.numbers++;
+            maxNumbers_ = std::max(maxNumbers_, state_.numbers);
+            fusedStringToValue_ = invalidBytecodeIndex;
+            callStringOp(op);
+            return;
+        }
         const uint32_t depth = static_cast<uint32_t>(state_.values.size());
         StringOp &op = newStringOp(StringOp::LengthOf);
         op.value = describe(state_.values[depth - 1]);
@@ -825,6 +837,21 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
         return;
     }
     case BytecodeOp::LetterOf: {
+        if (fusedStringToValue_ == pc) {
+            StringOp &op = newStringOp(StringOp::LetterOfString);
+            op.a = state_.strings.back();
+            op.aPosition = static_cast<uint32_t>(state_.strings.size()) - 1;
+            op.numberIn = numberSlot(state_.numbers - 1);
+            state_.strings.pop_back();
+            op.outPosition = static_cast<uint32_t>(state_.strings.size());
+            state_.numbers--;
+            fusedStringToValue_ = invalidBytecodeIndex;
+            callStringOp(op);
+            StrEntry entry;
+            entry.kind = StrEntry::Temp;
+            state_.strings.push_back(entry);
+            return;
+        }
         const uint32_t depth = static_cast<uint32_t>(state_.values.size());
         StringOp &op = newStringOp(StringOp::LetterOf);
         op.value = describe(state_.values[depth - 1]);
@@ -853,6 +880,11 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
         return;
     }
     case BytecodeOp::ConvertStringToValue: {
+        if (const BytecodeIndex next = pc + 1; next < chunk_.instructions.size() && (chunk_.instructions[next].op == BytecodeOp::LetterOf || chunk_.instructions[next].op == BytecodeOp::LengthOf) &&
+                                               plan_.supported[next] && !analysis_.isBlockStart(next) && plan_.entryOf[next] < 0 && !state_.strings.empty()) {
+            fusedStringToValue_ = next;
+            return;
+        }
         const uint32_t depth = static_cast<uint32_t>(state_.values.size());
         StringOp &op = newStringOp(StringOp::StringToValue);
         op.a = state_.strings.back();

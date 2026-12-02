@@ -133,6 +133,7 @@ class Emitter {
     std::vector<int32_t> promotedIndex_;
     std::vector<bool> stringWritten_;
     std::vector<bool> fused_;
+    BytecodeIndex fusedStringToValue_ = invalidBytecodeIndex;
     BytecodeIndex fuseEnd_ = 0;
 
     AbsState state_;
