@@ -100,3 +100,6 @@ perf.data*
 .git
 **/.cache
 *.jsonl
+
+# Exported console distributions are build outputs.
+dist-*/
