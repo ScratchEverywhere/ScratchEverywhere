@@ -416,4 +416,5 @@ struct SE_EXPORT BytecodeThread {
 };
 
 uint64_t fastRandomBelow(uint64_t bound);
+void fastRandomSeed(uint64_t seed);
 double fastRandomDouble();

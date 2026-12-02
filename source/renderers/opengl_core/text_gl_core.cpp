@@ -130,9 +130,16 @@ void TextObjectGLCore::render(int xPos, int yPos) {
     const float lineHeight = (gen.ascent - gen.descent + gen.lineGap) * glyphScale;
 
     glUseProgram(textProgram);
-    glUniformMatrix4fv(glGetUniformLocation(textProgram, "u_projection"), 1, GL_FALSE, proj);
-    glUniform1i(glGetUniformLocation(textProgram, "u_tex"), 0);
-    glUniform4f(glGetUniformLocation(textProgram, "u_color"), cr, cg, cb, ca);
+    static GLuint locProgram = 0;
+    static GLint locProjection = -1, locColor = -1;
+    if (locProgram != textProgram) {
+        locProjection = glGetUniformLocation(textProgram, "u_projection");
+        locColor = glGetUniformLocation(textProgram, "u_color");
+        glUniform1i(glGetUniformLocation(textProgram, "u_tex"), 0);
+        locProgram = textProgram;
+    }
+    glUniformMatrix4fv(locProjection, 1, GL_FALSE, proj);
+    glUniform4f(locColor, cr, cg, cb, ca);
 
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, (GLuint)(uintptr_t)gen.backendHandle);

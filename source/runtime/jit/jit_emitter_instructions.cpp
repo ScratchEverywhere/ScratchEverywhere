@@ -141,6 +141,17 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
         state_.booleans--;
         return;
     }
+    case BytecodeOp::PushVarBoolean: {
+        const uint32_t k = promoted(instr.a);
+        lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::S0, 0);
+        lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::IMM, static_cast<lir::Word>(k));
+        callHelper(reinterpret_cast<void *>(&Runtime::jitPushVarBoolean), LIR_ARGS2(I32, P, W));
+        lir::emitOp1(c_, lir::MOV_U8, lir::R0, 0, lir::R0, 0);
+        storeW(booleanSlot(state_.booleans), lir::R0);
+        state_.booleans += 1;
+        maxBooleans_ = std::max(maxBooleans_, state_.booleans);
+        return;
+    }
     case BytecodeOp::ConvertBooleanToValue: {
         const uint32_t depth = static_cast<uint32_t>(state_.values.size());
         const uint32_t boolSlot = booleanSlot(state_.booleans - 1);

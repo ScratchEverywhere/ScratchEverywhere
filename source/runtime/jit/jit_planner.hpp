@@ -395,6 +395,7 @@ struct Planner {
         case BytecodeOp::CostumeNumberName:
             return true;
         case BytecodeOp::StoreVarBoolean:
+        case BytecodeOp::PushVarBoolean:
             return instr.a < variableCount;
         case BytecodeOp::StoreVarValue:
             return instr.a < variableCount;

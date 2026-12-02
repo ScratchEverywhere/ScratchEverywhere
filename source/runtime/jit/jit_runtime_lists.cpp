@@ -73,6 +73,10 @@ void LIR_FUNC jitStoreShadow(Context *ctx, const ShadowDescriptor *shadow) {
     ctx->shadowUsed[shadow->variable >> 6] |= uint64_t(1) << (shadow->variable & 63);
 }
 
+BytecodeJitLir::Word LIR_FUNC jitPushVarBoolean(Context *ctx, BytecodeJitLir::Word k) {
+    return materializeVariable(ctx, static_cast<uint32_t>(k)).asBoolean() ? 1 : 0;
+}
+
 void LIR_FUNC jitStoreBoolean(Context *ctx, BytecodeJitLir::Word k, BytecodeJitLir::Word value) {
     ctx->slots[ctx->code->slotVariables + k] = value != 0 ? 1.0 : 0.0;
     ctx->numericTagged[k] = 0;

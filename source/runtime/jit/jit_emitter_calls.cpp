@@ -99,7 +99,16 @@ void Emitter::emitNativeCall(const CallDescriptor &call, BytecodeIndex target, s
         } else if (check.kind == ValueEntry::VarValue) {
             lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::MEM1(lir::S0), dirtyOffset(check.constant));
             lir::emitOp2(c_, lir::SUB, lir::R0, 0, lir::R0, 0, lir::IMM, 1);
-            slow.push_back(lir::emitCmp(c_, lir::GREATER, lir::R0, 0, lir::IMM, 1));
+            if (check.index < kept) {
+                slow.push_back(lir::emitCmp(c_, lir::GREATER, lir::R0, 0, lir::IMM, 1));
+            } else {
+                lir::Jump *plain = lir::emitCmp(c_, lir::LESS_EQUAL, lir::R0, 0, lir::IMM, 1);
+                slow.push_back(lir::emitCmp(c_, lir::NOT_EQUAL, lir::R0, 0, lir::IMM, -1));
+                lir::emitOp1(c_, lir::MOV_U8, lir::R0, 0, lir::MEM1(lir::S0), static_cast<lir::Word>(offsetof(Context, numericTagged)) + static_cast<lir::Word>(check.constant));
+                slow.push_back(lir::emitCmp(c_, lir::NOT_EQUAL, lir::R0, 0, lir::IMM, 1));
+                lir::emitOp2(c_, lir::OR, lir::R3, 0, lir::R3, 0, lir::IMM, 1 << (check.index - kept));
+                lir::setLabel(plain, lir::emitLabel(c_));
+            }
         }
     }
 

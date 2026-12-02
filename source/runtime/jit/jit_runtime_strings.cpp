@@ -147,6 +147,17 @@ void LIR_FUNC jitStringCompare(Context *ctx, const StringOp *op) {
             return;
         }
     }
+    if (op->compare == BytecodeCompareKind::Equals) {
+        const auto neverNumber = [](const std::string &text) {
+            if (text.empty()) return false;
+            const unsigned char c = static_cast<unsigned char>(text.front());
+            return !((c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.' || c == 'I' || c >= 0x80 || c <= ' ');
+        };
+        if ((op->b.kind == StrEntry::Const && neverNumber(y)) || (op->a.kind == StrEntry::Const && neverNumber(x))) {
+            setBoolean(Math::caseInsensitiveEqual(x, y));
+            return;
+        }
+    }
     setBoolean(Value::compareStrings(static_cast<int>(op->compare), x, y));
     return;
 }
@@ -171,6 +182,31 @@ void LIR_FUNC jitStringAppend(Context *ctx, const StringOp *op) {
     setStringVariable(ctx, k, std::move(joined));
 }
 
+namespace {
+struct TextInfo {
+    std::shared_ptr<const std::string> text;
+    bool ascii = false;
+    size_t units = 0;
+};
+TextInfo textInfos[maxPromoted];
+
+const TextInfo &textInfoOf(uint32_t k, const std::shared_ptr<const std::string> &text) {
+    TextInfo &info = textInfos[k];
+    if (info.text != text) {
+        info.text = text;
+        info.ascii = true;
+        for (unsigned char ch : *text) {
+            if (ch >= 0x80) {
+                info.ascii = false;
+                break;
+            }
+        }
+        info.units = info.ascii ? text->size() : Math::utf16Length(std::string_view(*text));
+    }
+    return info;
+}
+} // namespace
+
 void LIR_FUNC jitLetterOfVariable(Context *ctx, const StringOp *op) {
     const Code &code = *ctx->code;
     const auto number = [&](uint32_t slot) { return ctx->slots[slot]; };
@@ -183,8 +219,13 @@ void LIR_FUNC jitLetterOfVariable(Context *ctx, const StringOp *op) {
         const Variable *var = variableAt(*ctx->thread, code.promoted[op->variable]);
         if (var != nullptr) {
             if (const auto *text = std::get_if<std::shared_ptr<const std::string>>(&var->value)) {
-                setStringVariable(ctx, op->variable, std::string(**text));
-                kind = 4;
+                const TextInfo &info = textInfoOf(op->variable, *text);
+                const std::string &source = **text;
+                if (info.ascii) {
+                    if (index >= 0 && index < static_cast<double>(source.size())) letter.assign(1, source[static_cast<size_t>(index)]);
+                } else if (index >= 0 && index < static_cast<double>(info.units)) {
+                    letter = Math::utf16CharAt(std::string_view(source), static_cast<size_t>(index));
+                }
             } else {
                 const Value value = materializeVariable(ctx, op->variable);
                 if (index >= 0 && index < static_cast<double>(value.utf16Length())) letter = value.utf16CharAt(static_cast<size_t>(index));
@@ -272,7 +313,7 @@ void LIR_FUNC jitStringOp(Context *ctx, const StringOp *op) {
         if (kind == 0) {
             const Variable *var = variableAt(*ctx->thread, code.promoted[op->variable]);
             if (var != nullptr) {
-                if (const auto *text = std::get_if<std::shared_ptr<const std::string>>(&var->value)) units = Math::utf16Length(*text);
+                if (const auto *text = std::get_if<std::shared_ptr<const std::string>>(&var->value)) units = textInfoOf(op->variable, *text).units;
                 else units = materializeVariable(ctx, op->variable).utf16Length();
             }
         } else if (kind == 4) {

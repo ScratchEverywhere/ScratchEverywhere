@@ -2,6 +2,7 @@
 #include "blockExecutor.hpp"
 #include "bytecode_executor.hpp"
 #include "parser/parser.hpp"
+#include "replay.hpp"
 #include "runtime.hpp"
 #include "translation.hpp"
 #include "unzip.hpp"
@@ -35,7 +36,7 @@
 void Scratch::initializeScratchProject() {
     Parser::loadUsernameFromSettings();
 #ifdef ENABLE_CLOUDVARS
-    if (cloudProject) Parser::initMist();
+    if (cloudProject) Parser::initCloud();
 #endif
     Scratch::nextProject = false;
 
@@ -62,7 +63,7 @@ void Scratch::initializeScratchProject() {
 
     TouchControls::init();
 
-    Scratch::greenFlagClicked();
+    if (!Replay::replaying()) Scratch::greenFlagClicked();
 
     if (debugVars) fpsTimer.start();
 }
@@ -82,6 +83,7 @@ std::pair<bool, bool> Scratch::stepScratchProject(ScriptThread &monitorDisplayTh
 #endif
         return std::make_pair(false, false);
     }
+    if (Replay::replaying()) return Replay::stepFrame();
 #ifdef ENABLE_MENU
     const bool browserProject = projectType == ProjectType::UNEMBEDDED || (projectType == ProjectType::UNZIPPED && Unzip::UnpackedInSD);
     if (pauseMenu != nullptr) {
@@ -122,6 +124,10 @@ std::pair<bool, bool> Scratch::stepScratchProject(ScriptThread &monitorDisplayTh
     if (!forceRedraw || checkFPS) {
         forceRedraw = false;
 
+#ifdef ENABLE_CLOUDVARS
+        Parser::updateCloud();
+#endif
+
         float currentFPS;
         if (debugVars) {
             double frameTimeMs = fpsTimer.getTimeMsDouble();
@@ -152,11 +158,13 @@ std::pair<bool, bool> Scratch::stepScratchProject(ScriptThread &monitorDisplayTh
             Input::getInput();
             BlockExecutor::executeWhenGreaterThanHats();
         }
+        Replay::recordFrameInputs();
         static const bool diagStall = std::getenv("SE_DIAG_STALL") != nullptr;
         Timer diagTimer(false);
         if (diagStall) diagTimer.start();
         BlockExecutor::runThreads();
         BytecodeExecutor::runThreads();
+        Replay::recordPass();
         if (checkFPS && !forcedStep && Scratch::FPS > 0) {
             const double workMs = 0.75 * 1000.0 / Scratch::FPS;
             Timer work(false);
@@ -165,8 +173,10 @@ std::pair<bool, bool> Scratch::stepScratchProject(ScriptThread &monitorDisplayTh
                 forceRedraw = false;
                 BlockExecutor::runThreads();
                 BytecodeExecutor::runThreads();
+                Replay::recordPass();
             }
         }
+        Replay::recordFrameEnd();
         if (diagStall) {
             static double average = 0, atOnset = 0;
             static int lightStreak = 0, cooldown = 0;
