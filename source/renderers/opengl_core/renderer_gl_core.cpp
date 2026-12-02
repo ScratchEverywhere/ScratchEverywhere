@@ -23,6 +23,27 @@ extern struct retro_hw_render_callback hw_render;
 GLuint spriteProgram = 0;
 static GLuint solidProgram = 0;
 
+const SpriteUniforms &getSpriteUniforms() {
+    static SpriteUniforms cache;
+    static GLuint cachedProgram = 0;
+    if (cachedProgram != spriteProgram) {
+        cache.projection = glGetUniformLocation(spriteProgram, "u_projection");
+        cache.model = glGetUniformLocation(spriteProgram, "u_model");
+        cache.tex = glGetUniformLocation(spriteProgram, "u_tex");
+        cache.opacity = glGetUniformLocation(spriteProgram, "u_opacity");
+        cache.brightness = glGetUniformLocation(spriteProgram, "u_brightness");
+        cache.color = glGetUniformLocation(spriteProgram, "u_color");
+        cache.fisheye = glGetUniformLocation(spriteProgram, "u_fisheye");
+        cache.whirl = glGetUniformLocation(spriteProgram, "u_whirl");
+        cache.pixelate = glGetUniformLocation(spriteProgram, "u_pixelate");
+        cache.mosaic = glGetUniformLocation(spriteProgram, "u_mosaic");
+        cache.texSize = glGetUniformLocation(spriteProgram, "u_tex_size");
+        glUniform1i(cache.tex, 0); // the program is bound by the caller
+        cachedProgram = spriteProgram;
+    }
+    return cache;
+}
+
 GLuint quadVAO = 0;
 static GLuint quadVBO = 0;
 
@@ -1048,17 +1069,17 @@ void Renderer_GLCore::renderPenLayer() {
     model[15] = 1.0f;
 
     glUseProgram(spriteProgram);
-    glUniformMatrix4fv(glGetUniformLocation(spriteProgram, "u_projection"), 1, GL_FALSE, proj);
-    glUniformMatrix4fv(glGetUniformLocation(spriteProgram, "u_model"), 1, GL_FALSE, model);
-    glUniform1i(glGetUniformLocation(spriteProgram, "u_tex"), 0);
-    glUniform1f(glGetUniformLocation(spriteProgram, "u_opacity"), 1.0f);
-    glUniform1f(glGetUniformLocation(spriteProgram, "u_brightness"), 0.0f);
-    glUniform1f(glGetUniformLocation(spriteProgram, "u_color"), 0.0f);
-    glUniform1f(glGetUniformLocation(spriteProgram, "u_fisheye"), 0.0f);
-    glUniform1f(glGetUniformLocation(spriteProgram, "u_whirl"), 0.0f);
-    glUniform1f(glGetUniformLocation(spriteProgram, "u_pixelate"), 0.0f);
-    glUniform1f(glGetUniformLocation(spriteProgram, "u_mosaic"), 0.0f);
-    glUniform2f(glGetUniformLocation(spriteProgram, "u_tex_size"), (float)penWidth, (float)penHeight);
+    const SpriteUniforms &su = getSpriteUniforms();
+    glUniformMatrix4fv(su.projection, 1, GL_FALSE, proj);
+    glUniformMatrix4fv(su.model, 1, GL_FALSE, model);
+    glUniform1f(su.opacity, 1.0f);
+    glUniform1f(su.brightness, 0.0f);
+    glUniform1f(su.color, 0.0f);
+    glUniform1f(su.fisheye, 0.0f);
+    glUniform1f(su.whirl, 0.0f);
+    glUniform1f(su.pixelate, 0.0f);
+    glUniform1f(su.mosaic, 0.0f);
+    glUniform2f(su.texSize, (float)penWidth, (float)penHeight);
 
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, penTexture);
