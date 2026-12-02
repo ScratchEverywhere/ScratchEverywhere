@@ -1,8 +1,7 @@
-FROM debian:trixie@sha256:913f6706df59a68922d1dd08f78c2476560a8d367897200a6005b00e5f67c2d5 AS main_builder
+FROM debian:trixie@sha256:913f6706df59a68922d1dd08f78c2476560a8d367897200a6005b00e5f67c2d5 AS sdk_builder
 ENV CATALOG_NON_INTERACTIVE=1
 ARG JOBS=2
-ARG SE_BUILD_COMMIT
-ENV JOBS=${JOBS} SE_BUILD_COMMIT=${SE_BUILD_COMMIT}
+ENV JOBS=${JOBS}
 WORKDIR /app
 
 # Match the Debian Trixie + GCC 15.3.0 / xsdk host build environment.
@@ -37,7 +36,11 @@ RUN git clone https://github.com/xenosworks/xsdk.git /opt/xsdk && \
     rm -rf /tmp/xsdk-gcc-work && \
     make -C /opt/xsdk -j"${JOBS}" TOOLCHAIN=/opt/xsdk-gcc/bin/powerpc-xsdk-elf- build/libxsdk.a
 
+FROM sdk_builder AS main_builder
+WORKDIR /app
 COPY . .
+ARG SE_BUILD_COMMIT
+ENV SE_BUILD_COMMIT=${SE_BUILD_COMMIT}
 
 RUN test -n "$SE_BUILD_COMMIT" && scripts/ci/build-console.sh xbox360 /app/build-xbox360
 
