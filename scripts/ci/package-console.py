@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Stage console distributions separately from hardware acceptance kits."""
-import argparse,pathlib,shutil,hashlib,json,re
+import argparse,pathlib,shutil,hashlib,json,re,subprocess
 p=argparse.ArgumentParser();p.add_argument('--platform',choices=['xbox','xbox360'],required=True);p.add_argument('--build',required=True);p.add_argument('--output',required=True);a=p.parse_args()
 root=pathlib.Path(__file__).resolve().parents[2];build=pathlib.Path(a.build).resolve();out=pathlib.Path(a.output).resolve()
 if out.exists():raise RuntimeError('Use a new output directory')
@@ -15,6 +15,9 @@ if a.platform=='xbox':
  sdk=pathlib.Path(cache['XODK_ROOT'])
  if (sdk/'SE-EMULATOR-ONLY.json').exists() or cache.get('SE_XODK_ALLOW_TEST_ENTROPY','OFF')!='OFF':raise RuntimeError('Emulator test SDK forbidden')
  meta=json.loads((sdk/'SE-TIMEOUT-EXTENSION.json').read_text())
+ if meta.get('emulator_only'):raise RuntimeError('Emulator entropy provenance forbidden')
+ rng=subprocess.check_output([str(pathlib.Path(cache['XODK_LLVM'])/'bin/llvm-ar'),'p',str(sdk/'lib/libxodk.a'),'random.cpp.o'])
+ if hashlib.sha256(rng).hexdigest()!='90e3b354582c2fa20259f6e69e25204326920662934d8c4443f842c315b0aba8':raise RuntimeError('Non-production RNG object')
  if hashlib.sha256((sdk/'lib/libxodk.a').read_bytes()).hexdigest()!=meta['libxodk_sha256']:raise RuntimeError('SDK provenance mismatch')
  if set(p.name for p in (build/'xbox').iterdir())!={'default.xbe','ca_bundle.pem'}:raise RuntimeError('Unexpected title assets')
  shutil.copytree(build/'xbox',out/'title');shutil.copy2(build/'scratch-xbox.iso',out/'scratch-xbox.iso');shutil.copy2(build/'scratch-xbox-symbols.elf',out/'symbols/scratch-xbox-symbols.elf');shutil.copy2(build/'scratch-xbox.exe',out/'symbols/scratch-xbox.exe')
@@ -36,7 +39,7 @@ for base in [build/'inputs',build/'inputs/cache',build/'.cache/catalog']:
     if f.is_file():
      dest=out/'licenses/dependencies'/directory.name/f.relative_to(directory);dest.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(f,dest)
 shutil.copy2(build/'version_config.h',out/'symbols/version_config.h')
-manifest={'platform':a.platform,'hardware_validation':'pending','configuration':{k:v for k,v in cache.items() if k.startswith('SE_')},'artifacts':{}}
+manifest={'source_commit':cache.get('SE_BUILD_COMMIT',''),'platform':a.platform,'hardware_validation':'pending','configuration':{k:v for k,v in cache.items() if k.startswith('SE_')},'artifacts':{}}
 if (build/'inputs/INPUTS.json').exists():manifest['dependency_inputs']=json.loads((build/'inputs/INPUTS.json').read_text())
 for f in sorted(out.rglob('*')):
  if f.is_file():manifest['artifacts'][str(f.relative_to(out))]={'bytes':f.stat().st_size,'sha256':hashlib.sha256(f.read_bytes()).hexdigest()}
