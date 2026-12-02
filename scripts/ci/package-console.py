@@ -1,0 +1,45 @@
+#!/usr/bin/env python3
+"""Stage console distributions separately from hardware acceptance kits."""
+import argparse,pathlib,shutil,hashlib,json,re
+p=argparse.ArgumentParser();p.add_argument('--platform',choices=['xbox','xbox360'],required=True);p.add_argument('--build',required=True);p.add_argument('--output',required=True);a=p.parse_args()
+root=pathlib.Path(__file__).resolve().parents[2];build=pathlib.Path(a.build).resolve();out=pathlib.Path(a.output).resolve()
+if out.exists():raise RuntimeError('Use a new output directory')
+cache={}
+for line in (build/'CMakeCache.txt').read_text().splitlines():
+ if '=' in line and not line.startswith(('#','//')):
+  k,v=line.split('=',1);cache[k.split(':')[0]]=v
+for k in ['SE_AUDIO','SE_JIT','SE_DOWNLOAD','SE_CLOUDVARS','SE_DECTALK','SE_SVG','SE_BITMAP','SE_MENU','SE_CUSTOM_EXTENSIONS']:
+ if cache.get(k)!='ON':raise RuntimeError('Production feature missing: '+k)
+out.mkdir(parents=True);(out/'symbols').mkdir();shutil.copy2(root/'LICENSE',out/'ScratchEverywhere-LICENSE.txt')
+if a.platform=='xbox':
+ sdk=pathlib.Path(cache['XODK_ROOT'])
+ if (sdk/'SE-EMULATOR-ONLY.json').exists() or cache.get('SE_XODK_ALLOW_TEST_ENTROPY','OFF')!='OFF':raise RuntimeError('Emulator test SDK forbidden')
+ meta=json.loads((sdk/'SE-TIMEOUT-EXTENSION.json').read_text())
+ if hashlib.sha256((sdk/'lib/libxodk.a').read_bytes()).hexdigest()!=meta['libxodk_sha256']:raise RuntimeError('SDK provenance mismatch')
+ if set(p.name for p in (build/'xbox').iterdir())!={'default.xbe','ca_bundle.pem'}:raise RuntimeError('Unexpected title assets')
+ shutil.copytree(build/'xbox',out/'title');shutil.copy2(build/'scratch-xbox.iso',out/'scratch-xbox.iso');shutil.copy2(build/'scratch-xbox-symbols.elf',out/'symbols/scratch-xbox-symbols.elf');shutil.copy2(build/'scratch-xbox.exe',out/'symbols/scratch-xbox.exe')
+ shutil.copy2(sdk/'THIRD_PARTY.md',out/'XODK-THIRD-PARTY.md');shutil.copytree(sdk/'LICENSES',out/'licenses/XODK');shutil.copy2(sdk/'SE-TIMEOUT-EXTENSION.json',out/'SDK-TIMEOUT-EXTENSION.json')
+else:
+ if cache.get('SE_SMART_TEXTURES')!='OFF' or cache.get('SE_SOUND_CACHE_MB')!='48' or cache.get('SE_SOUND_CACHE')!='ON':raise RuntimeError('Frozen production policy mismatch')
+ shutil.copy2(build/'scratch-xbox360.xex',out/'scratch-xbox360.xex');shutil.copy2(build/'scratch-xbox360',out/'symbols/scratch-xbox360.elf');shutil.copytree(build/'romfs',out/'romfs')
+ for name in ['xsdk-LICENSE.txt','xsdk-THIRD_PARTY_NOTICES.md']:shutil.copy2(build/name,out/name)
+ for name in ['mozilla_ca_bundle.pem','MPL-2.0.txt','README.txt']:
+  f=out/'romfs/certificates'/name
+  if not f.is_file():raise RuntimeError('Missing TLS trust data/notice: '+name)
+# Preserve dependency license texts from both downloaded archives and pinned checkouts.
+for base in [build/'inputs',build/'inputs/cache',build/'.cache/catalog']:
+ if not base.exists():continue
+ for directory in base.iterdir():
+  if not directory.is_dir() or directory.name in ['cache','catalog','recipes']:continue
+  for pattern in ['LICENSE*','COPYING*','UNLICENSE*','src/LICENSE*','src/COPYING*']:
+   for f in directory.glob(pattern):
+    if f.is_file():
+     dest=out/'licenses/dependencies'/directory.name/f.relative_to(directory);dest.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(f,dest)
+shutil.copy2(build/'version_config.h',out/'symbols/version_config.h')
+manifest={'platform':a.platform,'hardware_validation':'pending','configuration':{k:v for k,v in cache.items() if k.startswith('SE_')},'artifacts':{}}
+if (build/'inputs/INPUTS.json').exists():manifest['dependency_inputs']=json.loads((build/'inputs/INPUTS.json').read_text())
+for f in sorted(out.rglob('*')):
+ if f.is_file():manifest['artifacts'][str(f.relative_to(out))]={'bytes':f.stat().st_size,'sha256':hashlib.sha256(f.read_bytes()).hexdigest()}
+(out/'BUILD-MANIFEST.json').write_text(json.dumps(manifest,indent=2)+'\n')
+(out/'SHA256SUMS.txt').write_text(''.join(hashlib.sha256(f.read_bytes()).hexdigest()+'  '+str(f.relative_to(out))+'\n' for f in sorted(out.rglob('*')) if f.is_file() and f.name!='SHA256SUMS.txt'))
+print('Packaged',out)

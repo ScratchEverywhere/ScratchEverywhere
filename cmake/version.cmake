@@ -81,6 +81,18 @@ if(GIT_FOUND)
 	endif()
 endif()
 
+# Explicit provenance for source archives / Docker contexts without Git metadata.
+if(SE_BUILD_COMMIT AND (XODK OR XBOX360))
+    string(LENGTH "${SE_BUILD_COMMIT}" _commit_length)
+    if(NOT _commit_length EQUAL 40 OR NOT SE_BUILD_COMMIT MATCHES "^[0-9a-f]+$")
+        message(FATAL_ERROR "SE_BUILD_COMMIT must be the full clean source commit")
+    endif()
+    string(SUBSTRING "${SE_BUILD_COMMIT}" 0 8 SE_GIT_COMMIT_HASH)
+    set(SE_GIT_DIRTY 0)
+    set(SE_VERSION_TYPE "SE_VERSION_TYPE_NIGHTLY")
+    set(SE_VERSION_DISPLAY "${SE_GIT_COMMIT_HASH}")
+endif()
+
 configure_file(
 	"${CMAKE_CURRENT_SOURCE_DIR}/cmake/version_config.h.in"
 	"${CMAKE_CURRENT_BINARY_DIR}/version_config.h"

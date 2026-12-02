@@ -95,3 +95,8 @@ CMakeSettings.json
 
 # Debug files
 perf.data*
+
+# Never import host Git metadata, telemetry, SDKs or manually populated caches.
+.git
+**/.cache
+*.jsonl

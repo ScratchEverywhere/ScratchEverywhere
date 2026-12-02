@@ -1,5 +1,8 @@
-FROM debian:trixie AS main_builder
+FROM debian:trixie@sha256:913f6706df59a68922d1dd08f78c2476560a8d367897200a6005b00e5f67c2d5 AS main_builder
 ENV CATALOG_NON_INTERACTIVE=1
+ARG JOBS=2
+ARG SE_BUILD_COMMIT
+ENV JOBS=${JOBS} SE_BUILD_COMMIT=${SE_BUILD_COMMIT}
 WORKDIR /app
 
 # Match the Debian Trixie + GCC 15.3.0 / xsdk host build environment.
@@ -30,21 +33,13 @@ RUN git clone https://github.com/xenosworks/xsdk.git /opt/xsdk && \
     cd /opt/xsdk && \
     git checkout 9e6de98f6b5d737bce0fecd2864edae94bdd2637 && \
     git submodule update --init --recursive && \
-    PREFIX=/opt/xsdk-gcc WORK=/tmp/xsdk-gcc-work bash /opt/xsdk/tools/toolchain/build.sh && \
+    JOBS=${JOBS} PREFIX=/opt/xsdk-gcc WORK=/tmp/xsdk-gcc-work bash /opt/xsdk/tools/toolchain/build.sh && \
     rm -rf /tmp/xsdk-gcc-work && \
-    make -C /opt/xsdk -j"$(nproc)" TOOLCHAIN=/opt/xsdk-gcc/bin/powerpc-xsdk-elf- build/libxsdk.a
+    make -C /opt/xsdk -j"${JOBS}" TOOLCHAIN=/opt/xsdk-gcc/bin/powerpc-xsdk-elf- build/libxsdk.a
 
 COPY . .
 
-RUN cmake -B build-xbox360 -G Ninja \
-    -DCMAKE_TOOLCHAIN_FILE=cmake/xbox360-toolchain.cmake \
-    -DXSDK_ROOT=/opt/xsdk \
-    -DXSDK_TOOLCHAIN=/opt/xsdk-gcc \
-    -DCMAKE_BUILD_TYPE=Release && \
-    cmake --build build-xbox360 -j"$(nproc)"
+RUN test -n "$SE_BUILD_COMMIT" && scripts/ci/build-console.sh xbox360 /app/build-xbox360
 
 FROM scratch AS exporter
-COPY --from=main_builder /app/build-xbox360/scratch-xbox360.xex /
-COPY --from=main_builder /app/build-xbox360/xsdk-LICENSE.txt /
-COPY --from=main_builder /app/build-xbox360/xsdk-THIRD_PARTY_NOTICES.md /
-COPY --from=main_builder /app/build-xbox360/romfs /romfs
+COPY --from=main_builder /app/build-xbox360/dist/ /
