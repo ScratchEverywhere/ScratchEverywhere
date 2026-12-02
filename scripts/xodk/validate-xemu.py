@@ -2,7 +2,7 @@
 """Capture an isolated 64 MiB composite guest; screenshots require manual review."""
 import argparse,pathlib,subprocess,json,socket,time,os,shutil,re
 from PIL import Image
-p=argparse.ArgumentParser();p.add_argument('--iso',required=True);p.add_argument('--output',required=True);p.add_argument('--bios',default='/home/mikedev/Downloads/oxos_v0.6.1/OXOS/bios/bios_v0.6.1_256k.bin');p.add_argument('--seconds',type=int,default=25);a=p.parse_args()
+p=argparse.ArgumentParser();p.add_argument('--iso',required=True);p.add_argument('--output',required=True);p.add_argument('--bios',default='/home/mikedev/Downloads/oxos_v0.6.1/OXOS/bios/bios_v0.6.1_256k.bin');p.add_argument('--gdb-port',type=int);p.add_argument('--seconds',type=int,default=25);a=p.parse_args()
 out=pathlib.Path(a.output).resolve();out.mkdir(parents=True,exist_ok=True)
 ref=pathlib.Path('/home/mikedev/ScratchEverywhere/build/xemu-validation/og_64m_composite_proof')
 if not(out/'eeprom.bin').exists():shutil.copy2(ref/'eeprom.bin',out/'eeprom.bin')
@@ -12,6 +12,7 @@ config='[general]\nshow_welcome = false\n[sys]\nmem_limit = "64"\navpack = "comp
 qmp=out/'qmp.sock'
 if qmp.exists():raise RuntimeError('Refusing to reuse an existing QMP socket')
 cmd=['xemu','-config_path',str(out/'xemu.toml'),'-snapshot','-qmp',f'unix:{qmp},server=on,wait=off','-serial','file:'+str(out/'serial.log')]
+if a.gdb_port:cmd += ['-S','-gdb',f'tcp:127.0.0.1:{a.gdb_port}']
 with (out/'xemu.log').open('w') as log:
  proc=subprocess.Popen(cmd,env=dict(os.environ,SDL_VIDEODRIVER='offscreen'),stdout=log,stderr=subprocess.STDOUT)
  try:
