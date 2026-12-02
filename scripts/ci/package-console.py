@@ -43,7 +43,7 @@ sdk_provenance={}
 if a.platform=='xbox':sdk_provenance=meta
 else:
  sdk_root=pathlib.Path(cache['XSDK_ROOT'])
- sdk_provenance={'commit':subprocess.check_output(['git','-C',str(sdk_root),'rev-parse','HEAD'],text=True).strip(),'libxsdk_sha256':hashlib.sha256((sdk_root/'build/libxsdk.a').read_bytes()).hexdigest(),'compiler':subprocess.check_output([cache['CMAKE_CXX_COMPILER'],'--version'],text=True).splitlines()[0]}
+ sdk_provenance={'commit':subprocess.check_output(['git','-C',str(sdk_root),'rev-parse','HEAD'],text=True).strip(),'libxsdk_sha256':hashlib.sha256((sdk_root/'build/libxsdk.a').read_bytes()).hexdigest(),'compiler':subprocess.check_output([cache.get('CMAKE_CXX_COMPILER',str(pathlib.Path(cache['XSDK_TOOLCHAIN'])/'bin/powerpc-xsdk-elf-g++')),'--version'],text=True).splitlines()[0]}
 manifest={'sdk':sdk_provenance,'source_commit':cache.get('SE_BUILD_COMMIT',''),'platform':a.platform,'hardware_validation':'pending','configuration':{k:v for k,v in cache.items() if k.startswith('SE_')},'artifacts':{}}
 if (build/'inputs/INPUTS.json').exists():manifest['dependency_inputs']=json.loads((build/'inputs/INPUTS.json').read_text())
 for f in sorted(out.rglob('*')):

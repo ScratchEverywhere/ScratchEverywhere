@@ -5,7 +5,7 @@ build=$2
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 python3 "$root/scripts/ci/fetch-console-deps.py" --output "$build/inputs"
 case "$platform" in
- xbox360) toolchain="$root/cmake/xbox360-toolchain.cmake"; set -- "-DCMAKE_C_FLAGS_RELEASE=-O3 -DNDEBUG -g" "-DCMAKE_CXX_FLAGS_RELEASE=-O3 -DNDEBUG -g" ;;
+ xbox360) toolchain="$root/cmake/xbox360-toolchain.cmake"; set -- "-DXSDK_ROOT=${XSDK_ROOT:?Set XSDK_ROOT}" "-DXSDK_TOOLCHAIN=${XSDK_TOOLCHAIN:?Set XSDK_TOOLCHAIN}" "-DCMAKE_C_FLAGS_RELEASE=-O3 -DNDEBUG -g" "-DCMAKE_CXX_FLAGS_RELEASE=-O3 -DNDEBUG -g" ;;
  xbox) toolchain="$root/cmake/xodk-toolchain.cmake"; set -- ;;
  *) exit 2 ;;
 esac
