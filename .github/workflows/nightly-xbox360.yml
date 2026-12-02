@@ -32,6 +32,8 @@ jobs:
           context: .
           file: docker/Dockerfile.xbox360
           target: exporter
+          cache-from: type=gha,scope=xbox360-xsdk-9e6de98-gcc15.3.0
+          cache-to: type=gha,mode=max,scope=xbox360-xsdk-9e6de98-gcc15.3.0
           outputs: type=local,dest=dist-xbox360
           build-args: |
             SE_BUILD_COMMIT=${{ github.sha }}
