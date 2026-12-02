@@ -697,7 +697,7 @@ void Parser::loadInputsSb3(Block &block, Sprite *newSprite, const std::string &b
                     Parser::log(indentStr + "\t" + inputName + ": " + valueStr);
                 }
             } else {
-                if (!inputValue.is_null()) {
+                if (inputValue.is_string() && blockDatas.contains(inputValue.get<std::string>()) && blockDatas[inputValue.get<std::string>()].contains("opcode")) {
                     Parser::log(indentStr + "\t" + inputName + ":");
                     Block *newBlock = loadBlockSb3(newSprite, inputValue.get<std::string>(), blockDatas, &block, indent + 2);
 
@@ -715,13 +715,17 @@ void Parser::loadInputsSb3(Block &block, Sprite *newSprite, const std::string &b
                 }
             }
         } else if (type == 2 || type == 3) {
-            if (inputValue.is_array()) {
+            const bool variableReference = inputValue.is_array() && inputValue.size() > 2 && inputValue[0].is_number_integer() && (inputValue[0].get<int>() == 12 || inputValue[0].get<int>() == 13) && inputValue[1].is_string() && inputValue[2].is_string();
+            if (inputValue.is_array() && !variableReference) {
+                block.inputs.push_back({inputName, ParsedInput(Value::fromJson(inputValue))});
+                block.inputMap[inputName] = &block.inputs.back().second;
+            } else if (variableReference) {
                 block.inputs.push_back({inputName, ParsedInput(inputValue[2].get<std::string>())});
                 block.inputMap[inputName] = &block.inputs.back().second;
                 if (inputValue[0].get<int>() == 13) block.inputs.back().second.list = true;
                 Parser::log(indentStr + "\t" + inputName + ": var[" + inputValue[1].get<std::string>() + "]");
             } else {
-                if (!inputValue.is_null()) {
+                if (inputValue.is_string() && blockDatas.contains(inputValue.get<std::string>()) && blockDatas[inputValue.get<std::string>()].contains("opcode")) {
                     Parser::log(indentStr + "\t" + inputName + ":");
                     Block *newBlock = loadBlockSb3(newSprite, inputValue.get<std::string>(), blockDatas, &block, indent + 2);
 
