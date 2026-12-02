@@ -12,9 +12,6 @@ namespace OS {
 bool toExit = false;
 bool loadedSettings = false;
 std::string *customProjectsPath = nullptr;
-namespace {
-bool netReady = false;
-}
 
 bool init() {
     toExit = false;
@@ -33,7 +30,6 @@ bool init() {
             xsdk_thread_sleep(50);
         }
         if (addrErr == 0) {
-            netReady = true;
             Log::initNetworkTrace();
         }
     }
@@ -60,9 +56,12 @@ std::string getScratchFolderLocation() { return getConfigFolderLocation(); }
 std::string getPlatform() { return "Xbox 360"; }
 bool isEnhancedPlatform() { return false; }
 bool isOnline() {
-    if (!netReady) return false;
+    // XSDK/XAM owns the network for the title's lifetime. Socket references and
+    // optional telemetry must not determine the availability reported to menus.
     uint32_t link = 0;
-    return xsdk_net_link(&link) == 0 && (link & XSDK_NET_LINK_ACTIVE) != 0;
+    struct in_addr addr{};
+    return xsdk_net_link(&link) == 0 && (link & XSDK_NET_LINK_ACTIVE) != 0 &&
+           xsdk_net_address(&addr) == 0;
 }
 bool initWifi() {
     if (isOnline()) return true;
@@ -71,7 +70,6 @@ bool initWifi() {
     if (linkErr != 0 || (link & XSDK_NET_LINK_ACTIVE) == 0) {
         Log::logWarning("Xbox 360 network link unavailable (err=" + std::to_string(linkErr) +
                         ", link=0x" + std::to_string(link) + ")");
-        netReady = false;
         return false;
     }
     struct in_addr addr{};
@@ -83,17 +81,17 @@ bool initWifi() {
     }
     if (addrErr != 0) {
         Log::logWarning("Xbox 360 network address unavailable (err=" + std::to_string(addrErr) + ")");
-        netReady = false;
         return false;
     }
-    netReady = true;
     Log::log("Xbox 360 network initialized");
 #ifdef SE_TRACE_LOG_HOST
     Log::initNetworkTrace();
 #endif
     return true;
 }
-void deInitWifi() { netReady = false; }
+void deInitWifi() {
+    // Releasing the final socket user does not stop XAM's title-wide network.
+}
 std::string getUsername() {
     uint32_t userIndex = 0;
     char gamertag[XSDK_XAM_GAMERTAG_BYTES]{};
