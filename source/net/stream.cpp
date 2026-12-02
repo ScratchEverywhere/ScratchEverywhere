@@ -10,6 +10,8 @@ static std::string lower(std::string s) {
 }
 
 bool NetUrl::parse(const std::string &input, NetUrl &out) {
+    // URL bytes become HTTP request lines/headers. Reject header injection.
+    if (std::any_of(input.begin(), input.end(), [](unsigned char c) { return c <= 0x20 || c == 0x7f; })) return false;
     size_t schemeEnd = input.find("://");
     if (schemeEnd == std::string::npos) return false;
 
@@ -70,6 +72,10 @@ bool NetUrl::parse(const std::string &input, NetUrl &out) {
 NetUrl NetUrl::resolve(const std::string &location, bool *ok) const {
     NetUrl result = *this;
     if (ok) *ok = true;
+    if (std::any_of(location.begin(), location.end(), [](unsigned char c) { return c <= 0x20 || c == 0x7f; })) {
+        if (ok) *ok = false;
+        return result;
+    }
 
     if (location.find("://") != std::string::npos) {
         if (!NetUrl::parse(location, result) && ok) *ok = false;

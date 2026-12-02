@@ -6,6 +6,7 @@
 #include <cctype>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 
 namespace {
 
@@ -19,6 +20,19 @@ std::string trim(const std::string &s) {
     if (a == std::string::npos) return "";
     size_t b = s.find_last_not_of(" \t");
     return s.substr(a, b - a + 1);
+}
+
+bool parseSize(const std::string &text, unsigned base, size_t &size) {
+    if (text.empty()) return false;
+    size = 0;
+    for (unsigned char c : text) {
+        unsigned digit = c >= '0' && c <= '9' ? c - '0' :
+                         c >= 'a' && c <= 'f' ? c - 'a' + 10 :
+                         c >= 'A' && c <= 'F' ? c - 'A' + 10 : base;
+        if (digit >= base || size > (std::numeric_limits<size_t>::max() - digit) / base) return false;
+        size = size * base + digit;
+    }
+    return true;
 }
 
 class Reader {
@@ -105,8 +119,8 @@ bool readChunked(Reader &reader, const HttpSink &sink) {
         if (!reader.readLine(line)) return false;
         size_t semi = line.find(';');
         std::string hex = trim(line.substr(0, semi));
-        if (hex.empty() || hex.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos) return false;
-        size_t size = (size_t)strtoull(hex.c_str(), nullptr, 16);
+        size_t size;
+        if (!parseSize(hex, 16, size)) return false;
 
         if (size == 0) {
             do {
@@ -127,7 +141,7 @@ enum class Result { Done,
 Result request(const NetUrl &url, const HttpSink &sink, HttpResponse &response, const HttpOptions &options, std::string &location) {
     NetStream stream;
     if (!stream.open(url, std::min(options.timeoutMs, 15000))) {
-        response.error = "Could not connect to " + url.host;
+        response.error = "Could not connect to " + url.host + ": " + stream.error();
         return Result::Failed;
     }
 
@@ -202,13 +216,12 @@ Result request(const NetUrl &url, const HttpSink &sink, HttpResponse &response, 
     if (te != response.headers.end() && toLower(te->second).find("chunked") != std::string::npos) {
         ok = readChunked(reader, sink);
     } else if (cl != response.headers.end()) {
-        char *end = nullptr;
-        unsigned long long n = strtoull(cl->second.c_str(), &end, 10);
-        if (end == cl->second.c_str()) {
+        size_t n;
+        if (!parseSize(cl->second, 10, n)) {
             response.error = "Bad Content-Length";
             return Result::Failed;
         }
-        ok = reader.readBody((size_t)n, sink);
+        ok = reader.readBody(n, sink);
     } else {
         ok = reader.readUntilClose(sink);
     }
@@ -253,11 +266,16 @@ bool Http::get(const std::string &urlStr, const HttpSink &sink, HttpResponse &re
             break;
         }
         bool ok;
-        url = url.resolve(location, &ok);
-        if (!ok || (url.scheme != "http" && url.scheme != "https")) {
+        const NetUrl next = url.resolve(location, &ok);
+        if (!ok || (next.scheme != "http" && next.scheme != "https")) {
             response.error = "Bad redirect target";
             break;
         }
+        if (url.secure() && !next.secure()) {
+            response.error = "Refusing HTTPS redirect to plaintext HTTP";
+            break;
+        }
+        url = next;
     }
 
     SE_Socket::deinit();
