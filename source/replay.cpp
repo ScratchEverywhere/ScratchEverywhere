@@ -1,5 +1,8 @@
 // Replay / record support, following REPLAY.md of the scratch-bench `project-speed` branch.
 #include "replay.hpp"
+
+#ifdef SE_REPLAY_SUPPORTED
+
 #include "blockExecutor.hpp"
 #include "bytecode_executor.hpp"
 #include "runtime.hpp"
@@ -17,7 +20,6 @@
 #include <os.hpp>
 #include <set>
 #include <thread>
-#include <unistd.h>
 #include <vector>
 
 using nlohmann::json;
@@ -548,3 +550,5 @@ void finishRecording() {
 }
 
 } // namespace Replay
+
+#endif
