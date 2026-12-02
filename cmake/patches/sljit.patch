@@ -891,3 +891,10 @@ diff --git a/sljit_src/sljitNativePPC_common.c b/sljit_src/sljitNativePPC_common
  	if ((type & 0xff) != SLJIT_CALL_REG_ARG)
  		FAIL_IF(call_with_args(compiler, arg_types, &src));
  #endif
+
+diff --git a/sljit_src/sljitLir.c b/sljit_src/sljitLir.c
+--- a/sljit_src/sljitLir.c
++++ b/sljit_src/sljitLir.c
+@@ -29 +29 @@
+-#ifdef _WIN32
++#if defined(_WIN32) && !defined(XODK)
