@@ -37,10 +37,18 @@ for base in [build/'inputs',build/'inputs/cache',build/'.cache/catalog']:
  if not base.exists():continue
  for directory in base.iterdir():
   if not directory.is_dir() or directory.name in ['cache','catalog','recipes']:continue
-  for pattern in ['LICENSE*','COPYING*','UNLICENSE*','src/LICENSE*','src/COPYING*']:
+  for pattern in ['LICENSE*','COPYING*','COPYRIGHT*','UNLICENSE*','src/LICENSE*','src/COPYING*','src/COPYRIGHT*']:
    for f in directory.glob(pattern):
     if f.is_file():
      dest=out/'licenses/dependencies'/directory.name/f.relative_to(directory);dest.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(f,dest)
+font_notice=root/'gfx/ingame/fonts/ScratchSavers-OFL.txt'
+(out/'licenses/assets').mkdir(parents=True,exist_ok=True)
+shutil.copy2(font_notice,out/'licenses/assets/ScratchSavers-OFL.txt')
+if a.platform=='xbox':
+ lua_notice=build/'_deps_cache/lua-5.1.5/lua-5.1.5/COPYRIGHT'
+ if not lua_notice.is_file():raise RuntimeError('Lua 5.1.5 copyright notice missing')
+ (out/'licenses/dependencies/lua51').mkdir(parents=True,exist_ok=True)
+ shutil.copy2(lua_notice,out/'licenses/dependencies/lua51/COPYRIGHT')
 shutil.copy2(build/'version_config.h',out/'symbols/version_config.h')
 sdk_provenance={}
 if a.platform=='xbox':sdk_provenance=meta
