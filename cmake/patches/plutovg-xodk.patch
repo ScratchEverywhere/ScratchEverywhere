@@ -1,0 +1,13 @@
+--- a/source/plutovg-private.h
++++ b/source/plutovg-private.h
+@@ -6 +6 @@
+-#if defined(_WIN32)
++#if defined(_WIN32) && !defined(XODK)
+--- a/source/plutovg-font.c
++++ b/source/plutovg-font.c
+@@ -111 +111 @@
+-#if defined(_WIN32)
++#if defined(_WIN32) && !defined(XODK)
+@@ -1036 +1036 @@
+-#if defined(_WIN32)
++#if defined(_WIN32) && !defined(XODK)

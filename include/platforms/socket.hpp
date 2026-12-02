@@ -29,6 +29,9 @@ class SE_EXPORT SE_Socket {
     bool waitReadable(int timeoutMs);
 
     void close();
+#ifdef XODK
+    int releaseNativeHandle(); // Transfer ownership to the public XODK TLS API.
+#endif
 
   private:
     struct Impl;

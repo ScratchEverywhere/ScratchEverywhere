@@ -10,6 +10,15 @@
 #include <renderer.hpp>
 #include <runtime.hpp>
 
+#if defined(XODK)
+#include <xodk/input/usb.hpp>
+#include <xodk/input/xid.hpp>
+static constexpr int CONTROLLER_DEADZONE_X=10000,CONTROLLER_DEADZONE_Y=18000,CONTROLLER_DEADZONE_TRIGGER=30;
+static uint8_t s_padRawData[32]{};
+static bool s_hasPadData=false;
+static xodk::input::xid::Device *s_activePadDev=nullptr;
+static void ensureUsbStack() { xodk::input::usb::Start();xodk::input::xid::RegisterDriver(); }
+#else
 #ifdef __XBOX__
 #include <hal/debug.h>
 #include <usbh_lib.h>
@@ -80,6 +89,7 @@ static void ensureUsbStack() {
     }
 }
 #endif
+#endif
 
 InputDevice_Xbox::InputDevice_Xbox() {
     Input::setControllerType(ControllerType::Xbox);
@@ -108,6 +118,13 @@ void InputDevice_Xbox::getInput() {
     Input::mousePointer.isMoving = false;
 
 #ifdef __XBOX__
+#if defined(XODK)
+    xodk::input::usb::PollHubs();
+    s_activePadDev=xodk::input::xid::FirstDevice();
+    while(s_activePadDev && xodk::input::xid::GetClass(s_activePadDev)!=xodk::input::xid::DeviceClass::GAME_CONTROLLER)
+        s_activePadDev=xodk::input::xid::NextDevice(s_activePadDev);
+    s_hasPadData=s_activePadDev && xodk::input::xid::PeekReport(s_activePadDev,s_padRawData,sizeof(s_padRawData))>=20;
+#else
     usbh_pooling_hubs();
 
     if (!s_activePadDev) {
@@ -123,6 +140,7 @@ void InputDevice_Xbox::getInput() {
         }
     }
 
+#endif
     if (s_activePadDev && s_hasPadData) {
         uint8_t report[32];
         memcpy(report, s_padRawData, sizeof(report));

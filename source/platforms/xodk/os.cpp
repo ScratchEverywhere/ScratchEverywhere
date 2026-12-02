@@ -1,0 +1,30 @@
+#include <cstdio>
+#include <filesystem>
+#include <os.hpp>
+#include <xodk.hpp>
+extern "C" const unsigned long xodk_main_thread_stack_size = 512 * 1024;
+namespace OS {
+bool toExit = false, loadedSettings = false;
+std::string *customProjectsPath = nullptr;
+bool init() {
+    xodk::console::storage::MountHardDiskDrives();
+    std::error_code error;
+    std::filesystem::create_directories(getConfigFolderLocation(), error);
+    return !error;
+}
+void deinit() {
+    delete customProjectsPath;
+    customProjectsPath = nullptr;
+    xodk::network::Shutdown();
+}
+std::string getFilesystemRootPrefix() { return "D:\\"; }
+std::string getRomFSLocation() { return ""; }
+std::string getConfigFolderLocation() { return "E:\\ScratchEverywhere\\"; }
+std::string getScratchFolderLocation() { return getConfigFolderLocation(); }
+std::string getPlatform() { return "Xbox"; }
+bool isEnhancedPlatform() { return xodk::runtime::memory::GetTotalMemoryBytes() > 64u * 1024u * 1024u; }
+bool isOnline() { return xodk::network::IsStarted() && xodk::network::GetAddresses().address != xodk::network::ANY_ADDRESS; }
+bool initWifi() { return xodk::network::Initialize(nullptr) == xodk::network::InitializeResult::SUCCESS; }
+void deInitWifi() {} // The title owns the shared network; individual requests do not.
+std::string getUsername() { return "Player"; }
+} // namespace OS

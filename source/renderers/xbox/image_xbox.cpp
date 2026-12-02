@@ -40,8 +40,12 @@
 #endif
 
 #ifdef __XBOX__
+#if defined(XODK)
+#include <platforms/xodk/compat.hpp>
+#else
 #include <windows.h>
 #include <xboxkrnl/xboxkrnl.h>
+#endif
 #endif
 
 static constexpr int TILE_SIZE = 256;

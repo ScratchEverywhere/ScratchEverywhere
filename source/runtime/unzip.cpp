@@ -36,7 +36,7 @@
 #include <renderers/xbox/image_xbox.hpp>
 #endif
 
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(XODK)
 #define NOMINMAX
 #include <windows.h>
 #else
@@ -76,11 +76,7 @@ std::string Unzip::getLoadingState() {
 UnzipShared<bool> Unzip::threadFinished = false;
 std::string Unzip::filePath = "";
 std::unique_ptr<ZipArchive> Unzip::zipArchive;
-#ifdef __XBOX__
-std::vector<char, DefaultInitAllocator<char>> Unzip::zipBuffer;
-#else
-std::vector<char> Unzip::zipBuffer;
-#endif
+Unzip::ZipBuffer Unzip::zipBuffer;
 std::unique_ptr<ProjectLoader> Unzip::loader;
 std::optional<ProjectFormat> Unzip::unpackedFormatHint;
 ProjectFormat Unzip::currentFormat = ProjectFormat::SB3;
@@ -252,7 +248,7 @@ void projectLoaderThread(void *data) {
 }
 
 void loadInitialImages() {
-#ifdef __XBOX__
+#if defined(__XBOX__) && !defined(XODK)
     Unzip::setLoadingState(TranslationManager::getTranslation("ui.loading.images"));
     const std::string missingName = "SE__Missingno";
     if (Scratch::costumeImages.find(missingName) == Scratch::costumeImages.end()) {
@@ -475,6 +471,9 @@ bool Unzip::load() {
             Render::beginFrame(1, 0, 0, 0);
             MenuManager::render();
             Render::endFrame();
+#if defined(__XBOX__) && !defined(XODK)
+            SE_Thread::sleep(10);
+#endif
         }
 
         MenuManager::toUnload = MenuId::LoadingMenu;

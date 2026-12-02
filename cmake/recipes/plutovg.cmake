@@ -17,6 +17,10 @@ function(_recipe_plutovg_source)
         set(PLUTOVG_PATCHES PATCHES "${CMAKE_CURRENT_SOURCE_DIR}/cmake/patches/plutovg.patch")
     endif()
 
+    if(XODK)
+        list(APPEND PLUTOVG_PATCHES "${CMAKE_CURRENT_SOURCE_DIR}/cmake/patches/plutovg-xodk.patch")
+    endif()
+
     cl_import_source(
         NAME plutovg
         URL https://github.com/sammycage/plutovg/archive/refs/tags/${PLUTOVG_TAG}.tar.gz
@@ -26,7 +30,9 @@ function(_recipe_plutovg_source)
 
     # Not all platforms need these but there's no harm in adding them since we don't need a multithreaded plutovg
     if(TARGET plutovg)
-        target_compile_definitions(plutovg PRIVATE __STDC_NO_THREADS__ __STDC_NO_ATOMICS__)
+        if(NOT XODK)
+            target_compile_definitions(plutovg PRIVATE __STDC_NO_THREADS__ __STDC_NO_ATOMICS__)
+        endif()
         if(XBOX)
             target_compile_definitions(plutovg PRIVATE PLUTOVG_DISABLE_FONT_FACE_CACHE_LOAD=1)
         endif()

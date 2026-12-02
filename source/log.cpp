@@ -22,6 +22,9 @@
 
 #ifdef __XBOX__
 #include <direct.h>
+#if defined(XODK)
+#include <platforms/xodk/compat.hpp>
+#else
 #include <hal/debug.h>
 #include <stdio.h>
 #include <windows.h>
@@ -31,6 +34,7 @@
 #include <runtime/udp_trace.hpp>
 #endif
 #include <xboxkrnl/xboxkrnl.h>
+#endif
 #endif
 
 /**

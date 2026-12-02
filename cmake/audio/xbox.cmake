@@ -1,3 +1,6 @@
+if(XODK)
+    return() # Native APU implementation is in platforms/xodk/audio.cpp.
+endif()
 if(NOT TARGET nxaudio)
     include(FetchContent)
     set(NXAUDIO_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)

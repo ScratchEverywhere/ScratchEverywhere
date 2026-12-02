@@ -138,6 +138,6 @@ void setTexturePoolUsage(size_t (*usedBytes)());
 #endif
 } // namespace OS
 
-#ifdef __XBOX__
+#if defined(__XBOX__) && !defined(XODK)
 #include "xbox/xbox_iostream_injector.hpp"
 #endif

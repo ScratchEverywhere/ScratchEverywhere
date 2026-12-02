@@ -1,5 +1,5 @@
 # Xbox (nxdk) NV2A direct windowing backend
-if(XBOX)
+if(XBOX AND NOT XODK)
     target_include_directories(windowing_interface INTERFACE
         ${NXDK_DIR}/lib/usb/libusbohci/inc
         ${NXDK_DIR}/lib/usb/libusbohci_xbox

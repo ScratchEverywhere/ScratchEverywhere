@@ -26,9 +26,15 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#if !defined(XODK)
 #include <hal/video.h>
+#endif
+#if defined(XODK)
+#include <platforms/xodk/compat.hpp>
+#else
 #include <windows.h>
 #include <xboxkrnl/xboxkrnl.h>
+#endif
 
 #undef min
 #undef max
@@ -76,10 +82,12 @@ static inline void nv2a_cache_flush() {
 #ifdef __XBOX__
     NV2A_PROF(const uint64_t t0 = nv2aTsc());
     __asm__ __volatile__("sfence" ::: "memory");
+#if !defined(XODK)
     VIDEOREG(NV_PFB_WC_CACHE) |= NV_PFB_WC_CACHE_FLUSH_TRIGGER;
     while (VIDEOREG(NV_PFB_WC_CACHE) & NV_PFB_WC_CACHE_FLUSH_IN_PROGRESS) {
         __asm__ __volatile__("pause");
     }
+#endif
     NV2A_PROF(s_prof.flush += nv2aTsc() - t0);
 #endif
 }
@@ -132,6 +140,9 @@ void Renderer_Xbox::initVideo() {
     s_nv2aVideoSettings.supports480p = supports480p;
     s_nv2aVideoSettings.supports1080i = supports1080i;
 
+#if defined(XODK)
+    s_nv2aVideoSettings.avPackType = static_cast<uint32_t>(xodk::graphics::video::GetAvPack());
+#else
     ULONG smcAvPack = 0;
     NTSTATUS smbStatus = HalReadSMBusValue(0x20, 0x04, FALSE, &smcAvPack);
     uint32_t resolvedPack = AV_PACK_NONE;
@@ -142,6 +153,8 @@ void Renderer_Xbox::initVideo() {
         resolvedPack = static_cast<uint32_t>(encoderSettings & VIDEO_ADAPTER_MASK);
     }
     s_nv2aVideoSettings.avPackType = resolvedPack;
+
+#endif
 
     bool can720p = false;
     if (supports720p && (s_nv2aVideoSettings.avPackType == AV_PACK_HDTV || s_nv2aVideoSettings.avPackType == AV_PACK_VGA)) {
@@ -1431,7 +1444,11 @@ static void ensureMainTarget() {
     p = pb_push1(p, NV097_SET_SURFACE_PITCH,
                  XGU_MASK(NV097_SET_SURFACE_PITCH_COLOR, pb_back_buffer_pitch()) |
                      XGU_MASK(NV097_SET_SURFACE_PITCH_ZETA, pb_back_buffer_width() * 4));
+    #if defined(XODK)
+    p = pb_push1(p, NV097_SET_SURFACE_COLOR_OFFSET, xodk::runtime::memory::GetPhysicalAddress(xodk::graphics::gpu::GetBackBuffer()));
+#else
     p = pb_push1(p, NV097_SET_SURFACE_COLOR_OFFSET, 0);
+#endif
     p = pb_push1(p, NV097_SET_SURFACE_CLIP_HORIZONTAL,
                  XGU_MASK(NV097_SET_SURFACE_CLIP_HORIZONTAL_WIDTH, pb_back_buffer_width()) |
                      XGU_MASK(NV097_SET_SURFACE_CLIP_HORIZONTAL_X, 0));

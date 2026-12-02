@@ -3,7 +3,7 @@
 #include <cstddef>
 #include <ctime>
 
-#if defined(__XBOX__)
+#if defined(__XBOX__) && !defined(XODK)
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -14,7 +14,7 @@ namespace {
 double virtualUnixMs = -1;
 
 std::tm localCalendar() {
-#if defined(__XBOX__)
+#if defined(__XBOX__) && !defined(XODK)
     // NXDK's localtime() is a stub returning nullptr. Use its implemented
     // calendar API, which also applies the console's timezone settings.
     SYSTEMTIME now;
@@ -32,7 +32,7 @@ std::tm localCalendar() {
     if (virtualUnixMs >= 0) {
         const time_t virtualTime = static_cast<time_t>(virtualUnixMs / 1000.0);
         std::tm calendar{};
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(XODK)
         gmtime_s(&calendar, &virtualTime);
 #else
         gmtime_r(&virtualTime, &calendar);
@@ -74,7 +74,7 @@ int TimeSE::getYear() {
 }
 
 double TimeSE::getDaysSince2000() {
-#if defined(__XBOX__)
+#if defined(__XBOX__) && !defined(XODK)
     // Scratch VM's timezone adjustment makes this elapsed UTC time since
     // 2000-01-01T00:00:00Z. NXDK's mktime() is also an unimplemented stub.
     FILETIME now;
