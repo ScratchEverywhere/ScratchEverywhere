@@ -8,11 +8,12 @@ cache={}
 for line in (build/'CMakeCache.txt').read_text().splitlines():
  if '=' in line and not line.startswith(('#','//')):
   k,v=line.split('=',1);cache[k.split(':')[0]]=v
-for k in ['SE_AUDIO','SE_JIT','SE_DOWNLOAD','SE_CLOUDVARS','SE_DECTALK','SE_SVG','SE_BITMAP','SE_MENU','SE_CUSTOM_EXTENSIONS']:
+for k in ['SE_AUDIO','SE_JIT','SE_DOWNLOAD','SE_CLOUDVARS','SE_DECTALK','SE_SVG','SE_BITMAP','SE_MENU']:
  if cache.get(k)!='ON':raise RuntimeError('Production feature missing: '+k)
 if not re.fullmatch('[0-9a-f]{40}',cache.get('SE_BUILD_COMMIT','')):raise RuntimeError('Exact source commit is required')
 out.mkdir(parents=True);(out/'symbols').mkdir();shutil.copy2(root/'LICENSE',out/'ScratchEverywhere-LICENSE.txt')
 if a.platform=='xbox':
+ if cache.get('SE_CUSTOM_EXTENSIONS')!='ON':raise RuntimeError('XODK custom extensions must remain enabled')
  sdk=pathlib.Path(cache['XODK_ROOT'])
  if (sdk/'SE-EMULATOR-ONLY.json').exists() or cache.get('SE_XODK_ALLOW_TEST_ENTROPY','OFF')!='OFF':raise RuntimeError('Emulator test SDK forbidden')
  meta=json.loads((sdk/'SE-TIMEOUT-EXTENSION.json').read_text())
@@ -24,6 +25,7 @@ if a.platform=='xbox':
  shutil.copytree(build/'xbox',out/'title');shutil.copy2(build/'scratch-xbox.iso',out/'scratch-xbox.iso');shutil.copy2(build/'scratch-xbox-symbols.elf',out/'symbols/scratch-xbox-symbols.elf');shutil.copy2(build/'scratch-xbox.exe',out/'symbols/scratch-xbox.exe')
  shutil.copy2(sdk/'THIRD_PARTY.md',out/'XODK-THIRD-PARTY.md');shutil.copytree(sdk/'LICENSES',out/'licenses/XODK');shutil.copy2(sdk/'SE-TIMEOUT-EXTENSION.json',out/'SDK-TIMEOUT-EXTENSION.json')
 else:
+ if cache.get('SE_CUSTOM_EXTENSIONS','OFF')!='OFF':raise RuntimeError('Xbox 360 custom extensions differ from frozen platform policy')
  if cache.get('SE_SMART_TEXTURES')!='OFF' or cache.get('SE_SOUND_CACHE_MB')!='48' or cache.get('SE_SOUND_CACHE')!='ON':raise RuntimeError('Frozen production policy mismatch')
  shutil.copy2(build/'scratch-xbox360.xex',out/'scratch-xbox360.xex');shutil.copy2(build/'scratch-xbox360',out/'symbols/scratch-xbox360.elf');shutil.copytree(build/'romfs',out/'romfs')
  for name in ['xsdk-LICENSE.txt','xsdk-THIRD_PARTY_NOTICES.md']:shutil.copy2(build/name,out/name)
