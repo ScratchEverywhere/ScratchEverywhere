@@ -67,3 +67,17 @@ if(EXISTS "${XODK_ROOT}/SE-EMULATOR-ONLY.json" AND NOT SE_XODK_ALLOW_TEST_ENTROP
     message(FATAL_ERROR "Emulator-only entropy SDK refused; never use for hardware artifacts")
 endif()
 list(APPEND CMAKE_TRY_COMPILE_PLATFORM_VARIABLES SE_XODK_ALLOW_TEST_ENTROPY)
+
+# Production must retain the exact official RNG object, even if a marker is lost.
+if(NOT SE_XODK_ALLOW_TEST_ENTROPY)
+    execute_process(COMMAND "${XODK_LLVM}/bin/llvm-ar" p "${XODK_ROOT}/lib/libxodk.a" random.cpp.o
+        OUTPUT_FILE "${CMAKE_BINARY_DIR}/xodk-random-provenance.o" RESULT_VARIABLE _rng_result)
+    file(SHA256 "${CMAKE_BINARY_DIR}/xodk-random-provenance.o" _rng_hash)
+    if(NOT _rng_result EQUAL 0 OR NOT _rng_hash STREQUAL "90e3b354582c2fa20259f6e69e25204326920662934d8c4443f842c315b0aba8")
+        message(FATAL_ERROR "Production XODK RNG differs from official v0.1.3")
+    endif()
+endif()
+execute_process(COMMAND "${XODK_LLVM}/bin/clang" -dumpversion OUTPUT_VARIABLE _llvm_version OUTPUT_STRIP_TRAILING_WHITESPACE)
+if(NOT _llvm_version STREQUAL "21.1.8")
+    message(FATAL_ERROR "Production XODK builds require LLVM 21.1.8")
+endif()

@@ -1,55 +1,17 @@
-FROM debian:trixie AS main_builder
+FROM debian:trixie@sha256:913f6706df59a68922d1dd08f78c2476560a8d367897200a6005b00e5f67c2d5 AS main_builder
 ENV CATALOG_NON_INTERACTIVE=1
-WORKDIR /app
-
-# I'm brute-forcing this to use the exact same dependencies that my local machine uses.
+ARG JOBS=2
+ARG SE_BUILD_COMMIT
+ENV JOBS=${JOBS} SE_BUILD_COMMIT=${SE_BUILD_COMMIT}
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential \
-    cmake \
-    clang-19 \
-    lld-19 \
-    llvm-19 \
-    bison \
-    flex \
-    git \
-    curl \
-    ca-certificates \
-    python3 && \
-    ln -sf /usr/bin/clang-19 /usr/bin/clang && \
-    ln -sf /usr/bin/clang++-19 /usr/bin/clang++ && \
-    ln -sf /usr/bin/lld-19 /usr/bin/lld && \
-    ln -sf /usr/bin/ld.lld-19 /usr/bin/ld.lld && \
-    ln -sf /usr/bin/llvm-dlltool-19 /usr/bin/llvm-dlltool && \
-    ln -sf /usr/bin/llvm-lib-19 /usr/bin/llvm-lib && \
-    ln -sf /usr/bin/llvm-ar-19 /usr/bin/llvm-ar && \
-    ln -sf /usr/bin/llvm-objcopy-19 /usr/bin/llvm-objcopy && \
-    ln -sf /usr/bin/llvm-strip-19 /usr/bin/llvm-strip && \
-    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable --profile minimal && \
+    build-essential cmake ninja-build git ca-certificates python3 binutils xz-utils patch && \
     rm -rf /var/lib/apt/lists/*
-
-# Point to the NXDK toolchain used by the container.
-ENV NXDK_DIR=/app/nxdk
-ENV PATH="/app/nxdk/bin:/root/.cargo/bin:$PATH"
-
-# Clone the github.com/xboxDev/nxdk repository
-RUN git clone https://github.com/xboxDev/nxdk.git /app/nxdk && \
-    cd /app/nxdk && \
-    git checkout 14d5ee97e73347c973f1f57b68b79ec08c9e77f2 && \
-    git submodule update --init --recursive
-
+WORKDIR /app
+COPY scripts/xodk/acquire-sdk.py scripts/xodk/build-sdk-timeout.py /app/scripts/xodk/
+RUN python3 scripts/xodk/acquire-sdk.py --output /opt/xodk-v0.1.3
+ENV XODK_ROOT=/opt/xodk-v0.1.3/production
+ENV XODK_LLVM=/opt/xodk-v0.1.3/llvm
 COPY . .
-
-# Apply the NXDK compatibility patch. CMake fetches nxaudio separately.
-RUN cd /app/nxdk && patch -p1 < /app/cmake/patches/nxdk.patch
-
-# Create a build-xbox directory and run the necessary cmake commands
-RUN mkdir build-xbox && cd build-xbox && \
-    cmake .. -DCMAKE_TOOLCHAIN_FILE="$NXDK_DIR/share/toolchain-nxdk.cmake" \
-    -DXBOX=ON \
-    -DCMAKE_BUILD_TYPE=Release && \
-    cmake --build . -j$(nproc)
-
-# Export the iso_root folder's contents as well as SE.iso
+RUN test -n "$SE_BUILD_COMMIT" && scripts/ci/build-console.sh xbox /app/build-xbox
 FROM scratch AS exporter
-COPY --from=main_builder /app/build-xbox/scratch-xbox.iso /
-COPY --from=main_builder /app/build-xbox/default.xbe /
+COPY --from=main_builder /app/build-xbox/dist/ /

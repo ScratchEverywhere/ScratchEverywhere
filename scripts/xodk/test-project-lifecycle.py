@@ -7,11 +7,11 @@ This verifies the loader/lifecycle, not controller button input. Only short
 import pathlib,subprocess,time,json,socket,re,os
 from PIL import Image
 import argparse
-p=argparse.ArgumentParser();p.add_argument('--output',default='build/xemu-app-lifecycle-04');p.add_argument('--build',default='build/xodk-app');p.add_argument('--sdk',default='build/xodk-sdk');a=p.parse_args()
+p=argparse.ArgumentParser();p.add_argument('--output',default='build/xemu-app-lifecycle-04');p.add_argument('--build',default='build/xodk-app');p.add_argument('--sdk',default='build/xodk-sdk');p.add_argument('--project',required=True);a=p.parse_args()
 root=pathlib.Path(__file__).resolve().parents[2];out=(root/a.output).resolve();out.mkdir(parents=True,exist_ok=True)
 app=(root/a.build).resolve();sdk=(root/a.sdk).resolve()
 import shutil
-project=pathlib.Path('/home/mikedev/ScratchEverywhere/build/xbox360-release-validation-kit/projects/Look Effects Test.sb3')
+project=pathlib.Path(a.project).resolve()
 staging=out/'title';shutil.copytree(app/'xbox',staging)
 for name in ['p.sb3','q.sb3']:shutil.copy2(project,staging/name)
 subprocess.run([str(sdk/'bin/extract-xiso'),'-c',str(staging),str(out/'lifecycle.iso')],check=True)

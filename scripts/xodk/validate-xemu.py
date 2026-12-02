@@ -2,11 +2,12 @@
 """Capture an isolated 64 MiB composite guest; screenshots require manual review."""
 import argparse,pathlib,subprocess,json,socket,time,os,shutil,re
 from PIL import Image
-p=argparse.ArgumentParser();p.add_argument('--iso',required=True);p.add_argument('--output',required=True);p.add_argument('--bios',default='/home/mikedev/Downloads/oxos_v0.6.1/OXOS/bios/bios_v0.6.1_256k.bin');p.add_argument('--gdb-port',type=int);p.add_argument('--seconds',type=int,default=25);a=p.parse_args()
+p=argparse.ArgumentParser();p.add_argument('--iso',required=True);p.add_argument('--output',required=True);p.add_argument('--bios',default=os.environ.get('XEMU_BIOS'));p.add_argument('--gdb-port',type=int);p.add_argument('--seconds',type=int,default=25);p.add_argument('--bootrom',default=os.environ.get('XEMU_BOOTROM'));p.add_argument('--hdd',default=os.environ.get('XEMU_HDD'));p.add_argument('--eeprom',default=os.environ.get('XEMU_EEPROM'));a=p.parse_args()
+for field in ['bios','bootrom','hdd','eeprom']:
+ if not getattr(a,field):p.error('--'+field+' or XEMU_'+field.upper()+' is required')
 out=pathlib.Path(a.output).resolve();out.mkdir(parents=True,exist_ok=True)
-ref=pathlib.Path('/home/mikedev/ScratchEverywhere/build/xemu-validation/og_64m_composite_proof')
-if not(out/'eeprom.bin').exists():shutil.copy2(ref/'eeprom.bin',out/'eeprom.bin')
-files={'bootrom_path':'/home/mikedev/xemu/XBOX/BIOS/mcpx_1.0.bin','flashrom_path':str(pathlib.Path(a.bios).resolve()),'hdd_path':str(ref/'xbox_hdd.qcow2'),'eeprom_path':str(out/'eeprom.bin'),'dvd_path':str(pathlib.Path(a.iso).resolve())}
+if not(out/'eeprom.bin').exists():shutil.copy2(a.eeprom,out/'eeprom.bin')
+files={'bootrom_path':str(pathlib.Path(a.bootrom).resolve()),'flashrom_path':str(pathlib.Path(a.bios).resolve()),'hdd_path':str(pathlib.Path(a.hdd).resolve()),'eeprom_path':str(out/'eeprom.bin'),'dvd_path':str(pathlib.Path(a.iso).resolve())}
 config='[general]\nshow_welcome = false\n[sys]\nmem_limit = "64"\navpack = "composite"\n[sys.files]\n'+''.join(k+' = '+json.dumps(v)+'\n' for k,v in files.items())+'\n[net]\nenable = true\nbackend = "nat"\n'
 (out/'xemu.toml').write_text(config)
 qmp=out/'qmp.sock'
