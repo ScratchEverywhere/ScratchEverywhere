@@ -143,7 +143,26 @@ bool Scratch::initializeRuntime() {
     return true;
 }
 
+#ifdef __EMSCRIPTEN__
+bool Scratch::projectStepping = false;
+static ScriptThread *wasmMonitorThread = nullptr;
+
+static bool stepProjectOnce() {
+    std::pair<bool, bool> code = Scratch::stepScratchProject(*wasmMonitorThread);
+    if (code.first) return false;
+
+    Scratch::projectStepping = false;
+    delete wasmMonitorThread;
+    wasmMonitorThread = nullptr;
+    Scratch::cleanupScratchProject();
+    return code.second;
+}
+#endif
+
 bool Scratch::startScratchProject() {
+#ifdef __EMSCRIPTEN__
+    if (projectStepping) return stepProjectOnce();
+#endif
 
 #ifdef ENABLE_MENU
 
@@ -173,6 +192,14 @@ bool Scratch::startScratchProject() {
 
 #endif
 
+#ifdef __EMSCRIPTEN__
+    initializeScratchProject();
+    Discord::setPlaying(Unzip::filePath);
+    wasmMonitorThread = new ScriptThread;
+    toggleDebugVars(debugVars);
+    projectStepping = true;
+    return stepProjectOnce();
+#else
     std::pair<bool, bool> code;
     initializeScratchProject();
     Discord::setPlaying(Unzip::filePath);
@@ -188,6 +215,7 @@ bool Scratch::startScratchProject() {
 
     cleanupScratchProject();
     return false;
+#endif
 }
 
 void Scratch::cleanupScratchProject() {

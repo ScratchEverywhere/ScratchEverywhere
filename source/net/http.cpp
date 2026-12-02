@@ -264,6 +264,13 @@ bool Http::get(const std::string &urlStr, const HttpSink &sink, HttpResponse &re
     return success;
 }
 
+void Http::getAsync(const std::string &url, HttpAsyncCallback callback, const HttpOptions &options) {
+    std::string body;
+    HttpResponse response;
+    bool ok = Http::get(url, body, response, options);
+    if (callback) callback(ok, response, reinterpret_cast<const uint8_t *>(body.data()), body.size());
+}
+
 bool Http::get(const std::string &url, std::string &body, HttpResponse &response, const HttpOptions &options) {
     body.clear();
     return Http::get(
