@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <log.hpp>
+#include <replay.hpp>
 #include <runtime.hpp>
 #include <unordered_map>
 #include <utility>
@@ -114,6 +115,12 @@ static void flushPenBatch() {
 
 static void discardPenBatch() {
     penBatchVerts.clear();
+}
+
+static void flushPenBatchIfLarge() {
+    if (penBatchVerts.size() < kPenBatchFlushThreshold) return;
+    Replay::DrawScope drawTime;
+    flushPenBatch();
 }
 
 static GLuint compileShader(GLenum type, const char *src) {
@@ -909,7 +916,7 @@ void Renderer_GLCore::penMoveAccurate(double x1, double y1, double x2, double y2
 
     penBegin();
     appendSolidCapsuleTris(penBatchVerts, px1, py1, px2, py2, radius, r, g, b, alpha);
-    if (penBatchVerts.size() >= kPenBatchFlushThreshold) flushPenBatch();
+    flushPenBatchIfLarge();
 }
 
 void Renderer_GLCore::penDotAccurate(Sprite *sprite) {
@@ -928,7 +935,7 @@ void Renderer_GLCore::penDotAccurate(Sprite *sprite) {
 
     penBegin();
     appendSolidCircleTris(penBatchVerts, px, py, radius, r, g, b, alpha);
-    if (penBatchVerts.size() >= kPenBatchFlushThreshold) flushPenBatch();
+    flushPenBatchIfLarge();
 }
 
 void Renderer_GLCore::penStamp(Sprite *sprite) {

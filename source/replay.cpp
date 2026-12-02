@@ -81,6 +81,7 @@ int frameIndex = 0;
 bool started = false;
 bool finished = false;
 double scriptMs = 0, hashMs = 0;
+double drawMsFrame = 0, drawMsTotal = 0; // time inside DrawScopes: this frame, and all frames
 int drifted = 0;
 Clock::time_point wallStart;
 std::string finalHash = "unfinished";
@@ -235,7 +236,7 @@ void emitResult(const std::string &hash, int frames, const std::string &bound, d
     for (const auto &c : checkpoints)
         checks += (checks.empty() ? "" : ",") + c;
     if (!bound.empty()) checks += (checks.empty() ? "" : ",") + bound;
-    std::printf("[PROJECT] %s | %s | 0.000 | %s | %d/%d | %d | %s | %s\n", replayId.c_str(), num(scriptMs).c_str(), num(frameMs).c_str(), frames, totalFrames, drifted, hash.c_str(), checks.c_str());
+    std::printf("[PROJECT] %s | %s | %s | %s | %d/%d | %d | %s | %s\n", replayId.c_str(), num(scriptMs).c_str(), num(drawMsTotal).c_str(), num(frameMs).c_str(), frames, totalFrames, drifted, hash.c_str(), checks.c_str());
     std::printf("[PROJECT] DONE\n");
     std::fflush(stdout);
 }
@@ -370,6 +371,17 @@ void writeRecording() {
 
 namespace Replay {
 
+DrawScope::DrawScope() {
+    active = replayActive && inFrame.load();
+    if (active) startNs = std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now().time_since_epoch()).count();
+}
+
+DrawScope::~DrawScope() {
+    if (!active) return;
+    const int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now().time_since_epoch()).count();
+    drawMsFrame += static_cast<double>(now - startNs) / 1e6;
+}
+
 bool replaying() { return replayActive; }
 bool recording() { return recordActive; }
 
@@ -469,7 +481,13 @@ std::pair<bool, bool> stepFrame() {
     BlockExecutor::cleanupSprites();
     if (ran != wanted) drifted++;
 
-    scriptMs += msSince(frameStart);
+    {
+        const double frameElapsed = msSince(frameStart);
+        const double drawThisFrame = std::min(drawMsFrame, frameElapsed);
+        scriptMs += frameElapsed - drawThisFrame;
+        drawMsTotal += drawThisFrame;
+        drawMsFrame = 0;
+    }
     inFrame.store(false);
     frameIndex++;
     framesDone.store(frameIndex);

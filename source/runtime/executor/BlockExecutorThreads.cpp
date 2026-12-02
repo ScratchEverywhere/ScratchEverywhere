@@ -122,6 +122,20 @@ void BlockExecutor::runThreads() {
 }
 
 void BlockExecutor::cleanupSprites() {
+    if (spritesPendingDelete) {
+        spritesPendingDelete = false;
+        removeDeletedSprites();
+    }
+
+    if (sortSprites) {
+        for (unsigned int i = 0; i < Scratch::sprites.size(); i++) {
+            Scratch::sprites[i]->layer = (Scratch::sprites.size() - 1) - i;
+        }
+        sortSprites = false;
+    }
+}
+
+void BlockExecutor::removeDeletedSprites() {
     Scratch::sprites.erase(
         std::remove_if(Scratch::sprites.begin(), Scratch::sprites.end(),
                        [](Sprite *s) {
@@ -145,13 +159,6 @@ void BlockExecutor::cleanupSprites() {
                            return false;
                        }),
         Scratch::sprites.end());
-
-    if (sortSprites) {
-        for (unsigned int i = 0; i < Scratch::sprites.size(); i++) {
-            Scratch::sprites[i]->layer = (Scratch::sprites.size() - 1) - i;
-        }
-        sortSprites = false;
-    }
 }
 
 BlockResult BlockExecutor::runThread(ScriptThread &thread, Sprite &sprite) {

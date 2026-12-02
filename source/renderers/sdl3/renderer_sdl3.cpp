@@ -13,6 +13,7 @@
 #include <input.hpp>
 #include <log.hpp>
 #include <math.hpp>
+#include <replay.hpp>
 #include <runtime.hpp>
 #include <string>
 #include <text.hpp>
@@ -47,7 +48,21 @@ SDL_Texture *penTexture = nullptr;
 
 static std::vector<SDL_Vertex> penVerts;
 
+static constexpr size_t kPenVertsFlushThreshold = 60000 * 6;
+
 static SDL_Surface *penColorSurface = nullptr;
+
+static void flushPenVertsIfLarge(SDL_Renderer *renderer) {
+    if (penVerts.size() < kPenVertsFlushThreshold || penTexture == nullptr) return;
+    Replay::DrawScope drawTime;
+    SDL_Texture *previous = SDL_GetRenderTarget(renderer);
+    SDL_SetRenderTarget(renderer, penTexture);
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    SDL_RenderGeometry(renderer, nullptr, penVerts.data(), static_cast<int>(penVerts.size()), nullptr, 0);
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
+    penVerts.clear();
+    SDL_SetRenderTarget(renderer, previous);
+}
 static SDL_Rect penColorRect = {0, 0, 0, 0};
 static double penColorScale = 1.0;
 static float penColorTexW = 0;
@@ -276,6 +291,7 @@ void Renderer_SDL3::penMoveAccurate(double x1, double y1, double x2, double y2, 
         penVerts.push_back(cv4);
         penVerts.push_back(cv5);
     }
+    flushPenVertsIfLarge(Sdlrenderer);
 }
 
 void Renderer_SDL3::penDotAccurate(Sprite *sprite) {
@@ -316,6 +332,7 @@ void Renderer_SDL3::penDotAccurate(Sprite *sprite) {
         penVerts.push_back(v1);
         penVerts.push_back(v2);
     }
+    flushPenVertsIfLarge(Sdlrenderer);
 }
 
 void Renderer_SDL3::penMoveFast(double x1, double y1, double x2, double y2, Sprite *sprite) {
@@ -363,6 +380,7 @@ void Renderer_SDL3::penMoveFast(double x1, double y1, double x2, double y2, Spri
     penVerts.push_back(v1);
     penVerts.push_back(v3);
     penVerts.push_back(v2);
+    flushPenVertsIfLarge(Sdlrenderer);
 }
 
 void Renderer_SDL3::penDotFast(Sprite *sprite) {
@@ -399,6 +417,7 @@ void Renderer_SDL3::penDotFast(Sprite *sprite) {
     penVerts.push_back(v1);
     penVerts.push_back(v3);
     penVerts.push_back(v2);
+    flushPenVertsIfLarge(Sdlrenderer);
 }
 
 void Renderer_SDL3::penStamp(Sprite *sprite) {
@@ -415,7 +434,10 @@ void Renderer_SDL3::penStamp(Sprite *sprite) {
     // clear line draw queue so stamp can be rendered on top
     if (!penVerts.empty()) {
         SDL_SetRenderDrawBlendMode(Sdlrenderer, SDL_BLENDMODE_BLEND);
-        SDL_RenderGeometry(Sdlrenderer, nullptr, penVerts.data(), penVerts.size(), nullptr, 0);
+        {
+            Replay::DrawScope drawTime;
+            SDL_RenderGeometry(Sdlrenderer, nullptr, penVerts.data(), penVerts.size(), nullptr, 0);
+        }
         SDL_SetRenderDrawBlendMode(Sdlrenderer, SDL_BLENDMODE_NONE);
         penVerts.clear();
     }
@@ -500,7 +522,10 @@ void Renderer_SDL3::preparePenColorQuery(float minX, float minY, float maxX, flo
     SDL_SetRenderTarget(Sdlrenderer, penTexture);
     if (!penVerts.empty()) {
         SDL_SetRenderDrawBlendMode(Sdlrenderer, SDL_BLENDMODE_BLEND);
-        SDL_RenderGeometry(Sdlrenderer, nullptr, penVerts.data(), penVerts.size(), nullptr, 0);
+        {
+            Replay::DrawScope drawTime;
+            SDL_RenderGeometry(Sdlrenderer, nullptr, penVerts.data(), penVerts.size(), nullptr, 0);
+        }
         SDL_SetRenderDrawBlendMode(Sdlrenderer, SDL_BLENDMODE_NONE);
         penVerts.clear();
     }
@@ -634,7 +659,10 @@ void Renderer_SDL3::renderPenLayer() {
         SDL_SetRenderTarget(Sdlrenderer, penTexture);
         SDL_SetRenderDrawBlendMode(Sdlrenderer, SDL_BLENDMODE_BLEND);
 
-        SDL_RenderGeometry(Sdlrenderer, nullptr, penVerts.data(), penVerts.size(), nullptr, 0);
+        {
+            Replay::DrawScope drawTime;
+            SDL_RenderGeometry(Sdlrenderer, nullptr, penVerts.data(), penVerts.size(), nullptr, 0);
+        }
         penVerts.clear();
 
         SDL_SetRenderTarget(Sdlrenderer, mainRenderTarget);

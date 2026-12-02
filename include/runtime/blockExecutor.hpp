@@ -79,6 +79,7 @@ class SE_EXPORT BlockExecutor {
     static void runThreads();
     // Reconcile clone deletion and layer ordering after both execution engines have run.
     static void cleanupSprites();
+    static void removeDeletedSprites();
     static BlockResult runThread(ScriptThread &thread, Sprite &sprite);
     static std::vector<ScriptThread *> threads;
 
@@ -95,6 +96,7 @@ class SE_EXPORT BlockExecutor {
 
     // If true, all sprites will be sorted at the end of the frame.
     static bool sortSprites;
+    static bool spritesPendingDelete;
 
     // If true, the project will stop at the end of the frame.
     static bool stopClicked;
