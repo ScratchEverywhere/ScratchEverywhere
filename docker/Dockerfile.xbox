@@ -1,8 +1,7 @@
-FROM debian:trixie@sha256:913f6706df59a68922d1dd08f78c2476560a8d367897200a6005b00e5f67c2d5 AS main_builder
+FROM debian:trixie@sha256:913f6706df59a68922d1dd08f78c2476560a8d367897200a6005b00e5f67c2d5 AS sdk_builder
 ENV CATALOG_NON_INTERACTIVE=1
 ARG JOBS=2
-ARG SE_BUILD_COMMIT
-ENV JOBS=${JOBS} SE_BUILD_COMMIT=${SE_BUILD_COMMIT}
+ENV JOBS=${JOBS}
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential cmake ninja-build git ca-certificates python3 binutils xz-utils patch && \
     rm -rf /var/lib/apt/lists/*
@@ -11,7 +10,11 @@ COPY scripts/xodk/acquire-sdk.py scripts/xodk/build-sdk-timeout.py /app/scripts/
 RUN python3 scripts/xodk/acquire-sdk.py --output /opt/xodk-v0.1.3
 ENV XODK_ROOT=/opt/xodk-v0.1.3/production
 ENV XODK_LLVM=/opt/xodk-v0.1.3/llvm
+FROM sdk_builder AS main_builder
+WORKDIR /app
 COPY . .
+ARG SE_BUILD_COMMIT
+ENV SE_BUILD_COMMIT=${SE_BUILD_COMMIT}
 RUN test -n "$SE_BUILD_COMMIT" && scripts/ci/build-console.sh xbox /app/build-xbox
 FROM scratch AS exporter
 COPY --from=main_builder /app/build-xbox/dist/ /
