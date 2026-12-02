@@ -156,6 +156,41 @@ void Scratch::setDirection(Sprite *sprite, double direction) {
     if (sprite->visible) Scratch::forceRedraw = true;
 }
 
+void Scratch::setSize(Sprite *sprite, double requestedPercent) {
+    if (sprite->isStage) return;
+
+    if (!Scratch::fencing) {
+        sprite->size = requestedPercent;
+        Render::resizeSVGs(sprite);
+        return;
+    }
+
+    double minScale;
+    double maxScale;
+    if (sprite->spriteWidth < 1 || sprite->spriteHeight < 1) {
+        minScale = 0.01;
+        maxScale = 18.0;
+    } else {
+        const Costume &costume = sprite->costumes[sprite->currentCostume];
+        const double exactWidth = sprite->spriteWidthExact;
+        const double exactHeight = sprite->spriteHeightExact;
+#ifdef __XBOX__
+        const bool isHalved = Scratch::bitmapHalfQuality && !costume.isSVG && costume.bitmapResolution == 2;
+        const double sprWidth = isHalved ? exactWidth : exactWidth / costume.bitmapResolution;
+        const double sprHeight = isHalved ? exactHeight : exactHeight / costume.bitmapResolution;
+#else
+        const double sprWidth = exactWidth / costume.bitmapResolution;
+        const double sprHeight = exactHeight / costume.bitmapResolution;
+#endif
+        minScale = std::min(1.0, std::max(5.0 / sprWidth, 5.0 / sprHeight));
+        maxScale = std::min((1.5 * Scratch::projectWidth) / sprWidth, (1.5 * Scratch::projectHeight) / sprHeight);
+    }
+
+    sprite->size = std::clamp(requestedPercent / 100.0, minScale, maxScale) * 100.0;
+    Render::resizeSVGs(sprite);
+    if (sprite->visible) Scratch::forceRedraw = true;
+}
+
 void Scratch::sortSprites() {
     std::sort(sprites.begin(), sprites.end(),
               [](const Sprite *a, const Sprite *b) {

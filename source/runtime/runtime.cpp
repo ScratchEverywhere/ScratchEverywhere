@@ -176,6 +176,9 @@ bool Scratch::startScratchProject() {
 
 #endif
 
+#ifdef ENABLE_JS_EXTENSIONS
+    jsext::emit("PROJECT_LOADED");
+#endif
     std::pair<bool, bool> code;
     initializeScratchProject();
     Discord::setPlaying(Unzip::filePath);

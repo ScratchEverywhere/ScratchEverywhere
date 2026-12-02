@@ -11,6 +11,8 @@ SE_EXPORT bool loadSource(const std::string &source, const std::string &filename
 
 SE_EXPORT void update();
 
+SE_EXPORT void emit(const std::string &event);
+
 SE_EXPORT bool active();
 
 SE_EXPORT void cleanup();

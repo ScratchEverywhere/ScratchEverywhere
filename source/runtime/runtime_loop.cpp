@@ -182,6 +182,9 @@ std::pair<bool, bool> Scratch::stepScratchProject(ScriptThread &monitorDisplayTh
         // cleanup pass. Reconcile the sprite list again before rendering so a stale
         // frame of clones is not drawn behind the freshly generated ones.
         BlockExecutor::cleanupSprites();
+#ifdef ENABLE_JS_EXTENSIONS
+        jsext::emit("AFTER_EXECUTE");
+#endif
         XboxVariableWatch::sample();
         // Auto-clean sounds are retired by the audio worker and destroyed here, off the
         // real-time thread, so decoder/buffer frees never stall audio mixing.
@@ -285,10 +288,16 @@ void Scratch::greenFlagClicked() {
     answer.clear();
     BlockExecutor::timer.start();
     BlockExecutor::resetWhenGreaterThanHats();
+#ifdef ENABLE_JS_EXTENSIONS
+    jsext::emit("PROJECT_START");
+#endif
     BlockExecutor::runAllBlocksByOpcode("event_whenflagclicked");
 }
 
 void Scratch::stopClicked() {
+#ifdef ENABLE_JS_EXTENSIONS
+    jsext::emit("PROJECT_STOP_ALL");
+#endif
     Scratch::cloneCount = 0;
 
     std::vector<Sprite *> toDelete;

@@ -271,6 +271,7 @@
 	host.collectInfo = () =>
 		JSON.stringify(registered.map((extension, index) => {
 			const info = extension.getInfo();
+			(host.loadedExtensionIds = host.loadedExtensionIds || []).push(String(info.id));
 			const blocks = [];
 			for (const block of info.blocks || []) {
 				if (
@@ -299,13 +300,13 @@
 		(typeof value === "object" || typeof value === "function") &&
 		typeof value.then === "function";
 
-	host.runBlock = (index, opcode, args, key) => {
+	host.runBlock = (index, opcode, args, key, targetId) => {
 		const extension = registered[index];
 		const func = extension[opcode];
 		if (typeof func !== "function") {
 			throw new Error(`Extension has no function '${opcode}'.`);
 		}
-		const result = func.call(extension, args, { stackFrame: {} });
+		const result = func.call(extension, args, host.makeUtil ? host.makeUtil(targetId) : { stackFrame: {} });
 		if (!isThenable(result)) return result;
 
 		const slot = { state: "pending", value: undefined, error: undefined };

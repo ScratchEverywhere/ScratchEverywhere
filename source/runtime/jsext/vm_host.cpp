@@ -1,0 +1,288 @@
+#include <jsext/vm_host.hpp>
+
+#include <algorithm>
+#include <blockExecutor.hpp>
+#include <cmath>
+#include <input.hpp>
+#include <math.hpp>
+#include <nlohmann/json.hpp>
+#include <runtime.hpp>
+#include <types.hpp>
+#include <unordered_map>
+#include <unordered_set>
+
+namespace {
+
+std::unordered_map<Sprite *, int> idsBySprite;
+std::unordered_map<int, Sprite *> spritesById;
+int nextId = 0;
+bool greenFlagPending = false;
+
+using js::Scalar;
+
+double num(const Scalar &v) {
+    if (const auto *d = std::get_if<double>(&v)) return std::isnan(*d) ? 0 : *d;
+    if (const auto *b = std::get_if<bool>(&v)) return *b ? 1 : 0;
+    if (const auto *s = std::get_if<std::string>(&v)) return Value(*s).asDouble();
+    return 0;
+}
+
+bool boolean(const Scalar &v) {
+    if (const auto *b = std::get_if<bool>(&v)) return *b;
+    if (const auto *d = std::get_if<double>(&v)) return *d != 0 && !std::isnan(*d);
+    if (const auto *s = std::get_if<std::string>(&v)) return !(s->empty() || *s == "0" || Math::toLowerCaseJs(*s) == "false");
+    return false;
+}
+
+std::string text(const Scalar &v) {
+    if (const auto *s = std::get_if<std::string>(&v)) return *s;
+    if (const auto *d = std::get_if<double>(&v)) return Value(*d).asString();
+    if (const auto *b = std::get_if<bool>(&v)) return *b ? "true" : "false";
+    return "";
+}
+
+Scalar toScalar(const Value &value) {
+    if (value.isUndefined()) return std::monostate{};
+    if (value.isBoolean()) return value.asBoolean();
+    if (value.isDouble() && !value.isStringTyped()) return value.asDouble();
+    return value.asString();
+}
+
+Value fromScalar(const Scalar &scalar) {
+    if (const auto *b = std::get_if<bool>(&scalar)) return Value(*b);
+    if (const auto *d = std::get_if<double>(&scalar)) return Value(*d);
+    if (const auto *s = std::get_if<std::string>(&scalar)) return Value(*s);
+    return Value(std::string());
+}
+
+struct TargetProp {
+    const char *name;
+    Scalar (*get)(Sprite *s);
+    bool (*set)(Sprite *s, const Scalar &v);
+};
+
+#define TARGET_PROP(name, getBody, setBody) \
+    {name, [](Sprite *s)->Scalar getBody, [](Sprite *s, const Scalar &v)->bool setBody},
+const TargetProp targetProps[] = {
+#include <jsext/target_props.def>
+};
+#undef TARGET_PROP
+
+const TargetProp *findProp(const std::string &name) {
+    for (const auto &prop : targetProps)
+        if (name == prop.name) return &prop;
+    return nullptr;
+}
+
+List *findList(Sprite *sprite, const std::string &id) {
+    auto own = sprite->lists.find(id);
+    if (own != sprite->lists.end()) return &own->second;
+    if (Scratch::stageSprite) {
+        auto global = Scratch::stageSprite->lists.find(id);
+        if (global != Scratch::stageSprite->lists.end()) return &global->second;
+    }
+    return nullptr;
+}
+
+double numberArg(const std::vector<Scalar> &args, size_t index, double fallback = 0) {
+    return index < args.size() ? num(args[index]) : fallback;
+}
+
+std::string stringArg(const std::vector<Scalar> &args, size_t index) {
+    return index < args.size() ? text(args[index]) : std::string();
+}
+
+Sprite *spriteArg(const std::vector<Scalar> &args, size_t index = 0) {
+    return jsext::vm::spriteFor(static_cast<int>(numberArg(args, index, -1)));
+}
+
+std::string upperAscii(std::string s) {
+    for (char &c : s)
+        c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    return s;
+}
+
+} // namespace
+
+int jsext::vm::idFor(Sprite *sprite) {
+    auto it = idsBySprite.find(sprite);
+    if (it != idsBySprite.end()) return it->second;
+    const int id = nextId++;
+    idsBySprite[sprite] = id;
+    spritesById[id] = sprite;
+    return id;
+}
+
+Sprite *jsext::vm::spriteFor(int id) {
+    auto it = spritesById.find(id);
+    return it == spritesById.end() ? nullptr : it->second;
+}
+
+void jsext::vm::pruneHandles() {
+    if (idsBySprite.empty()) return;
+    std::unordered_set<Sprite *> alive(Scratch::sprites.begin(), Scratch::sprites.end());
+    for (auto it = idsBySprite.begin(); it != idsBySprite.end();) {
+        if (alive.count(it->first) == 0 || it->first->toDelete) {
+            spritesById.erase(it->second);
+            it = idsBySprite.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
+void jsext::vm::runDeferred() {
+    if (greenFlagPending) {
+        greenFlagPending = false;
+        Scratch::greenFlagClicked();
+    }
+}
+
+void jsext::vm::reset() {
+    idsBySprite.clear();
+    spritesById.clear();
+    greenFlagPending = false;
+}
+
+void jsext::vm::registerNatives(js::Context &context) {
+    context.defineNative("__se.vm.targets", [](const std::vector<Scalar> &) -> Scalar {
+        nlohmann::json list = nlohmann::json::array();
+        auto describe = [&list](Sprite *sprite) {
+            Sprite *original = sprite->isClone && sprite->cloneOriginal ? sprite->cloneOriginal : sprite;
+            list.push_back({{"id", jsext::vm::idFor(sprite)}, {"name", sprite->name}, {"isStage", sprite->isStage}, {"isClone", sprite->isClone}, {"original", jsext::vm::idFor(original)}});
+        };
+        if (Scratch::stageSprite) describe(Scratch::stageSprite);
+        for (Sprite *sprite : Scratch::sprites)
+            if (sprite != Scratch::stageSprite && !sprite->toDelete) describe(sprite);
+        return list.dump();
+    });
+
+    context.defineNative("__se.vm.get", [](const std::vector<Scalar> &args) -> Scalar {
+        Sprite *sprite = spriteArg(args);
+        const TargetProp *prop = findProp(stringArg(args, 1));
+        if (!sprite || !prop) return std::monostate{};
+        return prop->get(sprite);
+    });
+    context.defineNative("__se.vm.set", [](const std::vector<Scalar> &args) -> Scalar {
+        Sprite *sprite = spriteArg(args);
+        const TargetProp *prop = findProp(stringArg(args, 1));
+        if (!sprite || !prop || args.size() < 3) return false;
+        return prop->set(sprite, args[2]);
+    });
+    context.defineNative("__se.vm.setXY", [](const std::vector<Scalar> &args) -> Scalar {
+        Sprite *sprite = spriteArg(args);
+        if (!sprite) return false;
+        Scratch::gotoXY(sprite, numberArg(args, 1), numberArg(args, 2));
+        return true;
+    });
+
+    context.defineNative("__se.vm.costumes", [](const std::vector<Scalar> &args) -> Scalar {
+        nlohmann::json list = nlohmann::json::array();
+        if (Sprite *sprite = spriteArg(args)) {
+            for (const Costume &costume : sprite->costumes)
+                list.push_back({{"name", costume.name}, {"dataFormat", costume.dataFormat}});
+        }
+        return list.dump();
+    });
+
+    context.defineNative("__se.vm.variables", [](const std::vector<Scalar> &args) -> Scalar {
+        nlohmann::json list = nlohmann::json::array();
+        if (Sprite *sprite = spriteArg(args)) {
+            for (const auto &[id, variable] : sprite->variables)
+                list.push_back({{"id", id}, {"name", variable.name}, {"type", ""}});
+            for (const auto &[id, listVariable] : sprite->lists)
+                list.push_back({{"id", id}, {"name", listVariable.name}, {"type", "list"}});
+            for (const auto &[id, broadcast] : sprite->broadcasts)
+                list.push_back({{"id", id}, {"name", broadcast.name}, {"type", "broadcast_msg"}});
+        }
+        return list.dump();
+    });
+    context.defineNative("__se.vm.varGet", [](const std::vector<Scalar> &args) -> Scalar {
+        Sprite *sprite = spriteArg(args);
+        if (!sprite) return std::monostate{};
+        const std::string id = stringArg(args, 1);
+        if (stringArg(args, 2) == "list") {
+            nlohmann::json items = nlohmann::json::array();
+            if (List *found = findList(sprite, id)) {
+                for (const Value &item : found->items) {
+                    Scalar s = toScalar(item);
+                    if (const auto *d = std::get_if<double>(&s)) items.push_back(*d);
+                    else if (const auto *b = std::get_if<bool>(&s)) items.push_back(*b);
+                    else items.push_back(text(s));
+                }
+            }
+            return items.dump();
+        }
+        return toScalar(BlockExecutor::getVariableValue(id, sprite));
+    });
+    context.defineNative("__se.vm.varSet", [](const std::vector<Scalar> &args) -> Scalar {
+        Sprite *sprite = spriteArg(args);
+        if (!sprite || args.size() < 4) return false;
+        const std::string id = stringArg(args, 1);
+        if (stringArg(args, 2) == "list") {
+            List *found = findList(sprite, id);
+            if (!found) return false;
+            std::vector<Value> *values = &found->items;
+            nlohmann::json items = nlohmann::json::parse(text(args[3]), nullptr, false);
+            if (!items.is_array()) return false;
+            values->clear();
+            for (const auto &item : items) {
+                if (item.is_number()) values->push_back(Value(item.get<double>()));
+                else if (item.is_boolean()) values->push_back(Value(item.get<bool>()));
+                else values->push_back(Value(item.is_string() ? item.get<std::string>() : item.dump()));
+            }
+            return true;
+        }
+        BlockExecutor::setVariableValue(id, fromScalar(args[3]), sprite);
+        return true;
+    });
+
+    context.defineNative("__se.vm.startHats", [](const std::vector<Scalar> &args) -> Scalar {
+        const std::string opcode = stringArg(args, 0);
+        const nlohmann::json fields = nlohmann::json::parse(stringArg(args, 1).empty() ? "{}" : stringArg(args, 1), nullptr, false);
+        Sprite *only = numberArg(args, 2, -1) >= 0 ? spriteArg(args, 2) : nullptr;
+
+        std::vector<std::pair<Sprite *, Block *>> toStart;
+        for (Sprite *sprite : Scratch::sprites) {
+            if (only && sprite != only) continue;
+            auto hats = sprite->hats.find(opcode);
+            if (hats == sprite->hats.end()) continue;
+            for (Block *hat : hats->second) {
+                bool matches = true;
+                if (fields.is_object()) {
+                    for (const auto &[name, wanted] : fields.items()) {
+                        const ParsedField *field = Scratch::getField(*hat, name);
+                        if (!field || upperAscii(field->value) != upperAscii(wanted.is_string() ? wanted.get<std::string>() : wanted.dump())) {
+                            matches = false;
+                            break;
+                        }
+                    }
+                }
+                if (matches) toStart.emplace_back(sprite, hat);
+            }
+        }
+        for (auto &[sprite, hat] : toStart)
+            BlockExecutor::startHat(sprite, hat);
+        return static_cast<double>(toStart.size());
+    });
+
+    context.defineNative("__se.vm.stage", [](const std::vector<Scalar> &) -> Scalar {
+        return nlohmann::json({{"width", Scratch::projectWidth}, {"height", Scratch::projectHeight}, {"fps", Scratch::FPS}}).dump();
+    });
+    context.defineNative("__se.vm.requestRedraw", [](const std::vector<Scalar> &) -> Scalar {
+        Scratch::forceRedraw = true;
+        return std::monostate{};
+    });
+    context.defineNative("__se.vm.greenFlag", [](const std::vector<Scalar> &) -> Scalar {
+        greenFlagPending = true;
+        return std::monostate{};
+    });
+    context.defineNative("__se.vm.keyDown", [](const std::vector<Scalar> &args) -> Scalar {
+        const std::string key = stringArg(args, 0);
+        if (key == "any") return !Input::inputKeys.empty();
+        return std::find(Input::inputKeys.begin(), Input::inputKeys.end(), key) != Input::inputKeys.end();
+    });
+    context.defineNative("__se.vm.mouse", [](const std::vector<Scalar> &) -> Scalar {
+        return nlohmann::json({{"x", Input::mousePointer.x}, {"y", Input::mousePointer.y}, {"down", Input::mousePointer.isPressed}}).dump();
+    });
+}

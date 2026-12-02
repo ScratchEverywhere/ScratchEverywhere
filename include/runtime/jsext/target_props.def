@@ -1,0 +1,66 @@
+// clang-format off
+
+TARGET_PROP("name", { return s->name; }, { return false; })
+TARGET_PROP("isStage", { return s->isStage; }, { return false; })
+TARGET_PROP("isClone", { return s->isClone; }, { return false; })
+
+TARGET_PROP("x", { return s->xPosition; }, {
+    Scratch::gotoXY(s, num(v), s->yPosition);
+    return true;
+})
+TARGET_PROP("y", { return s->yPosition; }, {
+    Scratch::gotoXY(s, s->xPosition, num(v));
+    return true;
+})
+TARGET_PROP("direction", { return s->rotation; }, {
+    Scratch::setDirection(s, num(v));
+    return true;
+})
+TARGET_PROP("size", { return s->size; }, {
+    if (s->isStage) return false;
+    Scratch::setSize(s, num(v));
+    return true;
+})
+TARGET_PROP("visible", { return s->visible; }, {
+    if (s->isStage) return false;
+    s->visible = boolean(v);
+    Scratch::forceRedraw = true;
+    return true;
+})
+TARGET_PROP("draggable", { return s->draggable; }, {
+    s->draggable = boolean(v);
+    return true;
+})
+TARGET_PROP("currentCostume", { return static_cast<double>(s->currentCostume); }, {
+    if (s->costumes.empty()) return false;
+    Scratch::switchCostume(s, num(v));
+    Scratch::forceRedraw = true;
+    return true;
+})
+TARGET_PROP("rotationStyle", {
+    switch (s->rotationStyle) {
+    case Sprite::ALL_AROUND: return std::string("all around");
+    case Sprite::LEFT_RIGHT: return std::string("left-right");
+    default: return std::string("don't rotate");
+    }
+}, {
+    const std::string style = text(v);
+    if (style == "all around") s->rotationStyle = Sprite::ALL_AROUND;
+    else if (style == "left-right") s->rotationStyle = Sprite::LEFT_RIGHT;
+    else if (style == "don't rotate") s->rotationStyle = Sprite::NONE;
+    else return false;
+    Scratch::forceRedraw = true;
+    return true;
+})
+TARGET_PROP("volume", { return static_cast<double>(s->volume); }, {
+    s->volume = static_cast<float>(std::clamp(num(v), 0.0, 100.0));
+    return true;
+})
+
+TARGET_PROP("effects.ghost", { return static_cast<double>(s->ghostEffect); }, { s->ghostEffect = static_cast<float>(num(v)); Scratch::forceRedraw = true; return true; })
+TARGET_PROP("effects.brightness", { return static_cast<double>(s->brightnessEffect); }, { s->brightnessEffect = static_cast<float>(num(v)); Scratch::forceRedraw = true; return true; })
+TARGET_PROP("effects.color", { return static_cast<double>(s->colorEffect); }, { s->colorEffect = static_cast<float>(num(v)); Scratch::forceRedraw = true; return true; })
+TARGET_PROP("effects.fisheye", { return static_cast<double>(s->fisheyeEffect); }, { s->fisheyeEffect = static_cast<float>(num(v)); Scratch::forceRedraw = true; return true; })
+TARGET_PROP("effects.whirl", { return static_cast<double>(s->whirlEffect); }, { s->whirlEffect = static_cast<float>(num(v)); Scratch::forceRedraw = true; return true; })
+TARGET_PROP("effects.pixelate", { return static_cast<double>(s->pixelateEffect); }, { s->pixelateEffect = static_cast<float>(num(v)); Scratch::forceRedraw = true; return true; })
+TARGET_PROP("effects.mosaic", { return static_cast<double>(s->mosaicEffect); }, { s->mosaicEffect = static_cast<float>(num(v)); Scratch::forceRedraw = true; return true; })

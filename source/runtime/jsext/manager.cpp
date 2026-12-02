@@ -1,4 +1,5 @@
 #include <jsext/manager.hpp>
+#include <jsext/vm_host.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -180,7 +181,7 @@ void registerBlock(const std::weak_ptr<LoadedFile> &weakFile, int extensionIndex
             if (!collectArguments(block, thread, sprite, args)) return BlockResult::REPEAT;
 
             const std::string key = std::to_string(nextBlockKey++);
-            result = file->context.call("__se.runBlock", {static_cast<double>(extensionIndex), opcode, std::move(args), key});
+            result = file->context.call("__se.runBlock", {static_cast<double>(extensionIndex), opcode, std::move(args), key, static_cast<double>(sprite ? jsext::vm::idFor(sprite) : -1)});
             (void)file->context.runPendingJobs();
             if (result.has_value() && isPending(*result)) {
                 thread->getState(block)->name = key;
@@ -430,6 +431,7 @@ bool jsext::loadSource(const std::string &source, const std::string &filename) {
     });
 
     LoadedFile *rawFile = file.get();
+    jsext::vm::registerNatives(file->context);
     file->context.defineNative("__se.utf8Encode", [](const std::vector<js::Scalar> &args) -> js::Scalar {
         const auto *text = args.empty() ? nullptr : std::get_if<std::string>(&args[0]);
         js::Bytes out;
@@ -508,7 +510,7 @@ bool jsext::loadSource(const std::string &source, const std::string &filename) {
         return out.good();
     });
 
-    for (const char *name : {"web.js", "scratch.js"}) {
+    for (const char *name : {"web.js", "scratch.js", "vm.js"}) {
         const auto shim = readAsset(OS::getRomFSLocation() + "gfx/js/" + name);
         if (!shim) {
             Log::logCritical(std::string("Failed to find the JS extension shim (gfx/js/") + name + ").", false);
@@ -570,6 +572,10 @@ bool jsext::loadById(const std::string &extensionId) {
 }
 
 void jsext::update() {
+    jsext::vm::pruneHandles();
+    jsext::vm::runDeferred();
+    jsext::emit("BEFORE_EXECUTE");
+
     for (const auto &file : loadedFiles()) {
         for (size_t i = 0; i < file->fetches.size();) {
             auto job = file->fetches[i];
@@ -628,11 +634,21 @@ void jsext::update() {
     }
 }
 
+void jsext::emit(const std::string &event) {
+    for (const auto &file : loadedFiles()) {
+        auto r = file->context.call("__se.vmEmit", {event});
+        if (!r.has_value()) Log::logError("[" + file->filename + "] " + r.error());
+        (void)file->context.runPendingJobs();
+    }
+}
+
 bool jsext::active() {
     return !loadedFiles().empty();
 }
 
 void jsext::cleanup() {
+    jsext::emit("RUNTIME_DISPOSED");
+    jsext::vm::reset();
     for (const auto &file : loadedFiles())
         (void)file->context.call("__se.flush");
     loadedFiles().clear();
