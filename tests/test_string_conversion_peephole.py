@@ -158,7 +158,7 @@ def run():
         src_file.write_text(test_source)
         (work / "renderer.hpp").write_text("""#pragma once
 #include <cstdint>
-enum class Renderers : uint8_t { D3D9, OpenGLCore, OpenGL, NV2A, Xbox, GX2, SDL3, SDL2, Citro2D, GL2D, SDL1, GDI, Headless, _count };
+enum class Renderers : uint8_t { D3D9, OpenGLCore, OpenGL, NV2A, Xbox, Xbox360, GX2, SDL3, SDL2, Citro2D, GL2D, SDL1, GDI, Flatland, Headless, _count };
 namespace Render { inline Renderers currentRenderer = Renderers::Xbox; }
 """)
         (work / "log.hpp").write_text("""#pragma once
