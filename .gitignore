@@ -145,3 +145,6 @@ perf.data*
 # Replay Recordings
 *.rec.json
 *.recording.json
+
+# Exported console distributions are build outputs.
+dist-*/
