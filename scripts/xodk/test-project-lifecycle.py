@@ -7,14 +7,15 @@ This verifies the loader/lifecycle, not controller button input. Only short
 import pathlib,subprocess,time,json,socket,re,os
 from PIL import Image
 import argparse
-p=argparse.ArgumentParser();p.add_argument('--output',default='build/xemu-app-lifecycle-04');a=p.parse_args()
-root=pathlib.Path(__file__).resolve().parents[2];out=(root/a.output).resolve();out.mkdir(exist_ok=True)
-app=root/'build/xodk-app'
+p=argparse.ArgumentParser();p.add_argument('--output',default='build/xemu-app-lifecycle-04');p.add_argument('--build',default='build/xodk-app');p.add_argument('--sdk',default='build/xodk-sdk');a=p.parse_args()
+root=pathlib.Path(__file__).resolve().parents[2];out=(root/a.output).resolve();out.mkdir(parents=True,exist_ok=True)
+app=(root/a.build).resolve();sdk=(root/a.sdk).resolve()
 import shutil
 project=pathlib.Path('/home/mikedev/ScratchEverywhere/build/xbox360-release-validation-kit/projects/Look Effects Test.sb3')
-for name in ['p.sb3','q.sb3']:shutil.copy2(project,app/'xbox'/name)
-subprocess.run([str(root/'build/xodk-sdk/bin/extract-xiso'),'-c',str(app/'xbox'),str(app/'lifecycle.iso')],check=True)
-log=(out/'launcher.log').open('w');proc=subprocess.Popen(['python3',str(root/'scripts/xodk/validate-xemu.py'),'--iso',str(app/'lifecycle.iso'),'--output',str(out/'guest'),'--seconds','58','--gdb-port','12432'],stdout=log,stderr=subprocess.STDOUT)
+staging=out/'title';shutil.copytree(app/'xbox',staging)
+for name in ['p.sb3','q.sb3']:shutil.copy2(project,staging/name)
+subprocess.run([str(sdk/'bin/extract-xiso'),'-c',str(staging),str(out/'lifecycle.iso')],check=True)
+log=(out/'launcher.log').open('w');proc=subprocess.Popen(['python3',str(root/'scripts/xodk/validate-xemu.py'),'--iso',str(out/'lifecycle.iso'),'--output',str(out/'guest'),'--seconds','58','--gdb-port','12432'],stdout=log,stderr=subprocess.STDOUT)
 time.sleep(2)
 def gdb(name,path,mode="startup"):
  code='''set pagination off
