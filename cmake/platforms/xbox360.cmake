@@ -32,6 +32,12 @@ set(SE_SOUND_CACHE_MB_DEFAULT 48)
 set(SE_TLS_BACKEND_VALID_OPTIONS "mbedtls")
 set(SE_TLS_BACKEND_PRIORITY "mbedtls")
 
+# Trust data is a deployable asset; never silently disable peer verification.
+foreach(_cert_file mozilla_ca_bundle.pem MPL-2.0.txt README.txt)
+    configure_file("${CMAKE_CURRENT_SOURCE_DIR}/gfx/certificates/${_cert_file}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/romfs/certificates/${_cert_file}" COPYONLY)
+endforeach()
+
 set(SE_HAS_TOUCH OFF)
 set(SE_HAS_MOUSE OFF)
 set(SE_HAS_KEYBOARD OFF)
