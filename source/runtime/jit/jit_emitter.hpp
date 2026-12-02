@@ -436,16 +436,17 @@ class Emitter {
     bool topNumberNonNan(BytecodeIndex pc) const;
     bool boxedNumberNonNan(BytecodeIndex pc) const;
 
-    void guardNanWrite(lir::Int reg, BytecodeIndex next, uint32_t k) {
-        lir::Jump *nan = lir::emitFCmp(c_, lir::UNORDERED, reg, 0, reg, 0);
-        if (code_.strictNaN[k]) {
-            const AbsState exitState = state_;
-            addCold([this, nan, next, exitState]() {
-                lir::setLabel(nan, lir::emitLabel(c_));
-                emitExitAt(next, static_cast<uint32_t>(BytecodeJit::Result::Interpret), exitState);
-            });
-            return;
+    bool strictVarOperand(BytecodeIndex compare) const {
+        for (BytecodeIndex q = compare >= 2 ? compare - 2 : 0; q < compare; q++) {
+            const BytecodeInstruction &push = chunk_.instructions[q];
+            if (push.op == BytecodeOp::PushVarValue && push.a < promotedIndex_.size() && promotedIndex_[push.a] >= 0 && code_.strictNaN[promotedIndex_[push.a]]) return true;
         }
+        return false;
+    }
+
+    void guardNanWrite(lir::Int reg, BytecodeIndex next, uint32_t k) {
+        (void)next;
+        lir::Jump *nan = lir::emitFCmp(c_, lir::UNORDERED, reg, 0, reg, 0);
         lir::Label *back = lir::emitLabel(c_);
         addCold([this, nan, back, k]() {
             lir::setLabel(nan, lir::emitLabel(c_));

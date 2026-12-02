@@ -326,7 +326,17 @@ void Parser::loadSpritesSb3(const nlohmann::json &json) {
         if (target.contains("blocks") && !target["blocks"].empty()) {
             Parser::log("\tBlocks:");
 
-            for (const auto &[id, data] : target["blocks"].items()) {
+            std::vector<std::string> blockIds;
+            if (target.contains("_blockOrder") && target["_blockOrder"].is_array() && target["_blockOrder"].size() == target["blocks"].size()) {
+                for (const auto &key : target["_blockOrder"])
+                    blockIds.push_back(key.get<std::string>());
+            } else {
+                for (const auto &[key, value] : target["blocks"].items())
+                    blockIds.push_back(key);
+            }
+            for (const std::string &id : blockIds) {
+                if (!target["blocks"].contains(id)) continue;
+                const auto &data = target["blocks"][id];
                 if (data.contains("opcode") && data["opcode"].get<std::string>() == "procedures_definition") {
                     procedureCallBlocks.push_back(id);
                     continue;

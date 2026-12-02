@@ -141,11 +141,37 @@ void fastRandomSeed(uint64_t seed) {
     randState1 = mix() | 2;
 }
 
+static bool sfc32Active = false;
+static uint32_t sfc32A = 0, sfc32B = 0, sfc32C = 0, sfc32D = 0;
+
+static uint32_t sfc32Next() {
+    uint32_t t = sfc32A + sfc32B;
+    sfc32A = sfc32B ^ (sfc32B >> 9);
+    sfc32B = sfc32C + (sfc32C << 3);
+    sfc32C = (sfc32C << 21) | (sfc32C >> 11);
+    sfc32D += 1;
+    t += sfc32D;
+    sfc32C += t;
+    return t;
+}
+
+void fastRandomSeedSfc32(uint32_t seed) {
+    sfc32A = 0x9e3779b9u;
+    sfc32B = 0x243f6a88u;
+    sfc32C = 0xb7e15162u;
+    sfc32D = seed;
+    for (int i = 0; i < 16; i++)
+        sfc32Next();
+    sfc32Active = true;
+}
+
 double fastRandomDouble() {
+    if (sfc32Active) return static_cast<double>(sfc32Next()) * (1.0 / 4294967296.0);
     return static_cast<double>(fastRandomNext() >> 11) * (1.0 / 9007199254740992.0);
 }
 
 uint64_t fastRandomBelow(uint64_t bound) {
+    if (sfc32Active) return (static_cast<uint64_t>(sfc32Next()) * bound) >> 32;
     return fastRandomNext() % bound;
 }
 

@@ -136,7 +136,7 @@ std::string roundedNumber(double n) {
 
 std::string valueText(const Value &value) {
     if (value.isBoolean()) return value.asString();
-    if (value.isDouble()) return roundedNumber(value.get<double>());
+    if (value.isDouble()) return roundedNumber(value.numberRaw());
     const std::string text = value.asString();
     if (!text.empty()) {
         char *end = nullptr;
@@ -211,6 +211,13 @@ std::string stateHash() {
     for (auto &r : records)
         text += "\x1d" + r;
 
+    if (const char *dump = std::getenv("SE_REPLAY_STATE_DUMP")) {
+        static bool written = false;
+        if (!written) {
+            written = true;
+            std::ofstream(dump, std::ios::binary) << text;
+        }
+    }
     uint32_t hash = 2166136261u;
     for (unsigned char c : text) {
         hash ^= c;
@@ -433,6 +440,7 @@ bool begin() {
 
     srand(1);
     fastRandomSeed(1);
+    fastRandomSeedSfc32(1);
     std::thread(watchdog).detach();
     return true;
 }

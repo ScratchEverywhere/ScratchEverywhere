@@ -241,10 +241,6 @@ BytecodeJitLir::Word LIR_FUNC jitEnter(Context *ctx, BytecodeJitLir::Word entryI
         if (number != number) {
             ctx->slots[code.slotVariables + k] = 0.0;
             if (var == nullptr || var->value.index() == 2) continue;
-            if (code.strictNaN[k]) {
-                thread.jitSuppressOnce = true;
-                return 1;
-            }
             shadowValues[k] = BlockExecutor::getVariableValueAs<Value>(const_cast<Variable *>(var));
             ctx->shadowUsed[k >> 6] |= uint64_t(1) << (k & 63);
             ctx->dirty[k] = 3;

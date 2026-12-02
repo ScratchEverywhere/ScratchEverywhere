@@ -210,27 +210,16 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
             shadow.entry = describe(top);
             shadow.position = position;
 
-            const bool strict = code_.strictNaN[k] != 0;
-            const auto emitBoxed = [this, k, position, &shadow, exitState, nextPc, strict]() {
+            const auto emitBoxed = [this, k, position, &shadow]() {
                 lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::S0, 0);
                 lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::IMM, reinterpret_cast<lir::Word>(&shadow));
                 callHelper(reinterpret_cast<void *>(&Runtime::jitStoreShadow), LIR_ARGS2V(P, P));
                 loadF(lir::FR0, valueSlot(position));
-                if (strict) {
-                    storeF(variableSlot(k), lir::FR0);
-                    lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::S0), dirtyOffset(k), lir::IMM, 3);
-                    lir::Jump *nan = lir::emitFCmp(c_, lir::UNORDERED, lir::FR0, 0, lir::FR0, 0);
-                    addCold([this, nan, nextPc, exitState]() {
-                        lir::setLabel(nan, lir::emitLabel(c_));
-                        emitExitAt(nextPc, static_cast<uint32_t>(BytecodeJit::Result::Interpret), exitState);
-                    });
-                } else {
-                    lir::Jump *ordered = lir::emitFCmp(c_, lir::ORDERED_EQUAL, lir::FR0, 0, lir::FR0, 0);
-                    lir::emitFSet64(c_, lir::FR0, 0.0);
-                    lir::setLabel(ordered, lir::emitLabel(c_));
-                    storeF(variableSlot(k), lir::FR0);
-                    lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::S0), dirtyOffset(k), lir::IMM, 3);
-                }
+                lir::Jump *ordered = lir::emitFCmp(c_, lir::ORDERED_EQUAL, lir::FR0, 0, lir::FR0, 0);
+                lir::emitFSet64(c_, lir::FR0, 0.0);
+                lir::setLabel(ordered, lir::emitLabel(c_));
+                storeF(variableSlot(k), lir::FR0);
+                lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::S0), dirtyOffset(k), lir::IMM, 3);
             };
 
             if (top.kind == ValueEntry::VarValue && top.constant < code_.promoted.size()) {
@@ -312,7 +301,7 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
                                                                                                                                                : BytecodeCompareKind::Greater;
         BytecodeAbstractState s;
         analysis_.stateBefore(pc, s);
-        const bool bothNumeric = s.values.size() >= 2 && Planner::numericLike(s.values[s.values.size() - 1]) && Planner::numericLike(s.values[s.values.size() - 2]);
+        const bool bothNumeric = s.values.size() >= 2 && Planner::numericLike(s.values[s.values.size() - 1]) && Planner::numericLike(s.values[s.values.size() - 2]) && !strictVarOperand(pc);
         if (bothNumeric) {
             if (bool jumpIfTrue; fusableBranch(pc, jumpIfTrue, fuseEnd_)) {
                 state_.values.pop_back();

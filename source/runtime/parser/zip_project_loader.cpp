@@ -135,6 +135,30 @@ static std::string truncateLargeJsonLists(const std::string &raw) {
 }
 #endif
 
+static nlohmann::json parseKeepingBlockOrder(const std::string &text) {
+    std::vector<std::vector<std::string>> orders;
+    std::string rootKey, targetKey;
+    const auto callback = [&](int depth, nlohmann::json::parse_event_t event, nlohmann::json &parsed) {
+        using Event = nlohmann::json::parse_event_t;
+        if (event == Event::key && depth == 1 && parsed.is_string()) {
+            rootKey = parsed.get_ref<const std::string &>();
+        } else if (event == Event::object_start && depth == 2 && rootKey == "targets") {
+            orders.emplace_back();
+            targetKey.clear();
+        } else if (event == Event::key && !orders.empty() && rootKey == "targets" && parsed.is_string()) {
+            if (depth == 3) targetKey = parsed.get_ref<const std::string &>();
+            else if (depth == 4 && targetKey == "blocks") orders.back().push_back(parsed.get_ref<const std::string &>());
+        }
+        return true;
+    };
+    nlohmann::json json = nlohmann::json::parse(text, callback);
+    if (json.is_object() && json.contains("targets") && json["targets"].is_array() && json["targets"].size() == orders.size()) {
+        for (size_t i = 0; i < orders.size(); i++)
+            json["targets"][i]["_blockOrder"] = std::move(orders[i]);
+    }
+    return json;
+}
+
 static nlohmann::json parseProjectJson(const std::string &rawJson) {
 #if defined(__XBOX__) || defined(__NDS__) || defined(__PSP__) || defined(GAMECUBE) || defined(__3DS__)
 #if defined(__XBOX__)
@@ -142,7 +166,7 @@ static nlohmann::json parseProjectJson(const std::string &rawJson) {
     // cutting them to 1000 entries changes the game rather than saving it.
     if (rawJson.find("Infinity") == std::string::npos) {
         Log::log("Parsing full project JSON: " + std::to_string(rawJson.size()) + " bytes");
-        auto parsed = nlohmann::json::parse(rawJson);
+        auto parsed = parseKeepingBlockOrder(rawJson);
         Log::log("Full project JSON parsed.");
         return parsed;
     }
@@ -158,9 +182,9 @@ static nlohmann::json parseProjectJson(const std::string &rawJson) {
     while ((inf_pos = sanitized.find("Infinity")) != std::string::npos) {
         sanitized.replace(inf_pos, 8, "1e9");
     }
-    return nlohmann::json::parse(sanitized);
+    return parseKeepingBlockOrder(sanitized);
 #else
-    return nlohmann::json::parse(rawJson);
+    return parseKeepingBlockOrder(rawJson);
 #endif
 }
 } // namespace
