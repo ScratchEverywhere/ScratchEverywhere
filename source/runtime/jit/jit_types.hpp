@@ -122,6 +122,8 @@ struct CompareDescriptor {
 struct ValueCallDescriptor {
     void (*fn)(Sprite *, const Value &) = nullptr;
     bool (*fnBool)(const Value &) = nullptr;
+    bool (*fnSpriteBool)(Sprite *, const Value &) = nullptr;
+    uint32_t index = 0;
     ValueEntry second;
     uint32_t secondPosition = 0;
     ValueEntry item;
@@ -152,6 +154,7 @@ struct ExitDescriptor {
     uint32_t booleans = 0;
     std::vector<ValueEntry> values;
     std::vector<StrEntry> strings;
+    bool suppressReentry = false;
 };
 
 struct CallCheck {

@@ -204,6 +204,7 @@ class Background {
         BytecodeIndex head;
         std::shared_ptr<void> owner;
         BytecodeAnalysis *analysis;
+        std::shared_ptr<const BytecodeLinkTable> linkOwner;
     };
     struct Finished {
         const BytecodeChunk *chunk;
@@ -578,7 +579,8 @@ void requestTierUp(const BytecodeChunk &chunk, const BytecodeLinkTable &link, By
 #if defined(JIT_BACKGROUND_COMPILE)
     static const bool synchronous = std::getenv("SE_JIT_TIERUP_SYNC") != nullptr;
     if (!synchronous && chunk.jit != nullptr && chunk.jit->analysis != nullptr && chunk.jitEntryAt.size() == chunk.instructions.size()) {
-        background().submit({&chunk, &link, head, chunk.jit->analysisOwner, chunk.jit->analysis});
+        const auto linkCopy = std::make_shared<const BytecodeLinkTable>(link);
+        background().submit({&chunk, linkCopy.get(), head, chunk.jit->analysisOwner, chunk.jit->analysis, linkCopy});
         return;
     }
 #endif

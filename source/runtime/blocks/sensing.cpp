@@ -308,6 +308,10 @@ SCRATCH_BLOCK_BOOLEAN(sensing, touchingcolor) {
     return BlockResult::CONTINUE;
 }
 SCRATCH_BLOCK_SIGNATURE(sensing, touchingcolor, {"COLOR", BytecodeStackKind::Value});
+SCRATCH_BLOCK_POSITIONAL_SPRITE_V_B(sensing, touchingcolor) {
+    const ColorRGBA rgb = value.asRGB();
+    return collision::isTouchingColor(sprite, toColorByte(rgb.r), toColorByte(rgb.g), toColorByte(rgb.b));
+}
 
 SCRATCH_BLOCK_BOOLEAN(sensing, coloristouchingcolor) {
     Value maskColor;

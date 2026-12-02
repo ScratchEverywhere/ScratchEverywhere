@@ -5,6 +5,7 @@
 
 #include "blockExecutor.hpp"
 #include "bytecode_analysis.hpp"
+#include "ir/lir_caps.hpp"
 #include "jit_runtime.hpp"
 #include "jit_types.hpp"
 #include "renderer.hpp"
@@ -22,7 +23,6 @@
 #include <map>
 #include <memory>
 #include <set>
-#include "ir/lir_caps.hpp"
 #include <string>
 #include <unordered_map>
 
@@ -78,6 +78,7 @@ enum class NativeShape {
     NumberStringString,
     SpriteStringNumber,
     SpriteStringBool,
+    SpriteValueBool,
     SpriteString,
     VoidString,
     VoidStringNumber,
@@ -150,6 +151,7 @@ struct Planner {
             if (args == 2 && kind(0) == K::String && kind(1) == K::String && fn.ss_b) return NativeShape::StringStringBool;
             if (args == 1 && kind(0) == K::Value && fn.v_b) return NativeShape::ValueBoolean;
             if (args == 1 && kind(0) == K::String && fn.spriteS_b) return NativeShape::SpriteStringBool;
+            if (args == 1 && kind(0) == K::Value && fn.spriteV_b) return NativeShape::SpriteValueBool;
         } else if (instr.op == BytecodeOp::CallNative && voidCallAllowed(opcodeName(slot))) {
             if (args == 1 && kind(0) == K::String && fn.s_void) return NativeShape::VoidString;
             if (args == 2 && kind(0) == K::String && kind(1) == K::Number && fn.sn_void) return NativeShape::VoidStringNumber;
@@ -160,6 +162,39 @@ struct Planner {
             if (args == 1 && kind(0) == K::Color && fn.c_void) return NativeShape::VoidColor;
         }
         return NativeShape::None;
+    }
+
+    bool nativeParamsIslandSafe(const BytecodeInstruction &instr) const {
+        const BytecodeIndex slot = instr.a;
+        if (slot >= chunk.paramKindsStart.size() || slot >= chunk.paramKindsCount.size()) return false;
+        const BytecodeIndex start = chunk.paramKindsStart[slot], args = chunk.paramKindsCount[slot];
+        if (start + args > chunk.paramKinds.size()) return false;
+        for (BytecodeIndex i = 0; i < args; i++)
+            if (chunk.paramKinds[start + i] == BytecodeStackKind::String) return false;
+        return true;
+    }
+
+    bool islandSupported(const BytecodeInstruction &instr) const {
+        switch (instr.op) {
+        case BytecodeOp::Wait:
+        case BytecodeOp::BroadcastAndWait:
+        case BytecodeOp::PlaySoundUntilDone:
+        case BytecodeOp::CallLegacyReporter:
+        case BytecodeOp::CallLegacyStatement:
+        case BytecodeOp::EscapeToLegacyThread:
+            return true;
+        case BytecodeOp::CallNativeBlocking:
+        case BytecodeOp::CallNativeBlockingValue:
+        case BytecodeOp::CallNativeValue:
+        case BytecodeOp::CallNativeColor:
+            return nativeParamsIslandSafe(instr);
+        case BytecodeOp::CallNative:
+        case BytecodeOp::CallNativeNumber:
+        case BytecodeOp::CallNativeBoolean:
+            return nativeShape(instr) == NativeShape::None && nativeParamsIslandSafe(instr);
+        default:
+            return false;
+        }
     }
 
     static bool voidCallAllowed(const std::string &opcode) {
@@ -328,6 +363,17 @@ struct Planner {
         case BytecodeOp::RandomInt:
         case BytecodeOp::Yield:
             return true;
+        case BytecodeOp::Wait:
+        case BytecodeOp::BroadcastAndWait:
+        case BytecodeOp::PlaySoundUntilDone:
+        case BytecodeOp::CallNativeBlocking:
+        case BytecodeOp::CallNativeBlockingValue:
+        case BytecodeOp::CallNativeValue:
+        case BytecodeOp::CallNativeColor:
+        case BytecodeOp::CallLegacyReporter:
+        case BytecodeOp::CallLegacyStatement:
+        case BytecodeOp::EscapeToLegacyThread:
+            return islandSupported(instr);
         case BytecodeOp::PushVarNumber:
         case BytecodeOp::StoreVarNumber:
         case BytecodeOp::ChangeVarNumber:
@@ -397,6 +443,25 @@ struct Planner {
         case BytecodeOp::StoreVarBoolean:
         case BytecodeOp::PushVarBoolean:
             return instr.a < variableCount;
+        case BytecodeOp::SetEffectTo:
+        case BytecodeOp::ChangeEffectBy:
+        case BytecodeOp::GoToFrontBack:
+        case BytecodeOp::GoForwardBackwardLayers:
+        case BytecodeOp::SetRotationStyle:
+        case BytecodeOp::SetDragMode:
+        case BytecodeOp::CurrentDateTime:
+        case BytecodeOp::BackdropNumberName:
+        case BytecodeOp::PopColor:
+        case BytecodeOp::ConvertColorToValue:
+            return true;
+        case BytecodeOp::StoreVarColor:
+        case BytecodeOp::ShowVariableMonitor:
+        case BytecodeOp::HideVariableMonitor:
+            return instr.a < variableCount;
+        case BytecodeOp::ShowListMonitor:
+        case BytecodeOp::HideListMonitor:
+        case BytecodeOp::PushList:
+            return listValid(instr);
         case BytecodeOp::StoreVarValue:
             return instr.a < variableCount;
         case BytecodeOp::CallNative:
@@ -404,7 +469,7 @@ struct Planner {
         case BytecodeOp::CallNativeString:
         case BytecodeOp::CallNativeBoolean: {
             const NativeShape shape = nativeShape(instr);
-            if (shape == NativeShape::None) return false;
+            if (shape == NativeShape::None) return islandSupported(instr);
             return !leavesString(shape) || stringConsumedInBlock(pc, -stringArguments(shape));
         }
 
@@ -506,6 +571,7 @@ struct Planner {
                 const BytecodeInstruction &here = chunk.instructions[pc];
                 if (isJump(here.op) && here.a <= pc && here.a < count && supported[here.a]) addEntry(here.a);
                 if (chunk.instructions[pc].op == BytecodeOp::Yield && pc + 1 < count && supported[pc + 1]) addEntry(pc + 1);
+                if (islandSupported(here) && pc + 1 < count && supported[pc + 1]) addEntry(pc + 1);
                 if (isCall(here.op) && pc + 1 < count && supported[pc + 1]) addEntry(pc + 1);
             } else {
                 for (BytecodeIndex s : next) {

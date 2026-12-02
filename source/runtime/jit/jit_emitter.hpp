@@ -482,7 +482,8 @@ class Emitter {
     bool stateUnknown_ = false;
     bool stateFromBlockParameters(BytecodeIndex pc, AbsState &out) const;
     AbsState stateAfterPop(const AbsState &s) const { return s; }
-    void emitExitAt(BytecodeIndex pc, uint32_t result, const AbsState &state);
+    void emitExitAt(BytecodeIndex pc, uint32_t result, const AbsState &state, bool suppressReentry = false);
+    void emitIsland(BytecodeIndex pc, const BytecodeInstruction &instr);
     void emitJumpTo(lir::Jump *jump, BytecodeIndex target, const AbsState &stateAtTarget, bool backEdge);
     void emitBackEdgeThenJump(BytecodeIndex target, const AbsState &stateAtTarget);
     void emitInstruction(BytecodeIndex pc);
