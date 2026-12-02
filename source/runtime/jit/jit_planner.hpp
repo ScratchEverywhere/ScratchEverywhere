@@ -623,6 +623,9 @@ struct Planner {
         case BytecodeOp::AppendVarString:
         case BytecodeOp::LetterOfVar:
         case BytecodeOp::LengthOfVar:
+        case BytecodeOp::StoreVarBoolean:
+        case BytecodeOp::PushVarBoolean:
+        case BytecodeOp::StoreVarColor:
             return instr.a;
         case BytecodeOp::ForEachCheck:
             return instr.b;
