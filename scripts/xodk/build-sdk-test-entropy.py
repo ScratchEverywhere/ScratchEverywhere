@@ -5,6 +5,7 @@ p=argparse.ArgumentParser();p.add_argument('--source',required=True);p.add_argum
 src=pathlib.Path(a.source).resolve();sdk=pathlib.Path(a.sdk).resolve();out=pathlib.Path(a.output).resolve();llvm=pathlib.Path(a.llvm).resolve()
 assert src!=out and sdk!=out
 assert subprocess.check_output(['git','-C',str(src),'rev-parse','HEAD'],text=True).strip()=='2df93fdfee59cebdd8bd8b043d60eb8066aee16b'
+assert subprocess.check_output(['git','-C',str(pathlib.Path(a.mbedtls).resolve()),'rev-parse','HEAD'],text=True).strip()=='82e69999f91126589a28b70dd75b69fbcabe2711'
 shutil.copytree(sdk,out,dirs_exist_ok=True)
 s=(src/'src/network/tls/random.cpp').read_text();start=s.index('    *produced = 0;',s.index('int CollectTimingJitter('));end=s.index('\n}\n',start)
 s=s[:start]+'''    // Explicit test-only build: fresh host CSPRNG bytes from a private test disc.

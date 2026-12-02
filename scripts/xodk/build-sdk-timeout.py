@@ -4,6 +4,7 @@ import argparse, pathlib, subprocess, shutil, hashlib, os, json
 p=argparse.ArgumentParser();p.add_argument('--mbedtls',required=True);p.add_argument('--source',required=True);p.add_argument('--sdk',required=True);p.add_argument('--llvm',required=True);p.add_argument('--output',required=True);a=p.parse_args()
 src=pathlib.Path(a.source).resolve();sdk=pathlib.Path(a.sdk).resolve();out=pathlib.Path(a.output).resolve();llvm=pathlib.Path(a.llvm).resolve()
 assert subprocess.check_output(['git','-C',str(src),'rev-parse','HEAD'],text=True).strip()=='2df93fdfee59cebdd8bd8b043d60eb8066aee16b'
+assert subprocess.check_output(['git','-C',str(pathlib.Path(a.mbedtls).resolve()),'rev-parse','HEAD'],text=True).strip()=='82e69999f91126589a28b70dd75b69fbcabe2711'
 assert hashlib.sha256((sdk/'lib/libxodk.a').read_bytes()).hexdigest()=='bb41edd31ab2c2e144caa86a454687a100f515c211941f72109e26244b3f8fda'
 assert sdk!=out and src!=out
 shutil.copytree(sdk,out,dirs_exist_ok=True)
