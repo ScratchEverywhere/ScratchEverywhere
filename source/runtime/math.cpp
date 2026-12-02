@@ -154,6 +154,40 @@ nonstd::expected<double, std::string> Math::parseNumber(std::string_view str) {
         return -std::numeric_limits<double>::infinity();
     }
 
+    {
+        const char *data = str.data();
+        const size_t length = str.size();
+        const auto load = [data](size_t at) {
+            uint64_t word;
+            std::memcpy(&word, data + at, sizeof word);
+            return word;
+        };
+        const auto eightDigits = [](uint64_t word) {
+            return (word & 0xF0F0F0F0F0F0F0F0ULL) == 0x3030303030303030ULL && ((word + 0x0606060606060606ULL) & 0xF0F0F0F0F0F0F0F0ULL) == 0x3030303030303030ULL;
+        };
+        size_t first = 0;
+        while (first + 8 <= length && load(first) == 0x3030303030303030ULL)
+            first += 8;
+        while (first < length && data[first] == '0')
+            first++;
+        size_t end = first;
+        while (end + 8 <= length && eightDigits(load(end)))
+            end += 8;
+        while (end < length && static_cast<unsigned>(static_cast<unsigned char>(data[end]) - '0') <= 9u)
+            end++;
+        if (end == length) {
+            const size_t significant = length - first;
+            if (significant == 0) return 0.0;
+            if (significant <= 19) {
+                uint64_t value = 0;
+                for (size_t i = first; i < length; i++)
+                    value = value * 10 + static_cast<uint64_t>(data[i] - '0');
+                return static_cast<double>(value);
+            }
+            if (significant >= 310) return nonstd::make_unexpected("Invalid Argument");
+        }
+    }
+
     uint8_t base = 0;
     if (str.size() >= 2 && str[0] == '0') {
         char second = str[1];
@@ -179,7 +213,13 @@ nonstd::expected<double, std::string> Math::parseNumber(std::string_view str) {
         return conversion;
     }
 
-    size_t e_pos = str.find_first_of("eE");
+    size_t e_pos = std::string_view::npos;
+    for (size_t i = 0; i < str.size(); i++) {
+        if (str[i] == 'e' || str[i] == 'E') {
+            e_pos = i;
+            break;
+        }
+    }
     if (e_pos != std::string_view::npos) {
         if (str.find('.', e_pos + 1) != std::string_view::npos) {
             return nonstd::make_unexpected("Invalid Argument");

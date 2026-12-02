@@ -635,18 +635,18 @@ Result run(const BytecodeChunk &chunk, BytecodeThread &thread, uint32_t entryId,
     std::memset(Runtime::tempLazy, 0, sizeof Runtime::tempLazy);
     for (uint32_t i = 0; i < ctx.strHigh; i++)
         std::string().swap(Runtime::strs[i]);
-    const auto anyUsed = [](const uint64_t *words) {
-        uint64_t any = 0;
-        for (uint32_t w = 0; w < promotedWords; w++)
-            any |= words[w];
-        return any != 0;
+    const auto forEachSet = [](const uint64_t *words, auto &&visit) {
+        for (uint32_t w = 0; w < promotedWords; w++) {
+            for (uint64_t bits = words[w]; bits != 0; bits &= bits - 1) {
+                uint32_t bit = 0;
+                while (((bits >> bit) & 1) == 0)
+                    bit++;
+                visit(w * 64 + bit);
+            }
+        }
     };
-    for (uint32_t k = 0; anyUsed(ctx.stringVariableUsed) && k < maxPromoted; k++) {
-        if (ctx.stringVariableUsed[k >> 6] & (uint64_t(1) << (k & 63))) std::string().swap(Runtime::stringVariables[k]);
-    }
-    for (uint32_t k = 0; anyUsed(ctx.shadowUsed) && k < maxPromoted; k++) {
-        if (ctx.shadowUsed[k >> 6] & (uint64_t(1) << (k & 63))) Runtime::shadowValues[k] = Value();
-    }
+    forEachSet(ctx.stringVariableUsed, [](uint32_t k) { std::string().swap(Runtime::stringVariables[k]); });
+    forEachSet(ctx.shadowUsed, [](uint32_t k) { Runtime::shadowValues[k] = Value(); });
     return result;
 }
 
