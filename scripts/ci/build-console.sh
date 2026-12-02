@@ -9,8 +9,8 @@ if [ -z "${SE_BUILD_COMMIT:-}" ]; then
 fi
 python3 "$root/scripts/ci/fetch-console-deps.py" --output "$build/inputs"
 case "$platform" in
- xbox360) toolchain="$root/cmake/xbox360-toolchain.cmake"; set -- "-DXSDK_ROOT=${XSDK_ROOT:?Set XSDK_ROOT}" "-DXSDK_TOOLCHAIN=${XSDK_TOOLCHAIN:?Set XSDK_TOOLCHAIN}" "-DCMAKE_C_FLAGS_RELEASE=-O3 -DNDEBUG -g" "-DCMAKE_CXX_FLAGS_RELEASE=-O3 -DNDEBUG -g" "-DSE_CUSTOM_EXTENSIONS=OFF" ;;
- xbox) toolchain="$root/cmake/xodk-toolchain.cmake"; set -- "-DSE_CUSTOM_EXTENSIONS=ON" ;;
+ xbox360) toolchain="$root/cmake/xbox360-toolchain.cmake"; set -- "-DXSDK_ROOT=${XSDK_ROOT:?Set XSDK_ROOT}" "-DXSDK_TOOLCHAIN=${XSDK_TOOLCHAIN:?Set XSDK_TOOLCHAIN}" "-DCMAKE_C_FLAGS_RELEASE=-O3 -DNDEBUG -g" "-DCMAKE_CXX_FLAGS_RELEASE=-O3 -DNDEBUG -g" "-DSE_CUSTOM_EXTENSIONS=OFF" "-DSE_BUNDLE=OFF" ;;
+ xbox) toolchain="$root/cmake/xodk-toolchain.cmake"; set -- "-DSE_CUSTOM_EXTENSIONS=ON" "-DSE_BUNDLE=ON" ;;
  *) exit 2 ;;
 esac
 cmake -S "$root" -B "$build" -G Ninja -C "$build/inputs/settings.cmake" \

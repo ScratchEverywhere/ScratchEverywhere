@@ -10,6 +10,10 @@ for line in (build/'CMakeCache.txt').read_text().splitlines():
   k,v=line.split('=',1);cache[k.split(':')[0]]=v
 for k in ['SE_AUDIO','SE_JIT','SE_DOWNLOAD','SE_CLOUDVARS','SE_DECTALK','SE_SVG','SE_BITMAP','SE_MENU']:
  if cache.get(k)!='ON':raise RuntimeError('Production feature missing: '+k)
+backend='xbox' if a.platform=='xbox' else 'xbox360'
+for k,v in {'SE_RENDERER':backend,'SE_WINDOWING':backend,'SE_AUDIO_ENGINE':backend,'SE_TLS_BACKEND':'xodk' if a.platform=='xbox' else 'mbedtls','SE_JIT_BACKEND':'sljit','SE_ZIP_BACKEND':'miniz'}.items():
+ if cache.get(k)!=v:raise RuntimeError('Unexpected production backend: '+k)
+if cache.get('SE_BUNDLE','OFF')!=('ON' if a.platform=='xbox' else 'OFF'):raise RuntimeError('Production asset bundle policy mismatch')
 if not re.fullmatch('[0-9a-f]{40}',cache.get('SE_BUILD_COMMIT','')):raise RuntimeError('Exact source commit is required')
 out.mkdir(parents=True);(out/'symbols').mkdir();shutil.copy2(root/'LICENSE',out/'ScratchEverywhere-LICENSE.txt')
 if a.platform=='xbox':
