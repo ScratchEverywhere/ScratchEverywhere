@@ -35,6 +35,8 @@ jobs:
           context: .
           file: docker/Dockerfile.xbox
           target: exporter
+          cache-from: type=gha,scope=xbox-xodk0.1.3-llvm21.1.8-timeout-v1
+          cache-to: type=gha,mode=max,scope=xbox-xodk0.1.3-llvm21.1.8-timeout-v1
           outputs: type=local,dest=dist-xbox
           build-args: |
             SE_BUILD_COMMIT=${{ github.sha }}
