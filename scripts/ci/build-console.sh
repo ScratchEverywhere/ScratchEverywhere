@@ -3,6 +3,10 @@ set -eu
 platform=$1
 build=$2
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+if [ -z "${SE_BUILD_COMMIT:-}" ]; then
+    git -C "$root" diff --quiet HEAD
+    SE_BUILD_COMMIT=$(git -C "$root" rev-parse HEAD)
+fi
 python3 "$root/scripts/ci/fetch-console-deps.py" --output "$build/inputs"
 case "$platform" in
  xbox360) toolchain="$root/cmake/xbox360-toolchain.cmake"; set -- "-DXSDK_ROOT=${XSDK_ROOT:?Set XSDK_ROOT}" "-DXSDK_TOOLCHAIN=${XSDK_TOOLCHAIN:?Set XSDK_TOOLCHAIN}" "-DCMAKE_C_FLAGS_RELEASE=-O3 -DNDEBUG -g" "-DCMAKE_CXX_FLAGS_RELEASE=-O3 -DNDEBUG -g" ;;
