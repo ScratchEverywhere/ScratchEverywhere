@@ -531,6 +531,14 @@ void compile(const BytecodeChunk &chunk, const BytecodeLinkTable &link) {
         for (size_t i = 0; i < ranked.size() && i < 12; i++)
             blockers += " " + std::to_string(ranked[i].second) + ":" + std::to_string(ranked[i].first);
         Log::log("[jit blockers]" + blockers);
+        {
+            std::vector<std::pair<uint32_t, std::string>> natives;
+            for (const auto &[name, n] : planner.nativeBlockers) natives.push_back({n, name});
+            std::sort(natives.rbegin(), natives.rend());
+            std::string text;
+            for (size_t i = 0; i < natives.size() && i < 12; i++) text += " " + natives[i].second + ":" + std::to_string(natives[i].first);
+            if (!text.empty()) Log::log("[jit natives]" + text);
+        }
         if (std::string(log) == "2") {
             std::map<int, std::string> perProcedure;
             for (const auto &[key, n] : planner.procedureBlockers)

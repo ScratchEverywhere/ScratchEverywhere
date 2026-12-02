@@ -16,13 +16,13 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
-#include <vector>
 #include <cstring>
 #include <log.hpp>
 #include <memory>
 #include <string>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 namespace BytecodeJitInternal::Runtime {
 
@@ -308,7 +308,7 @@ void syncStacks(Context *ctx, const ExitDescriptor *state) {
     }
 }
 
-void commitVariables(Context *ctx) {
+void commitVariables(Context *ctx, bool keepStrings) {
     BytecodeThread &thread = *ctx->thread;
     const Code &code = *ctx->code;
 
@@ -322,8 +322,9 @@ void commitVariables(Context *ctx) {
         if (kind == 1) var->value = value;
         else if (kind == 2) var->value = Value(value);
         else if (kind == 3) var->value = shadowValues[k];
-        else if (kind == 4) var->value = std::make_shared<std::string>(std::move(stringVariables[k]));
+        else if (kind == 4) var->value = keepStrings ? std::make_shared<std::string>(stringVariables[k]) : std::make_shared<std::string>(std::move(stringVariables[k]));
         else var->value = ctx->chunk->constants[kind - 5];
+        if (keepStrings && ctx->plainLoaded[k] && (kind == 1 || kind == 2)) ctx->loadedNumber[k] = value;
     }
 }
 

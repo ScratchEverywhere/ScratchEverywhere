@@ -294,6 +294,16 @@ void LIR_FUNC jitStringOp(Context *ctx, const StringOp *op) {
     case StringOp::CallSpriteStringBool:
         setBoolean(reinterpret_cast<bool (*)(Sprite *, const std::string &)>(op->fn)(sprite, stringOf(ctx, op->a, op->aPosition)));
         return;
+    case StringOp::CallSpriteStringStringValue: {
+        const std::string &object = stringOf(ctx, op->a, op->aPosition);
+        if (object == "_stage_" || (sprite != nullptr && object == sprite->name)) commitVariables(ctx, true);
+        Value value = reinterpret_cast<Value (*)(Sprite *, const std::string &, const std::string &)>(op->fn)(sprite, object, stringOf(ctx, op->b, op->bPosition));
+        ctx->slots[code.slotValues + op->outPosition] = value.numberRaw();
+        temps[op->outPosition] = std::move(value);
+        tempLazy[op->outPosition] = 0;
+        ctx->tempHigh = std::max(ctx->tempHigh, op->outPosition + 1);
+        return;
+    }
     case StringOp::CallSpriteString:
         setString(ctx, op->outPosition, reinterpret_cast<std::string (*)(Sprite *)>(op->fn)(sprite));
         return;

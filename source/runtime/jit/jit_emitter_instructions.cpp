@@ -1129,8 +1129,14 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
     case BytecodeOp::BroadcastAndWait:
     case BytecodeOp::PlaySoundUntilDone:
     case BytecodeOp::CallNativeBlocking:
-    case BytecodeOp::CallNativeBlockingValue:
     case BytecodeOp::CallNativeValue:
+        if (plan_.nativeShape(instr) != NativeShape::None) {
+            emitNative(instr, plan_.nativeShape(instr));
+            return;
+        }
+        emitIsland(pc, instr);
+        return;
+    case BytecodeOp::CallNativeBlockingValue:
     case BytecodeOp::CallNativeColor:
     case BytecodeOp::CallLegacyReporter:
     case BytecodeOp::CallLegacyStatement:

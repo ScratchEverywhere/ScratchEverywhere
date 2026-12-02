@@ -36,7 +36,7 @@ struct ListLayout {
     uint8_t typedFlags = 0;
 };
 
-inline constexpr uint32_t maxTemps = 64;
+inline constexpr uint32_t maxTemps = 256;
 alignas(64) inline Value temps[maxTemps];
 inline uint8_t tempLazy[maxTemps];
 alignas(64) inline Value shadowValues[maxPromoted];
@@ -172,7 +172,7 @@ void refreshSave(Context *ctx);
 void loadFrame(Context *ctx, const EntryDescriptor &entry);
 BytecodeJitLir::Word LIR_FUNC jitEnter(Context *ctx, BytecodeJitLir::Word entryId);
 void syncStacks(Context *ctx, const ExitDescriptor *state);
-void commitVariables(Context *ctx);
+void commitVariables(Context *ctx, bool keepStrings = false);
 void materializeLazyFrames(Context *ctx);
 BytecodeJitLir::Word LIR_FUNC jitExit(Context *ctx, const ExitDescriptor *exit);
 BytecodeJitLir::Word LIR_FUNC jitLeave(Context *ctx, BytecodeJitLir::Word result);

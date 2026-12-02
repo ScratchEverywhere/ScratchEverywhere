@@ -82,6 +82,7 @@ enum class NativeShape {
     SpriteString,
     VoidString,
     VoidStringNumber,
+    SpriteStringStringValue,
 };
 
 struct Planner {
@@ -96,6 +97,7 @@ struct Planner {
     std::vector<int32_t> entryOf;
     std::vector<BytecodeIndex> entryPcs;
     std::unordered_map<uint8_t, uint32_t> loopBlockers;
+    std::unordered_map<std::string, uint32_t> nativeBlockers;
     std::map<std::pair<int, uint8_t>, uint32_t> procedureBlockers;
     std::vector<uint8_t> visible;
     std::vector<std::vector<BytecodeIndex>> entryReads;
@@ -152,6 +154,8 @@ struct Planner {
             if (args == 1 && kind(0) == K::Value && fn.v_b) return NativeShape::ValueBoolean;
             if (args == 1 && kind(0) == K::String && fn.spriteS_b) return NativeShape::SpriteStringBool;
             if (args == 1 && kind(0) == K::Value && fn.spriteV_b) return NativeShape::SpriteValueBool;
+        } else if (instr.op == BytecodeOp::CallNativeValue) {
+            if (args == 2 && kind(0) == K::String && kind(1) == K::String && fn.spriteSS_v) return NativeShape::SpriteStringStringValue;
         } else if (instr.op == BytecodeOp::CallNative && voidCallAllowed(opcodeName(slot))) {
             if (args == 1 && kind(0) == K::String && fn.s_void) return NativeShape::VoidString;
             if (args == 2 && kind(0) == K::String && kind(1) == K::Number && fn.sn_void) return NativeShape::VoidStringNumber;
@@ -189,6 +193,8 @@ struct Planner {
         case BytecodeOp::CallNativeColor:
             return nativeParamsIslandSafe(instr);
         case BytecodeOp::CallNative:
+            if (nativeShape(instr) == NativeShape::None && opcodeName(instr.a) == "control_create_clone_of") return true;
+            return nativeShape(instr) == NativeShape::None && nativeParamsIslandSafe(instr);
         case BytecodeOp::CallNativeNumber:
         case BytecodeOp::CallNativeBoolean:
             return nativeShape(instr) == NativeShape::None && nativeParamsIslandSafe(instr);
@@ -319,6 +325,7 @@ struct Planner {
         switch (shape) {
         case NativeShape::StringStringString:
         case NativeShape::StringStringBool:
+        case NativeShape::SpriteStringStringValue:
             return 2;
         case NativeShape::StringNumber:
         case NativeShape::NumberStringString:
@@ -367,8 +374,10 @@ struct Planner {
         case BytecodeOp::BroadcastAndWait:
         case BytecodeOp::PlaySoundUntilDone:
         case BytecodeOp::CallNativeBlocking:
-        case BytecodeOp::CallNativeBlockingValue:
         case BytecodeOp::CallNativeValue:
+            if (nativeShape(instr) != NativeShape::None) return stringConsumedInBlock(pc, -2);
+            return islandSupported(instr);
+        case BytecodeOp::CallNativeBlockingValue:
         case BytecodeOp::CallNativeColor:
         case BytecodeOp::CallLegacyReporter:
         case BytecodeOp::CallLegacyStatement:
@@ -521,6 +530,7 @@ struct Planner {
             for (BytecodeIndex i = instr.a; i <= pc; i++) {
                 if (analysis.isReachable(i) && !supported[i]) {
                     loopBlockers[static_cast<uint8_t>(chunk.instructions[i].op)]++;
+                    if (chunk.instructions[i].op >= BytecodeOp::CallNative && chunk.instructions[i].op <= BytecodeOp::CallNativeBlockingValue) nativeBlockers[opcodeName(chunk.instructions[i].a)]++;
                     procedureBlockers[{analysis.procedureAt(i), static_cast<uint8_t>(chunk.instructions[i].op)}]++;
                 }
             }

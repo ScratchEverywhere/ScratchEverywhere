@@ -84,6 +84,7 @@ struct StringOp {
                           CallSpriteStringNumber,
                           CallSpriteStringBool,
                           CallSpriteString,
+                          CallSpriteStringStringValue,
                           VoidString,
                           VoidStringNumber,
                           LetterOfVariable,

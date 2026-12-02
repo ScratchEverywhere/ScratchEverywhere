@@ -271,6 +271,25 @@ void Emitter::emitNative(const BytecodeInstruction &instr, NativeShape shape) {
         callStringOp(op);
         break;
     }
+    case NativeShape::SpriteStringStringValue: {
+        const uint32_t n = static_cast<uint32_t>(state_.strings.size());
+        const uint32_t depth = static_cast<uint32_t>(state_.values.size());
+        StringOp &op = newStringOp(StringOp::CallSpriteStringStringValue);
+        op.fn = reinterpret_cast<void *>(fn.spriteSS_v);
+        op.a = state_.strings[n - 2];
+        op.aPosition = n - 2;
+        op.b = state_.strings[n - 1];
+        op.bPosition = n - 1;
+        op.outPosition = depth;
+        state_.strings.pop_back();
+        state_.strings.pop_back();
+        callStringOp(op);
+        AbsValue v;
+        v.kind = ValueEntry::Temp;
+        state_.values.push_back(v);
+        maxValues_ = std::max(maxValues_, depth + 1);
+        break;
+    }
     case NativeShape::VoidString: {
         const uint32_t n = static_cast<uint32_t>(state_.strings.size());
         StringOp &op = newStringOp(StringOp::VoidString);
