@@ -321,10 +321,13 @@ class Emitter {
 
     void addCold(std::function<void()> fn) {
         const Region *region = active_;
-        cold_.push_back([this, region, fn = std::move(fn)]() {
+        InlineInstance *inlined = inline_;
+        cold_.push_back([this, region, inlined, fn = std::move(fn)]() {
             active_ = region;
+            inline_ = inlined;
             fn();
             active_ = nullptr;
+            inline_ = nullptr;
         });
     }
 
@@ -419,6 +422,7 @@ class Emitter {
     void prepareHir();
     std::vector<InlineInfo> inlineInfo_;
     InlineInstance *inline_ = nullptr;
+    std::deque<InlineInstance> inlineInstances_;
     bool inlineAbort_ = false;
     uint32_t inlineReserveNumbers_ = 0, inlineReserveBooleans_ = 0, inlineReserveValues_ = 0;
     void computeInlinable();

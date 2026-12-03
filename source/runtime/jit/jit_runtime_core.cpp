@@ -4,6 +4,7 @@
 
 #include "blockExecutor.hpp"
 #include "bytecode.hpp"
+#include "bytecode_executor.hpp"
 #include "conversions.hpp"
 #include "ir/lir_caps.hpp"
 #include "jit_runtime.hpp"
@@ -847,6 +848,10 @@ double LIR_FUNC jitRandomInt(double a, double b) {
     const double from = std::min(a, b);
     const double to = std::max(a, b);
     return from + static_cast<double>(fastRandomBelow(static_cast<uint64_t>(to + 1.0 - from)));
+}
+
+BytecodeJitLir::Word LIR_FUNC jitYieldPass(Context *ctx) {
+    return BytecodeExecutor::fastPass(*ctx->thread) ? 1 : 0;
 }
 
 BytecodeJitLir::Word LIR_FUNC jitPreempt(Context *ctx, BytecodeJitLir::Word target) {

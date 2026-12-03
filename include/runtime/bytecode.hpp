@@ -420,6 +420,8 @@ struct SE_EXPORT BytecodeThread {
 uint64_t fastRandomBelow(uint64_t bound);
 void fastRandomSeed(uint64_t seed);
 void fastRandomSeedSfc32(uint32_t seed);
+Variable *sensingOfVariable(const std::string &object, const std::string &value, Sprite *&target);
+Value sensingOfVariableValue(const Variable &variable);
 
 void bytecodeApplyEffect(Sprite *sprite, uint32_t effect, double amount, bool set);
 void bytecodeGoToFrontBack(Sprite *sprite, uint32_t mode);

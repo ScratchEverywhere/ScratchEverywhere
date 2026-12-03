@@ -487,6 +487,18 @@ class SE_EXPORT Sprite {
     } textToSpeechData;
 
     std::unordered_map<std::string, Variable> variables;
+    std::unordered_map<std::string, Variable *> variablesByName;
+    size_t variablesByNameFor = static_cast<size_t>(-1);
+    Variable *findVariableByName(const std::string &name) {
+        if (variablesByNameFor != variables.size()) {
+            variablesByName.clear();
+            for (auto &entry : variables)
+                variablesByName.emplace(entry.second.name, &entry.second);
+            variablesByNameFor = variables.size();
+        }
+        const auto it = variablesByName.find(name);
+        return it == variablesByName.end() ? nullptr : it->second;
+    }
     std::unordered_map<std::string, List> lists;
     std::vector<Sound> sounds;
     std::vector<Costume> costumes;

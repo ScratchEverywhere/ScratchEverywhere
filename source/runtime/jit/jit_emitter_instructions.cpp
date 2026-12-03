@@ -1169,7 +1169,11 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
         if (const int procedure = analysis_.procedureAt(pc); procedure >= 0 && static_cast<size_t>(procedure) < chunk_.procedures.size() && chunk_.procedures[procedure].runWithoutScreenRefresh) return;
         lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::MEM1(lir::S0), warpOffset());
         lir::Jump *warp = lir::emitCmp(c_, lir::NOT_EQUAL, lir::R0, 0, lir::IMM, 0);
+        lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::S0, 0);
+        callHelper(reinterpret_cast<void *>(&Runtime::jitYieldPass), LIR_ARGS1(W, P));
+        lir::Jump *carryOn = lir::emitCmp(c_, lir::NOT_EQUAL, lir::R0, 0, lir::IMM, 0);
         emitExitAt(pc + 1, static_cast<uint32_t>(BytecodeJit::Result::Yield), state_);
+        lir::setLabel(carryOn, lir::emitLabel(c_));
         lir::setLabel(warp, lir::emitLabel(c_));
         return;
     }

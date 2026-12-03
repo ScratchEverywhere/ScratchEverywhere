@@ -106,6 +106,10 @@ struct StringOp {
     uint32_t outPosition = 0;
     uint32_t numberIn = 0;
     uint32_t numberOut = 0;
+    mutable void *sensingSprite = nullptr;
+    mutable void *sensingVariable = nullptr;
+    mutable size_t sensingCount = 0;
+    mutable uint64_t sensingEpoch = ~uint64_t(0);
 };
 
 struct ShadowDescriptor {

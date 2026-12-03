@@ -135,23 +135,59 @@ static std::string truncateLargeJsonLists(const std::string &raw) {
 }
 #endif
 
-static nlohmann::json parseKeepingBlockOrder(const std::string &text) {
+static std::vector<std::vector<std::string>> scanBlockOrder(const std::string &text) {
     std::vector<std::vector<std::string>> orders;
+    std::vector<char> open;
     std::string rootKey, targetKey;
-    const auto callback = [&](int depth, nlohmann::json::parse_event_t event, nlohmann::json &parsed) {
-        using Event = nlohmann::json::parse_event_t;
-        if (event == Event::key && depth == 1 && parsed.is_string()) {
-            rootKey = parsed.get_ref<const std::string &>();
-        } else if (event == Event::object_start && depth == 2 && rootKey == "targets") {
-            orders.emplace_back();
-            targetKey.clear();
-        } else if (event == Event::key && !orders.empty() && rootKey == "targets" && parsed.is_string()) {
-            if (depth == 3) targetKey = parsed.get_ref<const std::string &>();
-            else if (depth == 4 && targetKey == "blocks") orders.back().push_back(parsed.get_ref<const std::string &>());
+    const size_t size = text.size();
+    for (size_t i = 0; i < size; i++) {
+        const char c = text[i];
+        if (c == '"') {
+            const size_t start = i + 1;
+            size_t j = start;
+            bool escaped = false;
+            while (j < size && text[j] != '"') {
+                if (text[j] == '\\') {
+                    escaped = true;
+                    j++;
+                }
+                j++;
+            }
+            size_t after = j + 1;
+            while (after < size && (text[after] == ' ' || text[after] == '\n' || text[after] == '\t' || text[after] == '\r'))
+                after++;
+            if (after < size && text[after] == ':' && !open.empty() && open.back() == '{') {
+                const size_t depth = open.size();
+                if (depth == 1 || depth == 3 || depth == 4) {
+                    std::string key = text.substr(start, j - start);
+                    if (escaped) {
+                        const nlohmann::json parsed = nlohmann::json::parse("\"" + key + "\"", nullptr, false);
+                        if (parsed.is_string()) key = parsed.get<std::string>();
+                    }
+                    if (depth == 1) rootKey = key;
+                    else if (rootKey == "targets") {
+                        if (depth == 3) targetKey = key;
+                        else if (targetKey == "blocks" && !orders.empty()) orders.back().push_back(std::move(key));
+                    }
+                }
+            }
+            i = j;
+        } else if (c == '{' || c == '[') {
+            open.push_back(c);
+            if (c == '{' && open.size() == 3 && rootKey == "targets") {
+                orders.emplace_back();
+                targetKey.clear();
+            }
+        } else if (c == '}' || c == ']') {
+            if (!open.empty()) open.pop_back();
         }
-        return true;
-    };
-    nlohmann::json json = nlohmann::json::parse(text, callback);
+    }
+    return orders;
+}
+
+static nlohmann::json parseKeepingBlockOrder(const std::string &text) {
+    nlohmann::json json = nlohmann::json::parse(text);
+    std::vector<std::vector<std::string>> orders = scanBlockOrder(text);
     if (json.is_object() && json.contains("targets") && json["targets"].is_array() && json["targets"].size() == orders.size()) {
         for (size_t i = 0; i < orders.size(); i++)
             json["targets"][i]["_blockOrder"] = std::move(orders[i]);

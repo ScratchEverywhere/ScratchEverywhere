@@ -12,11 +12,33 @@
 #include <cstdint>
 #include <log.hpp>
 #include <random>
+#include <replay.hpp>
 #ifdef ENABLE_AUDIO
 #include <audiostack.hpp>
 #endif
 
 std::vector<BytecodeThread *> BytecodeExecutor::threads;
+int64_t BytecodeExecutor::fastPassesLeft = -1;
+uint64_t BytecodeExecutor::fastPassesTaken = 0;
+Timer *BytecodeExecutor::fastPassTimer = nullptr;
+double BytecodeExecutor::fastPassWorkMs = 0;
+
+bool BytecodeExecutor::fastPass(const BytecodeThread &thread) {
+    if (threads.size() != 1 || threads[0] != &thread || !BlockExecutor::threads.empty() || Scratch::shouldStop) return false;
+    if (thread.finished || thread.escapedToLegacy || thread.killed) return false;
+    if (fastPassesLeft >= 0) {
+        if (fastPassesLeft == 0) return false;
+        fastPassesLeft--;
+        fastPassesTaken++;
+        return true;
+    }
+    if (fastPassTimer == nullptr) return false;
+    if (Scratch::forceRedraw && !Scratch::turbo) return false;
+    if (fastPassTimer->getTimeMsDouble() >= fastPassWorkMs) return false;
+    if (Scratch::turbo) Scratch::forceRedraw = false;
+    Replay::recordPass();
+    return true;
+}
 
 static BytecodeThread *runningThread = nullptr;
 

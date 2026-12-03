@@ -1,4 +1,3 @@
-// Replay / record support, following REPLAY.md of the scratch-bench `project-speed` branch.
 #include "replay.hpp"
 
 #ifdef SE_REPLAY_SUPPORTED
@@ -378,12 +377,17 @@ void writeRecording() {
 
 namespace Replay {
 
+static int drawDepth = 0;
+
 DrawScope::DrawScope() {
-    active = replayActive && inFrame.load();
+    counted = replayActive && inFrame.load();
+    active = counted && drawDepth == 0;
+    if (counted) drawDepth++;
     if (active) startNs = std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now().time_since_epoch()).count();
 }
 
 DrawScope::~DrawScope() {
+    if (counted) drawDepth--;
     if (!active) return;
     const int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now().time_since_epoch()).count();
     drawMsFrame += static_cast<double>(now - startNs) / 1e6;
@@ -482,10 +486,14 @@ std::pair<bool, bool> stepFrame() {
     int ran = 0;
     for (; ran < wanted; ran++) {
         if (BlockExecutor::threads.empty() && BytecodeExecutor::threads.empty()) break;
+        BytecodeExecutor::fastPassesLeft = wanted - ran - 1;
+        BytecodeExecutor::fastPassesTaken = 0;
         BlockExecutor::runThreads();
         BytecodeExecutor::runThreads();
+        ran += static_cast<int>(BytecodeExecutor::fastPassesTaken);
         if (Scratch::shouldStop) break;
     }
+    BytecodeExecutor::fastPassesLeft = -1;
     BlockExecutor::cleanupSprites();
     if (ran != wanted) drifted++;
 

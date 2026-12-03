@@ -533,10 +533,12 @@ void compile(const BytecodeChunk &chunk, const BytecodeLinkTable &link) {
         Log::log("[jit blockers]" + blockers);
         {
             std::vector<std::pair<uint32_t, std::string>> natives;
-            for (const auto &[name, n] : planner.nativeBlockers) natives.push_back({n, name});
+            for (const auto &[name, n] : planner.nativeBlockers)
+                natives.push_back({n, name});
             std::sort(natives.rbegin(), natives.rend());
             std::string text;
-            for (size_t i = 0; i < natives.size() && i < 12; i++) text += " " + natives[i].second + ":" + std::to_string(natives[i].first);
+            for (size_t i = 0; i < natives.size() && i < 12; i++)
+                text += " " + natives[i].second + ":" + std::to_string(natives[i].first);
             if (!text.empty()) Log::log("[jit natives]" + text);
         }
         if (std::string(log) == "2") {
@@ -645,8 +647,9 @@ Result run(const BytecodeChunk &chunk, BytecodeThread &thread, uint32_t entryId,
     std::memset(Runtime::tempLazy, 0, sizeof Runtime::tempLazy);
     for (uint32_t i = 0; i < ctx.strHigh; i++)
         std::string().swap(Runtime::strs[i]);
-    const auto forEachSet = [](const uint64_t *words, auto &&visit) {
-        for (uint32_t w = 0; w < promotedWords; w++) {
+    const uint32_t usedWords = std::min<uint32_t>(promotedWords, static_cast<uint32_t>((code.promoted.size() + 63) / 64));
+    const auto forEachSet = [usedWords](const uint64_t *words, auto &&visit) {
+        for (uint32_t w = 0; w < usedWords; w++) {
             for (uint64_t bits = words[w]; bits != 0; bits &= bits - 1) {
                 uint32_t bit = 0;
                 while (((bits >> bit) & 1) == 0)

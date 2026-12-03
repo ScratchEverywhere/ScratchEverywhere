@@ -314,8 +314,23 @@ void LIR_FUNC jitStringOp(Context *ctx, const StringOp *op) {
         return;
     case StringOp::CallSpriteStringStringValue: {
         const std::string &object = stringOf(ctx, op->a, op->aPosition);
+        const std::string &property = stringOf(ctx, op->b, op->bPosition);
         if (object == "_stage_" || (sprite != nullptr && object == sprite->name)) commitVariables(ctx, true);
-        Value value = reinterpret_cast<Value (*)(Sprite *, const std::string &, const std::string &)>(op->fn)(sprite, object, stringOf(ctx, op->b, op->bPosition));
+        Value value;
+        const bool constantTexts = op->a.kind == StrEntry::Const && op->b.kind == StrEntry::Const;
+        if (constantTexts && op->sensingEpoch == Scratch::spritesEpoch && op->sensingVariable != nullptr && static_cast<Sprite *>(op->sensingSprite)->variables.size() == op->sensingCount) {
+            value = sensingOfVariableValue(*static_cast<Variable *>(op->sensingVariable));
+        } else {
+            if (constantTexts) {
+                Sprite *target = nullptr;
+                Variable *variable = sensingOfVariable(object, property, target);
+                op->sensingVariable = variable;
+                op->sensingSprite = target;
+                op->sensingCount = target != nullptr ? target->variables.size() : 0;
+                op->sensingEpoch = Scratch::spritesEpoch;
+            }
+            value = reinterpret_cast<Value (*)(Sprite *, const std::string &, const std::string &)>(op->fn)(sprite, object, property);
+        }
         ctx->slots[code.slotValues + op->outPosition] = value.numberRaw();
         temps[op->outPosition] = std::move(value);
         tempLazy[op->outPosition] = 0;
