@@ -129,6 +129,11 @@ std::unordered_map<std::string, std::string> &Parser::getShadowBlocks() {
     return shadowBlocks;
 }
 
+std::unordered_map<std::string, int> &Parser::getBranchBlocks() {
+    static std::unordered_map<std::string, int> branchBlocks;
+    return branchBlocks;
+}
+
 void Parser::loadUsernameFromSettings() {
     Scratch::customUsername = "Player";
     Scratch::useCustomUsername = false;

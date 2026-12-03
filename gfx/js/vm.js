@@ -374,20 +374,50 @@
 
 	host.vmEmit = (event, ...args) => {
 		if (event === "BEFORE_EXECUTE") frame++;
+		if (event === "PROJECT_STOP_ALL") host.clearFrames();
 		runtime.emit(event, ...args);
 		vm.emit(event, ...args);
 	};
 
-	host.makeUtil = (targetId) => ({
-		stackFrame: {},
-		get target() {
-			return targetId >= 0 ? getTarget(targetId) : undefined;
-		},
-		get runtime() {
-			return runtime;
-		},
-		startHats: (opcode, fields) => runtime.startHats(opcode, fields),
-		ioQuery: (device, func, args) =>
-			runtime.ioDevices[device][func](...(args || [])),
-	});
+	host.makeUtil = (targetId, key) => {
+		const util = {
+			_startedBranch: null,
+			_yielded: false,
+			get stackFrame() {
+				return host.frameFor(key);
+			},
+			get target() {
+				return targetId >= 0 ? getTarget(targetId) : undefined;
+			},
+			get runtime() {
+				return runtime;
+			},
+			startBranch(branchNum, isLoop) {
+				util._startedBranch = [branchNum, isLoop];
+			},
+			yield() {
+				util._yielded = true;
+			},
+			yieldTick() {
+				util._yielded = true;
+			},
+			stackTimerNeedsInit() {
+				return !util.stackFrame.timer;
+			},
+			startStackTimer(duration) {
+				util.stackFrame.timer = { start: host.now(), duration };
+			},
+			stackTimerFinished() {
+				const timer = util.stackFrame.timer;
+				return host.now() - timer.start >= timer.duration;
+			},
+			startHats: (opcode, fields) => runtime.startHats(opcode, fields),
+			ioQuery: (device, func, args) =>
+				runtime.ioDevices[device][func](...(args || [])),
+			stopAll() {
+				vm.stopAll();
+			},
+		};
+		return util;
+	};
 })();

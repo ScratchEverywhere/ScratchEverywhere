@@ -1018,6 +1018,14 @@ void Parser::setSubstackSb3(Block *startBlock, Block *stopBlock) {
                      current->opcode == "control_all_at_once"); // shhh this block is 100% an if, trust me bro
 
         std::vector<std::string> substacks = {"SUBSTACK", "SUBSTACK2"};
+        bool isExtensionBranchBlock = false;
+        const auto &branchBlocks = getBranchBlocks();
+        if (const auto branchInfo = branchBlocks.find(current->opcode); branchInfo != branchBlocks.end()) {
+            isExtensionBranchBlock = true;
+            substacks.clear();
+            for (int branch = 1; branch <= branchInfo->second; branch++)
+                substacks.push_back(branch == 1 ? "SUBSTACK" : "SUBSTACK" + std::to_string(branch));
+        }
         for (const std::string &stackName : substacks) {
 
             Block *firstSubBlock = nullptr;
@@ -1045,6 +1053,7 @@ void Parser::setSubstackSb3(Block *startBlock, Block *stopBlock) {
                 setSubstackSb3(firstSubBlock, current->nextBlock);
             } else {
                 setSubstackSb3(firstSubBlock, current);
+                if (isExtensionBranchBlock) sub->isEndBlock = false;
             }
         }
 

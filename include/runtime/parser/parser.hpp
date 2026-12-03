@@ -15,6 +15,10 @@ struct BytecodeChunk;
 
 struct SE_EXPORT Parser {
     static std::unordered_map<std::string, std::string> &getShadowBlocks();
+    static std::unordered_map<std::string, int> &getBranchBlocks();
+
+    static bool usesExtensionBranchBlocks(Block *start);
+    static bool spriteUsesExtensionBranchBlocks(Sprite *sprite);
 
     static bool logParsing;
 

@@ -321,7 +321,26 @@
 		(typeof value === "object" || typeof value === "function") &&
 		typeof value.then === "function";
 
-	host.runBlock = (index, opcode, args, key, targetId) => {
+	const frames = new Map();
+	host.frameFor = (key) => {
+		let frame = frames.get(key);
+		if (!frame) {
+			frame = {};
+			frames.set(key, frame);
+		}
+		return frame;
+	};
+	host.endFrame = (key) => {
+		frames.delete(key);
+		slots.delete(key);
+	};
+	host.clearFrames = () => {
+		frames.clear();
+	};
+
+	const YIELD = "\u0000yield";
+
+	const funcFor = (index, opcode) => {
 		const extension = registered[index];
 		const spec = (funcSpecs[index] || {})[opcode];
 		const func = typeof spec === "function"
@@ -330,14 +349,32 @@
 		if (typeof func !== "function") {
 			throw new Error(`Extension has no function '${opcode}'.`);
 		}
-		const result = func.call(
-			extension,
-			args,
-			host.makeUtil ? host.makeUtil(targetId) : { stackFrame: {} },
-		);
-		if (!isThenable(result)) return result;
+		return { extension, func };
+	};
 
-		const slot = { state: "pending", value: undefined, error: undefined };
+	const callBlock = (
+		index,
+		opcode,
+		args,
+		key,
+		targetId,
+		threadKey,
+		afterPromise,
+	) => {
+		const { extension, func } = funcFor(index, opcode);
+		const util = host.makeUtil
+			? host.makeUtil(targetId, key, threadKey)
+			: { stackFrame: host.frameFor(key) };
+		const result = func.call(extension, args, util);
+		if (!isThenable(result)) return { util, result };
+
+		const slot = {
+			state: "pending",
+			value: undefined,
+			error: undefined,
+			util,
+			afterPromise,
+		};
 		slots.set(key, slot);
 		result.then(
 			(value) => {
@@ -349,7 +386,52 @@
 				slot.error = error;
 			},
 		);
-		return PENDING;
+		return { util, pending: true };
+	};
+
+	const finishBlock = (key, util, result) => {
+		if (util._yielded) {
+			util._yielded = false;
+			return YIELD;
+		}
+		frames.delete(key);
+		return result;
+	};
+
+	const finishBranch = (key, util, result, defaultIsLoop) => {
+		if (util._yielded) {
+			util._yielded = false;
+			return YIELD;
+		}
+		let branch;
+		let isLoop;
+		if (result === undefined && util._startedBranch) {
+			branch = +util._startedBranch[0] || 1;
+			isLoop = !!util._startedBranch[1];
+		} else {
+			branch = +result;
+			isLoop = !!defaultIsLoop;
+		}
+		if (!(branch >= 1)) {
+			frames.delete(key);
+			return false;
+		}
+		return `\u0000branch:${Math.floor(branch)}:${isLoop ? 1 : 0}`;
+	};
+
+	host.runBlock = (index, opcode, args, key, targetId, threadKey) => {
+		const call = callBlock(
+			index,
+			opcode,
+			args,
+			key,
+			targetId,
+			threadKey,
+			null,
+		);
+		return call.pending
+			? PENDING
+			: finishBlock(key, call.util, call.result);
 	};
 
 	host.pollBlock = (key) => {
@@ -361,8 +443,50 @@
 		}
 		if (slot.state === "pending") return PENDING;
 		slots.delete(key);
-		if (slot.state === "error") throw slot.error;
-		return slot.value;
+		if (slot.state === "error") {
+			frames.delete(key);
+			throw slot.error;
+		}
+		return finishBlock(key, slot.util, slot.value);
+	};
+
+	host.runBranch = (
+		index,
+		opcode,
+		args,
+		key,
+		targetId,
+		threadKey,
+		defaultIsLoop,
+	) => {
+		const call = callBlock(
+			index,
+			opcode,
+			args,
+			key,
+			targetId,
+			threadKey,
+			null,
+		);
+		return call.pending
+			? PENDING
+			: finishBranch(key, call.util, call.result, defaultIsLoop);
+	};
+
+	host.pollBranch = (key, defaultIsLoop) => {
+		const slot = slots.get(key);
+		if (!slot) {
+			throw new Error(
+				"Lost the pending result of an asynchronous block.",
+			);
+		}
+		if (slot.state === "pending") return PENDING;
+		slots.delete(key);
+		if (slot.state === "error") {
+			frames.delete(key);
+			throw slot.error;
+		}
+		return finishBranch(key, slot.util, slot.value, defaultIsLoop);
 	};
 
 	host.runHat = (index, opcode, args, key, targetId) => {

@@ -1165,6 +1165,9 @@ void BytecodeExecutor::runThread(BytecodeThread &thread) {
                     }
                     newThread->nextBlock = resumeAt;
                     newThread->withoutScreenRefresh = thread.withoutScreenRefresh;
+                    for (auto &[stateBlock, state] : thread.bridgeThread->states)
+                        newThread->states[stateBlock] = state;
+                    thread.bridgeThread->states.clear();
                     thread.legacyThread = newThread;
                     thread.legacyThreadId = newThread->id;
                     thread.escapedToLegacy = true;

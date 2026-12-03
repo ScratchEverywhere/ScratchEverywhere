@@ -163,6 +163,26 @@ bool isPending(const js::Scalar &value) {
     return s && s->size() == 8 && (*s)[0] == '\0' && s->compare(1, 7, "pending") == 0;
 }
 
+bool isYield(const js::Scalar &value) {
+    const auto *s = std::get_if<std::string>(&value);
+    return s && s->size() == 6 && (*s)[0] == '\0' && s->compare(1, 5, "yield") == 0;
+}
+
+bool parseBranch(const js::Scalar &value, int &branch, bool &isLoop) {
+    const auto *s = std::get_if<std::string>(&value);
+    static const std::string prefix = std::string(1, '\0') + "branch:";
+    if (!s || s->compare(0, prefix.size(), prefix) != 0) return false;
+    const size_t colon = s->find(':', prefix.size());
+    if (colon == std::string::npos) return false;
+    branch = std::atoi(s->c_str() + prefix.size());
+    isLoop = s->compare(colon + 1, std::string::npos, "1") == 0;
+    return branch >= 1;
+}
+
+double targetIdOf(Sprite *sprite) {
+    return static_cast<double>(sprite ? jsext::vm::idFor(sprite) : -1);
+}
+
 void registerBlock(const std::weak_ptr<LoadedFile> &weakFile, int extensionIndex, const std::string &extensionId, const std::string &opcode, bool returnsValue) {
     BlockExecutor::getHandlers()[extensionId + "_" + opcode] = BlockFunc([weakFile, extensionIndex, extensionId, opcode, returnsValue](Block *block, ScriptThread *thread, Sprite *sprite, Value *outValue) -> BlockResult {
         auto file = weakFile.lock();
@@ -174,23 +194,36 @@ void registerBlock(const std::weak_ptr<LoadedFile> &weakFile, int extensionIndex
         auto stateIt = thread->states.find(block);
         const bool resuming = stateIt != thread->states.end() && !stateIt->second->name.empty();
 
-        if (resuming) {
+        if (resuming && stateIt->second->completedSteps == 1) {
             (void)file->context.runPendingJobs();
             result = file->context.call("__se.pollBlock", {stateIt->second->name});
         } else {
             js::ObjectArg args;
             if (!collectArguments(block, thread, sprite, args)) return BlockResult::REPEAT;
 
-            const std::string key = std::to_string(nextBlockKey++);
-            result = file->context.call("__se.runBlock", {static_cast<double>(extensionIndex), opcode, std::move(args), key, static_cast<double>(sprite ? jsext::vm::idFor(sprite) : -1)});
+            const std::string key = resuming ? stateIt->second->name : std::to_string(nextBlockKey++);
+            result = file->context.call("__se.runBlock", {static_cast<double>(extensionIndex), opcode, std::move(args), key, targetIdOf(sprite)});
             (void)file->context.runPendingJobs();
             if (result.has_value() && isPending(*result)) {
-                thread->getState(block)->name = key;
+                BlockState *state = thread->getState(block);
+                state->name = key;
+                state->completedSteps = 1;
                 return BlockResult::REPEAT;
+            }
+            if (result.has_value() && isYield(*result)) {
+                BlockState *state = thread->getState(block);
+                state->name = key;
+                state->completedSteps = 0;
+                return thread->withoutScreenRefresh ? (thread->nextBlock = block, BlockResult::CONTINUE_IMMEDIATELY) : BlockResult::REPEAT;
             }
         }
 
         if (result.has_value() && isPending(*result)) return BlockResult::REPEAT;
+        if (result.has_value() && isYield(*result)) {
+            stateIt = thread->states.find(block);
+            if (stateIt != thread->states.end()) stateIt->second->completedSteps = 0;
+            return thread->withoutScreenRefresh ? (thread->nextBlock = block, BlockResult::CONTINUE_IMMEDIATELY) : BlockResult::REPEAT;
+        }
 
         if (resuming) thread->eraseState(block);
         if (!result.has_value()) {
@@ -199,6 +232,73 @@ void registerBlock(const std::weak_ptr<LoadedFile> &weakFile, int extensionIndex
         }
         if (returnsValue && outValue) *outValue = scalarToValue(*result);
         return BlockResult::CONTINUE;
+    });
+}
+
+void registerBranchBlock(const std::weak_ptr<LoadedFile> &weakFile, int extensionIndex, const std::string &extensionId, const std::string &opcode, bool defaultIsLoop, int branchCount) {
+    const std::string fullName = extensionId + "_" + opcode;
+    Parser::getBranchBlocks()[fullName] = branchCount;
+
+    BlockExecutor::getHandlers()[fullName] = BlockFunc([weakFile, extensionIndex, fullName, opcode, defaultIsLoop](Block *block, ScriptThread *thread, Sprite *sprite, Value *) -> BlockResult {
+        auto file = weakFile.lock();
+        if (!file) return BlockResult::CONTINUE;
+
+        auto again = [&]() -> BlockResult {
+            if (!thread->withoutScreenRefresh) return BlockResult::REPEAT;
+            thread->nextBlock = block;
+            return BlockResult::CONTINUE_IMMEDIATELY;
+        };
+
+        BlockState *state = thread->getState(block);
+        auto finish = [&]() -> BlockResult {
+            if (!state->name.empty()) (void)file->context.call("__se.endFrame", {state->name});
+            thread->eraseState(block);
+            return BlockResult::CONTINUE;
+        };
+
+        if (state->name.empty()) state->name = std::to_string(nextBlockKey++);
+        const std::string key = state->name;
+
+        if (state->completedSteps == 2) return finish();
+        if (state->completedSteps == 3) {
+            state->completedSteps = 0;
+            return again();
+        }
+
+        nonstd::expected<js::Scalar, std::string> result = js::Scalar{};
+        if (state->completedSteps == 1) {
+            (void)file->context.runPendingJobs();
+            result = file->context.call("__se.pollBranch", {key, defaultIsLoop});
+        } else {
+            js::ObjectArg args;
+            if (!collectArguments(block, thread, sprite, args)) return BlockResult::REPEAT;
+            result = file->context.call("__se.runBranch", {static_cast<double>(extensionIndex), opcode, std::move(args), key, targetIdOf(sprite), std::monostate{}, defaultIsLoop});
+            (void)file->context.runPendingJobs();
+        }
+
+        if (result.has_value() && isPending(*result)) {
+            state->completedSteps = 1;
+            return BlockResult::REPEAT;
+        }
+        state->completedSteps = 0;
+
+        if (!result.has_value()) {
+            Log::logError("Error running JS extension block '" + fullName + "': " + result.error());
+            return finish();
+        }
+        if (isYield(*result)) return again();
+
+        int branch = 0;
+        bool isLoop = false;
+        if (!parseBranch(*result, branch, isLoop)) return finish();
+
+        const ParsedInput *input = Scratch::getInput(block, branch == 1 ? "SUBSTACK" : "SUBSTACK" + std::to_string(branch));
+        Block *substack = input ? input->block : nullptr;
+        if (!substack) return isLoop ? again() : finish();
+
+        state->completedSteps = isLoop ? 3 : 2;
+        thread->nextBlock = substack;
+        return BlockResult::CONTINUE_IMMEDIATELY;
     });
 }
 
@@ -683,6 +783,7 @@ bool jsext::loadSource(const std::string &source, const std::string &filename) {
             const std::string type = block.value("blockType", "command");
             if (type == "command") registerBlock(weakFile, index, id, opcode, false);
             else if (type == "reporter" || type == "Boolean") registerBlock(weakFile, index, id, opcode, true);
+            else if (type == "conditional" || type == "loop") registerBranchBlock(weakFile, index, id, opcode, type == "loop", block.value("branchCount", 1));
             else if (type == "hat" || type == "event") registerHat(weakFile, index, id, opcode, type == "event", block.value("isEdgeActivated", true), block.value("shouldRestartExistingThreads", false));
             else if (type == "button" || type == "label" || type == "xml") continue;
             else Log::logWarning("JS extension '" + id + "': block type '" + type + "' (" + opcode + ") is not supported yet.");
