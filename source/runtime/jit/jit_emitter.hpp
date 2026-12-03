@@ -483,6 +483,7 @@ class Emitter {
         emitReload();
     }
     void findRegions();
+    bool leavesScript(BytecodeIndex pc, BytecodeIndex tail) const;
 
     void resetState(BytecodeIndex pc);
     bool stateUnknown_ = false;

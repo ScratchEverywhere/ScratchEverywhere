@@ -437,7 +437,7 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
         const AbsState beforeCall = state_;
         std::vector<lir::Jump *> inlineSlow;
         bool inlined = false;
-        if (emitInlineCall(pc, instr, call, inlineSlow)) {
+        if (active_ == nullptr && emitInlineCall(pc, instr, call, inlineSlow)) {
             if (inline_ != nullptr) {
                 addCold([this, inlineSlow, pc, beforeCall]() {
                     lir::Label *here = lir::emitLabel(c_);

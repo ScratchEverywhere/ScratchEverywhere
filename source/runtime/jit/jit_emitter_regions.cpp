@@ -22,6 +22,29 @@
 
 namespace BytecodeJitInternal {
 
+bool Emitter::leavesScript(BytecodeIndex pc, BytecodeIndex tail) const {
+    const BytecodeOp op = chunk_.instructions[pc].op;
+    if (op == BytecodeOp::Return || op == BytecodeOp::Halt) return true;
+    if (op != BytecodeOp::CallProcedure && op != BytecodeOp::CallProcedureValue) return false;
+    for (BytecodeIndex next = pc + 1; next < chunk_.instructions.size() && next <= tail && next < pc + 5; next++) {
+        if (analysis_.isBlockStart(next)) return false;
+        switch (chunk_.instructions[next].op) {
+        case BytecodeOp::Return:
+        case BytecodeOp::Halt:
+            return true;
+        case BytecodeOp::PushConstNumber:
+        case BytecodeOp::PushConstString:
+        case BytecodeOp::PushConstBoolean:
+        case BytecodeOp::PushConstColor:
+        case BytecodeOp::PushConstValue:
+            continue;
+        default:
+            return false;
+        }
+    }
+    return false;
+}
+
 void Emitter::findRegions() {
     const size_t count = chunk_.instructions.size();
     regionOf_.assign(count, -1);
@@ -56,7 +79,7 @@ void Emitter::findRegions() {
             case BytecodeOp::CallProcedureValue:
             case BytecodeOp::Return:
             case BytecodeOp::Halt:
-                ok = false;
+                if (!leavesScript(pc, tail)) ok = false;
                 break;
             case BytecodeOp::ItemOfList:
             case BytecodeOp::ReplaceInList:

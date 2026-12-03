@@ -75,6 +75,7 @@ class SE_EXPORT StringPool {
     static const std::string &get(uint32_t id);
 
     static size_t utf16Length(uint32_t id);
+    static void utf16LetterAt(uint32_t id, double index, std::string &out);
     static std::string utf16CharAt(uint32_t id, size_t index);
     static uint32_t utf16CharId(uint32_t id, size_t index);
 

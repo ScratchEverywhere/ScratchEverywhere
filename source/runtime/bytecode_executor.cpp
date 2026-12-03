@@ -1,5 +1,6 @@
 #include "bytecode_executor.hpp"
 #include <cstdio>
+#include <map>
 #ifdef SE_JIT
 #include "bytecode_jit.hpp"
 #endif
@@ -388,11 +389,46 @@ bool valuesEqual(const Value &a, const Value &b) { return a == b; }
 size_t findInList(const std::vector<Value> &items, const Value &target) {
     double wanted;
     if (target.plainNumber(wanted)) {
+        const bool textCanMatch = std::isinf(wanted);
         for (size_t i = 0; i < items.size(); i++) {
             const Value &existing = items[i];
-            if (existing.isDouble() && !existing.isNaN() ? existing.numberRaw() == wanted : existing == target) return i;
+            if (existing.isDouble() && !existing.isNaN()) {
+                if (existing.numberRaw() == wanted) return i;
+                continue;
+            }
+            if (existing.isString() && !textCanMatch && !existing.isNumeric()) continue;
+            if (existing == target) return i;
         }
         return items.size();
+    }
+    if (target.isString() && !target.isNumeric()) {
+        const std::string &text = StringPool::get(target.stringId());
+        if (text.empty()) {
+            for (size_t i = 0; i < items.size(); i++) {
+                const Value &existing = items[i];
+                if (existing.isString()) {
+                    if (existing.stringId() == target.stringId()) return i;
+                } else if (!existing.isDouble() && existing == target) {
+                    return i;
+                }
+            }
+            return items.size();
+        }
+        const unsigned char first = text.empty() ? 0 : static_cast<unsigned char>(text.front());
+        const bool plainText = (first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z');
+        if (plainText && first != 'i' && first != 'I' && first != 'n' && first != 'N') {
+            for (size_t i = 0; i < items.size(); i++) {
+                const Value &existing = items[i];
+                if (existing.isString()) {
+                    if (existing.stringId() == target.stringId() || Math::caseInsensitiveEqual(StringPool::get(existing.stringId()), text)) return i;
+                } else if (existing.isDouble()) {
+                    continue;
+                } else if (existing == target) {
+                    return i;
+                }
+            }
+            return items.size();
+        }
     }
     for (size_t i = 0; i < items.size(); i++) {
         if (items[i] == target) return i;

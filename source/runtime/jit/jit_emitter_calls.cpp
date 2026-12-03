@@ -176,6 +176,7 @@ void Emitter::emitNativeCall(const CallDescriptor &call, BytecodeIndex target, s
             loadF(lir::FR0, valueSlot(kept + i));
             storeF(valueSlot(i), lir::FR0);
         }
+        emitSpill();
     }
     pending_.push_back({lir::emitJump(c_, lir::JUMP), labelFor(target)});
 }

@@ -176,6 +176,21 @@ size_t StringPool::utf16Length(uint32_t id) {
     return e.utf16Offsets.empty() ? 0 : e.utf16Offsets.size() - 1;
 }
 
+void StringPool::utf16LetterAt(uint32_t id, double index, std::string &out) {
+    auto &pool = storageRef();
+    Entry &e = pool[id < pool.size() ? id : 0];
+    ensureUtf16(e);
+    out.clear();
+    if (!(index >= 0)) return;
+    if (e.utf16State == Entry::Utf16State::ASCII) {
+        if (index < static_cast<double>(e.data.size())) out.assign(1, e.data[static_cast<size_t>(index)]);
+        return;
+    }
+    if (e.utf16Offsets.empty() || index >= static_cast<double>(e.utf16Offsets.size() - 1)) return;
+    const size_t at = static_cast<size_t>(index);
+    out.assign(e.data, e.utf16Offsets[at], e.utf16Offsets[at + 1] - e.utf16Offsets[at]);
+}
+
 std::string StringPool::utf16CharAt(uint32_t id, size_t index) {
     auto &pool = storageRef();
     Entry &e = pool[id < pool.size() ? id : 0];
@@ -517,10 +532,6 @@ Value Value::fromJson(const nlohmann::json &jsonVal) {
     if (jsonVal.is_number()) return Value(jsonVal.get<double>());
     if (jsonVal.is_string()) return Value(jsonVal.get<std::string_view>());
     if (jsonVal.is_boolean()) return Value(jsonVal.get<bool>());
-    if (jsonVal.is_array()) {
-        if (jsonVal.size() > 1) return fromJson(jsonVal[1]);
-        return Value(0);
-    }
     return Value(0);
 }
 

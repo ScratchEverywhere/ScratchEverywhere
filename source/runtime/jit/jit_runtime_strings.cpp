@@ -373,7 +373,8 @@ void LIR_FUNC jitStringOp(Context *ctx, const StringOp *op) {
         const Value &text = peekEntry(ctx, op->value, op->valuePosition, scratch);
         const double index = std::floor(number(op->numberIn)) - 1;
         std::string letter;
-        if (index >= 0 && index < static_cast<double>(text.utf16Length())) letter = text.utf16CharAt(static_cast<size_t>(index));
+        if (text.isString()) StringPool::utf16LetterAt(text.stringId(), index, letter);
+        else if (index >= 0 && index < static_cast<double>(text.utf16Length())) letter = text.utf16CharAt(static_cast<size_t>(index));
         setString(ctx, op->outPosition, std::move(letter));
         return;
     }
