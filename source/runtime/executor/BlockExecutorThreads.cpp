@@ -28,11 +28,14 @@ bool BlockExecutor::isThreadRunning(uint64_t id) {
     return false;
 }
 
-uint64_t BlockExecutor::startHat(Sprite *sprite, Block *hat) {
-    if (BytecodeThread *t = BytecodeExecutor::startThread(sprite, hat, true)) {
+uint64_t BlockExecutor::startHat(Sprite *sprite, Block *hat, bool shouldRestart) {
+    if (BytecodeThread *t = BytecodeExecutor::startThread(sprite, hat, shouldRestart)) {
         return t->id;
     }
-    return BlockExecutor::startThread(sprite, hat)->id;
+    if (ScriptThread *t = BlockExecutor::startThread(sprite, hat, shouldRestart)) {
+        return t->id;
+    }
+    return 0;
 }
 
 std::vector<uint64_t> BlockExecutor::startBroadcastHats(std::string broadcast) {

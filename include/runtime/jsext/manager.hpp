@@ -13,6 +13,8 @@ SE_EXPORT void update();
 
 SE_EXPORT void emit(const std::string &event);
 
+SE_EXPORT std::string startHats(const std::string &opcode, const std::string &fieldsJson, int targetId);
+
 SE_EXPORT bool active();
 
 SE_EXPORT void cleanup();

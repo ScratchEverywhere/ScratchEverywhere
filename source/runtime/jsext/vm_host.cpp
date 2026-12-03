@@ -1,5 +1,7 @@
 #include <jsext/vm_host.hpp>
 
+#include <jsext/manager.hpp>
+
 #include <algorithm>
 #include <blockExecutor.hpp>
 #include <cmath>
@@ -94,12 +96,6 @@ std::string stringArg(const std::vector<Scalar> &args, size_t index) {
 
 Sprite *spriteArg(const std::vector<Scalar> &args, size_t index = 0) {
     return jsext::vm::spriteFor(static_cast<int>(numberArg(args, index, -1)));
-}
-
-std::string upperAscii(std::string s) {
-    for (char &c : s)
-        c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-    return s;
 }
 
 } // namespace
@@ -238,32 +234,7 @@ void jsext::vm::registerNatives(js::Context &context) {
     });
 
     context.defineNative("__se.vm.startHats", [](const std::vector<Scalar> &args) -> Scalar {
-        const std::string opcode = stringArg(args, 0);
-        const nlohmann::json fields = nlohmann::json::parse(stringArg(args, 1).empty() ? "{}" : stringArg(args, 1), nullptr, false);
-        Sprite *only = numberArg(args, 2, -1) >= 0 ? spriteArg(args, 2) : nullptr;
-
-        std::vector<std::pair<Sprite *, Block *>> toStart;
-        for (Sprite *sprite : Scratch::sprites) {
-            if (only && sprite != only) continue;
-            auto hats = sprite->hats.find(opcode);
-            if (hats == sprite->hats.end()) continue;
-            for (Block *hat : hats->second) {
-                bool matches = true;
-                if (fields.is_object()) {
-                    for (const auto &[name, wanted] : fields.items()) {
-                        const ParsedField *field = Scratch::getField(*hat, name);
-                        if (!field || upperAscii(field->value) != upperAscii(wanted.is_string() ? wanted.get<std::string>() : wanted.dump())) {
-                            matches = false;
-                            break;
-                        }
-                    }
-                }
-                if (matches) toStart.emplace_back(sprite, hat);
-            }
-        }
-        for (auto &[sprite, hat] : toStart)
-            BlockExecutor::startHat(sprite, hat);
-        return static_cast<double>(toStart.size());
+        return jsext::startHats(stringArg(args, 0), stringArg(args, 1), static_cast<int>(numberArg(args, 2, -1)));
     });
 
     context.defineNative("__se.vm.stage", [](const std::vector<Scalar> &) -> Scalar {

@@ -268,19 +268,40 @@
 	};
 	g.Scratch = Scratch;
 
+	const funcSpecs = [];
+
 	host.collectInfo = () =>
 		JSON.stringify(registered.map((extension, index) => {
 			const info = extension.getInfo();
-			(host.loadedExtensionIds = host.loadedExtensionIds || []).push(String(info.id));
+			(host.loadedExtensionIds = host.loadedExtensionIds || []).push(
+				String(info.id),
+			);
 			const blocks = [];
 			for (const block of info.blocks || []) {
 				if (
 					!block || typeof block !== "object" ||
 					typeof block.opcode !== "string"
 				) continue;
+				const blockType = block.blockType || BlockType.COMMAND;
+				const isHat = blockType === BlockType.HAT ||
+					blockType === BlockType.EVENT;
+				if (
+					typeof block.func === "string" ||
+					typeof block.func === "function"
+				) {
+					(funcSpecs[index] = funcSpecs[index] || {})[block.opcode] =
+						block.func;
+				}
 				blocks.push({
 					opcode: block.opcode,
-					blockType: block.blockType || BlockType.COMMAND,
+					blockType,
+					isEdgeActivated: isHat
+						? block.isEdgeActivated === undefined
+							? true
+							: !!block.isEdgeActivated
+						: false,
+					shouldRestartExistingThreads: !!block
+						.shouldRestartExistingThreads,
 				});
 			}
 			return {
@@ -302,11 +323,18 @@
 
 	host.runBlock = (index, opcode, args, key, targetId) => {
 		const extension = registered[index];
-		const func = extension[opcode];
+		const spec = (funcSpecs[index] || {})[opcode];
+		const func = typeof spec === "function"
+			? spec
+			: extension[typeof spec === "string" ? spec : opcode];
 		if (typeof func !== "function") {
 			throw new Error(`Extension has no function '${opcode}'.`);
 		}
-		const result = func.call(extension, args, host.makeUtil ? host.makeUtil(targetId) : { stackFrame: {} });
+		const result = func.call(
+			extension,
+			args,
+			host.makeUtil ? host.makeUtil(targetId) : { stackFrame: {} },
+		);
 		if (!isThenable(result)) return result;
 
 		const slot = { state: "pending", value: undefined, error: undefined };
@@ -335,5 +363,14 @@
 		slots.delete(key);
 		if (slot.state === "error") throw slot.error;
 		return slot.value;
+	};
+
+	host.runHat = (index, opcode, args, key, targetId) => {
+		const result = host.runBlock(index, opcode, args, key, targetId);
+		return result === PENDING ? PENDING : Boolean(result);
+	};
+	host.pollHat = (key) => {
+		const result = host.pollBlock(key);
+		return result === PENDING ? PENDING : Boolean(result);
 	};
 })();

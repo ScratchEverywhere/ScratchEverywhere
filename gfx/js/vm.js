@@ -314,11 +314,14 @@
 			native.requestRedraw();
 		},
 		startHats(opcode, matchFields, target) {
-			return native.startHats(
-				String(opcode),
-				JSON.stringify(matchFields || {}),
-				target ? target.id : -1,
+			const started = JSON.parse(
+				native.startHats(
+					String(opcode),
+					JSON.stringify(matchFields || {}),
+					target ? target.id : -1,
+				),
 			);
+			return started === null ? undefined : started;
 		},
 	});
 

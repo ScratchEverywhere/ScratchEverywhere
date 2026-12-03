@@ -36,6 +36,7 @@
 #include <sstream>
 #include <translation.hpp>
 #include <types.hpp>
+#include <unordered_map>
 #include <vector>
 
 #ifdef USE_BUNDLE
@@ -199,6 +200,137 @@ void registerBlock(const std::weak_ptr<LoadedFile> &weakFile, int extensionIndex
         if (returnsValue && outValue) *outValue = scalarToValue(*result);
         return BlockResult::CONTINUE;
     });
+}
+
+struct HatInfo {
+    std::weak_ptr<LoadedFile> file;
+    int extensionIndex = 0;
+    std::string opcode;
+    std::string shortOpcode;
+    bool isEvent = false;
+    bool edge = true;
+    bool restart = false;
+};
+
+std::unordered_map<std::string, HatInfo> &hatInfos() {
+    static std::unordered_map<std::string, HatInfo> infos;
+    return infos;
+}
+
+struct PendingHat {
+    std::string key;
+    Sprite *sprite = nullptr;
+    std::string opcode;
+};
+
+std::unordered_map<Block *, bool> edgeValues;
+std::unordered_map<Block *, PendingHat> pendingHats;
+
+void registerHat(const std::weak_ptr<LoadedFile> &weakFile, int extensionIndex, const std::string &extensionId, const std::string &opcode, bool isEvent, bool edge, bool restart) {
+    const std::string fullName = extensionId + "_" + opcode;
+    BlockExecutor::getHandlers()[fullName] = BlockFunc([](Block *, ScriptThread *, Sprite *, Value *) -> BlockResult { return BlockResult::CONTINUE; });
+    hatInfos()[fullName] = HatInfo{weakFile, extensionIndex, fullName, opcode, isEvent, edge, restart};
+}
+
+bool hatShouldStart(const HatInfo &info, Sprite *sprite, Block *hat) {
+    if (info.isEvent) return true;
+    auto file = info.file.lock();
+    if (!file) return false;
+
+    nonstd::expected<js::Scalar, std::string> result = js::Scalar{};
+    auto pending = pendingHats.find(hat);
+    if (pending != pendingHats.end()) {
+        (void)file->context.runPendingJobs();
+        result = file->context.call("__se.pollHat", {pending->second.key});
+        if (result.has_value() && isPending(*result)) return false;
+        pendingHats.erase(hat);
+    } else {
+        static ScriptThread conditionThread;
+        js::ObjectArg args;
+        const bool ready = collectArguments(hat, &conditionThread, sprite, args);
+        Scratch::resetInput(hat);
+        if (!ready) return false;
+
+        const std::string key = std::to_string(nextBlockKey++);
+        result = file->context.call("__se.runHat", {static_cast<double>(info.extensionIndex), info.shortOpcode, std::move(args), key, static_cast<double>(jsext::vm::idFor(sprite))});
+        (void)file->context.runPendingJobs();
+        if (result.has_value() && isPending(*result)) {
+            pendingHats[hat] = PendingHat{key, sprite, info.opcode};
+            return false;
+        }
+    }
+
+    if (!result.has_value()) {
+        Log::logError("Error running JS extension hat '" + info.opcode + "': " + result.error());
+        return false;
+    }
+    const bool value = std::holds_alternative<bool>(*result) && std::get<bool>(*result);
+    if (!info.edge) return value;
+
+    auto previous = edgeValues.find(hat);
+    const bool hadPrevious = previous != edgeValues.end();
+    const bool wasTrue = hadPrevious && previous->second;
+    edgeValues[hat] = value;
+    return hadPrevious ? (!wasTrue && value) : value;
+}
+
+struct CoreHat {
+    const char *opcode;
+    bool restart;
+};
+constexpr CoreHat coreHats[] = {
+    {"event_whenflagclicked", true},
+    {"event_whenthisspriteclicked", true},
+    {"event_whenstageclicked", true},
+    {"event_whenbroadcastreceived", true},
+    {"event_whenkeypressed", false},
+    {"event_whenbackdropswitchesto", false},
+    {"event_whengreaterthan", false},
+    {"event_whentouchingobject", false},
+};
+
+std::string upperAscii(std::string text) {
+    for (char &c : text)
+        c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    return text;
+}
+
+bool hatFieldsMatch(Block *hat, const nlohmann::json &wanted) {
+    if (!wanted.is_object()) return true;
+    for (const auto &[name, value] : wanted.items()) {
+        const ParsedField *field = Scratch::getField(*hat, name);
+        if (!field || upperAscii(field->value) != upperAscii(value.is_string() ? value.get<std::string>() : value.dump())) return false;
+    }
+    return true;
+}
+
+void pollHats() {
+    if (hatInfos().empty()) return;
+
+    for (const auto &[opcode, info] : hatInfos()) {
+        if (!info.edge) continue;
+        for (Sprite *sprite : Scratch::sprites) {
+            if (sprite->toDelete) continue;
+            auto hats = sprite->hats.find(opcode);
+            if (hats == sprite->hats.end()) continue;
+            for (Block *hat : hats->second) {
+                if (hatShouldStart(info, sprite, hat)) BlockExecutor::startHat(sprite, hat, info.restart);
+            }
+        }
+    }
+
+    for (auto it = pendingHats.begin(); it != pendingHats.end();) {
+        Block *hat = it->first;
+        const PendingHat pending = it->second;
+        ++it;
+        auto info = hatInfos().find(pending.opcode);
+        if (info == hatInfos().end() || info->second.edge) continue;
+        if (std::find(Scratch::sprites.begin(), Scratch::sprites.end(), pending.sprite) == Scratch::sprites.end()) {
+            pendingHats.erase(hat);
+            continue;
+        }
+        if (hatShouldStart(info->second, pending.sprite, hat)) BlockExecutor::startHat(pending.sprite, hat, info->second.restart);
+    }
 }
 
 std::optional<std::string> readTextFile(const std::string &path) {
@@ -551,6 +683,7 @@ bool jsext::loadSource(const std::string &source, const std::string &filename) {
             const std::string type = block.value("blockType", "command");
             if (type == "command") registerBlock(weakFile, index, id, opcode, false);
             else if (type == "reporter" || type == "Boolean") registerBlock(weakFile, index, id, opcode, true);
+            else if (type == "hat" || type == "event") registerHat(weakFile, index, id, opcode, type == "event", block.value("isEdgeActivated", true), block.value("shouldRestartExistingThreads", false));
             else if (type == "button" || type == "label" || type == "xml") continue;
             else Log::logWarning("JS extension '" + id + "': block type '" + type + "' (" + opcode + ") is not supported yet.");
         }
@@ -575,6 +708,7 @@ void jsext::update() {
     jsext::vm::pruneHandles();
     jsext::vm::runDeferred();
     jsext::emit("BEFORE_EXECUTE");
+    pollHats();
 
     for (const auto &file : loadedFiles()) {
         for (size_t i = 0; i < file->fetches.size();) {
@@ -635,11 +769,43 @@ void jsext::update() {
 }
 
 void jsext::emit(const std::string &event) {
+    if (event == "PROJECT_START") edgeValues.clear();
     for (const auto &file : loadedFiles()) {
         auto r = file->context.call("__se.vmEmit", {event});
         if (!r.has_value()) Log::logError("[" + file->filename + "] " + r.error());
         (void)file->context.runPendingJobs();
     }
+}
+
+std::string jsext::startHats(const std::string &opcode, const std::string &fieldsJson, int targetId) {
+    auto jsHat = hatInfos().find(opcode);
+    const CoreHat *core = nullptr;
+    if (jsHat == hatInfos().end()) {
+        for (const CoreHat &candidate : coreHats)
+            if (opcode == candidate.opcode) core = &candidate;
+        if (!core) return "null";
+    }
+    const bool restart = jsHat != hatInfos().end() ? jsHat->second.restart : core->restart;
+    const nlohmann::json wanted = nlohmann::json::parse(fieldsJson.empty() ? "{}" : fieldsJson, nullptr, false);
+    Sprite *only = targetId >= 0 ? jsext::vm::spriteFor(targetId) : nullptr;
+
+    std::vector<std::pair<Sprite *, Block *>> toStart;
+    for (Sprite *sprite : std::vector<Sprite *>(Scratch::sprites)) {
+        if (sprite->toDelete || (only && sprite != only)) continue;
+        auto hats = sprite->hats.find(opcode);
+        if (hats == sprite->hats.end()) continue;
+        for (Block *hat : hats->second) {
+            if (!hatFieldsMatch(hat, wanted)) continue;
+            if (jsHat != hatInfos().end() && !hatShouldStart(jsHat->second, sprite, hat)) continue;
+            toStart.emplace_back(sprite, hat);
+        }
+    }
+
+    nlohmann::json started = nlohmann::json::array();
+    for (auto &[sprite, hat] : toStart) {
+        if (const uint64_t id = BlockExecutor::startHat(sprite, hat, restart)) started.push_back(id);
+    }
+    return started.dump();
 }
 
 bool jsext::active() {
@@ -649,6 +815,9 @@ bool jsext::active() {
 void jsext::cleanup() {
     jsext::emit("RUNTIME_DISPOSED");
     jsext::vm::reset();
+    hatInfos().clear();
+    edgeValues.clear();
+    pendingHats.clear();
     for (const auto &file : loadedFiles())
         (void)file->context.call("__se.flush");
     loadedFiles().clear();
