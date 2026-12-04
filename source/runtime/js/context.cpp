@@ -1,27 +1,33 @@
 #include <js/context.hpp>
 
 #include <quickjs.h>
+#include <timer.hpp>
 
 #include <type_traits>
 
 namespace js {
 
+double nowMs() {
+    static Timer clock;
+    return clock.getTimeMsDouble();
+}
+
 struct ContextImpl {
     JSRuntime *rt = nullptr;
     JSContext *ctx = nullptr;
     ContextLimits limits;
-    std::chrono::steady_clock::time_point deadline;
+    double deadlineMs = 0;
     std::vector<NativeFn> natives;
 
     void armWatchdog() {
-        deadline = std::chrono::steady_clock::now() + limits.maxRunTime;
+        deadlineMs = nowMs() + limits.maxRunTimeMs;
         JS_UpdateStackTop(rt);
     }
 };
 
 static int interruptHandler(JSContext *, void *opaque) {
     auto *impl = static_cast<ContextImpl *>(opaque);
-    return std::chrono::steady_clock::now() > impl->deadline ? 1 : 0;
+    return nowMs() > impl->deadlineMs ? 1 : 0;
 }
 
 static JSModuleDef *moduleLoader(JSContext *ctx, const char *name, void *) {
@@ -148,9 +154,9 @@ static JSValue nativeTrampoline(JSContext *ctx, JSValueConst, int argc, JSValueC
     args.reserve(argc);
     for (int i = 0; i < argc; i++)
         args.push_back(fromJs(ctx, argv[i]));
-    const auto started = std::chrono::steady_clock::now();
+    const double started = nowMs();
     Scalar result = impl->natives[index](args);
-    impl->deadline += std::chrono::steady_clock::now() - started;
+    impl->deadlineMs += nowMs() - started;
     return toJs(ctx, result);
 }
 

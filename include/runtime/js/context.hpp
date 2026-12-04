@@ -1,7 +1,6 @@
 #pragma once
 #include <se_export.hpp>
 
-#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -39,7 +38,7 @@ struct ContextLimits {
 #else
     size_t stackBytes = 256 * 1024;
 #endif
-    std::chrono::milliseconds maxRunTime{2000}; // for infinite loops
+    unsigned maxRunTimeMs = 2000; // for infinite loops
 };
 
 class SE_EXPORT Context {

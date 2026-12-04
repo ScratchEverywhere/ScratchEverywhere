@@ -7,7 +7,6 @@
 #include <blockExecutor.hpp>
 #include <bytecode_executor.hpp>
 #include <cctype>
-#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <deque>
@@ -24,6 +23,7 @@
 #include <parser/parser.hpp>
 #include <settings.hpp>
 #include <thread.hpp>
+#include <timer.hpp>
 #include <translation.hpp>
 #include <unzip.hpp>
 #ifdef ENABLE_CLOUDVARS
@@ -685,8 +685,8 @@ bool jsext::loadSource(const std::string &source, const std::string &filename) {
     });
 
     file->context.defineNative("__se.now", [](const std::vector<js::Scalar> &) -> js::Scalar {
-        using namespace std::chrono;
-        return duration<double, std::milli>(steady_clock::now().time_since_epoch()).count();
+        static Timer clock;
+        return clock.getTimeMsDouble();
     });
 
     LoadedFile *rawFile = file.get();
@@ -788,16 +788,16 @@ bool jsext::loadSource(const std::string &source, const std::string &filename) {
 
     auto collect = [&]() { return file->context.call("__se.collectInfo"); };
     auto infoJson = collect();
-    const auto waitStart = std::chrono::steady_clock::now();
     auto isEmpty = [](const nonstd::expected<js::Scalar, std::string> &r) {
         if (!r.has_value() || !std::holds_alternative<std::string>(*r)) return false;
         return std::get<std::string>(*r) == "[]";
     };
-    auto lastActivity = waitStart;
+    Timer waited;
+    double lastActivityMs = 0;
     while (isEmpty(infoJson)) {
-        const auto now = std::chrono::steady_clock::now();
-        if (!file->fetches.empty() || !file->sockets.empty()) lastActivity = now;
-        if (now - waitStart > std::chrono::seconds(30) || now - lastActivity > std::chrono::seconds(1)) break;
+        const double nowMs = waited.getTimeMsDouble();
+        if (!file->fetches.empty() || !file->sockets.empty()) lastActivityMs = nowMs;
+        if (nowMs > 30000 || nowMs - lastActivityMs > 1000) break;
         SE_Thread::sleep(5);
         pumpFile(file);
         infoJson = collect();
