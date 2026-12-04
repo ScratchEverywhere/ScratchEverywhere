@@ -33,7 +33,7 @@
 #include <dirent.h>
 #endif
 
-#ifdef ENABLE_LOADSCREEN
+#if defined(ENABLE_LOADSCREEN) || defined(ENABLE_MENU)
 #include <thread.hpp>
 #endif
 
@@ -274,9 +274,9 @@ int Unzip::askAllowDeny(const std::string &text) {
     promptText = text;
     promptMutex().unlock();
     promptState = 1;
-    while (promptState.load() != 2 && Render::appShouldRun())
+    while (promptState.load() != 2)
         SE_Thread::sleep(10);
-    const int answer = promptState.load() == 2 ? promptAnswer.load() : 0;
+    const int answer = promptAnswer.load();
     promptState = 0;
     return answer;
 #else

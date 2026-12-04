@@ -23,7 +23,7 @@
 #include <os.hpp>
 #include <parser/parser.hpp>
 #include <settings.hpp>
-#include <thread>
+#include <thread.hpp>
 #include <translation.hpp>
 #include <unzip.hpp>
 #ifdef ENABLE_CLOUDVARS
@@ -798,7 +798,7 @@ bool jsext::loadSource(const std::string &source, const std::string &filename) {
         const auto now = std::chrono::steady_clock::now();
         if (!file->fetches.empty() || !file->sockets.empty()) lastActivity = now;
         if (now - waitStart > std::chrono::seconds(30) || now - lastActivity > std::chrono::seconds(1)) break;
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        SE_Thread::sleep(5);
         pumpFile(file);
         infoJson = collect();
     }

@@ -13,7 +13,10 @@ struct ContextImpl {
     std::chrono::steady_clock::time_point deadline;
     std::vector<NativeFn> natives;
 
-    void armWatchdog() { deadline = std::chrono::steady_clock::now() + limits.maxRunTime; }
+    void armWatchdog() {
+        deadline = std::chrono::steady_clock::now() + limits.maxRunTime;
+        JS_UpdateStackTop(rt);
+    }
 };
 
 static int interruptHandler(JSContext *, void *opaque) {

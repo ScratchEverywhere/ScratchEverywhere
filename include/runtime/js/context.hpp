@@ -32,7 +32,13 @@ using NativeFn = std::function<Scalar(const std::vector<Scalar> &)>;
 
 struct ContextLimits {
     size_t memoryBytes = 16 * 1024 * 1024;
-    size_t stackBytes = 512 * 1024;
+#if defined(_WIN32)
+    size_t stackBytes = 640 * 1024;
+#elif defined(__linux__) || defined(__APPLE__)
+    size_t stackBytes = 4 * 1024 * 1024;
+#else
+    size_t stackBytes = 256 * 1024;
+#endif
     std::chrono::milliseconds maxRunTime{2000}; // for infinite loops
 };
 
