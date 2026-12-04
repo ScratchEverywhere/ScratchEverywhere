@@ -169,7 +169,7 @@ void mainLoop() {
 
     if (Scratch::nextProject) {
         Log::log(Unzip::filePath);
-        if (Unzip::load()) {
+        if (MenuManager::loadProject()) {
             goto skipCheck;
         }
 
@@ -208,7 +208,7 @@ static void waitForUpload() {
     if (!uploadComplete) return;
 
     emscripten_cancel_main_loop();
-    if (!Unzip::load()) {
+    if (!MenuManager::loadProject()) {
         Log::logCritical("Failed to load uploaded project.", false);
         exitApp();
         return;
@@ -426,7 +426,7 @@ int main(int argc, char **argv) {
         // ready to be copied straight into romfs/project for a bundle.cmake build.
         Unzip::filePath = unpackToDest;
         Unzip::unpackedFormatHint = format;
-        if (!Unzip::load()) {
+        if (!MenuManager::loadProject()) {
             Log::logCritical("Unpacked project to " + unpackToDest + ", but failed to load it back to bake its bytecode cache.", true);
             exitApp();
             return 1;
@@ -448,51 +448,34 @@ int main(int argc, char **argv) {
     }
 #endif
 
-#ifdef SE_FILE_DROP
-    if (Unzip::filePath.empty()) {
-        Render::appShouldRun();
-        if (!OS::pendingOpenFile.empty()) {
-            Unzip::filePath = std::move(OS::pendingOpenFile);
-            OS::pendingOpenFile.clear();
-        }
-    }
+#if !defined(__EMSCRIPTEN__) && defined(ENABLE_MENU)
+    if (!Unzip::filePath.empty()) {
 #endif
-
-// load RomFS project (only if no main menu because otherwise some platforms get weird)
-#if defined(__EMSCRIPTEN__) || !defined(ENABLE_MENU)
-    if (!Unzip::load()) {
-        if (Unzip::projectOpened == -3) {
+        if (!MenuManager::loadProject()) {
+            if (Unzip::projectOpened == -3) {
 #ifdef __EMSCRIPTEN__
-            emscripten_browser_file::upload(".sb3,.sb2,.sb", [](std::string const &filename, std::string const &mime_type, std::string_view buffer, void *userdata) {
+                emscripten_browser_file::upload(".sb3,.sb2,.sb", [](std::string const &filename, std::string const &mime_type, std::string_view buffer, void *userdata) {
                 if (!FileSystem::fileExists(OS::getScratchFolderLocation())) FileSystem::createDirectory(OS::getScratchFolderLocation());
                 std::ofstream f(OS::getScratchFolderLocation() + filename, std::ios::binary);
                 f.write(buffer.data(), buffer.size());
                 f.close();
                 Unzip::filePath = OS::getScratchFolderLocation() + filename;
                 *(bool *)userdata = true; }, &uploadComplete);
-            emscripten_set_main_loop(waitForUpload, 0, 1);
-#else
-            if (!activateMainMenu()) {
+                emscripten_set_main_loop(waitForUpload, 0, 1);
+#endif
+            } else {
                 exitApp();
                 return 0;
             }
-#endif
-        } else {
+        }
+#if !defined(__EMSCRIPTEN__) && defined(ENABLE_MENU)
+    } else {
+        if (!activateMainMenu()) {
             exitApp();
             return 0;
         }
     }
-#else // load main menu
-    if (!activateMainMenu()) {
-        exitApp();
-        return 0;
-    }
 #endif
-
-    if (!Replay::begin()) {
-        exitApp();
-        return 1;
-    }
 
     if (!Replay::begin()) {
         exitApp();

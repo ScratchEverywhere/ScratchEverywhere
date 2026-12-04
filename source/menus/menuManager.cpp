@@ -292,7 +292,7 @@ void MenuManager::buildMenuBar(UI::Builder &b) {
               });
 }
 
-void MenuManager::loadProject() {
+bool MenuManager::loadProject() {
     projectPendingLoad = false;
     cleanup();
     TextObject::cleanupText();
@@ -302,9 +302,10 @@ void MenuManager::loadProject() {
     if (!Unzip::load()) {
         Log::logCritical("Could not load project: " + Unzip::filePath + ".", true);
         isProjectLoaded = false;
-        return;
+        return false;
     }
     isProjectLoaded = true;
+    return true;
 }
 
 void MenuManager::cleanup() {

@@ -46,7 +46,7 @@ void render();
 void buildMenuBar(UI::Builder &b);
 void changeMenu(MenuId id);
 void unloadMenu(MenuId id);
-void loadProject();
+bool loadProject();
 void initMenuMusic();
 void deinitMenuMusic();
 void tickMenuMusic();
