@@ -127,6 +127,7 @@ void Renderer_GL2D::penClear() {
 
 void Renderer_GL2D::renderSprites() {
     if (Render::renderMode == Render::BOTTOM_SCREEN_ONLY) lcdMainOnBottom();
+    else lcdMainOnTop();
     glBegin2D();
     glClearColor(31, 31, 31, 31);
 
