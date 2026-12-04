@@ -1,5 +1,6 @@
 #include "bytecode_executor.hpp"
 #include <cstdio>
+#include <map>
 #ifdef SE_JIT
 #include "bytecode_jit.hpp"
 #endif
@@ -12,11 +13,33 @@
 #include <cstdint>
 #include <log.hpp>
 #include <random>
+#include <replay.hpp>
 #ifdef ENABLE_AUDIO
 #include <audiostack.hpp>
 #endif
 
 std::vector<BytecodeThread *> BytecodeExecutor::threads;
+int64_t BytecodeExecutor::fastPassesLeft = -1;
+uint64_t BytecodeExecutor::fastPassesTaken = 0;
+Timer *BytecodeExecutor::fastPassTimer = nullptr;
+double BytecodeExecutor::fastPassWorkMs = 0;
+
+bool BytecodeExecutor::fastPass(const BytecodeThread &thread) {
+    if (threads.size() != 1 || threads[0] != &thread || !BlockExecutor::threads.empty() || Scratch::shouldStop) return false;
+    if (thread.finished || thread.escapedToLegacy || thread.killed) return false;
+    if (fastPassesLeft >= 0) {
+        if (fastPassesLeft == 0) return false;
+        fastPassesLeft--;
+        fastPassesTaken++;
+        return true;
+    }
+    if (fastPassTimer == nullptr) return false;
+    if (Scratch::forceRedraw && !Scratch::turbo) return false;
+    if (fastPassTimer->getTimeMsDouble() >= fastPassWorkMs) return false;
+    if (Scratch::turbo) Scratch::forceRedraw = false;
+    Replay::recordPass();
+    return true;
+}
 
 static BytecodeThread *runningThread = nullptr;
 
@@ -141,11 +164,37 @@ void fastRandomSeed(uint64_t seed) {
     randState1 = mix() | 2;
 }
 
+static bool sfc32Active = false;
+static uint32_t sfc32A = 0, sfc32B = 0, sfc32C = 0, sfc32D = 0;
+
+static uint32_t sfc32Next() {
+    uint32_t t = sfc32A + sfc32B;
+    sfc32A = sfc32B ^ (sfc32B >> 9);
+    sfc32B = sfc32C + (sfc32C << 3);
+    sfc32C = (sfc32C << 21) | (sfc32C >> 11);
+    sfc32D += 1;
+    t += sfc32D;
+    sfc32C += t;
+    return t;
+}
+
+void fastRandomSeedSfc32(uint32_t seed) {
+    sfc32A = 0x9e3779b9u;
+    sfc32B = 0x243f6a88u;
+    sfc32C = 0xb7e15162u;
+    sfc32D = seed;
+    for (int i = 0; i < 16; i++)
+        sfc32Next();
+    sfc32Active = true;
+}
+
 double fastRandomDouble() {
+    if (sfc32Active) return static_cast<double>(sfc32Next()) * (1.0 / 4294967296.0);
     return static_cast<double>(fastRandomNext() >> 11) * (1.0 / 9007199254740992.0);
 }
 
 uint64_t fastRandomBelow(uint64_t bound) {
+    if (sfc32Active) return (static_cast<uint64_t>(sfc32Next()) * bound) >> 32;
     return fastRandomNext() % bound;
 }
 
@@ -340,11 +389,46 @@ bool valuesEqual(const Value &a, const Value &b) { return a == b; }
 size_t findInList(const std::vector<Value> &items, const Value &target) {
     double wanted;
     if (target.plainNumber(wanted)) {
+        const bool textCanMatch = std::isinf(wanted);
         for (size_t i = 0; i < items.size(); i++) {
             const Value &existing = items[i];
-            if (existing.isDouble() && !existing.isNaN() ? existing.numberRaw() == wanted : existing == target) return i;
+            if (existing.isDouble() && !existing.isNaN()) {
+                if (existing.numberRaw() == wanted) return i;
+                continue;
+            }
+            if (existing.isString() && !textCanMatch && !existing.isNumeric()) continue;
+            if (existing == target) return i;
         }
         return items.size();
+    }
+    if (target.isString() && !target.isNumeric()) {
+        const std::string &text = StringPool::get(target.stringId());
+        if (text.empty()) {
+            for (size_t i = 0; i < items.size(); i++) {
+                const Value &existing = items[i];
+                if (existing.isString()) {
+                    if (existing.stringId() == target.stringId()) return i;
+                } else if (!existing.isDouble() && existing == target) {
+                    return i;
+                }
+            }
+            return items.size();
+        }
+        const unsigned char first = text.empty() ? 0 : static_cast<unsigned char>(text.front());
+        const bool plainText = (first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z');
+        if (plainText && first != 'i' && first != 'I' && first != 'n' && first != 'N') {
+            for (size_t i = 0; i < items.size(); i++) {
+                const Value &existing = items[i];
+                if (existing.isString()) {
+                    if (existing.stringId() == target.stringId() || Math::caseInsensitiveEqual(StringPool::get(existing.stringId()), text)) return i;
+                } else if (existing.isDouble()) {
+                    continue;
+                } else if (existing == target) {
+                    return i;
+                }
+            }
+            return items.size();
+        }
     }
     for (size_t i = 0; i < items.size(); i++) {
         if (items[i] == target) return i;

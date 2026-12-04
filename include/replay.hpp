@@ -28,6 +28,7 @@ class DrawScope {
   private:
     int64_t startNs = 0;
     bool active = false;
+    bool counted = false;
 };
 
 void recordFrameInputs();

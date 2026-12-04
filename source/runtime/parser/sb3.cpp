@@ -116,6 +116,12 @@ void logBytecodeAnalysis() {
 } // namespace
 #endif
 
+static const nlohmann::json &sb3InputPrimitive(const nlohmann::json &inputValue) {
+    static const nlohmann::json empty;
+    if (!inputValue.is_array()) return inputValue;
+    return inputValue.size() > 1 ? inputValue[1] : empty;
+}
+
 static std::string shadowFieldValue(Block &shadow, const std::string &fieldName) {
     if (shadow.fieldMap.find(fieldName) == shadow.fieldMap.end() && shadow.fields.size() == 1) return shadow.fields.front().second.value;
     return Scratch::getFieldValue(shadow, fieldName);
@@ -326,7 +332,17 @@ void Parser::loadSpritesSb3(const nlohmann::json &json) {
         if (target.contains("blocks") && !target["blocks"].empty()) {
             Parser::log("\tBlocks:");
 
-            for (const auto &[id, data] : target["blocks"].items()) {
+            std::vector<std::string> blockIds;
+            if (target.contains("_blockOrder") && target["_blockOrder"].is_array() && target["_blockOrder"].size() == target["blocks"].size()) {
+                for (const auto &key : target["_blockOrder"])
+                    blockIds.push_back(key.get<std::string>());
+            } else {
+                for (const auto &[key, value] : target["blocks"].items())
+                    blockIds.push_back(key);
+            }
+            for (const std::string &id : blockIds) {
+                if (!target["blocks"].contains(id)) continue;
+                const auto &data = target["blocks"][id];
                 if (data.contains("opcode") && data["opcode"].get<std::string>() == "procedures_definition") {
                     procedureCallBlocks.push_back(id);
                     continue;
@@ -683,7 +699,7 @@ void Parser::loadInputsSb3(Block &block, Sprite *newSprite, const std::string &b
 
         if (type == 1) {
             if (inputValue.is_array() || block.opcode == "procedures_definition") {
-                block.inputs.push_back({inputName, ParsedInput(Value::fromJson(inputValue))});
+                block.inputs.push_back({inputName, ParsedInput(Value::fromJson(sb3InputPrimitive(inputValue)))});
                 block.inputMap[inputName] = &block.inputs.back().second;
                 if (inputValue.is_array() && inputValue.size() > 1) {
                     std::string valueStr;
@@ -717,7 +733,7 @@ void Parser::loadInputsSb3(Block &block, Sprite *newSprite, const std::string &b
         } else if (type == 2 || type == 3) {
             const bool variableReference = inputValue.is_array() && inputValue.size() > 2 && inputValue[0].is_number_integer() && (inputValue[0].get<int>() == 12 || inputValue[0].get<int>() == 13) && inputValue[1].is_string() && inputValue[2].is_string();
             if (inputValue.is_array() && !variableReference) {
-                block.inputs.push_back({inputName, ParsedInput(Value::fromJson(inputValue))});
+                block.inputs.push_back({inputName, ParsedInput(Value::fromJson(sb3InputPrimitive(inputValue)))});
                 block.inputMap[inputName] = &block.inputs.back().second;
             } else if (variableReference) {
                 block.inputs.push_back({inputName, ParsedInput(inputValue[2].get<std::string>())});

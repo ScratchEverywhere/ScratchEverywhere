@@ -15,7 +15,7 @@
 using BytecodeIndex = uint32_t;
 inline constexpr BytecodeIndex invalidBytecodeIndex = std::numeric_limits<BytecodeIndex>::max();
 
-inline constexpr uint16_t bytecodeCacheVersion = 6;
+inline constexpr uint16_t bytecodeCacheVersion = 8;
 
 inline constexpr std::size_t MAX_CALL_DEPTH = 10000;
 inline constexpr unsigned int BYTECODE_MAX_LIST_ITEMS = 200000;
@@ -419,6 +419,9 @@ struct SE_EXPORT BytecodeThread {
 
 uint64_t fastRandomBelow(uint64_t bound);
 void fastRandomSeed(uint64_t seed);
+void fastRandomSeedSfc32(uint32_t seed);
+Variable *sensingOfVariable(const std::string &object, const std::string &value, Sprite *&target);
+Value sensingOfVariableValue(const Variable &variable);
 
 void bytecodeApplyEffect(Sprite *sprite, uint32_t effect, double amount, bool set);
 void bytecodeGoToFrontBack(Sprite *sprite, uint32_t mode);

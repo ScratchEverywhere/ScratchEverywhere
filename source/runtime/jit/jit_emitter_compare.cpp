@@ -70,7 +70,7 @@ bool Emitter::fedCompare(BytecodeIndex compare, Operand &a, Operand &b) const {
     if (plan_.entryOf[compare - 1] >= 0 || plan_.entryOf[compare] >= 0) return false;
     BytecodeAbstractState s;
     if (!analysis_.stateBefore(compare, s) || s.values.size() < 2) return false;
-    if (!Planner::numericLike(s.values[s.values.size() - 1]) || !Planner::numericLike(s.values[s.values.size() - 2])) return false;
+    if (!Planner::numericLike(s.values[s.values.size() - 1]) || !Planner::numericLike(s.values[s.values.size() - 2]) || strictVarOperand(compare)) return false;
     bool jumpIfTrue;
     BytecodeIndex jumpPc;
     if (!(compare < condLeaf_.size() && condLeaf_[compare]) && !fusableBranch(compare, jumpIfTrue, jumpPc)) return false;
@@ -448,7 +448,7 @@ void Emitter::emitLeaf(const CondTree &, const CondNode &node, const CondTarget 
         a = {false, valueSlot(depth - 2), 0};
         b = {false, valueSlot(depth - 1), 0};
         BytecodeAbstractState at;
-        const bool bothNumeric = analysis_.stateBefore(node.compare, at) && at.values.size() >= 2 && Planner::numericLike(at.values[at.values.size() - 1]) && Planner::numericLike(at.values[at.values.size() - 2]);
+        const bool bothNumeric = analysis_.stateBefore(node.compare, at) && at.values.size() >= 2 && Planner::numericLike(at.values[at.values.size() - 1]) && Planner::numericLike(at.values[at.values.size() - 2]) && !strictVarOperand(node.compare);
         if (bothNumeric) {
             if (!fedCompare(node.compare, a, b)) {
                 a = {false, valueSlot(depth - 2), 0};

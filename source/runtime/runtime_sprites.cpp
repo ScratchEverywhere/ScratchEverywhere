@@ -67,6 +67,7 @@ void Scratch::cleanupSprites() {
         }
     }
     Scratch::sprites.clear();
+    Scratch::spritesEpoch++;
 }
 
 bool Scratch::isColliding(const std::string &collisionType, Sprite *currentSprite, Sprite *targetSprite, const std::string &targetName) {

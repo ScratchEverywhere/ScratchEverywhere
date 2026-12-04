@@ -82,6 +82,7 @@ enum class NativeShape {
     SpriteString,
     VoidString,
     VoidStringNumber,
+    SpriteStringStringValue,
 };
 
 struct Planner {
@@ -96,6 +97,8 @@ struct Planner {
     std::vector<int32_t> entryOf;
     std::vector<BytecodeIndex> entryPcs;
     std::unordered_map<uint8_t, uint32_t> loopBlockers;
+    std::unordered_map<std::string, uint32_t> nativeBlockers;
+    std::vector<uint8_t> inLoop;
     std::map<std::pair<int, uint8_t>, uint32_t> procedureBlockers;
     std::vector<uint8_t> visible;
     std::vector<std::vector<BytecodeIndex>> entryReads;
@@ -152,6 +155,8 @@ struct Planner {
             if (args == 1 && kind(0) == K::Value && fn.v_b) return NativeShape::ValueBoolean;
             if (args == 1 && kind(0) == K::String && fn.spriteS_b) return NativeShape::SpriteStringBool;
             if (args == 1 && kind(0) == K::Value && fn.spriteV_b) return NativeShape::SpriteValueBool;
+        } else if (instr.op == BytecodeOp::CallNativeValue) {
+            if (args == 2 && kind(0) == K::String && kind(1) == K::String && fn.spriteSS_v) return NativeShape::SpriteStringStringValue;
         } else if (instr.op == BytecodeOp::CallNative && voidCallAllowed(opcodeName(slot))) {
             if (args == 1 && kind(0) == K::String && fn.s_void) return NativeShape::VoidString;
             if (args == 2 && kind(0) == K::String && kind(1) == K::Number && fn.sn_void) return NativeShape::VoidStringNumber;
@@ -168,10 +173,56 @@ struct Planner {
         const BytecodeIndex slot = instr.a;
         if (slot >= chunk.paramKindsStart.size() || slot >= chunk.paramKindsCount.size()) return false;
         const BytecodeIndex start = chunk.paramKindsStart[slot], args = chunk.paramKindsCount[slot];
-        if (start + args > chunk.paramKinds.size()) return false;
-        for (BytecodeIndex i = 0; i < args; i++)
-            if (chunk.paramKinds[start + i] == BytecodeStackKind::String) return false;
-        return true;
+        return start + args <= chunk.paramKinds.size();
+    }
+
+    bool islandAt(BytecodeIndex pc) const {
+        const BytecodeInstruction &instr = chunk.instructions[pc];
+        switch (instr.op) {
+        case BytecodeOp::Wait:
+        case BytecodeOp::BroadcastAndWait:
+        case BytecodeOp::PlaySoundUntilDone:
+        case BytecodeOp::CallLegacyReporter:
+        case BytecodeOp::CallLegacyStatement:
+        case BytecodeOp::EscapeToLegacyThread:
+        case BytecodeOp::CallNativeBlocking:
+        case BytecodeOp::CallNativeBlockingValue:
+        case BytecodeOp::CallNativeColor:
+            return true;
+        case BytecodeOp::CallNative:
+        case BytecodeOp::CallNativeNumber:
+        case BytecodeOp::CallNativeBoolean:
+        case BytecodeOp::CallNativeValue:
+            return nativeShape(instr) == NativeShape::None;
+        default:
+            return false;
+        }
+    }
+
+    bool hasStringParam(const BytecodeInstruction &instr) const {
+        if (instr.a >= chunk.paramKindsStart.size() || instr.a >= chunk.paramKindsCount.size()) return false;
+        const BytecodeIndex start = chunk.paramKindsStart[instr.a], args = chunk.paramKindsCount[instr.a];
+        for (BytecodeIndex i = 0; i < args && start + i < chunk.paramKinds.size(); i++)
+            if (chunk.paramKinds[start + i] == BytecodeStackKind::String) return true;
+        return false;
+    }
+
+    bool islandSupportedAt(BytecodeIndex pc) const {
+        const BytecodeInstruction &instr = chunk.instructions[pc];
+        if (!islandSupported(instr)) return false;
+        switch (instr.op) {
+        case BytecodeOp::CallNative:
+        case BytecodeOp::CallNativeNumber:
+        case BytecodeOp::CallNativeBoolean:
+        case BytecodeOp::CallNativeBlocking:
+        case BytecodeOp::CallNativeBlockingValue:
+        case BytecodeOp::CallNativeValue:
+        case BytecodeOp::CallNativeColor:
+            if (hasStringParam(instr) && !(pc < inLoop.size() && inLoop[pc])) return false;
+            return true;
+        default:
+            return true;
+        }
     }
 
     bool islandSupported(const BytecodeInstruction &instr) const {
@@ -189,6 +240,8 @@ struct Planner {
         case BytecodeOp::CallNativeColor:
             return nativeParamsIslandSafe(instr);
         case BytecodeOp::CallNative:
+            if (nativeShape(instr) == NativeShape::None && opcodeName(instr.a) == "control_create_clone_of") return true;
+            return nativeShape(instr) == NativeShape::None && nativeParamsIslandSafe(instr);
         case BytecodeOp::CallNativeNumber:
         case BytecodeOp::CallNativeBoolean:
             return nativeShape(instr) == NativeShape::None && nativeParamsIslandSafe(instr);
@@ -319,6 +372,7 @@ struct Planner {
         switch (shape) {
         case NativeShape::StringStringString:
         case NativeShape::StringStringBool:
+        case NativeShape::SpriteStringStringValue:
             return 2;
         case NativeShape::StringNumber:
         case NativeShape::NumberStringString:
@@ -367,13 +421,15 @@ struct Planner {
         case BytecodeOp::BroadcastAndWait:
         case BytecodeOp::PlaySoundUntilDone:
         case BytecodeOp::CallNativeBlocking:
-        case BytecodeOp::CallNativeBlockingValue:
         case BytecodeOp::CallNativeValue:
+            if (nativeShape(instr) != NativeShape::None) return stringConsumedInBlock(pc, -2);
+            return islandSupportedAt(pc);
+        case BytecodeOp::CallNativeBlockingValue:
         case BytecodeOp::CallNativeColor:
         case BytecodeOp::CallLegacyReporter:
         case BytecodeOp::CallLegacyStatement:
         case BytecodeOp::EscapeToLegacyThread:
-            return islandSupported(instr);
+            return islandSupportedAt(pc);
         case BytecodeOp::PushVarNumber:
         case BytecodeOp::StoreVarNumber:
         case BytecodeOp::ChangeVarNumber:
@@ -469,7 +525,7 @@ struct Planner {
         case BytecodeOp::CallNativeString:
         case BytecodeOp::CallNativeBoolean: {
             const NativeShape shape = nativeShape(instr);
-            if (shape == NativeShape::None) return islandSupported(instr);
+            if (shape == NativeShape::None) return islandSupportedAt(pc);
             return !leavesString(shape) || stringConsumedInBlock(pc, -stringArguments(shape));
         }
 
@@ -505,6 +561,13 @@ struct Planner {
     }
 
     void plan(const std::vector<BytecodeIndex> &roots) {
+        inLoop.assign(count, 0);
+        for (BytecodeIndex pc = 0; pc < count; pc++) {
+            const BytecodeInstruction &jump = chunk.instructions[pc];
+            if (isJump(jump.op) && jump.a < count && jump.a <= pc)
+                for (BytecodeIndex i = jump.a; i <= pc; i++)
+                    inLoop[i] = 1;
+        }
         supported.assign(count, 0);
         needsExit.assign(count, 0);
         entryOf.assign(count, -1);
@@ -521,6 +584,7 @@ struct Planner {
             for (BytecodeIndex i = instr.a; i <= pc; i++) {
                 if (analysis.isReachable(i) && !supported[i]) {
                     loopBlockers[static_cast<uint8_t>(chunk.instructions[i].op)]++;
+                    if (chunk.instructions[i].op >= BytecodeOp::CallNative && chunk.instructions[i].op <= BytecodeOp::CallNativeBlockingValue) nativeBlockers[opcodeName(chunk.instructions[i].a)]++;
                     procedureBlockers[{analysis.procedureAt(i), static_cast<uint8_t>(chunk.instructions[i].op)}]++;
                 }
             }
@@ -571,7 +635,7 @@ struct Planner {
                 const BytecodeInstruction &here = chunk.instructions[pc];
                 if (isJump(here.op) && here.a <= pc && here.a < count && supported[here.a]) addEntry(here.a);
                 if (chunk.instructions[pc].op == BytecodeOp::Yield && pc + 1 < count && supported[pc + 1]) addEntry(pc + 1);
-                if (islandSupported(here) && pc + 1 < count && supported[pc + 1]) addEntry(pc + 1);
+                if (islandSupportedAt(pc) && pc + 1 < count && supported[pc + 1]) addEntry(pc + 1);
                 if (isCall(here.op) && pc + 1 < count && supported[pc + 1]) addEntry(pc + 1);
             } else {
                 for (BytecodeIndex s : next) {
@@ -675,14 +739,84 @@ struct Planner {
         }
     }
 
+    void computeLiveness(size_t &words, std::vector<uint64_t> &liveIn) const {
+        const size_t vars = chunk.variableSlots.size();
+        words = (vars + 63) / 64;
+        liveIn.assign(count * words, 0);
+        if (words == 0) return;
+        const auto readVar = [&](const BytecodeInstruction &instr) -> int64_t {
+            switch (instr.op) {
+            case BytecodeOp::PushVarNumber:
+            case BytecodeOp::ChangeVarNumber:
+            case BytecodeOp::PushVarValue:
+                return instr.a;
+            case BytecodeOp::ForEachCheck:
+                return instr.b;
+            default:
+                return -1;
+            }
+        };
+        const auto writeVar = [&](const BytecodeInstruction &instr) -> int64_t {
+            switch (instr.op) {
+            case BytecodeOp::StoreVarNumber:
+            case BytecodeOp::StoreVarValue:
+            case BytecodeOp::StoreVarString:
+            case BytecodeOp::StoreVarBoolean:
+            case BytecodeOp::StoreVarColor:
+                return instr.a;
+            default:
+                return -1;
+            }
+        };
+        std::vector<uint64_t> out(words);
+        bool changed = true;
+        while (changed) {
+            changed = false;
+            for (BytecodeIndex pc = count; pc-- > 0;) {
+                if (!supported[pc]) continue;
+                const BytecodeInstruction &instr = chunk.instructions[pc];
+                std::fill(out.begin(), out.end(), 0);
+                const auto addFrom = [&](BytecodeIndex succ) {
+                    if (succ >= count || !supported[succ]) return;
+                    const uint64_t *src = &liveIn[succ * words];
+                    for (size_t w = 0; w < words; w++)
+                        out[w] |= src[w];
+                };
+                if (!isTerminal(instr.op)) {
+                    if (isJump(instr.op) && instr.a < count) addFrom(instr.a);
+                    if (isCall(instr.op)) addFrom(chunk.procedures[instr.a].entryInstruction);
+                    if (instr.op != BytecodeOp::Jump) addFrom(pc + 1);
+                }
+                const int64_t written = writeVar(instr);
+                if (written >= 0 && static_cast<size_t>(written) < vars) out[written >> 6] &= ~(uint64_t(1) << (written & 63));
+                const int64_t read = readVar(instr);
+                if (read >= 0 && static_cast<size_t>(read) < vars) out[read >> 6] |= uint64_t(1) << (read & 63);
+                uint64_t *dst = &liveIn[pc * words];
+                for (size_t w = 0; w < words; w++) {
+                    if (dst[w] != out[w]) {
+                        dst[w] = out[w];
+                        changed = true;
+                    }
+                }
+            }
+        }
+    }
+
     void measureEntries() {
         entryReads.clear();
         visible.clear();
+        size_t words = 0;
+        std::vector<uint64_t> liveIn;
+        computeLiveness(words, liveIn);
         for (BytecodeIndex pc : entryPcs) {
             uint32_t instructions;
             bool hasLoop;
             std::vector<BytecodeIndex> reads;
             measureRegion(pc, instructions, hasLoop, reads);
+            reads.clear();
+            for (size_t w = 0; w < words; w++)
+                for (uint64_t bits = pc < count ? liveIn[pc * words + w] : 0; bits != 0; bits &= bits - 1)
+                    reads.push_back(static_cast<BytecodeIndex>(w * 64 + static_cast<size_t>(__builtin_ctzll(bits))));
             entryReads.push_back(std::move(reads));
             visible.push_back(hasLoop || instructions >= minRegionInstructions ? 1 : 0);
         }

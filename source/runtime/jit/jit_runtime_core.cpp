@@ -4,6 +4,7 @@
 
 #include "blockExecutor.hpp"
 #include "bytecode.hpp"
+#include "bytecode_executor.hpp"
 #include "conversions.hpp"
 #include "ir/lir_caps.hpp"
 #include "jit_runtime.hpp"
@@ -16,13 +17,13 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
-#include <vector>
 #include <cstring>
 #include <log.hpp>
 #include <memory>
 #include <string>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 namespace BytecodeJitInternal::Runtime {
 
@@ -186,6 +187,27 @@ Value materializeEntrySlow(Context *ctx, const ValueEntry &entry, uint32_t posit
     }
 }
 
+const Value *peekArgumentInPlace(Context *ctx, const ValueEntry &entry) {
+    const BytecodeThread &thread = *ctx->thread;
+    if (ctx->lazyDepth > 0) {
+        const NativeFrame &frame = frames[ctx->nativeDepth - 1];
+        const ExitDescriptor &callState = *frame.call->state;
+        const uint32_t argc = frame.call->argCount;
+        if (entry.constant >= argc || callState.values.size() < argc) return nullptr;
+        const uint32_t at = static_cast<uint32_t>(callState.values.size()) - argc + entry.constant;
+        const ValueEntry &arg = callState.values[at];
+        if (arg.kind == ValueEntry::Number || arg.kind == ValueEntry::Temp || arg.kind == ValueEntry::Argument || arg.kind == ValueEntry::VarValue) return nullptr;
+        if (arg.kind == ValueEntry::Constant) return &ctx->chunk->constants[arg.constant];
+        const size_t index = static_cast<size_t>(frame.stringAndValueBase >> 32) + at;
+        return index < thread.valueStack.size() ? &thread.valueStack[index] : nullptr;
+    }
+    if (thread.callStack.empty()) return nullptr;
+    const BytecodeCallFrame &frame = thread.callStack.back();
+    if (frame.stackBase < frame.argCount || entry.constant >= frame.argCount) return nullptr;
+    const size_t index = static_cast<size_t>(frame.stackBase - frame.argCount) + entry.constant;
+    return index < thread.valueStack.size() ? &thread.valueStack[index] : nullptr;
+}
+
 void refreshDepthLimit(Context *ctx) {
     const size_t depth = ctx->thread->callStack.size();
     ctx->depthLimit = depth >= MAX_CALL_DEPTH ? 0 : static_cast<uint32_t>(MAX_CALL_DEPTH - depth);
@@ -241,10 +263,6 @@ BytecodeJitLir::Word LIR_FUNC jitEnter(Context *ctx, BytecodeJitLir::Word entryI
         if (number != number) {
             ctx->slots[code.slotVariables + k] = 0.0;
             if (var == nullptr || var->value.index() == 2) continue;
-            if (code.strictNaN[k]) {
-                thread.jitSuppressOnce = true;
-                return 1;
-            }
             shadowValues[k] = BlockExecutor::getVariableValueAs<Value>(const_cast<Variable *>(var));
             ctx->shadowUsed[k >> 6] |= uint64_t(1) << (k & 63);
             ctx->dirty[k] = 3;
@@ -308,7 +326,7 @@ void syncStacks(Context *ctx, const ExitDescriptor *state) {
     }
 }
 
-void commitVariables(Context *ctx) {
+void commitVariables(Context *ctx, bool keepStrings) {
     BytecodeThread &thread = *ctx->thread;
     const Code &code = *ctx->code;
 
@@ -322,8 +340,9 @@ void commitVariables(Context *ctx) {
         if (kind == 1) var->value = value;
         else if (kind == 2) var->value = Value(value);
         else if (kind == 3) var->value = shadowValues[k];
-        else if (kind == 4) var->value = std::make_shared<std::string>(std::move(stringVariables[k]));
+        else if (kind == 4) var->value = keepStrings ? std::make_shared<std::string>(stringVariables[k]) : std::make_shared<std::string>(std::move(stringVariables[k]));
         else var->value = ctx->chunk->constants[kind - 5];
+        if (keepStrings && ctx->plainLoaded[k] && (kind == 1 || kind == 2)) ctx->loadedNumber[k] = value;
     }
 }
 
@@ -850,6 +869,10 @@ double LIR_FUNC jitRandomInt(double a, double b) {
     const double from = std::min(a, b);
     const double to = std::max(a, b);
     return from + static_cast<double>(fastRandomBelow(static_cast<uint64_t>(to + 1.0 - from)));
+}
+
+BytecodeJitLir::Word LIR_FUNC jitYieldPass(Context *ctx) {
+    return BytecodeExecutor::fastPass(*ctx->thread) ? 1 : 0;
 }
 
 BytecodeJitLir::Word LIR_FUNC jitPreempt(Context *ctx, BytecodeJitLir::Word target) {
