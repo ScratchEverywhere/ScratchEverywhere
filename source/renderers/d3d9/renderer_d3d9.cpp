@@ -277,10 +277,17 @@ void drawCircle(double x, double y, double r, D3DCOLOR color) {
         v[i].color = color;
 
         if (i > 0) {
-            double rad = (i - 1) * (360 / NSEG) / 180.0 * M_PI;
+            static const std::vector<std::pair<double, double>> unit = [] {
+                std::vector<std::pair<double, double>> table(NSEG + 1);
+                for (int k = 0; k <= NSEG; k++) {
+                    double rad = k * (360 / NSEG) / 180.0 * M_PI;
+                    table[k] = {cos(rad), sin(rad)};
+                }
+                return table;
+            }();
 
-            v[i].x = x + cos(rad) * r;
-            v[i].y = y + sin(rad) * r;
+            v[i].x = x + unit[i - 1].first * r;
+            v[i].y = y + unit[i - 1].second * r;
         } else {
             v[i].x = x;
             v[i].y = y;

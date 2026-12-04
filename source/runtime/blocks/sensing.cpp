@@ -72,36 +72,51 @@ SCRATCH_BLOCK_DOUBLE(sensing, timer) {
 }
 SCRATCH_BLOCK_SIGNATURE(sensing, timer);
 
+namespace {
+Sprite *sensingOfTarget(const std::string &object) {
+    if (object == "_stage_") return Scratch::stageSprite;
+    for (Sprite *currentSprite : Scratch::sprites) {
+        if (!currentSprite->isClone && !currentSprite->isStage && currentSprite->name == object) return currentSprite;
+    }
+    return nullptr;
+}
+
+Value valueOfVariable(const Variable &variable) {
+    Value result(0);
+    std::visit([&result](auto &&v) {
+        using T = std::decay_t<decltype(v)>;
+        if constexpr (std::is_same_v<T, Value>) {
+            result = v;
+        } else {
+            result = Value(v);
+        }
+    },
+               variable.value);
+    return result;
+}
+} // namespace
+
+Variable *sensingOfVariable(const std::string &object, const std::string &value, Sprite *&target) {
+    target = sensingOfTarget(object);
+    if (!target) return nullptr;
+    if (target->isStage) {
+        if (value == "background #" || value == "backdrop #" || value == "backdrop name" || value == "volume") return nullptr;
+    } else {
+        if (value == "x position" || value == "y position" || value == "direction" || value == "costume #" || value == "costume name" || value == "size" || value == "volume") return nullptr;
+    }
+    return target->findVariableByName(value);
+}
+
+Value sensingOfVariableValue(const Variable &variable) {
+    return valueOfVariable(variable);
+}
+
 SCRATCH_BLOCK_POSITIONAL_SPRITE_SS_V(sensing, of) {
     const std::string &object = str1;
     const std::string &value = str2;
-    Value result(0);
 
-    Sprite *spriteObject = nullptr;
-    if (object == "_stage_") {
-        spriteObject = Scratch::stageSprite;
-    } else {
-        for (Sprite *currentSprite : Scratch::sprites) {
-            if (!currentSprite->isClone && !currentSprite->isStage && currentSprite->name == object) {
-                spriteObject = currentSprite;
-                break;
-            }
-        }
-    }
-
-    if (!spriteObject) return result;
-
-    const auto setOutFromVar = [&result](const Variable &variable) {
-        std::visit([&result](auto &&v) {
-            using T = std::decay_t<decltype(v)>;
-            if constexpr (std::is_same_v<T, Value>) {
-                result = v;
-            } else {
-                result = Value(v);
-            }
-        },
-                   variable.value);
-    };
+    Sprite *spriteObject = sensingOfTarget(object);
+    if (!spriteObject) return Value(0);
 
     if (spriteObject->isStage) {
         if (value == "background #" || value == "backdrop #") {
@@ -121,13 +136,8 @@ SCRATCH_BLOCK_POSITIONAL_SPRITE_SS_V(sensing, of) {
         if (value == "volume") return Value(static_cast<double>(spriteObject->volume));
     }
 
-    for (const auto &[id, variable] : spriteObject->variables) {
-        if (value == variable.name) {
-            setOutFromVar(variable);
-            break;
-        }
-    }
-    return result;
+    if (const Variable *variable = spriteObject->findVariableByName(value)) return valueOfVariable(*variable);
+    return Value(0);
 }
 SCRATCH_BLOCK(sensing, of) {
     std::string object;
@@ -318,6 +328,10 @@ SCRATCH_BLOCK_BOOLEAN(sensing, touchingcolor) {
     return BlockResult::CONTINUE;
 }
 SCRATCH_BLOCK_SIGNATURE(sensing, touchingcolor, {"COLOR", BytecodeStackKind::Value});
+SCRATCH_BLOCK_POSITIONAL_SPRITE_V_B(sensing, touchingcolor) {
+    const ColorRGBA rgb = value.asRGB();
+    return collision::isTouchingColor(sprite, toColorByte(rgb.r), toColorByte(rgb.g), toColorByte(rgb.b));
+}
 
 SCRATCH_BLOCK_BOOLEAN(sensing, coloristouchingcolor) {
     Value maskColor;

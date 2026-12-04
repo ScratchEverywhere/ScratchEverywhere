@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <log.hpp>
+#include <replay.hpp>
 #include <sb2_bitmap_layers.hpp>
 #ifdef __XBOX__
 #include <runtime.hpp>
@@ -599,6 +600,11 @@ nonstd::expected<unsigned char *, std::string> Image::loadSVGFromMemory(const ch
     return nullptr;
 }
 
+#ifndef SE_SVG_GROWTH_PERCENT
+#define SE_SVG_GROWTH_PERCENT 100
+#endif
+static constexpr float svgGrowth = SE_SVG_GROWTH_PERCENT / 100.0f;
+
 nonstd::expected<void, std::string> Image::resizeSVG(float scale) {
 #ifdef ENABLE_SVG
     if constexpr (maxScale == 1) return {};
@@ -608,6 +614,14 @@ nonstd::expected<void, std::string> Image::resizeSVG(float scale) {
 
     if (!svgDocument || scale <= imgData.scale) return {};
     if (svgDocument->width() <= 0.0f || svgDocument->height() <= 0.0f) return {};
+
+    Replay::DrawScope drawTime;
+
+    if constexpr (svgGrowth > 1.0f) {
+        if (imgData.scale > 0.0f) scale = std::max(scale, imgData.scale * svgGrowth);
+        if constexpr (maxScale != 0)
+            if (scale > maxScale) scale = maxScale;
+    }
 
     // TODO: De-duplicate code.
 

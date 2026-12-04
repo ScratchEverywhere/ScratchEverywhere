@@ -29,6 +29,12 @@ class SE_EXPORT BytecodeExecutor {
 
     static void dumpThreads();
 
+    static int64_t fastPassesLeft;
+    static uint64_t fastPassesTaken;
+    static Timer *fastPassTimer;
+    static double fastPassWorkMs;
+    static bool fastPass(const BytecodeThread &thread);
+
 #ifdef SE_BYTECODE_STATS
     static std::unordered_map<const BytecodeChunk *, std::vector<BytecodeValueType>> factTables;
     static std::string takeStatsReport();

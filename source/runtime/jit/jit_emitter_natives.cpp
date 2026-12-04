@@ -1,5 +1,6 @@
 #ifdef SE_JIT
 
+#include "blockExecutor.hpp"
 #include "bytecode.hpp"
 #include "jit_emitter.hpp"
 #include "jit_planner.hpp"
@@ -167,10 +168,30 @@ void Emitter::emitNative(const BytecodeInstruction &instr, NativeShape shape) {
         state_.booleans += 1;
         break;
     }
+    case NativeShape::SpriteValueBool: {
+        const uint32_t depth = static_cast<uint32_t>(state_.values.size());
+        ValueCallDescriptor &call = code_.valueCalls.emplace_back();
+        call.fnSpriteBool = fn.spriteV_b;
+        call.itemPosition = depth - 1;
+        call.item = describe(state_.values[depth - 1]);
+        state_.values.pop_back();
+        lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::S0, 0);
+        lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::IMM, reinterpret_cast<lir::Word>(&call));
+        callHelper(reinterpret_cast<void *>(&Runtime::jitCallSpriteValueBool), LIR_ARGS2(I32, P, P));
+        lir::emitOp1(c_, lir::MOV_U8, lir::R0, 0, lir::R0, 0);
+        storeW(booleanSlot(state_.booleans), lir::R0);
+        state_.booleans += 1;
+        break;
+    }
     case NativeShape::StringStringString: {
         const uint32_t n = static_cast<uint32_t>(state_.strings.size());
         StringOp &op = newStringOp(StringOp::CallStringString);
         op.fn = reinterpret_cast<void *>(fn.ss_s);
+        {
+            const auto &handlers = BlockExecutor::getPositionalHandlers();
+            const auto joinHandler = handlers.find("operator_join");
+            op.join = joinHandler != handlers.end() && joinHandler->second.ss_s == fn.ss_s;
+        }
         op.a = state_.strings[n - 2];
         op.aPosition = n - 2;
         op.b = state_.strings[n - 1];
@@ -254,6 +275,25 @@ void Emitter::emitNative(const BytecodeInstruction &instr, NativeShape shape) {
         entry.kind = StrEntry::Temp;
         state_.strings.push_back(entry);
         callStringOp(op);
+        break;
+    }
+    case NativeShape::SpriteStringStringValue: {
+        const uint32_t n = static_cast<uint32_t>(state_.strings.size());
+        const uint32_t depth = static_cast<uint32_t>(state_.values.size());
+        StringOp &op = newStringOp(StringOp::CallSpriteStringStringValue);
+        op.fn = reinterpret_cast<void *>(fn.spriteSS_v);
+        op.a = state_.strings[n - 2];
+        op.aPosition = n - 2;
+        op.b = state_.strings[n - 1];
+        op.bPosition = n - 1;
+        op.outPosition = depth;
+        state_.strings.pop_back();
+        state_.strings.pop_back();
+        callStringOp(op);
+        AbsValue v;
+        v.kind = ValueEntry::Temp;
+        state_.values.push_back(v);
+        maxValues_ = std::max(maxValues_, depth + 1);
         break;
     }
     case NativeShape::VoidString: {

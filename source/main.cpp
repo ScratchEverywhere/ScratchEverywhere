@@ -1,6 +1,7 @@
 #include "menuManager.hpp"
 #ifndef LIBRETRO
 #include "image.hpp"
+#include "replay.hpp"
 #include "translation.hpp"
 
 #if (defined(__linux__) && !defined(__ANDROID__) && !defined(WEBOS) && !defined(LIBRETRO)) || (defined(__FreeBSD__) && !defined(__PS4__)) || defined(__NetBSD__) || defined(__OpenBSD__) || defined(__DragonFly__) || (defined(__sun) && defined(__SVR4))
@@ -64,50 +65,106 @@ static bool initApp() {
     return Scratch::initializeRuntime();
 }
 
-bool activateMainMenu() {
 #ifdef ENABLE_MENU
+enum class MenuStep { Running,
+                      Loaded,
+                      Quit };
+
+static void beginMainMenu() {
     Unzip::filePath = "";
-    if (!MenuManager::initMainMenu()) return false;
+    if (!MenuManager::initMainMenu()) return;
 #ifdef SE_FILE_DROP
     OS::pendingOpenFile.clear();
 #endif
     Discord::setInMenu();
+}
 
-    while (Render::appShouldRun()) {
-        // TODO: move these somewhere else?
-        Input::getInput();
+static MenuStep stepMainMenu() {
+    if (!Render::appShouldRun()) return MenuStep::Quit;
+
+    // TODO: move these somewhere else?
+    Input::getInput();
 #ifdef __3DS__
-        Render::beginFrame(0, 68, 44, 66);
+    Render::beginFrame(0, 68, 44, 66);
 #endif
-        Render::beginFrame(1, 68, 44, 66);
-        MenuManager::render();
-        Render::endFrame(false);
+    Render::beginFrame(1, 68, 44, 66);
+    MenuManager::render();
+    Render::endFrame(false);
 
 #ifdef SE_FILE_DROP
-        if (!OS::pendingOpenFile.empty() && MenuManager::isProjectLoaded == 0) {
-            Unzip::filePath = std::move(OS::pendingOpenFile);
-            OS::pendingOpenFile.clear();
-            MenuManager::loadProject();
-        }
-#endif
-
-        if (MenuManager::isProjectLoaded) {
-            MenuManager::isProjectLoaded = false;
-            return true;
-        }
-
-#ifdef __EMSCRIPTEN__
-        emscripten_sleep(0);
-#endif
-#ifdef ENABLE_INSPECTOR
-        Inspector::processCommands();
-#endif
+    if (!OS::pendingOpenFile.empty() && MenuManager::isProjectLoaded == 0) {
+        Unzip::filePath = std::move(OS::pendingOpenFile);
+        OS::pendingOpenFile.clear();
+        MenuManager::loadProject();
     }
 #endif
+
+    if (MenuManager::isProjectLoaded) {
+        MenuManager::isProjectLoaded = false;
+        return MenuStep::Loaded;
+    }
+
+#ifdef ENABLE_INSPECTOR
+    Inspector::processCommands();
+#endif
+    return MenuStep::Running;
+}
+#endif
+
+#ifdef __EMSCRIPTEN__
+#ifdef ENABLE_MENU
+static bool menuActive = false;
+#endif
+#else
+bool activateMainMenu() {
+#ifdef ENABLE_MENU
+    beginMainMenu();
+    while (true) {
+        switch (stepMainMenu()) {
+        case MenuStep::Running:
+            break;
+        case MenuStep::Loaded:
+            return true;
+        case MenuStep::Quit:
+            return false;
+        }
+    }
+#else
     return false;
+#endif
+}
+#endif
+
+static bool enterMainMenu() {
+#ifdef __EMSCRIPTEN__
+#ifdef ENABLE_MENU
+    beginMainMenu();
+    menuActive = true;
+    return true;
+#else
+    return false;
+#endif
+#else
+    return activateMainMenu();
+#endif
 }
 
 void mainLoop() {
+#if defined(__EMSCRIPTEN__) && defined(ENABLE_MENU)
+    if (menuActive) {
+        switch (stepMainMenu()) {
+        case MenuStep::Running:
+            return;
+        case MenuStep::Loaded:
+            menuActive = false;
+            return;
+        case MenuStep::Quit:
+            exitApp();
+            exit(0);
+        }
+    }
+#endif
+
     Scratch::startScratchProject();
 
     if (Scratch::nextProject) {
@@ -121,7 +178,7 @@ void mainLoop() {
             exit(0);
         }
 
-        if (!activateMainMenu()) {
+        if (!enterMainMenu()) {
             exitApp();
             exit(0);
         }
@@ -133,11 +190,32 @@ void mainLoop() {
     Unzip::filePath = "";
     Scratch::nextProject = false;
     Scratch::dataNextProject = Value();
-    if (OS::toExit || !activateMainMenu()) {
+    if (OS::toExit || !enterMainMenu()) {
         exitApp();
         exit(0);
     }
 }
+
+#ifdef __EMSCRIPTEN__
+static bool uploadComplete = false;
+
+static void waitForUpload() {
+    if (!Render::appShouldRun()) {
+        emscripten_cancel_main_loop();
+        exitApp();
+        return;
+    }
+    if (!uploadComplete) return;
+
+    emscripten_cancel_main_loop();
+    if (!Unzip::load()) {
+        Log::logCritical("Failed to load uploaded project.", false);
+        exitApp();
+        return;
+    }
+    emscripten_set_main_loop(mainLoop, 0, 0);
+}
+#endif
 
 bool in_path = true;
 bool hasdeps() {
@@ -248,6 +326,8 @@ int main(int argc, char **argv) {
 #endif
 
     bool enableInspector = false;
+    std::string replayFile, replayId, recordFile;
+    double replayBudget = 0;
     std::string unpackToDest;
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
@@ -255,6 +335,15 @@ int main(int argc, char **argv) {
             enableInspector = true;
         } else if (arg == "--unpack-to" && i + 1 < argc) {
             unpackToDest = argv[++i];
+        } else if (arg == "--replay" && i + 1 < argc) {
+            replayFile = argv[++i];
+        } else if (arg == "--replay-id" && i + 1 < argc) {
+            replayId = argv[++i];
+        } else if (arg == "--replay-budget" && i + 1 < argc) {
+            char *endPtr;
+            replayBudget = std::strtod(argv[++i], &endPtr);
+        } else if (arg == "--record" && i + 1 < argc) {
+            recordFile = argv[++i];
         } else if (arg == "--glcore") {
             Render::currentRenderer = Renderers::OpenGLCore;
         } else if (arg == "--opengl") {
@@ -302,6 +391,7 @@ int main(int argc, char **argv) {
     }
 
     srand(time(NULL));
+    Replay::configure(replayFile, replayId, replayBudget, recordFile);
 
     Discord::init();
 
@@ -348,18 +438,6 @@ int main(int argc, char **argv) {
     }
 #endif
 
-#if defined(__EMSCRIPTEN__)
-    if (argc > 1) {
-        while (!FileSystem::fileExists("/romfs/project.sb3")) {
-            if (!Render::appShouldRun()) {
-                exitApp();
-                exit(0);
-            }
-            emscripten_sleep(0);
-        }
-    }
-#endif
-
 #ifdef SE_FILE_DROP
     if (Unzip::filePath.empty()) {
         Render::appShouldRun();
@@ -385,7 +463,6 @@ int main(int argc, char **argv) {
     if (!Unzip::load()) {
         if (Unzip::projectOpened == -3) {
 #ifdef __EMSCRIPTEN__
-            bool uploadComplete = false;
             emscripten_browser_file::upload(".sb3,.sb2,.sb", [](std::string const &filename, std::string const &mime_type, std::string_view buffer, void *userdata) {
                 if (!FileSystem::fileExists(OS::getScratchFolderLocation())) FileSystem::createDirectory(OS::getScratchFolderLocation());
                 std::ofstream f(OS::getScratchFolderLocation() + filename, std::ios::binary);
@@ -393,14 +470,7 @@ int main(int argc, char **argv) {
                 f.close();
                 Unzip::filePath = OS::getScratchFolderLocation() + filename;
                 *(bool *)userdata = true; }, &uploadComplete);
-            while (Render::appShouldRun() && !uploadComplete)
-                emscripten_sleep(0);
-
-            if (uploadComplete && !Unzip::load()) {
-                Log::logCritical("Failed to load uploaded project.", false);
-                exitApp();
-                return 0;
-            }
+            emscripten_set_main_loop(waitForUpload, 0, 1);
 #else
             if (!activateMainMenu()) {
                 exitApp();
@@ -418,6 +488,16 @@ int main(int argc, char **argv) {
         return 0;
     }
 #endif
+
+    if (!Replay::begin()) {
+        exitApp();
+        return 1;
+    }
+
+    if (!Replay::begin()) {
+        exitApp();
+        return 1;
+    }
 
 #ifdef __EMSCRIPTEN__
     emscripten_set_main_loop(mainLoop, 0, 1);

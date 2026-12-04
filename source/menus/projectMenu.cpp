@@ -26,7 +26,7 @@ void ProjectMenu::buildProjects(UI::Builder &b) {
                .childDirection = UI::ChildDir::Grid,
                .childGap = 20,
                .align = UI::AlignMode::Center,
-               .id = 6767},
+               .id = 1},
               [&] {
                   for (int i = 0 + (projectsPerPage * page); i < projectFiles.size() && i - (projectsPerPage * page) < projectsPerPage; i++) {
                       auto &project = projectFiles[i];

@@ -122,6 +122,20 @@ void BlockExecutor::runThreads() {
 }
 
 void BlockExecutor::cleanupSprites() {
+    if (spritesPendingDelete) {
+        spritesPendingDelete = false;
+        removeDeletedSprites();
+    }
+
+    if (sortSprites) {
+        for (unsigned int i = 0; i < Scratch::sprites.size(); i++) {
+            Scratch::sprites[i]->layer = (Scratch::sprites.size() - 1) - i;
+        }
+        sortSprites = false;
+    }
+}
+
+void BlockExecutor::removeDeletedSprites() {
     Scratch::sprites.erase(
         std::remove_if(Scratch::sprites.begin(), Scratch::sprites.end(),
                        [](Sprite *s) {
@@ -145,13 +159,6 @@ void BlockExecutor::cleanupSprites() {
                            return false;
                        }),
         Scratch::sprites.end());
-
-    if (sortSprites) {
-        for (unsigned int i = 0; i < Scratch::sprites.size(); i++) {
-            Scratch::sprites[i]->layer = (Scratch::sprites.size() - 1) - i;
-        }
-        sortSprites = false;
-    }
 }
 
 BlockResult BlockExecutor::runThread(ScriptThread &thread, Sprite &sprite) {
@@ -218,7 +225,7 @@ void BlockExecutor::runAllBlocksByOpcodeInSprite(const std::string &opcode, Spri
     if (sprite->hats[opcode].empty()) return;
     std::vector<Block *> tempHats(sprite->hats[opcode].begin(), sprite->hats[opcode].end());
 
-    for (auto it = tempHats.rbegin(); it != tempHats.rend(); ++it) {
+    for (auto it = tempHats.begin(); it != tempHats.end(); ++it) {
         auto &hat = *it;
 
         if (out == nullptr && BytecodeExecutor::startThread(sprite, hat, true) != nullptr) continue;

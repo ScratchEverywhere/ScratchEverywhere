@@ -63,6 +63,7 @@ std::vector<std::unique_ptr<extensions::Extension>> Scratch::extensions;
 
 std::vector<Block *> Scratch::blocks;
 std::vector<Sprite *> Scratch::sprites;
+uint64_t Scratch::spritesEpoch = 0;
 Sprite *Scratch::stageSprite;
 std::string Scratch::answer;
 ProjectType Scratch::projectType;
@@ -222,7 +223,7 @@ void Scratch::cleanupScratchProject() {
     Render::cleanupPen();
 
 #ifdef ENABLE_CLOUDVARS
-    Parser::cleanupMist();
+    Parser::cleanupCloud();
 #endif
 
     // Clean up ZIP archive and loader unconditionally
