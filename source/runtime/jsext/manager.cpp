@@ -1,5 +1,5 @@
-#include <jsext/manager.hpp>
 #include <extension_assets.hpp>
+#include <jsext/manager.hpp>
 #include <jsext/vm_host.hpp>
 
 #include <algorithm>
@@ -21,6 +21,7 @@
 #include <os.hpp>
 #include <parser/parser.hpp>
 #include <settings.hpp>
+#include <thread>
 #include <translation.hpp>
 #ifdef ENABLE_CLOUDVARS
 #include <net/websocket.hpp>
@@ -655,6 +656,8 @@ std::string storagePath(const std::string &filename) {
 
 } // namespace
 
+static void pumpFile(const std::shared_ptr<LoadedFile> &file);
+
 bool jsext::loadSource(const std::string &source, const std::string &filename) {
     auto file = std::make_shared<LoadedFile>();
     file->filename = filename;
@@ -778,7 +781,18 @@ bool jsext::loadSource(const std::string &source, const std::string &filename) {
     }
     (void)file->context.runPendingJobs();
 
-    auto infoJson = file->context.call("__se.collectInfo");
+    auto collect = [&]() { return file->context.call("__se.collectInfo"); };
+    auto infoJson = collect();
+    const auto waitStart = std::chrono::steady_clock::now();
+    auto isEmpty = [](const nonstd::expected<js::Scalar, std::string> &r) {
+        if (!r.has_value() || !std::holds_alternative<std::string>(*r)) return false;
+        return std::get<std::string>(*r) == "[]";
+    };
+    while (isEmpty(infoJson) && std::chrono::steady_clock::now() - waitStart < std::chrono::seconds(20)) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        pumpFile(file);
+        infoJson = collect();
+    }
     if (!infoJson.has_value() || !std::holds_alternative<std::string>(*infoJson)) {
         Log::logCritical("JS extension '" + filename + "' failed to describe itself: " + (infoJson.has_value() ? std::string("getInfo() returned nothing") : infoJson.error()), false);
         return false;
@@ -824,6 +838,63 @@ bool jsext::loadById(const std::string &extensionId) {
     return loadSource(*source, extensionId + ".js");
 }
 
+static void pumpFile(const std::shared_ptr<LoadedFile> &file) {
+    for (size_t i = 0; i < file->fetches.size();) {
+        auto job = file->fetches[i];
+        if (!job->finished) {
+            i++;
+            continue;
+        }
+#ifdef ENABLE_DOWNLOAD
+        if (job->threadStarted) job->thread.join();
+        job->threadStarted = false;
+#endif
+        file->fetches.erase(file->fetches.begin() + i);
+
+        nlohmann::json headers = nlohmann::json::object();
+        for (const auto &[name, value] : job->responseHeaders)
+            headers[name] = value;
+        js::Bytes body;
+        body.data.assign(job->responseBody.begin(), job->responseBody.end());
+        const std::string error = job->ok ? std::string() : job->error;
+        auto r = file->context.call("__se.fetchDone", {static_cast<double>(job->id), static_cast<double>(job->status), job->finalUrl, headers.dump(), std::move(body), error});
+        if (!r.has_value()) Log::logError("[" + file->filename + "] " + r.error());
+    }
+
+#ifdef SE_JS_HAS_WEBSOCKET
+    for (size_t i = 0; i < file->sockets.size();) {
+        auto job = file->sockets[i];
+        job->mutex.lock();
+        std::deque<WebSocketEvent> events;
+        events.swap(job->events);
+        job->mutex.unlock();
+
+        for (auto &event : events) {
+            js::Arg payload = std::monostate{};
+            if (event.kind == "message") payload = event.binary ? js::Arg(js::Bytes{std::vector<uint8_t>(event.data.begin(), event.data.end())}) : js::Arg(event.data);
+            else if (event.kind == "error" || event.kind == "close") payload = event.data;
+            auto r = file->context.call("__se.wsEvent", {static_cast<double>(job->id), event.kind, std::move(payload), static_cast<double>(event.code)});
+            if (!r.has_value()) Log::logError("[" + file->filename + "] " + r.error());
+        }
+
+        job->mutex.lock();
+        const bool drained = job->events.empty();
+        job->mutex.unlock();
+        if (job->finished && drained) {
+            if (job->threadStarted) job->thread.join();
+            job->threadStarted = false;
+            file->sockets.erase(file->sockets.begin() + i);
+        } else {
+            i++;
+        }
+    }
+#endif
+    const GamepadSnapshot pad = readGamepad();
+    auto r = file->context.call("__se.tick", {pad.connected, pad.buttons, static_cast<double>(pad.axes[0]), static_cast<double>(pad.axes[1]), static_cast<double>(pad.axes[2]), static_cast<double>(pad.axes[3])});
+    if (!r.has_value()) Log::logError("[" + file->filename + "] " + r.error());
+    (void)file->context.runPendingJobs();
+}
+
 void jsext::update() {
     static unsigned frameCounter = 0;
     if (!loadedFiles().empty() && ++frameCounter % 30 == 0) {
@@ -843,62 +914,8 @@ void jsext::update() {
     jsext::emit("BEFORE_EXECUTE");
     pollHats();
 
-    for (const auto &file : loadedFiles()) {
-        for (size_t i = 0; i < file->fetches.size();) {
-            auto job = file->fetches[i];
-            if (!job->finished) {
-                i++;
-                continue;
-            }
-#ifdef ENABLE_DOWNLOAD
-            if (job->threadStarted) job->thread.join();
-            job->threadStarted = false;
-#endif
-            file->fetches.erase(file->fetches.begin() + i);
-
-            nlohmann::json headers = nlohmann::json::object();
-            for (const auto &[name, value] : job->responseHeaders)
-                headers[name] = value;
-            js::Bytes body;
-            body.data.assign(job->responseBody.begin(), job->responseBody.end());
-            const std::string error = job->ok ? std::string() : job->error;
-            auto r = file->context.call("__se.fetchDone", {static_cast<double>(job->id), static_cast<double>(job->status), job->finalUrl, headers.dump(), std::move(body), error});
-            if (!r.has_value()) Log::logError("[" + file->filename + "] " + r.error());
-        }
-
-#ifdef SE_JS_HAS_WEBSOCKET
-        for (size_t i = 0; i < file->sockets.size();) {
-            auto job = file->sockets[i];
-            job->mutex.lock();
-            std::deque<WebSocketEvent> events;
-            events.swap(job->events);
-            job->mutex.unlock();
-
-            for (auto &event : events) {
-                js::Arg payload = std::monostate{};
-                if (event.kind == "message") payload = event.binary ? js::Arg(js::Bytes{std::vector<uint8_t>(event.data.begin(), event.data.end())}) : js::Arg(event.data);
-                else if (event.kind == "error" || event.kind == "close") payload = event.data;
-                auto r = file->context.call("__se.wsEvent", {static_cast<double>(job->id), event.kind, std::move(payload), static_cast<double>(event.code)});
-                if (!r.has_value()) Log::logError("[" + file->filename + "] " + r.error());
-            }
-
-            job->mutex.lock();
-            const bool drained = job->events.empty();
-            job->mutex.unlock();
-            if (job->finished && drained) {
-                if (job->threadStarted) job->thread.join();
-                job->threadStarted = false;
-                file->sockets.erase(file->sockets.begin() + i);
-            } else {
-                i++;
-            }
-        }
-#endif
-        const GamepadSnapshot pad = readGamepad();
-        auto r = file->context.call("__se.tick", {pad.connected, pad.buttons, static_cast<double>(pad.axes[0]), static_cast<double>(pad.axes[1]), static_cast<double>(pad.axes[2]), static_cast<double>(pad.axes[3])});
-        if (!r.has_value()) Log::logError("[" + file->filename + "] " + r.error());
-        (void)file->context.runPendingJobs();
-    }
+    for (const auto &file : loadedFiles())
+        pumpFile(file);
 }
 
 void jsext::emit(const std::string &event) {

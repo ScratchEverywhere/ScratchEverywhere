@@ -161,6 +161,35 @@ void Scratch::setDirection(Sprite *sprite, double direction) {
     if (sprite->visible) Scratch::forceRedraw = true;
 }
 
+void Scratch::setStageSize(int width, int height) {
+    width = std::clamp(width, 1, 4096);
+    height = std::clamp(height, 1, 4096);
+    if (width == projectWidth && height == projectHeight) return;
+    projectWidth = width;
+    projectHeight = height;
+    Render::cleanupPen();
+    Render::initPen();
+    Render::setRenderScale();
+    for (Sprite *sprite : sprites) sprite->renderInfo.forceUpdate = true;
+    forceRedraw = true;
+}
+
+void Scratch::setFramerate(int fps) {
+    fps = std::clamp(fps, 0, 250);
+    if (fps == 0) fps = Render::currentRenderer == Renderers::SDL2 ? 255 : 60;
+    FPS = fps;
+}
+
+void Scratch::setHighQualityPen(bool enabled) {
+    if (hqpen == enabled) return;
+    hqpen = enabled;
+    Render::cleanupPen();
+    Render::initPen();
+    Render::setRenderScale();
+    for (Sprite *sprite : sprites) sprite->renderInfo.forceUpdate = true;
+    forceRedraw = true;
+}
+
 void Scratch::setSize(Sprite *sprite, double requestedPercent) {
     if (sprite->isStage) return;
 

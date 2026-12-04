@@ -88,6 +88,10 @@ class SE_EXPORT Scratch {
 
     static void setSize(Sprite *sprite, double percent);
 
+    static void setStageSize(int width, int height);
+    static void setFramerate(int fps);
+    static void setHighQualityPen(bool enabled);
+
     static Sprite *createClone(Sprite *original);
     static void deleteClone(Sprite *clone);
 

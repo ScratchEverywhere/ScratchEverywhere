@@ -10,9 +10,11 @@
 #include <collision.hpp>
 #include <extension_assets.hpp>
 #include <input.hpp>
+#include <limits>
 #include <math.hpp>
 #include <nlohmann/json.hpp>
 #include <parser/parser.hpp>
+#include <renderer.hpp>
 #include <runtime.hpp>
 #include <types.hpp>
 #include <unordered_map>
@@ -436,6 +438,39 @@ void jsext::vm::registerNatives(js::Context &context) {
 
     context.defineNative("__se.vm.stage", [](const std::vector<Scalar> &) -> Scalar {
         return nlohmann::json({{"width", Scratch::projectWidth}, {"height", Scratch::projectHeight}, {"fps", Scratch::FPS}}).dump();
+    });
+    context.defineNative("__se.vm.options", [](const std::vector<Scalar> &) -> Scalar {
+        return nlohmann::json({{"fencing", Scratch::fencing},
+                               {"miscLimits", Scratch::miscellaneousLimits},
+                               {"maxClones", Scratch::maxClones >= 1000000000 ? -1 : Scratch::maxClones},
+                               {"turbo", Scratch::turbo},
+                               {"hqpen", Scratch::hqpen},
+                               {"fps", Scratch::FPS}})
+            .dump();
+    });
+    context.defineNative("__se.vm.setOption", [](const std::vector<Scalar> &args) -> Scalar {
+        const std::string name = stringArg(args, 0);
+        const double value = numberArg(args, 1, 0);
+        if (name == "fencing") Scratch::fencing = value != 0;
+        else if (name == "miscLimits") Scratch::miscellaneousLimits = value != 0;
+        else if (name == "maxClones") Scratch::maxClones = value < 0 || value >= 1e9 ? std::numeric_limits<int>::max() : std::max(0, static_cast<int>(value));
+        else if (name == "turbo") Scratch::turbo = value != 0;
+        else if (name == "hqpen") Scratch::setHighQualityPen(value != 0);
+        else if (name == "fps") Scratch::setFramerate(static_cast<int>(value));
+        else return false;
+        return true;
+    });
+    context.defineNative("__se.vm.setStageSize", [](const std::vector<Scalar> &args) -> Scalar {
+        Scratch::setStageSize(static_cast<int>(numberArg(args, 0, 480)), static_cast<int>(numberArg(args, 1, 360)));
+        return std::monostate{};
+    });
+    context.defineNative("__se.vm.setUsername", [](const std::vector<Scalar> &args) -> Scalar {
+        Scratch::customUsername = stringArg(args, 0);
+        Scratch::useCustomUsername = true;
+        return std::monostate{};
+    });
+    context.defineNative("__se.screen", [](const std::vector<Scalar> &) -> Scalar {
+        return nlohmann::json({{"width", Render::getWidth()}, {"height", Render::getHeight()}}).dump();
     });
     context.defineNative("__se.vm.requestRedraw", [](const std::vector<Scalar> &) -> Scalar {
         Scratch::forceRedraw = true;

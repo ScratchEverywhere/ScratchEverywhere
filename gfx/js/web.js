@@ -728,6 +728,24 @@
 	define("URL", URL);
 	define("URLSearchParams", URLSearchParams);
 
+	const screenSize = () => JSON.parse(host.screen());
+	define("screen", {
+		get width() {
+			return screenSize().width;
+		},
+		get height() {
+			return screenSize().height;
+		},
+		get availWidth() {
+			return screenSize().width;
+		},
+		get availHeight() {
+			return screenSize().height;
+		},
+		colorDepth: 24,
+		pixelDepth: 24,
+		orientation: { type: "landscape-primary", angle: 0 },
+	});
 	const locale =
 		() => (typeof host.locale === "function" ? host.locale() : "en");
 	define("navigator", {

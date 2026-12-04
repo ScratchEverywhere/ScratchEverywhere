@@ -255,10 +255,54 @@
 			return new Function(`${text}\nreturn ${returnExpression};`)();
 		},
 		async importModule(url) {
-			checkExternalURL(url);
-			throw new Error(
-				"Scratch.external.importModule() is not supported: there is no ES module loader.",
+			const text = await (await external.fetch(url)).text();
+			if (
+				/^\s*import\s*[\w{*'"]/m.test(text) ||
+				/\bimport\s*\(/.test(text)
+			) {
+				throw new Error(
+					`Scratch.external.importModule(): ${url} imports other modules, which is not supported.`,
+				);
+			}
+			const names = [];
+			let source = text.replace(
+				/^export\s+default\s+(?:async\s+)?(function\*?|class)\s+(\w+)/gm,
+				(match, kind, name) => {
+					names.push(["default", name]);
+					return match.replace(/^export\s+default\s+/, "");
+				},
 			);
+			source = source.replace(
+				/^export\s+default\s+/gm,
+				"__exports.default = ",
+			);
+			source = source.replace(
+				/^export\s+(?:async\s+)?(?:function\*?|class|const|let|var)\s+(\w+)/gm,
+				(match, name) => {
+					names.push([name, name]);
+					return match.replace(/^export\s+/, "");
+				},
+			);
+			source = source.replace(
+				/^export\s*\{([^}]*)\}\s*;?/gm,
+				(match, list) => {
+					for (const item of list.split(",")) {
+						const parts = item.trim().split(/\s+as\s+/);
+						if (parts[0]) {
+							names.push([parts[1] || parts[0], parts[0]]);
+						}
+					}
+					return "";
+				},
+			);
+			const assignments = names
+				.map(([exported, local]) =>
+					`__exports[${JSON.stringify(exported)}] = ${local};`
+				)
+				.join("\n");
+			return new Function(
+				`const __exports = {};\n${source}\n${assignments}\nreturn __exports;`,
+			)();
 		},
 	};
 

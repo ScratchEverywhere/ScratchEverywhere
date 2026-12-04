@@ -557,6 +557,34 @@
 		getIsDown: () => JSON.parse(native.mouse()).down,
 	};
 
+	const engineOptions = () => JSON.parse(native.options());
+	const runtimeOptions = {};
+	Object.defineProperties(runtimeOptions, {
+		fencing: { enumerable: true, get: () => engineOptions().fencing },
+		miscLimits: { enumerable: true, get: () => engineOptions().miscLimits },
+		maxClones: {
+			enumerable: true,
+			get() {
+				const value = engineOptions().maxClones;
+				return value < 0 ? Infinity : value;
+			},
+		},
+	});
+	const userData = {
+		_username: "",
+		postData(data) {
+			if (data && typeof data.username === "string") {
+				this._username = data.username;
+				native.setUsername(data.username);
+			}
+		},
+	};
+	const setOption = (name, value) =>
+		native.setOption(
+			name,
+			value === true ? 1 : value === false ? 0 : value,
+		);
+
 	Object.defineProperties(runtime, {
 		targets: {
 			enumerable: true,
@@ -565,6 +593,8 @@
 				return targetInfos.map((info) => getTarget(info.id));
 			},
 		},
+		turboMode: { enumerable: true, get: () => engineOptions().turbo },
+		runtimeOptions: { enumerable: true, get: () => runtimeOptions },
 		stageWidth: { enumerable: true, get: () => stageInfo().width },
 		stageHeight: { enumerable: true, get: () => stageInfo().height },
 		_cloneCounter: {
@@ -580,9 +610,7 @@
 		isPackaged: true,
 		storage,
 		extensionStorage,
-		runtimeOptions: { maxClones: 300, miscLimits: true, fencing: true },
-		ioDevices: { keyboard, mouse },
-		setRuntimeOptions() {},
+		ioDevices: { keyboard, mouse, userData },
 		getTargetForStage() {
 			refreshTargets();
 			const info = targetInfos.find((entry) => entry.isStage);
@@ -874,17 +902,88 @@
 
 	runtime.extensionManager = vm.extensionManager;
 	runtime.interpolationEnabled = false;
-	runtime.setInterpolation = () => {};
+	runtime.setInterpolation = (enabled) => {
+		enabled = !!enabled;
+		if (enabled === runtime.interpolationEnabled) return;
+		runtime.interpolationEnabled = enabled;
+		host.vmEmit("INTERPOLATION_CHANGED", enabled);
+	};
 	runtime.frameLoop = {
 		get framerate() {
 			return stageInfo().fps;
 		},
-		setFramerate() {
-			console.warn(
-				"Changing the framerate from an extension is not supported.",
-			);
+		setFramerate(fps) {
+			const before = stageInfo().fps;
+			setOption("fps", Number(fps) || 0);
+			if (stageInfo().fps !== before) {
+				host.vmEmit("FRAMERATE_CHANGED", fps);
+			}
 		},
 		stepCallback() {},
+	};
+	runtime.setRuntimeOptions = (options) => {
+		const before = {
+			fencing: runtimeOptions.fencing,
+			miscLimits: runtimeOptions.miscLimits,
+			maxClones: runtimeOptions.maxClones,
+		};
+		if ("fencing" in options) setOption("fencing", !!options.fencing);
+		if ("miscLimits" in options) {
+			setOption("miscLimits", !!options.miscLimits);
+		}
+		if ("maxClones" in options) {
+			const limit = Number(options.maxClones);
+			setOption("maxClones", Number.isFinite(limit) ? limit : -1);
+		}
+		const after = {
+			fencing: runtimeOptions.fencing,
+			miscLimits: runtimeOptions.miscLimits,
+			maxClones: runtimeOptions.maxClones,
+		};
+		if (JSON.stringify(before) !== JSON.stringify(after)) {
+			host.vmEmit("RUNTIME_OPTIONS_CHANGED", after);
+		}
+	};
+	runtime.setStageSize = (width, height) => {
+		const before = stageInfo();
+		native.setStageSize(width, height);
+		const after = stageInfo();
+		if (before.width !== after.width || before.height !== after.height) {
+			invalidateTargets();
+			host.vmEmit("STAGE_SIZE_CHANGED", after.width, after.height);
+		}
+	};
+
+	const renderer = new Emitter();
+	Object.defineProperties(renderer, {
+		useHighQualityRender: {
+			enumerable: true,
+			get: () => engineOptions().hqpen,
+		},
+	});
+	renderer.setUseHighQualityRender = (enabled) => {
+		const before = engineOptions().hqpen;
+		setOption("hqpen", !!enabled);
+		if (engineOptions().hqpen !== before) {
+			renderer.emit("UseHighQualityRenderChanged", !!enabled);
+		}
+	};
+	vm.renderer = renderer;
+	Scratch.renderer = renderer;
+	vm.setTurboMode = (enabled) => {
+		const before = engineOptions().turbo;
+		setOption("turbo", !!enabled);
+		if (before !== !!enabled) {
+			host.vmEmit(enabled ? "TURBO_MODE_ON" : "TURBO_MODE_OFF");
+		}
+	};
+	vm.setInterpolation = (enabled) => runtime.setInterpolation(enabled);
+	vm.setRuntimeOptions = (options) => runtime.setRuntimeOptions(options);
+	vm.setFramerate = (fps) => runtime.frameLoop.setFramerate(fps);
+	vm.setStageSize = (width, height) => runtime.setStageSize(width, height);
+	vm.postIOData = (device, data) => {
+		const target = runtime.ioDevices[device];
+		if (target && target.postData) target.postData(data);
 	};
 
 	Scratch.vm = vm;
