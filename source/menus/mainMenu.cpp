@@ -37,6 +37,14 @@ MainMenu::~MainMenu() {
 }
 
 void MainMenu::build(UI::Builder &b) {
+
+    // the svg logo takes really long to decode, so lower end devices get png version
+#if defined(__NDS__) || defined(__PSP__) || defined(GAMECUBE) || defined(__3DS__)
+    const std::string logoPath = "gfx/menu/logo.png";
+#else
+    const std::string logoPath = "gfx/menu/logo.svg";
+#endif
+
     b.element({
                   .w = UI::Size::grow(),
                   .h = UI::Size::grow(),
@@ -47,7 +55,7 @@ void MainMenu::build(UI::Builder &b) {
               },
               [&] {
                   b.image({
-                      .imagePath = "gfx/menu/logo.svg",
+                      .imagePath = logoPath,
                   });
                   b.text({
                       .text = splash,
