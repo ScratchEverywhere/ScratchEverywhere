@@ -14,12 +14,8 @@
 using Math::caseInsensitiveEqual;
 using Math::caseInsensitiveLess;
 
-std::deque<StringPool::Entry> &StringPool::storageRef() {
-    static std::deque<Entry> s = [] {
-        std::deque<Entry> d;
-        d.push_back({"", 1});
-        return d;
-    }();
+StringPool::EntryStore &StringPool::storageRef() {
+    static EntryStore s;
     return s;
 }
 
@@ -179,11 +175,11 @@ size_t StringPool::utf16Length(uint32_t id) {
 void StringPool::utf16LetterAt(uint32_t id, double index, std::string &out) {
     auto &pool = storageRef();
     Entry &e = pool[id < pool.size() ? id : 0];
-    ensureUtf16(e);
+    if (e.utf16State == Entry::Utf16State::NOT_BUILT) ensureUtf16(e);
     out.clear();
     if (!(index >= 0)) return;
     if (e.utf16State == Entry::Utf16State::ASCII) {
-        if (index < static_cast<double>(e.data.size())) out.assign(1, e.data[static_cast<size_t>(index)]);
+        if (index < static_cast<double>(e.data.size())) out.push_back(e.data[static_cast<size_t>(index)]);
         return;
     }
     if (e.utf16Offsets.empty() || index >= static_cast<double>(e.utf16Offsets.size() - 1)) return;

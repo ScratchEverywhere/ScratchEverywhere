@@ -98,6 +98,7 @@ struct StringOp {
     Kind kind = PushVariable;
     BytecodeCompareKind compare = BytecodeCompareKind::Equals;
     void *fn = nullptr;
+    bool join = false;
     uint32_t variable = 0;
     StrEntry a, b;
     uint32_t aPosition = 0, bPosition = 0;

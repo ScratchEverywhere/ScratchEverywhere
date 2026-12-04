@@ -187,6 +187,27 @@ Value materializeEntrySlow(Context *ctx, const ValueEntry &entry, uint32_t posit
     }
 }
 
+const Value *peekArgumentInPlace(Context *ctx, const ValueEntry &entry) {
+    const BytecodeThread &thread = *ctx->thread;
+    if (ctx->lazyDepth > 0) {
+        const NativeFrame &frame = frames[ctx->nativeDepth - 1];
+        const ExitDescriptor &callState = *frame.call->state;
+        const uint32_t argc = frame.call->argCount;
+        if (entry.constant >= argc || callState.values.size() < argc) return nullptr;
+        const uint32_t at = static_cast<uint32_t>(callState.values.size()) - argc + entry.constant;
+        const ValueEntry &arg = callState.values[at];
+        if (arg.kind == ValueEntry::Number || arg.kind == ValueEntry::Temp || arg.kind == ValueEntry::Argument || arg.kind == ValueEntry::VarValue) return nullptr;
+        if (arg.kind == ValueEntry::Constant) return &ctx->chunk->constants[arg.constant];
+        const size_t index = static_cast<size_t>(frame.stringAndValueBase >> 32) + at;
+        return index < thread.valueStack.size() ? &thread.valueStack[index] : nullptr;
+    }
+    if (thread.callStack.empty()) return nullptr;
+    const BytecodeCallFrame &frame = thread.callStack.back();
+    if (frame.stackBase < frame.argCount || entry.constant >= frame.argCount) return nullptr;
+    const size_t index = static_cast<size_t>(frame.stackBase - frame.argCount) + entry.constant;
+    return index < thread.valueStack.size() ? &thread.valueStack[index] : nullptr;
+}
+
 void refreshDepthLimit(Context *ctx) {
     const size_t depth = ctx->thread->callStack.size();
     ctx->depthLimit = depth >= MAX_CALL_DEPTH ? 0 : static_cast<uint32_t>(MAX_CALL_DEPTH - depth);

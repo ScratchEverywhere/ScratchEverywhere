@@ -1,5 +1,6 @@
 #ifdef SE_JIT
 
+#include "blockExecutor.hpp"
 #include "bytecode.hpp"
 #include "jit_emitter.hpp"
 #include "jit_planner.hpp"
@@ -186,6 +187,11 @@ void Emitter::emitNative(const BytecodeInstruction &instr, NativeShape shape) {
         const uint32_t n = static_cast<uint32_t>(state_.strings.size());
         StringOp &op = newStringOp(StringOp::CallStringString);
         op.fn = reinterpret_cast<void *>(fn.ss_s);
+        {
+            const auto &handlers = BlockExecutor::getPositionalHandlers();
+            const auto joinHandler = handlers.find("operator_join");
+            op.join = joinHandler != handlers.end() && joinHandler->second.ss_s == fn.ss_s;
+        }
         op.a = state_.strings[n - 2];
         op.aPosition = n - 2;
         op.b = state_.strings[n - 1];

@@ -23,6 +23,9 @@
 #include <string_view>
 #include <utility>
 #include <variant>
+#if defined(__SSE2__)
+#include <emmintrin.h>
+#endif
 
 namespace BytecodeJitInternal::Runtime {
 
@@ -51,6 +54,11 @@ const StringLayout &stringLayout() {
         return found;
     }();
     return layout;
+}
+
+inline double letterIndex(double n) {
+    if (n >= 1 && n < 4.5e15) return static_cast<double>(static_cast<int64_t>(n)) - 1;
+    return std::floor(n) - 1;
 }
 
 void refreshStringChar(uint32_t k) {
@@ -210,7 +218,7 @@ const TextInfo &textInfoOf(uint32_t k, const std::shared_ptr<const std::string> 
 void LIR_FUNC jitLetterOfVariable(Context *ctx, const StringOp *op) {
     const Code &code = *ctx->code;
     const auto number = [&](uint32_t slot) { return ctx->slots[slot]; };
-    const double index = std::floor(number(op->numberIn)) - 1;
+    const double index = letterIndex(number(op->numberIn));
     std::string &letter = strs[op->outPosition];
     ctx->strHigh = std::max(ctx->strHigh, op->outPosition + 1);
     letter.clear();
@@ -222,7 +230,7 @@ void LIR_FUNC jitLetterOfVariable(Context *ctx, const StringOp *op) {
                 const TextInfo &info = textInfoOf(op->variable, *text);
                 const std::string &source = **text;
                 if (info.ascii) {
-                    if (index >= 0 && index < static_cast<double>(source.size())) letter.assign(1, source[static_cast<size_t>(index)]);
+                    if (index >= 0 && index < static_cast<double>(source.size())) letter.push_back(source[static_cast<size_t>(index)]);
                 } else if (index >= 0 && index < static_cast<double>(info.units)) {
                     letter = Math::utf16CharAt(std::string_view(source), static_cast<size_t>(index));
                 }
@@ -235,7 +243,7 @@ void LIR_FUNC jitLetterOfVariable(Context *ctx, const StringOp *op) {
     if (kind == 4) {
         const std::string &text = stringVariables[op->variable];
         if (stringVariableIsAscii(op->variable)) {
-            if (index >= 0 && index < static_cast<double>(text.size())) letter.assign(1, text[static_cast<size_t>(index)]);
+            if (index >= 0 && index < static_cast<double>(text.size())) letter.push_back(text[static_cast<size_t>(index)]);
         } else if (index >= 0 && index < static_cast<double>(Math::utf16Length(std::string_view(text)))) {
             letter = Math::utf16CharAt(std::string_view(text), static_cast<size_t>(index));
         }
@@ -247,9 +255,14 @@ void LIR_FUNC jitLetterOfVariable(Context *ctx, const StringOp *op) {
 }
 
 namespace {
-bool allAscii(const std::string &text) {
-    const char *data = text.data();
-    size_t n = text.size();
+bool allAscii(const char *data, size_t n) {
+#if defined(__SSE2__)
+    while (n >= 16) {
+        if (_mm_movemask_epi8(_mm_loadu_si128(reinterpret_cast<const __m128i *>(data))) != 0) return false;
+        data += 16;
+        n -= 16;
+    }
+#endif
     while (n >= 8) {
         uint64_t word;
         std::memcpy(&word, data, 8);
@@ -262,6 +275,7 @@ bool allAscii(const std::string &text) {
     }
     return true;
 }
+bool allAscii(const std::string &text) { return allAscii(text.data(), text.size()); }
 } // namespace
 
 void LIR_FUNC jitStringOp(Context *ctx, const StringOp *op) {
@@ -295,6 +309,16 @@ void LIR_FUNC jitStringOp(Context *ctx, const StringOp *op) {
         return;
 
     case StringOp::CallStringString:
+        if (op->join) {
+            // Built in the output slot's own buffer (it keeps its capacity), instead of a returned string that is moved in
+            const std::string &x = stringOf(ctx, op->a, op->aPosition);
+            const std::string &y = stringOf(ctx, op->b, op->bPosition);
+            std::string &out = strs[op->outPosition];
+            if (&x != &out) out.assign(x);
+            out.append(y);
+            ctx->strHigh = std::max(ctx->strHigh, op->outPosition + 1);
+            return;
+        }
         setString(ctx, op->outPosition, reinterpret_cast<std::string (*)(const std::string &, const std::string &)>(op->fn)(stringOf(ctx, op->a, op->aPosition), stringOf(ctx, op->b, op->bPosition)));
         return;
     case StringOp::CallStringStringBool:
@@ -371,21 +395,22 @@ void LIR_FUNC jitStringOp(Context *ctx, const StringOp *op) {
     case StringOp::LetterOf: {
         Value scratch;
         const Value &text = peekEntry(ctx, op->value, op->valuePosition, scratch);
-        const double index = std::floor(number(op->numberIn)) - 1;
-        std::string letter;
+        const double index = letterIndex(number(op->numberIn));
+        std::string &letter = strs[op->outPosition];
+        ctx->strHigh = std::max(ctx->strHigh, op->outPosition + 1);
         if (text.isString()) StringPool::utf16LetterAt(text.stringId(), index, letter);
         else if (index >= 0 && index < static_cast<double>(text.utf16Length())) letter = text.utf16CharAt(static_cast<size_t>(index));
-        setString(ctx, op->outPosition, std::move(letter));
+        else letter.clear();
         return;
     }
     case StringOp::LetterOfString: {
         const std::string &text = stringOf(ctx, op->a, op->aPosition);
-        const double index = std::floor(number(op->numberIn)) - 1;
+        const double index = letterIndex(number(op->numberIn));
         std::string letter;
         if (index >= 0) {
-            const bool ascii = allAscii(text);
-            if (ascii) {
-                if (index < static_cast<double>(text.size())) letter.assign(1, text[static_cast<size_t>(index)]);
+            const size_t reach = index < static_cast<double>(text.size()) ? static_cast<size_t>(index) + 1 : text.size();
+            if (allAscii(text.data(), reach)) {
+                if (index < static_cast<double>(text.size())) letter.push_back(text[static_cast<size_t>(index)]);
             } else if (index < static_cast<double>(Math::utf16Length(std::string_view(text)))) {
                 letter = Math::utf16CharAt(std::string_view(text), static_cast<size_t>(index));
             }
@@ -409,7 +434,16 @@ void LIR_FUNC jitStringOp(Context *ctx, const StringOp *op) {
             setString(ctx, op->outPosition, Math::toString(ctx->slots[code.slotValues + op->valuePosition]));
             return;
         }
-        setString(ctx, op->outPosition, materializeEntry(ctx, op->value, op->valuePosition).get<std::string>());
+        {
+            Value scratch;
+            const Value &value = peekEntry(ctx, op->value, op->valuePosition, scratch);
+            if (value.isString()) {
+                strs[op->outPosition].assign(StringPool::get(value.stringId()));
+                ctx->strHigh = std::max(ctx->strHigh, op->outPosition + 1);
+                return;
+            }
+            setString(ctx, op->outPosition, value.get<std::string>());
+        }
         return;
     case StringOp::StringToValue: {
         Value value{std::string_view(stringOf(ctx, op->a, op->aPosition))};
