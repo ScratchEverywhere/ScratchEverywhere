@@ -114,7 +114,7 @@ elseif(WEBOS)
 elseif(XBOX360 OR XSDK)
     include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/platforms/xbox360.cmake")
 elseif(XODK)
-    include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/platforms/xodk.cmake")
+    include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/platforms/xbox.cmake")
 elseif(XBOX)
     message(FATAL_ERROR "Original Xbox builds require cmake/xodk-toolchain.cmake and pinned XODK v0.1.3")
 endif()
@@ -518,7 +518,12 @@ if(SE_MENU AND (NINTENDO_3DS OR NINTENDO_GAMECUBE OR PSP OR XBOX OR (SE_PLATFORM
     )
 endif()
 
-set(PLATFORM_DIRS ${SE_PLATFORM})
+# The public platform name stays xbox; XODK supplies its SDK-specific adapters.
+if(XODK)
+    set(PLATFORM_DIRS xodk)
+else()
+    set(PLATFORM_DIRS ${SE_PLATFORM})
+endif()
 list(TRANSFORM PLATFORM_DIRS PREPEND "source/platforms/")
 
 set(SOURCES "source" "source/runtime"  "source/ui" "source/menus" "source/runtime/executor" "source/runtime/blocks" "source/runtime/parser" "source/runtime/jit" "source/runtime/jit/ir" "source/runtime/zip/${SE_ZIP_BACKEND}" "source/platforms" ${PLATFORM_DIRS} ${SE_EXTRA_SOURCE_DIRS})

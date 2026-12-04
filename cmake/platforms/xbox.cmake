@@ -42,6 +42,14 @@ option(SE_XBOX_NV2A_HARDWARE_COLOR_ADJUSTMENTS "NV2A color effects" ON)
 option(SE_XBOX_NV2A_HYBRID_HUE "Experimental hybrid hue" OFF)
 option(SE_XBOX_FORCE_480P "Force base video mode" OFF)
 option(SE_XBOX_TRACE_GAME_STATE "Log stage variables when opening the runtime pause menu" OFF)
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/udp_trace_config.cmake")
+se_configure_udp_trace(XBOX
+    OUT_ENABLED _XBOX_UDP_TRACE_ENABLED
+    SOURCES
+        "${CMAKE_CURRENT_SOURCE_DIR}/source/log.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/source/platforms/xodk/os.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/source/runtime/udp_trace.cpp"
+)
 set(SE_XBOX_TRACE_WATCH_VARIABLES "" CACHE STRING "Optional comma-separated stage variables or sprite fields for live diagnostic samples")
 option(SE_XBOX_TRACE_MENU_INPUT "Log bounded Xbox menu handoff input snapshots" OFF)
 option(SE_XBOX_TRACE_RENDERER "Log render-cache statistics" OFF)
