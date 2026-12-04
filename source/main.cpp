@@ -335,7 +335,8 @@ int main(int argc, char **argv) {
         } else if (arg == "--replay-id" && i + 1 < argc) {
             replayId = argv[++i];
         } else if (arg == "--replay-budget" && i + 1 < argc) {
-            replayBudget = std::strtod(argv[++i], nullptr);
+            char *endPtr;
+            replayBudget = std::strtod(argv[++i], &endPtr);
         } else if (arg == "--record" && i + 1 < argc) {
             recordFile = argv[++i];
         } else if (arg == "--glcore") {

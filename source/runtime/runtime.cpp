@@ -64,6 +64,7 @@ std::vector<std::unique_ptr<extensions::Extension>> Scratch::extensions;
 
 std::vector<Block *> Scratch::blocks;
 std::vector<Sprite *> Scratch::sprites;
+uint64_t Scratch::spritesEpoch = 0;
 Sprite *Scratch::stageSprite;
 std::string Scratch::answer;
 ProjectType Scratch::projectType;

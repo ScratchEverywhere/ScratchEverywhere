@@ -10,6 +10,7 @@
 #include <log.hpp>
 #include <math.hpp>
 #include <renderer.hpp>
+#include <replay.hpp>
 #include <set>
 #include <unordered_set>
 #include <vector>
@@ -185,6 +186,8 @@ void Scratch::loadCurrentCostumeImage(Sprite *sprite) {
         }
         return;
     }
+
+    Replay::DrawScope drawTime;
 
     std::shared_ptr<Image> image;
 

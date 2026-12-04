@@ -22,13 +22,15 @@ namespace BytecodeJitInternal::Runtime {
 
 void LIR_FUNC jitListItem(Context *ctx, const ListOpDescriptor *op) {
     const List *list = listAt(*ctx->thread, op->list);
-    Value item;
+    Value &item = temps[op->indexPosition];
+    static const Value empty;
+    const Value *source = &empty;
     if (list != nullptr && !list->items.empty()) {
         const size_t position = listPosition(ctx->slots[ctx->code->slotValues + op->indexPosition], list->items.size());
-        if (position < list->items.size()) item = list->items[position];
+        if (position < list->items.size()) source = &list->items[position];
     }
+    item = *source;
     ctx->slots[ctx->code->slotValues + op->indexPosition] = item.numberRaw();
-    temps[op->indexPosition] = std::move(item);
     tempLazy[op->indexPosition] = 0;
     ctx->tempHigh = std::max(ctx->tempHigh, op->indexPosition + 1);
 }

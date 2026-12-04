@@ -12,6 +12,7 @@
 #include <limits>
 #include <math.h>
 #include <memory>
+#include <nlohmann/json.hpp>
 #include <os.hpp>
 #include <random>
 #include <stdexcept>
@@ -674,7 +675,9 @@ std::string Math::generateRandomString(int length) {
 }
 
 std::string Math::removeQuotations(std::string value) {
-    value.erase(std::remove_if(value.begin(), value.end(), [](char c) { return c == '"'; }), value.end());
+    const nlohmann::json parsed = nlohmann::json::parse(value, nullptr, false);
+    if (parsed.is_discarded()) return value;
+    if (parsed.is_string()) return parsed.get<std::string>();
     return value;
 }
 

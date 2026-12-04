@@ -204,6 +204,7 @@ class Background {
         BytecodeIndex head;
         std::shared_ptr<void> owner;
         BytecodeAnalysis *analysis;
+        std::shared_ptr<const BytecodeLinkTable> linkOwner;
     };
     struct Finished {
         const BytecodeChunk *chunk;
@@ -530,6 +531,16 @@ void compile(const BytecodeChunk &chunk, const BytecodeLinkTable &link) {
         for (size_t i = 0; i < ranked.size() && i < 12; i++)
             blockers += " " + std::to_string(ranked[i].second) + ":" + std::to_string(ranked[i].first);
         Log::log("[jit blockers]" + blockers);
+        {
+            std::vector<std::pair<uint32_t, std::string>> natives;
+            for (const auto &[name, n] : planner.nativeBlockers)
+                natives.push_back({n, name});
+            std::sort(natives.rbegin(), natives.rend());
+            std::string text;
+            for (size_t i = 0; i < natives.size() && i < 12; i++)
+                text += " " + natives[i].second + ":" + std::to_string(natives[i].first);
+            if (!text.empty()) Log::log("[jit natives]" + text);
+        }
         if (std::string(log) == "2") {
             std::map<int, std::string> perProcedure;
             for (const auto &[key, n] : planner.procedureBlockers)
@@ -578,7 +589,8 @@ void requestTierUp(const BytecodeChunk &chunk, const BytecodeLinkTable &link, By
 #if defined(JIT_BACKGROUND_COMPILE)
     static const bool synchronous = std::getenv("SE_JIT_TIERUP_SYNC") != nullptr;
     if (!synchronous && chunk.jit != nullptr && chunk.jit->analysis != nullptr && chunk.jitEntryAt.size() == chunk.instructions.size()) {
-        background().submit({&chunk, &link, head, chunk.jit->analysisOwner, chunk.jit->analysis});
+        const auto linkCopy = std::make_shared<const BytecodeLinkTable>(link);
+        background().submit({&chunk, linkCopy.get(), head, chunk.jit->analysisOwner, chunk.jit->analysis, linkCopy});
         return;
     }
 #endif
@@ -635,8 +647,9 @@ Result run(const BytecodeChunk &chunk, BytecodeThread &thread, uint32_t entryId,
     std::memset(Runtime::tempLazy, 0, sizeof Runtime::tempLazy);
     for (uint32_t i = 0; i < ctx.strHigh; i++)
         std::string().swap(Runtime::strs[i]);
-    const auto forEachSet = [](const uint64_t *words, auto &&visit) {
-        for (uint32_t w = 0; w < promotedWords; w++) {
+    const uint32_t usedWords = std::min<uint32_t>(promotedWords, static_cast<uint32_t>((code.promoted.size() + 63) / 64));
+    const auto forEachSet = [usedWords](const uint64_t *words, auto &&visit) {
+        for (uint32_t w = 0; w < usedWords; w++) {
             for (uint64_t bits = words[w]; bits != 0; bits &= bits - 1) {
                 uint32_t bit = 0;
                 while (((bits >> bit) & 1) == 0)

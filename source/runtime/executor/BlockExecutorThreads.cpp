@@ -225,7 +225,7 @@ void BlockExecutor::runAllBlocksByOpcodeInSprite(const std::string &opcode, Spri
     if (sprite->hats[opcode].empty()) return;
     std::vector<Block *> tempHats(sprite->hats[opcode].begin(), sprite->hats[opcode].end());
 
-    for (auto it = tempHats.rbegin(); it != tempHats.rend(); ++it) {
+    for (auto it = tempHats.begin(); it != tempHats.end(); ++it) {
         auto &hat = *it;
 
         if (out == nullptr && BytecodeExecutor::startThread(sprite, hat, true) != nullptr) continue;

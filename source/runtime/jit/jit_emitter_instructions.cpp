@@ -210,27 +210,16 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
             shadow.entry = describe(top);
             shadow.position = position;
 
-            const bool strict = code_.strictNaN[k] != 0;
-            const auto emitBoxed = [this, k, position, &shadow, exitState, nextPc, strict]() {
+            const auto emitBoxed = [this, k, position, &shadow]() {
                 lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::S0, 0);
                 lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::IMM, reinterpret_cast<lir::Word>(&shadow));
                 callHelper(reinterpret_cast<void *>(&Runtime::jitStoreShadow), LIR_ARGS2V(P, P));
                 loadF(lir::FR0, valueSlot(position));
-                if (strict) {
-                    storeF(variableSlot(k), lir::FR0);
-                    lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::S0), dirtyOffset(k), lir::IMM, 3);
-                    lir::Jump *nan = lir::emitFCmp(c_, lir::UNORDERED, lir::FR0, 0, lir::FR0, 0);
-                    addCold([this, nan, nextPc, exitState]() {
-                        lir::setLabel(nan, lir::emitLabel(c_));
-                        emitExitAt(nextPc, static_cast<uint32_t>(BytecodeJit::Result::Interpret), exitState);
-                    });
-                } else {
-                    lir::Jump *ordered = lir::emitFCmp(c_, lir::ORDERED_EQUAL, lir::FR0, 0, lir::FR0, 0);
-                    lir::emitFSet64(c_, lir::FR0, 0.0);
-                    lir::setLabel(ordered, lir::emitLabel(c_));
-                    storeF(variableSlot(k), lir::FR0);
-                    lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::S0), dirtyOffset(k), lir::IMM, 3);
-                }
+                lir::Jump *ordered = lir::emitFCmp(c_, lir::ORDERED_EQUAL, lir::FR0, 0, lir::FR0, 0);
+                lir::emitFSet64(c_, lir::FR0, 0.0);
+                lir::setLabel(ordered, lir::emitLabel(c_));
+                storeF(variableSlot(k), lir::FR0);
+                lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::S0), dirtyOffset(k), lir::IMM, 3);
             };
 
             if (top.kind == ValueEntry::VarValue && top.constant < code_.promoted.size()) {
@@ -312,7 +301,7 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
                                                                                                                                                : BytecodeCompareKind::Greater;
         BytecodeAbstractState s;
         analysis_.stateBefore(pc, s);
-        const bool bothNumeric = s.values.size() >= 2 && Planner::numericLike(s.values[s.values.size() - 1]) && Planner::numericLike(s.values[s.values.size() - 2]);
+        const bool bothNumeric = s.values.size() >= 2 && Planner::numericLike(s.values[s.values.size() - 1]) && Planner::numericLike(s.values[s.values.size() - 2]) && !strictVarOperand(pc);
         if (bothNumeric) {
             if (bool jumpIfTrue; fusableBranch(pc, jumpIfTrue, fuseEnd_)) {
                 state_.values.pop_back();
@@ -448,7 +437,7 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
         const AbsState beforeCall = state_;
         std::vector<lir::Jump *> inlineSlow;
         bool inlined = false;
-        if (emitInlineCall(pc, instr, call, inlineSlow)) {
+        if (active_ == nullptr && emitInlineCall(pc, instr, call, inlineSlow)) {
             if (inline_ != nullptr) {
                 addCold([this, inlineSlow, pc, beforeCall]() {
                     lir::Label *here = lir::emitLabel(c_);
@@ -824,6 +813,18 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
         return;
     }
     case BytecodeOp::LengthOf: {
+        if (fusedStringToValue_ == pc) {
+            StringOp &op = newStringOp(StringOp::LengthOfString);
+            op.a = state_.strings.back();
+            op.aPosition = static_cast<uint32_t>(state_.strings.size()) - 1;
+            op.numberOut = numberSlot(state_.numbers);
+            state_.strings.pop_back();
+            state_.numbers++;
+            maxNumbers_ = std::max(maxNumbers_, state_.numbers);
+            fusedStringToValue_ = invalidBytecodeIndex;
+            callStringOp(op);
+            return;
+        }
         const uint32_t depth = static_cast<uint32_t>(state_.values.size());
         StringOp &op = newStringOp(StringOp::LengthOf);
         op.value = describe(state_.values[depth - 1]);
@@ -836,6 +837,21 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
         return;
     }
     case BytecodeOp::LetterOf: {
+        if (fusedStringToValue_ == pc) {
+            StringOp &op = newStringOp(StringOp::LetterOfString);
+            op.a = state_.strings.back();
+            op.aPosition = static_cast<uint32_t>(state_.strings.size()) - 1;
+            op.numberIn = numberSlot(state_.numbers - 1);
+            state_.strings.pop_back();
+            op.outPosition = static_cast<uint32_t>(state_.strings.size());
+            state_.numbers--;
+            fusedStringToValue_ = invalidBytecodeIndex;
+            callStringOp(op);
+            StrEntry entry;
+            entry.kind = StrEntry::Temp;
+            state_.strings.push_back(entry);
+            return;
+        }
         const uint32_t depth = static_cast<uint32_t>(state_.values.size());
         StringOp &op = newStringOp(StringOp::LetterOf);
         op.value = describe(state_.values[depth - 1]);
@@ -864,6 +880,11 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
         return;
     }
     case BytecodeOp::ConvertStringToValue: {
+        if (const BytecodeIndex next = pc + 1; next < chunk_.instructions.size() && (chunk_.instructions[next].op == BytecodeOp::LetterOf || chunk_.instructions[next].op == BytecodeOp::LengthOf) &&
+                                               plan_.supported[next] && !analysis_.isBlockStart(next) && plan_.entryOf[next] < 0 && !state_.strings.empty()) {
+            fusedStringToValue_ = next;
+            return;
+        }
         const uint32_t depth = static_cast<uint32_t>(state_.values.size());
         StringOp &op = newStringOp(StringOp::StringToValue);
         op.a = state_.strings.back();
@@ -997,6 +1018,106 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
         return;
     }
 
+    case BytecodeOp::SetEffectTo: {
+        const uint32_t depth = static_cast<uint32_t>(state_.values.size());
+        ValueCallDescriptor &call = code_.valueCalls.emplace_back();
+        call.index = instr.b;
+        call.itemPosition = depth - 1;
+        call.item = describe(state_.values[depth - 1]);
+        state_.values.pop_back();
+        lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::S0, 0);
+        lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::IMM, reinterpret_cast<lir::Word>(&call));
+        callHelper(reinterpret_cast<void *>(&Runtime::jitSetEffectTo), LIR_ARGS2V(P, P));
+        return;
+    }
+    case BytecodeOp::ChangeEffectBy:
+    case BytecodeOp::GoForwardBackwardLayers: {
+        loadF(lir::FR0, numberSlot(state_.numbers - 1));
+        lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::S0, 0);
+        lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::IMM, static_cast<lir::Word>(instr.b));
+        callHelper(reinterpret_cast<void *>(instr.op == BytecodeOp::ChangeEffectBy ? &Runtime::jitChangeEffectBy : &Runtime::jitGoLayers), LIR_ARGS3V(P, F64, W));
+        state_.numbers--;
+        return;
+    }
+    case BytecodeOp::GoToFrontBack:
+    case BytecodeOp::SetRotationStyle:
+    case BytecodeOp::SetDragMode: {
+        lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::S0, 0);
+        lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::IMM, static_cast<lir::Word>(instr.b));
+        void *helper = instr.op == BytecodeOp::GoToFrontBack      ? reinterpret_cast<void *>(&Runtime::jitGoToFrontBack)
+                       : instr.op == BytecodeOp::SetRotationStyle ? reinterpret_cast<void *>(&Runtime::jitSetRotationStyle)
+                                                                  : reinterpret_cast<void *>(&Runtime::jitSetDragMode);
+        callHelper(helper, LIR_ARGS2V(P, W));
+        return;
+    }
+    case BytecodeOp::CurrentDateTime: {
+        lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::IMM, static_cast<lir::Word>(instr.b));
+        callHelper(reinterpret_cast<void *>(&Runtime::jitCurrentDateTime), LIR_ARGS1(F64, W));
+        storeF(numberSlot(state_.numbers), lir::FR0);
+        state_.numbers++;
+        maxNumbers_ = std::max(maxNumbers_, state_.numbers);
+        return;
+    }
+    case BytecodeOp::BackdropNumberName: {
+        const uint32_t depth = static_cast<uint32_t>(state_.values.size());
+        lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::S0, 0);
+        lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::IMM, static_cast<lir::Word>(depth));
+        lir::emitOp1(c_, lir::MOV, lir::R2, 0, lir::IMM, instr.b == 0 ? 0 : 1);
+        callHelper(reinterpret_cast<void *>(&Runtime::jitBackdropNumberName), LIR_ARGS3V(P, W, W));
+        AbsValue v;
+        v.kind = ValueEntry::Temp;
+        state_.values.push_back(v);
+        maxValues_ = std::max(maxValues_, depth + 1);
+        return;
+    }
+    case BytecodeOp::PushList: {
+        const uint32_t depth = static_cast<uint32_t>(state_.values.size());
+        lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::S0, 0);
+        lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::IMM, static_cast<lir::Word>(depth));
+        lir::emitOp1(c_, lir::MOV, lir::R2, 0, lir::IMM, static_cast<lir::Word>(instr.a));
+        callHelper(reinterpret_cast<void *>(&Runtime::jitPushList), LIR_ARGS3V(P, W, W));
+        AbsValue v;
+        v.kind = ValueEntry::Temp;
+        state_.values.push_back(v);
+        maxValues_ = std::max(maxValues_, depth + 1);
+        return;
+    }
+    case BytecodeOp::ShowVariableMonitor:
+    case BytecodeOp::HideVariableMonitor:
+    case BytecodeOp::ShowListMonitor:
+    case BytecodeOp::HideListMonitor: {
+        const lir::Word kind = instr.op == BytecodeOp::ShowVariableMonitor ? 0 : instr.op == BytecodeOp::HideVariableMonitor ? 1
+                                                                             : instr.op == BytecodeOp::ShowListMonitor       ? 2
+                                                                                                                             : 3;
+        lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::S0, 0);
+        lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::IMM, kind);
+        lir::emitOp1(c_, lir::MOV, lir::R2, 0, lir::IMM, static_cast<lir::Word>(instr.a));
+        callHelper(reinterpret_cast<void *>(&Runtime::jitMonitorVisible), LIR_ARGS3V(P, W, W));
+        return;
+    }
+    case BytecodeOp::PopColor:
+        lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::S0, 0);
+        callHelper(reinterpret_cast<void *>(&Runtime::jitPopColor), LIR_ARGS1V(P));
+        return;
+    case BytecodeOp::ConvertColorToValue: {
+        const uint32_t depth = static_cast<uint32_t>(state_.values.size());
+        lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::S0, 0);
+        lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::IMM, static_cast<lir::Word>(depth));
+        callHelper(reinterpret_cast<void *>(&Runtime::jitConvertColorToValue), LIR_ARGS2V(P, W));
+        AbsValue v;
+        v.kind = ValueEntry::Temp;
+        state_.values.push_back(v);
+        maxValues_ = std::max(maxValues_, depth + 1);
+        return;
+    }
+    case BytecodeOp::StoreVarColor: {
+        const uint32_t k = promoted(instr.a);
+        lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::S0, 0);
+        lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::IMM, static_cast<lir::Word>(k));
+        callHelper(reinterpret_cast<void *>(&Runtime::jitStoreVarColor), LIR_ARGS2V(P, W));
+        return;
+    }
+
     case BytecodeOp::PushConstColor:
         lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::S0, 0);
         lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::IMM, static_cast<lir::Word>(instr.a));
@@ -1015,17 +1136,44 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
     case BytecodeOp::CallNativeNumber:
     case BytecodeOp::CallNativeString:
     case BytecodeOp::CallNativeBoolean: {
+        if (plan_.nativeShape(instr) == NativeShape::None) {
+            emitIsland(pc, instr);
+            return;
+        }
         emitNative(instr, plan_.nativeShape(instr));
         maxNumbers_ = std::max(maxNumbers_, state_.numbers);
         maxBooleans_ = std::max(maxBooleans_, state_.booleans);
         return;
     }
 
+    case BytecodeOp::Wait:
+    case BytecodeOp::BroadcastAndWait:
+    case BytecodeOp::PlaySoundUntilDone:
+    case BytecodeOp::CallNativeBlocking:
+    case BytecodeOp::CallNativeValue:
+        if (plan_.nativeShape(instr) != NativeShape::None) {
+            emitNative(instr, plan_.nativeShape(instr));
+            return;
+        }
+        emitIsland(pc, instr);
+        return;
+    case BytecodeOp::CallNativeBlockingValue:
+    case BytecodeOp::CallNativeColor:
+    case BytecodeOp::CallLegacyReporter:
+    case BytecodeOp::CallLegacyStatement:
+    case BytecodeOp::EscapeToLegacyThread:
+        emitIsland(pc, instr);
+        return;
+
     case BytecodeOp::Yield: {
         if (const int procedure = analysis_.procedureAt(pc); procedure >= 0 && static_cast<size_t>(procedure) < chunk_.procedures.size() && chunk_.procedures[procedure].runWithoutScreenRefresh) return;
         lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::MEM1(lir::S0), warpOffset());
         lir::Jump *warp = lir::emitCmp(c_, lir::NOT_EQUAL, lir::R0, 0, lir::IMM, 0);
+        lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::S0, 0);
+        callHelper(reinterpret_cast<void *>(&Runtime::jitYieldPass), LIR_ARGS1(W, P));
+        lir::Jump *carryOn = lir::emitCmp(c_, lir::NOT_EQUAL, lir::R0, 0, lir::IMM, 0);
         emitExitAt(pc + 1, static_cast<uint32_t>(BytecodeJit::Result::Yield), state_);
+        lir::setLabel(carryOn, lir::emitLabel(c_));
         lir::setLabel(warp, lir::emitLabel(c_));
         return;
     }

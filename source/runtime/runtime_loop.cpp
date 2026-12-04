@@ -162,13 +162,18 @@ std::pair<bool, bool> Scratch::stepScratchProject(ScriptThread &monitorDisplayTh
         static const bool diagStall = std::getenv("SE_DIAG_STALL") != nullptr;
         Timer diagTimer(false);
         if (diagStall) diagTimer.start();
+        Timer work(false);
+        const bool morePasses = checkFPS && !forcedStep && Scratch::FPS > 0;
+        const double workMs = morePasses ? 0.75 * 1000.0 / Scratch::FPS : 0.0;
+        if (morePasses) {
+            work.start();
+            BytecodeExecutor::fastPassTimer = &work;
+            BytecodeExecutor::fastPassWorkMs = workMs;
+        }
         BlockExecutor::runThreads();
         BytecodeExecutor::runThreads();
         Replay::recordPass();
-        if (checkFPS && !forcedStep && Scratch::FPS > 0) {
-            const double workMs = 0.75 * 1000.0 / Scratch::FPS;
-            Timer work(false);
-            work.start();
+        if (morePasses) {
             while ((!forceRedraw || Scratch::turbo) && !shouldStop && work.getTimeMsDouble() < workMs && (!BytecodeExecutor::threads.empty() || !BlockExecutor::threads.empty())) {
                 forceRedraw = false;
                 BlockExecutor::runThreads();
@@ -176,6 +181,7 @@ std::pair<bool, bool> Scratch::stepScratchProject(ScriptThread &monitorDisplayTh
                 Replay::recordPass();
             }
         }
+        BytecodeExecutor::fastPassTimer = nullptr;
         Replay::recordFrameEnd();
         if (diagStall) {
             static double average = 0, atOnset = 0;
@@ -386,6 +392,7 @@ void Scratch::toggleDebugVars(const bool enabled) {
         createDebugMonitor("SE!__RenderTime", 0, 60);
         debugVars = true;
     } else if (!enabled && debugVars) {
+        stageSprite->variablesByNameFor = static_cast<size_t>(-1);
         stageSprite->variables.erase("SE!__FPS");
         stageSprite->variables.erase("SE!__ScriptTime");
         stageSprite->variables.erase("SE!__RenderTime");

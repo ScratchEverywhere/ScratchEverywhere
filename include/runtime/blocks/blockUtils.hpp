@@ -371,6 +371,12 @@
     static uint8_t block_##category##_##id##_pos_reg_ = (BlockExecutor::getPositionalHandlers()[#category "_" #id].v_b = block_##category##_##id##_pos_, 0); \
     static bool block_##category##_##id##_pos_(const Value &value)
 
+/** @brief (Sprite*, Value) -> Boolean, for a predicate that needs the sprite and whose input must stay a Value. @param value The block's input. */
+#define SCRATCH_BLOCK_POSITIONAL_SPRITE_V_B(category, id)                                                                                                          \
+    static bool block_##category##_##id##_pos_(Sprite *sprite, const Value &value);                                                                                \
+    static uint8_t block_##category##_##id##_pos_reg_ = (BlockExecutor::getPositionalHandlers()[#category "_" #id].spriteV_b = block_##category##_##id##_pos_, 0); \
+    static bool block_##category##_##id##_pos_(Sprite *sprite, const Value &value)
+
 /** @brief (Sprite*, String, String) -> Value, e.g. "[property] of [object]". */
 #define SCRATCH_BLOCK_POSITIONAL_SPRITE_SS_V(category, id)                                                                                                          \
     static Value block_##category##_##id##_pos_(Sprite *sprite, const std::string &str1, const std::string &str2);                                                  \
