@@ -725,6 +725,21 @@
 			blobUrls.delete(String(url));
 		}
 	}
+	host.moduleSource = (url) => {
+		url = String(url);
+		if (/^blob:/i.test(url)) {
+			const blob = blobUrls.get(url);
+			return blob ? new TextDecoder().decode(blob._bytes) : undefined;
+		}
+		const match = /^data:([^,]*),(.*)$/s.exec(url);
+		if (!match) return undefined;
+		if (/;base64$/i.test(match[1])) {
+			return new TextDecoder().decode(
+				Uint8Array.from(atob(match[2]), (c) => c.charCodeAt(0)),
+			);
+		}
+		return decodeURIComponent(match[2]);
+	};
 	define("URL", URL);
 	define("URLSearchParams", URLSearchParams);
 

@@ -27,9 +27,9 @@ void PopupMenu::init() {
         ButtonObject *okButton = new ButtonObject("OK", "gfx/menu/genericButton.svg", 200, 160, "gfx/menu/Ubuntu-Bold");
         buttons.push_back(okButton);
     } else if (type == PopupType::ALLOW_DENY_REMEMBER) {
-        buttons.push_back(new ButtonObject("Allow", "gfx/menu/genericButton.svg", 200, 100, "gfx/menu/Ubuntu-Bold"));
+        buttons.push_back(new ButtonObject("Allow All", "gfx/menu/genericButton.svg", 200, 100, "gfx/menu/Ubuntu-Bold"));
         buttons.push_back(new ButtonObject("Deny", "gfx/menu/genericButton.svg", 200, 140, "gfx/menu/Ubuntu-Bold"));
-        buttons.push_back(new ButtonObject("Allow, Don't Ask Again", "gfx/menu/genericButton.svg", 200, 180, "gfx/menu/Ubuntu-Bold"));
+        buttons.push_back(new ButtonObject("Always Allow All", "gfx/menu/genericButton.svg", 200, 180, "gfx/menu/Ubuntu-Bold"));
     }
 
     control = new ControlObject();

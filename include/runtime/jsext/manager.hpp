@@ -2,12 +2,19 @@
 #include <se_export.hpp>
 
 #include <string>
+#include <vector>
 
 class Sprite;
 
 namespace jsext {
 
 SE_EXPORT bool loadById(const std::string &extensionId);
+
+SE_EXPORT bool existsLocally(const std::string &extensionId);
+
+SE_EXPORT bool approveRemoteUrls(const std::vector<std::string> &urls);
+
+SE_EXPORT bool loadFromUrl(const std::string &extensionId, const std::string &url);
 
 SE_EXPORT bool loadSource(const std::string &source, const std::string &filename);
 

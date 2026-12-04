@@ -6,7 +6,9 @@
 #include <atomic>
 #include <blockExecutor.hpp>
 #include <bytecode_executor.hpp>
+#include <cctype>
 #include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <deque>
 #include <filesystem.hpp>
@@ -23,6 +25,7 @@
 #include <settings.hpp>
 #include <thread>
 #include <translation.hpp>
+#include <unzip.hpp>
 #ifdef ENABLE_CLOUDVARS
 #include <net/websocket.hpp>
 #include <thread.hpp>
@@ -40,6 +43,7 @@
 #include <translation.hpp>
 #include <types.hpp>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #ifdef USE_BUNDLE
@@ -473,15 +477,21 @@ std::optional<std::string> readAsset(const std::string &path) {
 #endif
 }
 
+std::string projectKey() {
+    return Unzip::filePath.empty() ? std::string("project") : Unzip::filePath;
+}
+
+int sessionNetworkDecision = -1;
+
 bool networkAllowed(LoadedFile &file) {
     if (const char *forced = std::getenv("SE_JS_NETWORK")) return std::string(forced) == "allow";
-    if (file.networkDecision != -1) return file.networkDecision == 1;
+    if (sessionNetworkDecision != -1) return sessionNetworkDecision == 1;
 
     nlohmann::json settings = SettingsManager::getConfigSettings();
     if (settings.contains("JsExtensionPermissions") && settings["JsExtensionPermissions"].is_object()) {
-        const auto &entry = settings["JsExtensionPermissions"].value(file.filename, nlohmann::json::object());
+        const auto &entry = settings["JsExtensionPermissions"].value(projectKey(), nlohmann::json::object());
         if (entry.is_object() && entry.value("network", false)) {
-            file.networkDecision = 1;
+            sessionNetworkDecision = 1;
             return true;
         }
     }
@@ -491,22 +501,17 @@ bool networkAllowed(LoadedFile &file) {
     const size_t at = text.find("{name}");
     if (at != std::string::npos) text.replace(at, 6, file.filename);
 
-    PopupMenu *popup = new PopupMenu(PopupType::ALLOW_DENY_REMEMBER, text);
-    MenuManager::changeMenu(popup);
-    while (Render::appShouldRun() && popup->accepted == -1) {
-        MenuManager::render();
-    }
-    const int answer = popup->accepted;
-    popup->cleanup();
+    Log::log("Asking whether JavaScript extensions may use the network.");
+    const int answer = Unzip::askAllowDeny(text);
 
-    file.networkDecision = answer >= 1 ? 1 : 0;
+    sessionNetworkDecision = answer >= 1 ? 1 : 0;
     if (answer == 2) {
-        settings["JsExtensionPermissions"][file.filename]["network"] = true;
+        settings["JsExtensionPermissions"][projectKey()]["network"] = true;
         SettingsManager::saveConfigSettings(settings);
     }
-    return file.networkDecision == 1;
+    return sessionNetworkDecision == 1;
 #else
-    file.networkDecision = 0;
+    sessionNetworkDecision = 0;
     return false;
 #endif
 }
@@ -767,16 +772,16 @@ bool jsext::loadSource(const std::string &source, const std::string &filename) {
     for (const char *name : {"web.js", "scratch.js", "vm.js"}) {
         const auto shim = readAsset(OS::getRomFSLocation() + "gfx/js/" + name);
         if (!shim) {
-            Log::logCritical(std::string("Failed to find the JS extension shim (gfx/js/") + name + ").", false);
+            Log::logError(std::string("Failed to find the JS extension shim (gfx/js/") + name + ").");
             return false;
         }
         if (auto r = file->context.eval(*shim, name); !r.has_value()) {
-            Log::logCritical("Failed to initialize the JS extension environment: " + r.error(), false);
+            Log::logError("Failed to initialize the JS extension environment: " + r.error());
             return false;
         }
     }
     if (auto r = file->context.eval(source, filename); !r.has_value()) {
-        Log::logCritical("Error while running JS extension '" + filename + "': " + r.error(), false);
+        Log::logError("Error while running JS extension '" + filename + "': " + r.error());
         return false;
     }
     (void)file->context.runPendingJobs();
@@ -788,19 +793,23 @@ bool jsext::loadSource(const std::string &source, const std::string &filename) {
         if (!r.has_value() || !std::holds_alternative<std::string>(*r)) return false;
         return std::get<std::string>(*r) == "[]";
     };
-    while (isEmpty(infoJson) && std::chrono::steady_clock::now() - waitStart < std::chrono::seconds(20)) {
+    auto lastActivity = waitStart;
+    while (isEmpty(infoJson)) {
+        const auto now = std::chrono::steady_clock::now();
+        if (!file->fetches.empty() || !file->sockets.empty()) lastActivity = now;
+        if (now - waitStart > std::chrono::seconds(30) || now - lastActivity > std::chrono::seconds(1)) break;
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
         pumpFile(file);
         infoJson = collect();
     }
     if (!infoJson.has_value() || !std::holds_alternative<std::string>(*infoJson)) {
-        Log::logCritical("JS extension '" + filename + "' failed to describe itself: " + (infoJson.has_value() ? std::string("getInfo() returned nothing") : infoJson.error()), false);
+        Log::logError("JS extension '" + filename + "' failed to describe itself: " + (infoJson.has_value() ? std::string("getInfo() returned nothing") : infoJson.error()));
         return false;
     }
 
     nlohmann::json info = nlohmann::json::parse(std::get<std::string>(*infoJson), nullptr, false);
     if (!info.is_array() || info.empty()) {
-        Log::logCritical("JS extension '" + filename + "' did not register an extension.", false);
+        Log::logError("JS extension '" + filename + "' did not register an extension.");
         return false;
     }
 
@@ -828,11 +837,205 @@ bool jsext::loadSource(const std::string &source, const std::string &filename) {
     return true;
 }
 
-bool jsext::loadById(const std::string &extensionId) {
-    const std::string relative = "extensions/" + extensionId + ".js";
+namespace {
 
+std::string percentDecode(const std::string &text) {
+    std::string out;
+    for (size_t i = 0; i < text.size(); i++) {
+        if (text[i] == '%' && i + 2 < text.size() + 0 && std::isxdigit(static_cast<unsigned char>(text[i + 1])) && std::isxdigit(static_cast<unsigned char>(text[i + 2]))) {
+            out += static_cast<char>(std::stoi(text.substr(i + 1, 2), nullptr, 16));
+            i += 2;
+        } else {
+            out += text[i];
+        }
+    }
+    return out;
+}
+
+std::string base64Decode(const std::string &text) {
+    std::string out;
+    int buffer = 0;
+    int bits = 0;
+    for (const char c : text) {
+        int value;
+        if (c >= 'A' && c <= 'Z') value = c - 'A';
+        else if (c >= 'a' && c <= 'z') value = c - 'a' + 26;
+        else if (c >= '0' && c <= '9') value = c - '0' + 52;
+        else if (c == '+' || c == '-') value = 62;
+        else if (c == '/' || c == '_') value = 63;
+        else continue;
+        buffer = (buffer << 6) | value;
+        bits += 6;
+        if (bits >= 8) {
+            bits -= 8;
+            out += static_cast<char>((buffer >> bits) & 0xFF);
+        }
+    }
+    return out;
+}
+
+std::optional<std::string> decodeDataUrl(const std::string &url) {
+    const size_t comma = url.find(',');
+    if (url.compare(0, 5, "data:") != 0 || comma == std::string::npos) return std::nullopt;
+    const std::string header = url.substr(5, comma - 5);
+    const std::string payload = url.substr(comma + 1);
+    if (header.size() >= 7 && header.compare(header.size() - 7, 7, ";base64") == 0) return base64Decode(percentDecode(payload));
+    return percentDecode(payload);
+}
+
+std::string displayNameForUrl(const std::string &url) {
+    std::string name = url;
+    const size_t scheme = name.find("://");
+    if (scheme != std::string::npos) name = name.substr(scheme + 3);
+    const size_t query = name.find_first_of("?#");
+    if (query != std::string::npos) name = name.substr(0, query);
+    return name;
+}
+
+std::string cachePathForUrl(const std::string &url) {
+    uint64_t hash = 1469598103934665603ull;
+    for (const unsigned char c : url) {
+        hash ^= c;
+        hash *= 1099511628211ull;
+    }
+    char hex[17];
+    std::snprintf(hex, sizeof(hex), "%016llx", static_cast<unsigned long long>(hash));
+    return OS::getScratchFolderLocation() + "extensions/cache/" + hex + ".js";
+}
+
+std::unordered_set<std::string> &approvedUrls() {
+    static std::unordered_set<std::string> urls;
+    return urls;
+}
+
+bool remoteLoadAllowed(const std::string &url) {
+    if (const char *forced = std::getenv("SE_JS_REMOTE")) return std::string(forced) == "allow";
+    return approvedUrls().count(url) > 0;
+}
+
+std::string hostOfUrl(const std::string &url) {
+    std::string host = displayNameForUrl(url);
+    const size_t slash = host.find('/');
+    return slash == std::string::npos ? host : host.substr(0, slash);
+}
+
+} // namespace
+
+bool jsext::loadFromUrl(const std::string &extensionId, const std::string &url) {
+    if (url.compare(0, 5, "data:") == 0) {
+        const auto source = decodeDataUrl(url);
+        if (!source) {
+            Log::logWarning("Extension '" + extensionId + "' has a malformed data: URL.");
+            return false;
+        }
+        return loadSource(*source, extensionId + ".js");
+    }
+
+    if (url.compare(0, 8, "https://") != 0 && url.compare(0, 7, "http://") != 0) {
+        Log::logWarning("Extension '" + extensionId + "' has an unsupported URL: " + url);
+        return false;
+    }
+
+    const std::string cachePath = cachePathForUrl(url);
+    if (!remoteLoadAllowed(url)) {
+        Log::logWarning("Not loading extension '" + extensionId + "' from " + url + " (not allowed).");
+        return false;
+    }
+
+    std::optional<std::string> source;
+#ifdef ENABLE_DOWNLOAD
+    {
+        std::string body;
+        HttpResponse response;
+        HttpOptions options;
+        options.timeoutMs = 20000;
+        if (Http::get(url, body, response, options) && response.status >= 200 && response.status < 300 && !body.empty()) {
+            source = std::move(body);
+            FileSystem::createDirectory(OS::getScratchFolderLocation() + "extensions/cache/");
+            std::ofstream out(cachePath, std::ios::binary | std::ios::trunc);
+            out << *source;
+        } else {
+            Log::logWarning("Could not download extension '" + extensionId + "' from " + url + (response.error.empty() ? "" : ": " + response.error));
+        }
+    }
+#endif
+    if (!source) {
+        source = readTextFile(cachePath);
+        if (source) Log::log("Using the cached copy of extension '" + extensionId + "'.");
+    }
+    if (!source) return false;
+
+    return loadSource(*source, displayNameForUrl(url));
+}
+
+static std::optional<std::string> readLocalSource(const std::string &extensionId) {
+    const std::string relative = "extensions/" + extensionId + ".js";
     std::optional<std::string> source = readAsset(OS::getRomFSLocation() + relative);
     if (!source) source = readTextFile(OS::getScratchFolderLocation() + relative);
+    return source;
+}
+
+bool jsext::existsLocally(const std::string &extensionId) {
+    return readLocalSource(extensionId).has_value();
+}
+
+bool jsext::approveRemoteUrls(const std::vector<std::string> &urls) {
+    if (const char *forced = std::getenv("SE_JS_REMOTE")) return std::string(forced) == "allow";
+
+    nlohmann::json settings = SettingsManager::getConfigSettings();
+    std::unordered_set<std::string> remembered;
+    if (settings.contains("JsExtensionPermissions") && settings["JsExtensionPermissions"].is_object()) {
+        const auto &entry = settings["JsExtensionPermissions"].value(projectKey(), nlohmann::json::object());
+        if (entry.is_object() && entry.contains("remote") && entry["remote"].is_array())
+            for (const auto &url : entry["remote"])
+                if (url.is_string()) remembered.insert(url.get<std::string>());
+    }
+
+    std::vector<std::string> pending;
+    for (const std::string &url : urls) {
+        if (remembered.count(url)) approvedUrls().insert(url);
+        else if (!approvedUrls().count(url)) pending.push_back(url);
+    }
+    if (pending.empty()) return true;
+
+#ifdef ENABLE_MENU
+    if (Render::currentRenderer == Renderers::Headless) return false;
+    std::vector<std::string> hosts;
+    for (const std::string &url : pending) {
+        const std::string host = hostOfUrl(url);
+        if (std::find(hosts.begin(), hosts.end(), host) == hosts.end()) hosts.push_back(host);
+    }
+    std::string hostList;
+    for (size_t i = 0; i < hosts.size() && i < 3; i++)
+        hostList += (i ? ", " : "") + hosts[i];
+    if (hosts.size() > 3) hostList += " +" + std::to_string(hosts.size() - 3);
+
+    std::string text = TranslationManager::getTranslation("ui.popup.jsRemote");
+    for (const auto &[key, value] : {std::pair<std::string, std::string>{"{count}", std::to_string(pending.size())}, {"{hosts}", hostList}}) {
+        const size_t at = text.find(key);
+        if (at != std::string::npos) text.replace(at, key.size(), value);
+    }
+
+    Log::log("Asking whether to download " + std::to_string(pending.size()) + " JavaScript extension(s).");
+    const int answer = Unzip::askAllowDeny(text);
+
+    if (answer < 1) return false;
+    for (const std::string &url : pending)
+        approvedUrls().insert(url);
+    if (answer == 2) {
+        for (const std::string &url : pending)
+            remembered.insert(url);
+        settings["JsExtensionPermissions"][projectKey()]["remote"] = std::vector<std::string>(remembered.begin(), remembered.end());
+        SettingsManager::saveConfigSettings(settings);
+    }
+    return true;
+#else
+    return false;
+#endif
+}
+
+bool jsext::loadById(const std::string &extensionId) {
+    const std::optional<std::string> source = readLocalSource(extensionId);
     if (!source) return false;
 
     return loadSource(*source, extensionId + ".js");

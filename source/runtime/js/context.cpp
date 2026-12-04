@@ -21,6 +21,37 @@ static int interruptHandler(JSContext *, void *opaque) {
     return std::chrono::steady_clock::now() > impl->deadline ? 1 : 0;
 }
 
+static JSModuleDef *moduleLoader(JSContext *ctx, const char *name, void *) {
+    JSValue global = JS_GetGlobalObject(ctx);
+    JSValue host = JS_GetPropertyStr(ctx, global, "__se");
+    JSValue fn = JS_GetPropertyStr(ctx, host, "moduleSource");
+    JSModuleDef *module = nullptr;
+    if (JS_IsFunction(ctx, fn)) {
+        JSValue arg = JS_NewString(ctx, name);
+        JSValue source = JS_Call(ctx, fn, host, 1, &arg);
+        JS_FreeValue(ctx, arg);
+        if (JS_IsString(source)) {
+            size_t length = 0;
+            const char *text = JS_ToCStringLen(ctx, &length, source);
+            JSValue compiled = JS_Eval(ctx, text, length, name, JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
+            JS_FreeCString(ctx, text);
+            if (!JS_IsException(compiled)) {
+                module = static_cast<JSModuleDef *>(JS_VALUE_GET_PTR(compiled));
+                JS_FreeValue(ctx, compiled);
+            }
+        } else if (!JS_IsException(source)) {
+            JS_ThrowReferenceError(ctx, "could not load module '%s'", name);
+        }
+        JS_FreeValue(ctx, source);
+    } else {
+        JS_ThrowReferenceError(ctx, "could not load module '%s'", name);
+    }
+    JS_FreeValue(ctx, fn);
+    JS_FreeValue(ctx, host);
+    JS_FreeValue(ctx, global);
+    return module;
+}
+
 static std::string describeException(JSContext *ctx) {
     JSValue exc = JS_GetException(ctx);
     std::string out;
@@ -128,6 +159,7 @@ Context::Context(const ContextLimits &limits) : impl(new ContextImpl()) {
     impl->ctx = JS_NewContext(impl->rt);
     JS_SetContextOpaque(impl->ctx, impl);
     JS_SetInterruptHandler(impl->rt, interruptHandler, impl);
+    JS_SetModuleLoaderFunc(impl->rt, nullptr, moduleLoader, impl);
 }
 
 Context::~Context() {

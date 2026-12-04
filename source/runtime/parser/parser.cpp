@@ -32,9 +32,9 @@
 #ifdef ENABLE_CLOUDVARS
 #include <ctime>
 #include <net/cloud.hpp>
-#include <version_config.h>
 #include <random>
 #include <sstream>
+#include <version_config.h>
 
 const uint64_t FNV_PRIME_64 = 1099511628211ULL;
 const uint64_t FNV_OFFSET_BASIS_64 = 14695981039346656037ULL;
@@ -193,6 +193,18 @@ bool Parser::loadExtensions(const nlohmann::json &json) {
     constexpr const char *libraryExtension = ".so";
 #endif
     if (!json.contains("extensions")) return false;
+#ifdef ENABLE_JS_EXTENSIONS
+    if (json.contains("extensionURLs") && json["extensionURLs"].is_object()) {
+        std::vector<std::string> remoteUrls;
+        for (const std::string &targetID : json["extensions"]) {
+            if (std::find(builtInExtensions.begin(), builtInExtensions.end(), targetID) != builtInExtensions.end()) continue;
+            if (!json["extensionURLs"].contains(targetID) || !json["extensionURLs"][targetID].is_string() || jsext::existsLocally(targetID)) continue;
+            const std::string url = json["extensionURLs"][targetID].get<std::string>();
+            if (url.compare(0, 8, "https://") == 0 || url.compare(0, 7, "http://") == 0) remoteUrls.push_back(url);
+        }
+        if (!remoteUrls.empty()) jsext::approveRemoteUrls(remoteUrls);
+    }
+#endif
     for (const std::string &targetID : json["extensions"]) {
         if (std::find(builtInExtensions.begin(), builtInExtensions.end(), targetID) != builtInExtensions.end()) continue;
 
@@ -211,6 +223,9 @@ bool Parser::loadExtensions(const nlohmann::json &json) {
 #endif
 #ifdef ENABLE_JS_EXTENSIONS
         if (jsext::loadById(targetID)) continue;
+        if (json.contains("extensionURLs") && json["extensionURLs"].is_object() && json["extensionURLs"].contains(targetID) && json["extensionURLs"][targetID].is_string()) {
+            if (jsext::loadFromUrl(targetID, json["extensionURLs"][targetID].get<std::string>())) continue;
+        }
 #endif
 #ifdef ENABLE_CUSTOM_EXTENSIONS
         std::unique_ptr<extensions::Extension> loadedExt = nullptr;
