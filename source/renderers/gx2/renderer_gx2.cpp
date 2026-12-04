@@ -8,6 +8,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <unordered_map>
+#include <utility>
 #include <vector>
 
 #ifndef M_PI
@@ -133,10 +135,20 @@ static void appendSolidCircleTris(std::vector<float> &out, float cx, float cy, f
     const float twoPi = 2.0f * static_cast<float>(M_PI);
     float prevX = cx + radius, prevY = cy;
     out.reserve(out.size() + segments * 3 * 6);
+    static std::unordered_map<int, std::vector<std::pair<float, float>>> unitTables;
+    auto unitIt = unitTables.find(segments);
+    if (unitIt == unitTables.end()) {
+        std::vector<std::pair<float, float>> table(segments + 1);
+        for (int i = 1; i <= segments; ++i) {
+            float angle = i * twoPi / segments;
+            table[i] = {std::cos(angle), std::sin(angle)};
+        }
+        unitIt = unitTables.emplace(segments, std::move(table)).first;
+    }
+    const auto &unit = unitIt->second;
     for (int i = 1; i <= segments; ++i) {
-        float angle = i * twoPi / segments;
-        float curX = cx + std::cos(angle) * radius;
-        float curY = cy + std::sin(angle) * radius;
+        float curX = cx + unit[i].first * radius;
+        float curY = cy + unit[i].second * radius;
         out.insert(out.end(), {cx, cy, r, g, b, a,
                                prevX, prevY, r, g, b, a,
                                curX, curY, r, g, b, a});

@@ -1,5 +1,6 @@
 #pragma once
 #include "nonstd/expected.hpp"
+#include <cmath>
 #include <input.hpp>
 #include <math.hpp>
 #include <runtime.hpp>
@@ -7,7 +8,26 @@
 #include <speech_manager.hpp>
 #include <text.hpp>
 #include <types.hpp>
+#include <unordered_map>
+#include <utility>
+#include <vector>
 #include <window.hpp>
+
+namespace Render {
+inline const std::vector<std::pair<double, double>> &penCircleUnitTable(unsigned int segments) {
+    static std::unordered_map<unsigned int, std::vector<std::pair<double, double>>> tables;
+    auto it = tables.find(segments);
+    if (it != tables.end()) return it->second;
+    std::vector<std::pair<double, double>> table;
+    table.reserve(segments + 1);
+    const double angleStep = 2.0 * M_PI / segments;
+    for (unsigned int i = 0; i <= segments; ++i) {
+        const double angle = i * angleStep;
+        table.emplace_back(std::cos(angle), std::sin(angle));
+    }
+    return tables.emplace(segments, std::move(table)).first->second;
+}
+} // namespace Render
 
 // note: this is in priority order, so keep that in mind.
 // also make sure the order is the same between Renderers and RendererNames

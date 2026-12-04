@@ -72,6 +72,7 @@ void Scratch::cleanupSprites() {
         }
     }
     Scratch::sprites.clear();
+    Scratch::spritesEpoch++;
 }
 
 bool Scratch::isColliding(const std::string &collisionType, Sprite *currentSprite, Sprite *targetSprite, const std::string &targetName) {
@@ -301,6 +302,7 @@ Sprite *Scratch::createClone(Sprite *original) {
 void Scratch::deleteClone(Sprite *clone) {
     if (!clone || !clone->isClone || clone->toDelete) return;
     clone->toDelete = true;
+    BlockExecutor::spritesPendingDelete = true;
     for (ScriptThread *t : BlockExecutor::threads) {
         if (t->sprite == clone) t->finished = true;
     }
@@ -322,6 +324,7 @@ void Scratch::deleteSprite(Sprite *sprite) {
     }
     if (sprite->toDelete) return;
     sprite->toDelete = true;
+    BlockExecutor::spritesPendingDelete = true;
     for (ScriptThread *t : BlockExecutor::threads) {
         if (t->sprite == sprite) t->finished = true;
     }

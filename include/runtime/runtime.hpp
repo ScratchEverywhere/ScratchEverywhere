@@ -152,6 +152,7 @@ class SE_EXPORT Scratch {
 #endif
 
     static std::vector<Sprite *> sprites;
+    static uint64_t spritesEpoch;
     static Sprite *stageSprite;
     static std::vector<Block *> blocks;
     static std::string answer;

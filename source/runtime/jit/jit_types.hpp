@@ -84,17 +84,21 @@ struct StringOp {
                           CallSpriteStringNumber,
                           CallSpriteStringBool,
                           CallSpriteString,
+                          CallSpriteStringStringValue,
                           VoidString,
                           VoidStringNumber,
                           LetterOfVariable,
                           LengthOfVariable,
                           LetterOf,
                           LengthOf,
+                          LetterOfString,
+                          LengthOfString,
                           ValueToString,
                           StringToValue };
     Kind kind = PushVariable;
     BytecodeCompareKind compare = BytecodeCompareKind::Equals;
     void *fn = nullptr;
+    bool join = false;
     uint32_t variable = 0;
     StrEntry a, b;
     uint32_t aPosition = 0, bPosition = 0;
@@ -103,6 +107,10 @@ struct StringOp {
     uint32_t outPosition = 0;
     uint32_t numberIn = 0;
     uint32_t numberOut = 0;
+    mutable void *sensingSprite = nullptr;
+    mutable void *sensingVariable = nullptr;
+    mutable size_t sensingCount = 0;
+    mutable uint64_t sensingEpoch = ~uint64_t(0);
 };
 
 struct ShadowDescriptor {
@@ -122,6 +130,8 @@ struct CompareDescriptor {
 struct ValueCallDescriptor {
     void (*fn)(Sprite *, const Value &) = nullptr;
     bool (*fnBool)(const Value &) = nullptr;
+    bool (*fnSpriteBool)(Sprite *, const Value &) = nullptr;
+    uint32_t index = 0;
     ValueEntry second;
     uint32_t secondPosition = 0;
     ValueEntry item;
@@ -152,6 +162,7 @@ struct ExitDescriptor {
     uint32_t booleans = 0;
     std::vector<ValueEntry> values;
     std::vector<StrEntry> strings;
+    bool suppressReentry = false;
 };
 
 struct CallCheck {

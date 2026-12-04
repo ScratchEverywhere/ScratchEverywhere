@@ -15,7 +15,7 @@
 using BytecodeIndex = uint32_t;
 inline constexpr BytecodeIndex invalidBytecodeIndex = std::numeric_limits<BytecodeIndex>::max();
 
-inline constexpr uint16_t bytecodeCacheVersion = 6;
+inline constexpr uint16_t bytecodeCacheVersion = 8;
 
 inline constexpr std::size_t MAX_CALL_DEPTH = 10000;
 inline constexpr unsigned int BYTECODE_MAX_LIST_ITEMS = 200000;
@@ -261,6 +261,7 @@ using BytecodePositionalFnSprite_S = std::string (*)(Sprite *);
 
 using BytecodePositionalFnV_Void = void (*)(Sprite *, const Value &);
 using BytecodePositionalFnV_B = bool (*)(const Value &);
+using BytecodePositionalFnSpriteV_B = bool (*)(Sprite *, const Value &);
 using BytecodePositionalFnSpriteSS_V = Value (*)(Sprite *, const std::string &, const std::string &);
 
 struct SE_EXPORT BytecodePositionalFn {
@@ -288,6 +289,7 @@ struct SE_EXPORT BytecodePositionalFn {
     BytecodePositionalFnSprite_S sprite_s = nullptr;
     BytecodePositionalFnV_Void v_void = nullptr;
     BytecodePositionalFnV_B v_b = nullptr;
+    BytecodePositionalFnSpriteV_B spriteV_b = nullptr;
     BytecodePositionalFnSpriteSS_V spriteSS_v = nullptr;
 };
 
@@ -416,4 +418,15 @@ struct SE_EXPORT BytecodeThread {
 };
 
 uint64_t fastRandomBelow(uint64_t bound);
+void fastRandomSeed(uint64_t seed);
+void fastRandomSeedSfc32(uint32_t seed);
+Variable *sensingOfVariable(const std::string &object, const std::string &value, Sprite *&target);
+Value sensingOfVariableValue(const Variable &variable);
+
+void bytecodeApplyEffect(Sprite *sprite, uint32_t effect, double amount, bool set);
+void bytecodeGoToFrontBack(Sprite *sprite, uint32_t mode);
+void bytecodeGoLayers(Sprite *sprite, double amount, uint32_t mode);
+void bytecodeSetMonitorVisible(BytecodeThread &thread, bool list, BytecodeIndex slot, bool visible);
+Value bytecodeListValue(BytecodeThread &thread, BytecodeIndex slot);
+double bytecodeCurrentDateTime(uint32_t which);
 double fastRandomDouble();

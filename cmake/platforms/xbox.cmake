@@ -26,6 +26,7 @@ set(SE_BUNDLE_DEFAULT ON) # DO NOT TOUCH; Xbox relies on using bundle entirely.
 set(SE_ALLOW_BUNDLE ON)
 set(SE_ALLOW_CLOUDVARS ON)
 set(SE_ALLOW_DOWNLOAD ON)
+set(SE_ALLOW_SOUND_CACHE OFF)
 set(SE_TLS_BACKEND_VALID_OPTIONS "mbedtls")
 set(SE_TLS_BACKEND_PRIORITY "mbedtls")
 

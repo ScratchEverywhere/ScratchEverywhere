@@ -398,8 +398,20 @@ bool tryCompileArgumentReporter(BytecodeCompiler &compiler, Block *block, Byteco
     return true;
 }
 
+bool isPlatformArgumentName(const std::string &name) {
+    return name == "Scratch Everywhere! platform" || name == "Scratch Everywhere! controller" || name == "is Scratch Everywhere!?" || name == "is New 3DS?" || name == "is DSi?" || name == "is compiled?" || name.find("received data") != std::string::npos;
+}
+
+bool tryCompileUnresolvedArgumentReporter(BytecodeCompiler &compiler, Block *block, BytecodeStackKind wanted) {
+    if (block->opcode != "argument_reporter_string_number" && block->opcode != "argument_reporter_boolean") return false;
+    if (isPlatformArgumentName(Scratch::getFieldValue(*block, "VALUE"))) return false;
+    compileConstant(compiler, Value(0), wanted);
+    return true;
+}
+
 void compileReporter(BytecodeCompiler &compiler, Block *block, BytecodeStackKind wanted) {
     if (tryCompileArgumentReporter(compiler, block, wanted)) return;
+    if (tryCompileUnresolvedArgumentReporter(compiler, block, wanted)) return;
 
     const std::string &opcode = block->opcode;
 

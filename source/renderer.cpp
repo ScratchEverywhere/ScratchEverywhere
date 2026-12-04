@@ -564,21 +564,22 @@ void Render::resizeSVGs(Sprite *sprite) {
     const int screenWidth = getWidth();
     const int screenHeight = getHeight();
 
-    for (auto &costume : sprite->costumes) {
-        auto imgFind = Scratch::costumeImages.find(costume.fullName);
-        if (imgFind == Scratch::costumeImages.end()) continue;
+    if (sprite->currentCostume < 0 || static_cast<size_t>(sprite->currentCostume) >= sprite->costumes.size()) return;
+    Costume &costume = sprite->costumes[sprite->currentCostume];
 
-        float scale = sprite->size / 100;
-        scale *= std::min(static_cast<float>(screenWidth) / Scratch::projectWidth, static_cast<float>(screenHeight) / Scratch::projectHeight);
+    auto imgFind = Scratch::costumeImages.find(costume.fullName);
+    if (imgFind == Scratch::costumeImages.end()) return;
 
-        const float oldScale = imgFind->second->getScale();
+    float scale = sprite->size / 100;
+    scale *= std::min(static_cast<float>(screenWidth) / Scratch::projectWidth, static_cast<float>(screenHeight) / Scratch::projectHeight);
 
-        auto potentialError = imgFind->second->resizeSVG(scale);
-        if (!potentialError.has_value()) Log::logWarning("Error resizing SVG: " + costume.id);
+    const float oldScale = imgFind->second->getScale();
 
-        if (imgFind->second->getScale() != oldScale) {
-            costume.collisionMask = nullptr;
-        }
+    auto potentialError = imgFind->second->resizeSVG(scale);
+    if (!potentialError.has_value()) Log::logWarning("Error resizing SVG: " + costume.id);
+
+    if (imgFind->second->getScale() != oldScale) {
+        costume.collisionMask = nullptr;
     }
 }
 
