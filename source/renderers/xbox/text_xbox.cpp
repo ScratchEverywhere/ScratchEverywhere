@@ -18,7 +18,7 @@ void TextObjectXbox::uploadAtlas(FontGeneration &gen) {
     if (!renderer && Render::getGlobalRenderer()) {
         renderer = static_cast<Renderer_Xbox *>(Render::getGlobalRenderer());
     }
-    if (!renderer) return;
+    if (!renderer || gen.pixels.empty() || !gen.packCtx.pack_info) return;
 
     NV2ATexture *oldTex = static_cast<NV2ATexture *>(gen.backendHandle);
     NV2ATexture *tex = nullptr;

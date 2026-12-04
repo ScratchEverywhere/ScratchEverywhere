@@ -20,6 +20,12 @@ for name,(repo,commit) in pins.items():
   subprocess.run(['git','-C',str(dest),'checkout','-q','--detach','FETCH_HEAD'],check=True)
  actual=subprocess.check_output(['git','-C',str(dest),'rev-parse','HEAD'],text=True).strip()
  if actual!=commit:raise RuntimeError('Wrong cached input: '+name)
+# Apply the checked-in font allocation protocol to the pinned stb checkout.
+patch=pathlib.Path(__file__).resolve().parents[2]/'cmake/patches/stb-truetype-allocation.patch'
+if patch.exists():
+ check=subprocess.run(['git','-C',str(out/'stb'),'apply','--check',str(patch)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+ if check.returncode==0:subprocess.run(['git','-C',str(out/'stb'),'apply',str(patch)],check=True)
+ else:subprocess.run(['git','-C',str(out/'stb'),'apply','--reverse','--check',str(patch)],check=True)
 subprocess.run(['bash',str(out/'catalog/bundle.sh'),str(out/'catalog.cmake')],check=True)
 settings={'CATALOG_BOOTSTRAP_URL':(out/'catalog.cmake').as_uri(),'CATALOG_BOOTSTRAP_UPDATE':'NEVER','CATALOG_DEFAULT_REPO':str(out/'recipes'),'CATALOG_CACHE_DIR':str(out/'cache'),'CATALOG_NON_INTERACTIVE':'ON'}
 for name in ['stb_image','stb_vorbis','stb_truetype','dr_libs','tsf','dtc','sol2']:

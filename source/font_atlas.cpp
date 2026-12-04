@@ -1,8 +1,35 @@
 #include "font_atlas.hpp"
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdlib>
+#include <cstring>
 #include <filesystem.hpp>
 #include <log.hpp>
+#include <new>
+
+#if defined(XODK) || defined(SE_FONT_ALLOCATION_TEST)
+#define SE_FONT_RECOVER_OOM 1
+#ifndef STBTT_HAS_RECOVERABLE_ALLOCATION_FAILURE
+#error "Font allocation recovery requires the pinned, patched stb input"
+#endif
+#ifdef XODK
+#include <xodk/debug/output.hpp>
+#endif
+struct FontAllocationState { bool failed = false; };
+#ifndef SE_FONT_MALLOC
+#define SE_FONT_MALLOC std::malloc
+#define SE_FONT_FREE std::free
+#endif
+static void *fontAllocate(size_t size, void *context) {
+    void *p = SE_FONT_MALLOC(size);
+    if (!p && size && context) static_cast<FontAllocationState *>(context)->failed = true;
+    return p;
+}
+#define STBTT_malloc(size, context) fontAllocate(size, context)
+#define STBTT_free(ptr, context) ((void)(context), SE_FONT_FREE(ptr))
+#define STBTT_RECOVER_ALLOCATION_FAILURE 1
+#endif
 
 #define STB_TRUETYPE_IMPLEMENTATION
 #include <stb_truetype.h>
@@ -71,112 +98,208 @@ int FontAtlas::pickBucket(float requestedPixelSize, int currentBucket) const {
     return nearest;
 }
 
-void FontAtlas::growAndRepackAll(FontGeneration &gen) {
+enum class FontPackResult { Complete, NoRoom, NoMemory };
+
+static FontPackResult packFont(FontGeneration &gen, const unsigned char *font,
+                               stbtt_pack_range &range) {
+#ifndef SE_FONT_RECOVER_OOM
+    return stbtt_PackFontRanges(&gen.packCtx, font, 0, &range, 1)
+        ? FontPackResult::Complete : FontPackResult::NoRoom;
+#else
+    // A failed rasterization must not consume packing space or publish partial glyphs.
+    // stb is pinned; preserve both its context and node storage, including pointer links.
+    auto &ctx = gen.packCtx;
+    const auto saved = ctx;
+    const auto packing = *static_cast<stbrp_context *>(ctx.pack_info);
+    std::array<stbrp_node, maxAtlasDim> nodes;
+    const size_t nodeBytes = sizeof(stbrp_node) * (ctx.width - ctx.padding);
+    std::memcpy(nodes.data(), ctx.nodes, nodeBytes);
+    std::vector<stbrp_rect> rects(range.num_chars), originalRects(range.num_chars);
+    FontAllocationState allocation;
+    stbtt_fontinfo fontInfo{};
+    fontInfo.userdata = &allocation;
+    stbtt_InitFont(&fontInfo, font, stbtt_GetFontOffsetForIndex(font, 0));
+    ctx.user_allocator_context = &allocation;
+    stbtt_PackFontRangesGatherRects(&ctx, &fontInfo, &range, 1, rects.data());
+    stbtt_PackFontRangesPackRects(&ctx, rects.data(), range.num_chars);
+    bool fits = true;
+    for (const auto &r : rects) {
+        if (!r.was_packed || r.x < 0 || r.y < 0 || r.x + r.w > ctx.width || r.y + r.h > ctx.height)
+            fits = false;
+    }
+    originalRects = rects; // storage already allocated; no allocation while stb owns the context
+    int ok = fits ? stbtt_PackFontRangesRenderIntoRects(&ctx, &fontInfo, &range, 1, rects.data()) : 0;
+    ctx.user_allocator_context = saved.user_allocator_context;
+    ctx.h_oversample = saved.h_oversample;
+    ctx.v_oversample = saved.v_oversample;
+    if (ok && !allocation.failed) return FontPackResult::Complete;
+    ctx = saved;
+    *static_cast<stbrp_context *>(ctx.pack_info) = packing;
+    std::memcpy(ctx.nodes, nodes.data(), nodeBytes);
+    // Only newly reserved rectangles were touched; existing glyph pixels stay intact.
+    if (fits) for (const auto &r : originalRects) {
+        if (!r.was_packed || !r.w || !r.h) continue;
+        for (int y = r.y; y < r.y + r.h; ++y)
+            std::memset(ctx.pixels + y * ctx.stride_in_bytes + r.x, 0, r.w);
+    }
+    return allocation.failed ? FontPackResult::NoMemory : FontPackResult::NoRoom;
+#endif
+}
+
+void FontAtlas::reportMemoryFailure() {
+    if (memoryWarningReported) return;
+    memoryWarningReported = true;
+#ifdef XODK
+    // The SDK debug sink does not require building a heap-backed std::string.
+    xodk::debug::output::Print("<WARN> FontAtlas: out of memory; preserving cached glyphs and deferring new glyphs\n");
+#else
+    Log::logWarning("FontAtlas: out of memory; preserving cached glyphs and retrying later");
+#endif
+}
+
+static void deferFontRetry(FontGeneration &gen) {
+    gen.retryPending = true;
+    gen.retryFrames = 30;
+}
+
+bool FontAtlas::growAndRepackAll(FontGeneration &gen) {
     if (gen.atlasWidth >= maxAtlasDim || gen.atlasHeight >= maxAtlasDim) {
         Log::logWarning("FontAtlas: hit max atlas size, some glyphs may not render");
-        return;
+        return false;
     }
-
-    stbtt_PackEnd(&gen.packCtx);
-    gen.atlasWidth = std::min(gen.atlasWidth * 2, maxAtlasDim);
-    gen.atlasHeight = std::min(gen.atlasHeight * 2, maxAtlasDim);
-    gen.pixels.assign((size_t)gen.atlasWidth * (size_t)gen.atlasHeight, 0);
-
-    stbtt_PackBegin(&gen.packCtx, gen.pixels.data(), gen.atlasWidth, gen.atlasHeight, 0, 1, nullptr);
-    if (gen.pixelSize <= 24 && gen.pixelSize > exactSizeLimit) {
-        stbtt_PackSetOversampling(&gen.packCtx, 2, 2);
-    } else {
-        stbtt_PackSetOversampling(&gen.packCtx, 1, 1);
+    // Build a replacement before releasing any live CPU atlas or packing context.
+    for (int dim = std::min(gen.atlasWidth * 2, maxAtlasDim);; dim = std::min(dim * 2, maxAtlasDim)) {
+        FontGeneration next;
+        next.pixelSize = gen.pixelSize;
+        next.atlasWidth = next.atlasHeight = dim;
+        next.pixels.assign(size_t(dim) * dim, 0);
+        if (!stbtt_PackBegin(&next.packCtx, next.pixels.data(), dim, dim, 0, 1, nullptr)) {
+            reportMemoryFailure();
+            return false;
+        }
+        const int oversample = (gen.pixelSize <= 24 && gen.pixelSize > exactSizeLimit) ? 2 : 1;
+        stbtt_PackSetOversampling(&next.packCtx, oversample, oversample);
+        std::vector<int> allCodepoints(gen.bakedCodepoints.begin(), gen.bakedCodepoints.end());
+        next.packedChars.resize(allCodepoints.size());
+        stbtt_pack_range range{};
+        range.font_size = float(gen.pixelSize);
+        range.array_of_unicode_codepoints = allCodepoints.data();
+        range.num_chars = int(allCodepoints.size());
+        range.chardata_for_range = next.packedChars.data();
+        auto result = packFont(next, fontBuffer.data(), range);
+        if (result == FontPackResult::Complete) {
+            std::swap(gen.packCtx, next.packCtx);
+            gen.pixels.swap(next.pixels);
+            gen.packedChars.swap(next.packedChars);
+            gen.atlasWidth = gen.atlasHeight = dim;
+            gen.dirty = true;
+            gen.packVersion++;
+            return true;
+        }
+        if (result == FontPackResult::NoMemory) { reportMemoryFailure(); return false; }
+        if (dim == maxAtlasDim) return false;
     }
-
-    std::vector<int> allCodepoints(gen.bakedCodepoints.begin(), gen.bakedCodepoints.end());
-
-    stbtt_pack_range range{};
-    range.font_size = (float)gen.pixelSize;
-    range.array_of_unicode_codepoints = allCodepoints.data();
-    range.num_chars = (int)allCodepoints.size();
-    range.chardata_for_range = gen.packedChars.data();
-
-    int ok = stbtt_PackFontRanges(&gen.packCtx, fontBuffer.data(), 0, &range, 1);
-    gen.dirty = true;
-    gen.packVersion++;
-    if (!ok) growAndRepackAll(gen);
 }
 
 void FontAtlas::bakeCodepoints(FontGeneration &gen, const std::vector<uint32_t> &newCodepoints) {
-    std::vector<int> toBake;
-    toBake.reserve(newCodepoints.size());
-
-    for (uint32_t cp : newCodepoints) {
-        if (gen.codepointIndex.find(cp) != gen.codepointIndex.end()) continue;
-
-        if (stbtt_FindGlyphIndex(&info, (int)cp) == 0) {
-            gen.codepointIndex[cp] = -1; // known-missing sentinel
-            continue;
+    if (newCodepoints.empty()) return;
+    const size_t oldSize = gen.bakedCodepoints.size();
+#ifdef SE_FONT_RECOVER_OOM
+    try {
+#endif
+        std::vector<int> toBake;
+        toBake.reserve(std::min<size_t>(newCodepoints.size(), 256));
+        for (uint32_t cp : newCodepoints) {
+            if (gen.codepointIndex.find(cp) != gen.codepointIndex.end()) continue;
+            if (std::find(toBake.begin(), toBake.end(), int(cp)) != toBake.end()) continue;
+            if (stbtt_FindGlyphIndex(&info, int(cp)) == 0) {
+                gen.codepointIndex[cp] = -1;
+                continue;
+            }
+            toBake.push_back(int(cp));
         }
-        toBake.push_back((int)cp);
+        if (toBake.empty()) { gen.retryPending = false; return; }
+        // Allocate the lookup entries first; publishing them after rasterization cannot fail.
+        auto nextIndex = gen.codepointIndex;
+        for (size_t i = 0; i < toBake.size(); ++i) nextIndex[uint32_t(toBake[i])] = int(oldSize + i);
+        gen.bakedCodepoints.reserve(oldSize + toBake.size());
+        for (int cp : toBake) gen.bakedCodepoints.push_back(uint32_t(cp));
+        gen.packedChars.resize(oldSize + toBake.size());
+        stbtt_pack_range range{};
+        range.font_size = float(gen.pixelSize);
+        range.array_of_unicode_codepoints = toBake.data();
+        range.num_chars = int(toBake.size());
+        range.chardata_for_range = &gen.packedChars[oldSize];
+        auto result = packFont(gen, fontBuffer.data(), range);
+        bool ok = result == FontPackResult::Complete;
+        if (result == FontPackResult::NoRoom) ok = growAndRepackAll(gen);
+        if (!ok) {
+            gen.bakedCodepoints.resize(oldSize);
+            gen.packedChars.resize(oldSize);
+            deferFontRetry(gen);
+            if (result == FontPackResult::NoMemory) reportMemoryFailure();
+            return;
+        }
+        gen.codepointIndex.swap(nextIndex);
+        gen.retryPending = false;
+        memoryWarningReported = false;
+        gen.dirty = true;
+#ifdef SE_FONT_RECOVER_OOM
+    } catch (const std::bad_alloc &) {
+        gen.bakedCodepoints.resize(oldSize);
+        gen.packedChars.resize(oldSize);
+        deferFontRetry(gen);
+        reportMemoryFailure();
     }
-
-    if (toBake.empty()) return;
-
-    size_t oldSize = gen.bakedCodepoints.size();
-    gen.bakedCodepoints.reserve(oldSize + toBake.size());
-    for (int cp : toBake)
-        gen.bakedCodepoints.push_back((uint32_t)cp);
-    gen.packedChars.resize(oldSize + toBake.size());
-
-    stbtt_pack_range range{};
-    range.font_size = (float)gen.pixelSize;
-    range.array_of_unicode_codepoints = toBake.data();
-    range.num_chars = (int)toBake.size();
-    range.chardata_for_range = &gen.packedChars[oldSize];
-
-    int ok = stbtt_PackFontRanges(&gen.packCtx, fontBuffer.data(), 0, &range, 1);
-    if (!ok) {
-        Log::logWarning("FontAtlas::bakeCodepoints: stbtt_PackFontRanges failed for bucket=" + std::to_string(gen.pixelSize) + " atlas=" + std::to_string(gen.atlasWidth) + "x" + std::to_string(gen.atlasHeight) + " toBakeCount=" + std::to_string(toBake.size()) + " calling growAndRepackAll");
-        growAndRepackAll(gen);
-    }
-
-    for (size_t i = 0; i < toBake.size(); ++i) {
-        gen.codepointIndex[(uint32_t)toBake[i]] = (int)(oldSize + i);
-    }
-    gen.dirty = true;
+#endif
 }
 
 FontGeneration &FontAtlas::ensureGeneration(int bucket, const std::vector<uint32_t> &codepoints) {
-    auto it = generations.find(bucket);
-    if (it == generations.end()) {
-        auto [inserted, ok] = generations.try_emplace(bucket);
-        it = inserted;
-        FontGeneration &gen = it->second;
-
-        gen.pixelSize = bucket;
-        float scale = stbtt_ScaleForPixelHeight(&info, (float)bucket);
-        int ascent, descent, lineGap;
-        stbtt_GetFontVMetrics(&info, &ascent, &descent, &lineGap);
-        gen.ascent = (float)ascent * scale;
-        gen.descent = (float)descent * scale;
-        gen.lineGap = (float)lineGap * scale;
-
-        int initialDim = bucket <= 64 ? 256 : (bucket <= 128 ? 512 : 1024);
-#if defined(__XBOX__) || defined(__PSP__)
-        if (initialDim > maxAtlasDim) initialDim = maxAtlasDim;
+#ifdef SE_FONT_RECOVER_OOM
+    try {
+        if (unavailableGeneration.pixelSize == bucket && unavailableGeneration.retryPending && unavailableGeneration.retryFrames)
+            return unavailableGeneration;
 #endif
-        gen.atlasWidth = gen.atlasHeight = initialDim;
-        gen.pixels.assign((size_t)initialDim * (size_t)initialDim, 0);
-
-        stbtt_PackBegin(&gen.packCtx, gen.pixels.data(), initialDim, initialDim, 0, 1, nullptr);
-        if (bucket <= 24 && bucket > exactSizeLimit) {
-            stbtt_PackSetOversampling(&gen.packCtx, 2, 2);
-        } else {
-            stbtt_PackSetOversampling(&gen.packCtx, 1, 1);
+        auto [it, inserted] = generations.try_emplace(bucket);
+        FontGeneration &gen = it->second;
+        gen.pixelSize = bucket;
+        if (inserted && unavailableGeneration.pixelSize == bucket && unavailableGeneration.retryPending) {
+            gen.retryPending = true;
+            unavailableGeneration.retryPending = false;
         }
+        gen.idleFrames = 0;
+        if (gen.retryPending && gen.retryFrames) return gen;
+        if (!gen.packCtx.pack_info) {
+            float scale = stbtt_ScaleForPixelHeight(&info, float(bucket));
+            int ascent, descent, lineGap;
+            stbtt_GetFontVMetrics(&info, &ascent, &descent, &lineGap);
+            gen.ascent = float(ascent) * scale;
+            gen.descent = float(descent) * scale;
+            gen.lineGap = float(lineGap) * scale;
+            FontGeneration next;
+            int dim = std::min(bucket <= 64 ? 256 : (bucket <= 128 ? 512 : 1024), maxAtlasDim);
+            next.pixels.assign(size_t(dim) * dim, 0);
+            if (!stbtt_PackBegin(&next.packCtx, next.pixels.data(), dim, dim, 0, 1, nullptr)) {
+                deferFontRetry(gen); reportMemoryFailure(); return gen;
+            }
+            const int oversample = (bucket <= 24 && bucket > exactSizeLimit) ? 2 : 1;
+            stbtt_PackSetOversampling(&next.packCtx, oversample, oversample);
+            gen.pixels.swap(next.pixels);
+            std::swap(gen.packCtx, next.packCtx);
+            gen.atlasWidth = gen.atlasHeight = dim;
+        }
+        bakeCodepoints(gen, codepoints);
+        return gen;
+#ifdef SE_FONT_RECOVER_OOM
+    } catch (const std::bad_alloc &) {
+        reportMemoryFailure();
+        auto it = generations.find(bucket);
+        FontGeneration &fallback = it == generations.end() ? unavailableGeneration : it->second;
+        fallback.pixelSize = bucket;
+        deferFontRetry(fallback);
+        return fallback;
     }
-
-    FontGeneration &gen = it->second;
-    gen.idleFrames = 0;
-    bakeCodepoints(gen, codepoints);
-    return gen;
+#endif
 }
 
 bool FontAtlas::getGlyphQuad(FontGeneration &gen, uint32_t codepoint, float &penX, float &penY, GlyphQuad &out) const {
@@ -206,7 +329,9 @@ bool FontAtlas::getGlyphQuad(FontGeneration &gen, uint32_t codepoint, float &pen
 }
 
 void FontAtlas::tickEviction() {
+    if (unavailableGeneration.retryFrames) --unavailableGeneration.retryFrames;
     for (auto it = generations.begin(); it != generations.end();) {
+        if (it->second.retryFrames) --it->second.retryFrames;
         it->second.idleFrames++;
         if (it->second.idleFrames > evictAfterTicks) {
             it = generations.erase(it);
