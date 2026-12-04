@@ -49,5 +49,7 @@
   "version.prefix.nightly": "Ночная",
   "version.prefix.dev": "Dev. сборка",
   "ui.loading.caching": "Кеширую картики...",
-  "ui.settings.discord": "Статус в Discord"
+  "ui.settings.discord": "Статус в Discord",
+  "ui.settings.onScreenControls": "Экранное управление",
+  "ui.settings.auto": "Авто"
 }
