@@ -182,6 +182,7 @@ SCRATCH_BLOCK_SIGNATURE(control, create_clone_of, {"CLONE_OPTION", BytecodeStack
 SCRATCH_BLOCK(control, delete_this_clone) {
     if (!sprite->isClone) return BlockResult::CONTINUE;
     sprite->toDelete = true;
+    BlockExecutor::spritesPendingDelete = true;
     for (ScriptThread *t : BlockExecutor::threads) {
         if (t->sprite == sprite) t->finished = true;
     }

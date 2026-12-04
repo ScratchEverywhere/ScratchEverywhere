@@ -1,5 +1,6 @@
 #include "bytecode_executor.hpp"
 #include <cstdio>
+#include <map>
 #ifdef SE_JIT
 #include "bytecode_jit.hpp"
 #endif
@@ -12,11 +13,33 @@
 #include <cstdint>
 #include <log.hpp>
 #include <random>
+#include <replay.hpp>
 #ifdef ENABLE_AUDIO
 #include <audiostack.hpp>
 #endif
 
 std::vector<BytecodeThread *> BytecodeExecutor::threads;
+int64_t BytecodeExecutor::fastPassesLeft = -1;
+uint64_t BytecodeExecutor::fastPassesTaken = 0;
+Timer *BytecodeExecutor::fastPassTimer = nullptr;
+double BytecodeExecutor::fastPassWorkMs = 0;
+
+bool BytecodeExecutor::fastPass(const BytecodeThread &thread) {
+    if (threads.size() != 1 || threads[0] != &thread || !BlockExecutor::threads.empty() || Scratch::shouldStop) return false;
+    if (thread.finished || thread.escapedToLegacy || thread.killed) return false;
+    if (fastPassesLeft >= 0) {
+        if (fastPassesLeft == 0) return false;
+        fastPassesLeft--;
+        fastPassesTaken++;
+        return true;
+    }
+    if (fastPassTimer == nullptr) return false;
+    if (Scratch::forceRedraw && !Scratch::turbo) return false;
+    if (fastPassTimer->getTimeMsDouble() >= fastPassWorkMs) return false;
+    if (Scratch::turbo) Scratch::forceRedraw = false;
+    Replay::recordPass();
+    return true;
+}
 
 static BytecodeThread *runningThread = nullptr;
 
@@ -130,11 +153,48 @@ static uint64_t fastRandomNext() {
     return randState0 + randState1;
 }
 
+void fastRandomSeed(uint64_t seed) {
+    auto mix = [&seed]() {
+        uint64_t z = (seed += 0x9E3779B97F4A7C15ULL);
+        z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
+        z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
+        return z ^ (z >> 31);
+    };
+    randState0 = mix() | 1;
+    randState1 = mix() | 2;
+}
+
+static bool sfc32Active = false;
+static uint32_t sfc32A = 0, sfc32B = 0, sfc32C = 0, sfc32D = 0;
+
+static uint32_t sfc32Next() {
+    uint32_t t = sfc32A + sfc32B;
+    sfc32A = sfc32B ^ (sfc32B >> 9);
+    sfc32B = sfc32C + (sfc32C << 3);
+    sfc32C = (sfc32C << 21) | (sfc32C >> 11);
+    sfc32D += 1;
+    t += sfc32D;
+    sfc32C += t;
+    return t;
+}
+
+void fastRandomSeedSfc32(uint32_t seed) {
+    sfc32A = 0x9e3779b9u;
+    sfc32B = 0x243f6a88u;
+    sfc32C = 0xb7e15162u;
+    sfc32D = seed;
+    for (int i = 0; i < 16; i++)
+        sfc32Next();
+    sfc32Active = true;
+}
+
 double fastRandomDouble() {
+    if (sfc32Active) return static_cast<double>(sfc32Next()) * (1.0 / 4294967296.0);
     return static_cast<double>(fastRandomNext() >> 11) * (1.0 / 9007199254740992.0);
 }
 
 uint64_t fastRandomBelow(uint64_t bound) {
+    if (sfc32Active) return (static_cast<uint64_t>(sfc32Next()) * bound) >> 32;
     return fastRandomNext() % bound;
 }
 
@@ -329,11 +389,46 @@ bool valuesEqual(const Value &a, const Value &b) { return a == b; }
 size_t findInList(const std::vector<Value> &items, const Value &target) {
     double wanted;
     if (target.plainNumber(wanted)) {
+        const bool textCanMatch = std::isinf(wanted);
         for (size_t i = 0; i < items.size(); i++) {
             const Value &existing = items[i];
-            if (existing.isDouble() && !existing.isNaN() ? existing.numberRaw() == wanted : existing == target) return i;
+            if (existing.isDouble() && !existing.isNaN()) {
+                if (existing.numberRaw() == wanted) return i;
+                continue;
+            }
+            if (existing.isString() && !textCanMatch && !existing.isNumeric()) continue;
+            if (existing == target) return i;
         }
         return items.size();
+    }
+    if (target.isString() && !target.isNumeric()) {
+        const std::string &text = StringPool::get(target.stringId());
+        if (text.empty()) {
+            for (size_t i = 0; i < items.size(); i++) {
+                const Value &existing = items[i];
+                if (existing.isString()) {
+                    if (existing.stringId() == target.stringId()) return i;
+                } else if (!existing.isDouble() && existing == target) {
+                    return i;
+                }
+            }
+            return items.size();
+        }
+        const unsigned char first = text.empty() ? 0 : static_cast<unsigned char>(text.front());
+        const bool plainText = (first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z');
+        if (plainText && first != 'i' && first != 'I' && first != 'n' && first != 'N') {
+            for (size_t i = 0; i < items.size(); i++) {
+                const Value &existing = items[i];
+                if (existing.isString()) {
+                    if (existing.stringId() == target.stringId() || Math::caseInsensitiveEqual(StringPool::get(existing.stringId()), text)) return i;
+                } else if (existing.isDouble()) {
+                    continue;
+                } else if (existing == target) {
+                    return i;
+                }
+            }
+            return items.size();
+        }
     }
     for (size_t i = 0; i < items.size(); i++) {
         if (items[i] == target) return i;
@@ -570,6 +665,11 @@ bool tryPositionalReturning(BytecodeThread &thread, const BytecodePositionalFn &
         thread.boolStack.push_back(fn.spriteS_b(thread.sprite, a));
         return true;
     }
+    if (fn.spriteV_b && count == 1 && returnKind == BytecodeStackKind::Boolean && kinds[start] == BytecodeStackKind::Value) {
+        const Value a = popValue(thread, BytecodeStackKind::Value);
+        thread.boolStack.push_back(fn.spriteV_b(thread.sprite, a));
+        return true;
+    }
     return false;
 }
 
@@ -605,6 +705,68 @@ void applyEffect(Sprite *sprite, BytecodeEffect effect, double amount, bool set)
         break;
     }
     if (sprite->visible) Scratch::forceRedraw = true;
+}
+
+void goToFrontBack(Sprite *sprite, uint32_t mode) {
+    if (sprite->isStage) return;
+    int currentIndex = (static_cast<int>(Scratch::sprites.size()) - 1) - sprite->layer;
+    int targetIndex = mode == 0 ? 0 : (static_cast<int>(Scratch::sprites.size()) - 2);
+    if (currentIndex != targetIndex) {
+        if (targetIndex < currentIndex) {
+            std::rotate(Scratch::sprites.begin() + targetIndex, Scratch::sprites.begin() + currentIndex, Scratch::sprites.begin() + currentIndex + 1);
+        } else {
+            std::rotate(Scratch::sprites.begin() + currentIndex, Scratch::sprites.begin() + currentIndex + 1, Scratch::sprites.begin() + targetIndex + 1);
+        }
+        sortSpritesAfterReorder(std::min(currentIndex, targetIndex), std::max(currentIndex, targetIndex));
+    }
+}
+
+void goLayers(Sprite *sprite, double num, uint32_t mode) {
+    if (sprite->isStage) return;
+    double signedNum = mode == 0 ? num : -num;
+    int spriteCount = static_cast<int>(Scratch::sprites.size());
+    int shift;
+    if (std::isnan(signedNum)) shift = 0;
+    else if (signedNum >= spriteCount) shift = spriteCount;
+    else if (signedNum <= -spriteCount) shift = -spriteCount;
+    else shift = static_cast<int>(std::floor(signedNum));
+
+    int currentIndex = (static_cast<int>(Scratch::sprites.size()) - 1) - sprite->layer;
+    int targetIndex = std::clamp<int>(currentIndex - shift, 0, static_cast<int>(Scratch::sprites.size()) - 2);
+
+    if (targetIndex != currentIndex) {
+        if (targetIndex < currentIndex) {
+            std::rotate(Scratch::sprites.begin() + targetIndex, Scratch::sprites.begin() + currentIndex, Scratch::sprites.begin() + currentIndex + 1);
+        } else {
+            std::rotate(Scratch::sprites.begin() + currentIndex, Scratch::sprites.begin() + currentIndex + 1, Scratch::sprites.begin() + targetIndex + 1);
+        }
+        sortSpritesAfterReorder(std::min(currentIndex, targetIndex), std::max(currentIndex, targetIndex));
+    }
+}
+
+double currentDateTime(uint32_t which) {
+    switch (which) {
+    case 0:
+        return TimeSE::getYear();
+    case 1:
+        return TimeSE::getMonth();
+    case 2:
+        return TimeSE::getDay();
+    case 3:
+        return TimeSE::getDayOfWeek();
+    case 4:
+        return TimeSE::getHours();
+    case 5:
+        return TimeSE::getMinutes();
+    case 6:
+        return TimeSE::getSeconds();
+    }
+    return 0;
+}
+
+void setMonitorVisible(BytecodeThread &thread, bool list, BytecodeIndex slot, bool visible) {
+    auto it = Render::monitors.find(list ? listIdAt(thread, slot) : variableIdAt(thread, slot));
+    if (it != Render::monitors.end()) it->second.visible = visible;
 }
 
 double mathOpApply(BytecodeMathOp op, double value) {
@@ -955,15 +1117,13 @@ void BytecodeExecutor::runThread(BytecodeThread &thread) {
 
             SE_CASE(ShowListMonitor)
             SE_CASE_ALIAS(HideListMonitor) {
-                auto it = Render::monitors.find(listIdAt(thread, instr.a));
-                if (it != Render::monitors.end()) it->second.visible = (instr.op == BytecodeOp::ShowListMonitor);
+                setMonitorVisible(thread, true, instr.a, instr.op == BytecodeOp::ShowListMonitor);
                 thread.pc++;
                 SE_NEXT();
             }
             SE_CASE(ShowVariableMonitor)
             SE_CASE_ALIAS(HideVariableMonitor) {
-                auto it = Render::monitors.find(variableIdAt(thread, instr.a));
-                if (it != Render::monitors.end()) it->second.visible = (instr.op == BytecodeOp::ShowVariableMonitor);
+                setMonitorVisible(thread, false, instr.a, instr.op == BytecodeOp::ShowVariableMonitor);
                 thread.pc++;
                 SE_NEXT();
             }
@@ -1616,47 +1776,14 @@ void BytecodeExecutor::runThread(BytecodeThread &thread) {
             }
 
             SE_CASE(GoToFrontBack) {
-                Sprite *sprite = thread.sprite;
-                if (!sprite->isStage) {
-                    int currentIndex = (static_cast<int>(Scratch::sprites.size()) - 1) - sprite->layer;
-                    int targetIndex = instr.b == 0 ? 0 : (static_cast<int>(Scratch::sprites.size()) - 2);
-                    if (currentIndex != targetIndex) {
-                        if (targetIndex < currentIndex) {
-                            std::rotate(Scratch::sprites.begin() + targetIndex, Scratch::sprites.begin() + currentIndex, Scratch::sprites.begin() + currentIndex + 1);
-                        } else {
-                            std::rotate(Scratch::sprites.begin() + currentIndex, Scratch::sprites.begin() + currentIndex + 1, Scratch::sprites.begin() + targetIndex + 1);
-                        }
-                        sortSpritesAfterReorder(std::min(currentIndex, targetIndex), std::max(currentIndex, targetIndex));
-                    }
-                }
+                goToFrontBack(thread.sprite, instr.b);
                 thread.pc++;
                 SE_NEXT();
             }
             SE_CASE(GoForwardBackwardLayers) {
-                Sprite *sprite = thread.sprite;
                 double num = thread.numberStack.back();
                 thread.numberStack.pop_back();
-                if (!sprite->isStage) {
-                    double signedNum = instr.b == 0 ? num : -num;
-                    int spriteCount = static_cast<int>(Scratch::sprites.size());
-                    int shift;
-                    if (std::isnan(signedNum)) shift = 0;
-                    else if (signedNum >= spriteCount) shift = spriteCount;
-                    else if (signedNum <= -spriteCount) shift = -spriteCount;
-                    else shift = static_cast<int>(std::floor(signedNum));
-
-                    int currentIndex = (static_cast<int>(Scratch::sprites.size()) - 1) - sprite->layer;
-                    int targetIndex = std::clamp<int>(currentIndex - shift, 0, static_cast<int>(Scratch::sprites.size()) - 2);
-
-                    if (targetIndex != currentIndex) {
-                        if (targetIndex < currentIndex) {
-                            std::rotate(Scratch::sprites.begin() + targetIndex, Scratch::sprites.begin() + currentIndex, Scratch::sprites.begin() + currentIndex + 1);
-                        } else {
-                            std::rotate(Scratch::sprites.begin() + currentIndex, Scratch::sprites.begin() + currentIndex + 1, Scratch::sprites.begin() + targetIndex + 1);
-                        }
-                        sortSpritesAfterReorder(std::min(currentIndex, targetIndex), std::max(currentIndex, targetIndex));
-                    }
-                }
+                goLayers(thread.sprite, num, instr.b);
                 thread.pc++;
                 SE_NEXT();
             }
@@ -1688,30 +1815,7 @@ void BytecodeExecutor::runThread(BytecodeThread &thread) {
             SE_NEXT();
 
             SE_CASE(CurrentDateTime) {
-                double result = 0;
-                switch (instr.b) {
-                case 0:
-                    result = TimeSE::getYear();
-                    break;
-                case 1:
-                    result = TimeSE::getMonth();
-                    break;
-                case 2:
-                    result = TimeSE::getDay();
-                    break;
-                case 3:
-                    result = TimeSE::getDayOfWeek();
-                    break;
-                case 4:
-                    result = TimeSE::getHours();
-                    break;
-                case 5:
-                    result = TimeSE::getMinutes();
-                    break;
-                case 6:
-                    result = TimeSE::getSeconds();
-                    break;
-                }
+                double result = currentDateTime(instr.b);
                 thread.numberStack.push_back(result);
                 thread.pc++;
                 SE_NEXT();
@@ -1983,4 +2087,28 @@ void BytecodeExecutor::runThreads() {
         if (Scratch::shouldStop) return;
         i++;
     }
+}
+
+void bytecodeApplyEffect(Sprite *sprite, uint32_t effect, double amount, bool set) {
+    applyEffect(sprite, static_cast<BytecodeEffect>(effect), amount, set);
+}
+
+void bytecodeGoToFrontBack(Sprite *sprite, uint32_t mode) {
+    goToFrontBack(sprite, mode);
+}
+
+void bytecodeGoLayers(Sprite *sprite, double amount, uint32_t mode) {
+    goLayers(sprite, amount, mode);
+}
+
+void bytecodeSetMonitorVisible(BytecodeThread &thread, bool list, BytecodeIndex slot, bool visible) {
+    setMonitorVisible(thread, list, slot, visible);
+}
+
+Value bytecodeListValue(BytecodeThread &thread, BytecodeIndex slot) {
+    return BlockExecutor::getListValue(listIdAt(thread, slot), thread.sprite);
+}
+
+double bytecodeCurrentDateTime(uint32_t which) {
+    return currentDateTime(which);
 }

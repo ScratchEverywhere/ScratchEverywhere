@@ -133,6 +133,7 @@ class Emitter {
     std::vector<int32_t> promotedIndex_;
     std::vector<bool> stringWritten_;
     std::vector<bool> fused_;
+    BytecodeIndex fusedStringToValue_ = invalidBytecodeIndex;
     BytecodeIndex fuseEnd_ = 0;
 
     AbsState state_;
@@ -320,10 +321,13 @@ class Emitter {
 
     void addCold(std::function<void()> fn) {
         const Region *region = active_;
-        cold_.push_back([this, region, fn = std::move(fn)]() {
+        InlineInstance *inlined = inline_;
+        cold_.push_back([this, region, inlined, fn = std::move(fn)]() {
             active_ = region;
+            inline_ = inlined;
             fn();
             active_ = nullptr;
+            inline_ = nullptr;
         });
     }
 
@@ -418,6 +422,7 @@ class Emitter {
     void prepareHir();
     std::vector<InlineInfo> inlineInfo_;
     InlineInstance *inline_ = nullptr;
+    std::deque<InlineInstance> inlineInstances_;
     bool inlineAbort_ = false;
     uint32_t inlineReserveNumbers_ = 0, inlineReserveBooleans_ = 0, inlineReserveValues_ = 0;
     void computeInlinable();
@@ -436,16 +441,17 @@ class Emitter {
     bool topNumberNonNan(BytecodeIndex pc) const;
     bool boxedNumberNonNan(BytecodeIndex pc) const;
 
-    void guardNanWrite(lir::Int reg, BytecodeIndex next, uint32_t k) {
-        lir::Jump *nan = lir::emitFCmp(c_, lir::UNORDERED, reg, 0, reg, 0);
-        if (code_.strictNaN[k]) {
-            const AbsState exitState = state_;
-            addCold([this, nan, next, exitState]() {
-                lir::setLabel(nan, lir::emitLabel(c_));
-                emitExitAt(next, static_cast<uint32_t>(BytecodeJit::Result::Interpret), exitState);
-            });
-            return;
+    bool strictVarOperand(BytecodeIndex compare) const {
+        for (BytecodeIndex q = compare >= 2 ? compare - 2 : 0; q < compare; q++) {
+            const BytecodeInstruction &push = chunk_.instructions[q];
+            if (push.op == BytecodeOp::PushVarValue && push.a < promotedIndex_.size() && promotedIndex_[push.a] >= 0 && code_.strictNaN[promotedIndex_[push.a]]) return true;
         }
+        return false;
+    }
+
+    void guardNanWrite(lir::Int reg, BytecodeIndex next, uint32_t k) {
+        (void)next;
+        lir::Jump *nan = lir::emitFCmp(c_, lir::UNORDERED, reg, 0, reg, 0);
         lir::Label *back = lir::emitLabel(c_);
         addCold([this, nan, back, k]() {
             lir::setLabel(nan, lir::emitLabel(c_));
@@ -477,12 +483,14 @@ class Emitter {
         emitReload();
     }
     void findRegions();
+    bool leavesScript(BytecodeIndex pc, BytecodeIndex tail) const;
 
     void resetState(BytecodeIndex pc);
     bool stateUnknown_ = false;
     bool stateFromBlockParameters(BytecodeIndex pc, AbsState &out) const;
     AbsState stateAfterPop(const AbsState &s) const { return s; }
-    void emitExitAt(BytecodeIndex pc, uint32_t result, const AbsState &state);
+    void emitExitAt(BytecodeIndex pc, uint32_t result, const AbsState &state, bool suppressReentry = false);
+    void emitIsland(BytecodeIndex pc, const BytecodeInstruction &instr);
     void emitJumpTo(lir::Jump *jump, BytecodeIndex target, const AbsState &stateAtTarget, bool backEdge);
     void emitBackEdgeThenJump(BytecodeIndex target, const AbsState &stateAtTarget);
     void emitInstruction(BytecodeIndex pc);

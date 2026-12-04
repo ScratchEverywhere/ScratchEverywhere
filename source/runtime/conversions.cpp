@@ -2,6 +2,12 @@
 #include <cctype>
 
 double Conversions::stringToNumber(std::string_view s) {
+    size_t i = 0;
+    while (i < s.size() && (s[i] == ' ' || (s[i] >= '\t' && s[i] <= '\r')))
+        i++;
+    if (i == s.size()) return 0;
+    const unsigned char c = static_cast<unsigned char>(s[i]);
+    if (c < 0x80 && !(c >= '0' && c <= '9') && c != '+' && c != '-' && c != '.' && c != 'I') return 0;
     return Math::parseNumber(s).value_or(0);
 }
 

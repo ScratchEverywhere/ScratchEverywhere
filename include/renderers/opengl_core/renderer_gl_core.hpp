@@ -19,6 +19,13 @@
 #define SE_GL_FRAG_PRECISION ""
 #endif
 
+struct SpriteUniforms {
+    GLint projection = -1, model = -1, tex = -1, opacity = -1, brightness = -1;
+    GLint color = -1, fisheye = -1, whirl = -1, pixelate = -1, mosaic = -1, texSize = -1;
+};
+
+const SpriteUniforms &getSpriteUniforms();
+
 class SE_EXPORT Renderer_GLCore : public Renderer {
   public:
     Renderer_GLCore();

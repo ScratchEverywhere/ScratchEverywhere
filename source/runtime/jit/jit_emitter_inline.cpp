@@ -27,7 +27,7 @@ void Emitter::computeInlinable() {
     inlineInfo_.assign(procedures, InlineInfo{});
     static const bool enabled = [] {
         const char *env = std::getenv("SE_JIT_INLINE");
-        return env != nullptr && std::string(env) != "0";
+        return env == nullptr || std::string(env) != "0";
     }();
     if (!enabled) return;
 
@@ -86,7 +86,7 @@ void Emitter::computeInlinable() {
                     if (instr.op == BytecodeJitIR::Op::Call && instr.a < procedures) shape.callees.push_back(instr.a);
                 }
                 for (BytecodeIndex pc = block.startPc; ok && pc < block.endPc; pc++) {
-                    if (!plan_.supported[pc]) {
+                    if (!plan_.supported[pc] || plan_.islandAt(pc)) {
                         ok = false;
                     }
                     BytecodeAbstractState at;
@@ -246,7 +246,7 @@ bool Emitter::emitInlineCall(BytecodeIndex pc, const BytecodeInstruction &instr,
         }
     }
 
-    InlineInstance instance;
+    InlineInstance &instance = inlineInstances_.emplace_back();
     instance.argBase = argBase;
     instance.argCount = argc;
     instance.wantsValue = wantsValue;

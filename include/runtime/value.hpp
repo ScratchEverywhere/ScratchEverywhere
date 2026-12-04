@@ -63,7 +63,32 @@ class SE_EXPORT StringPool {
     static void ensureUtf16(Entry &entry);
     static void computeNumeric(Entry &entry);
 
-    static std::deque<Entry> &storageRef();
+    class EntryStore {
+      public:
+        static constexpr size_t chunkBits = 9;
+        static constexpr size_t chunkSize = size_t{1} << chunkBits;
+        EntryStore() { push_back(Entry{"", 1}); }
+        EntryStore(const EntryStore &) = delete;
+        EntryStore &operator=(const EntryStore &) = delete;
+        Entry &operator[](size_t i) { return chunks_[i >> chunkBits][i & (chunkSize - 1)]; }
+        size_t size() const { return size_; }
+        void push_back(Entry &&e) {
+            const size_t chunk = size_ >> chunkBits;
+            if (chunk >= chunks_.size()) chunks_.emplace_back(new Entry[chunkSize]);
+            chunks_[chunk][size_ & (chunkSize - 1)] = std::move(e);
+            ++size_;
+        }
+        void clear() {
+            for (size_t i = 0; i < size_; ++i)
+                (*this)[i] = Entry{};
+            size_ = 0;
+        }
+
+      private:
+        std::vector<std::unique_ptr<Entry[]>> chunks_;
+        size_t size_ = 0;
+    };
+    static EntryStore &storageRef();
     static std::unordered_map<Key, uint32_t, KeyHash, KeyEqual> &lookupRef();
     static std::vector<uint32_t> &freeListRef();
     static std::array<uint32_t, 128> &asciiIdsRef();
@@ -75,6 +100,7 @@ class SE_EXPORT StringPool {
     static const std::string &get(uint32_t id);
 
     static size_t utf16Length(uint32_t id);
+    static void utf16LetterAt(uint32_t id, double index, std::string &out);
     static std::string utf16CharAt(uint32_t id, size_t index);
     static uint32_t utf16CharId(uint32_t id, size_t index);
 
