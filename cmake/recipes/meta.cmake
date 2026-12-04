@@ -13,3 +13,14 @@ set(CATALOG_RECIPES
     sljit:sljit.cmake
     metal-cpp:metal-cpp.cmake
 )
+
+if(XODK)
+    list(APPEND CATALOG_RECIPES
+        stb_truetype:stb_truetype.cmake
+        stb_image:stb_image.cmake
+        stb_vorbis:stb_vorbis.cmake
+        dr_libs:dr_libs.cmake
+        tsf:tsf.cmake
+        dtc:dtc.cmake
+    )
+endif()

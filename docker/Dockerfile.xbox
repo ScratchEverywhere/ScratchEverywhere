@@ -1,21 +1,81 @@
+# syntax=docker/dockerfile:1
 FROM debian:trixie@sha256:913f6706df59a68922d1dd08f78c2476560a8d367897200a6005b00e5f67c2d5 AS sdk_builder
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential cmake ninja-build git curl unzip ca-certificates python3 binutils xz-utils patch && \
+    rm -rf /var/lib/apt/lists/*
+ENV XODK_ROOT=/opt/xodk-v0.1.3/production XODK_LLVM=/opt/xodk-v0.1.3/llvm
+WORKDIR /opt/xodk-v0.1.3
+RUN <<'SH'
+set -eu
+curl -fL --retry 3 -o xodk.zip https://github.com/kooscode/xodk/releases/download/v0.1.3/xodk_v0.1.3_linux_x86_64.zip
+curl -fL --retry 3 -o llvm.tar.xz https://github.com/llvm/llvm-project/releases/download/llvmorg-21.1.8/LLVM-21.1.8-Linux-X64.tar.xz
+printf '%s\n' '83595f0e0199fa6b42e41b764486c247b932122cbba8d2d1a22e1e796fce49f1  xodk.zip' 'b3b7f2801d15d50736acea3c73982994d025b01c2f035b91ae3b49d1b575732b  llvm.tar.xz' | sha256sum -c -
+unzip -q xodk.zip -d official
+cp -a "$(dirname "$(find official -name xodk.mk)")" production
+mkdir llvm
+tar -xJf llvm.tar.xz --strip-components=1 -C llvm --wildcards \
+    '*/bin/clang' '*/bin/clang++' '*/bin/clang-21' '*/bin/clang-cl' \
+    '*/bin/lld' '*/bin/lld-link' '*/bin/ld.lld' '*/bin/llvm-ar' '*/bin/llvm-ranlib' \
+    '*/bin/llvm-objcopy' '*/bin/llvm-strip' '*/bin/llvm-readobj' '*/bin/llvm-nm' \
+    '*/bin/llvm-objdump' '*/bin/llvm-dlltool' '*/bin/llvm-lib' '*/lib/clang/*'
+rm -rf official xodk.zip llvm.tar.xz
+for input in 'source kooscode/xodk 2df93fdfee59cebdd8bd8b043d60eb8066aee16b' 'mbedtls Mbed-TLS/mbedtls 82e69999f91126589a28b70dd75b69fbcabe2711'; do
+    set -- $input
+    git init -q "$1"
+    git -C "$1" fetch --depth=1 "https://github.com/$2.git" "$3"
+    git -C "$1" checkout -q --detach FETCH_HEAD
+    test "$(git -C "$1" rev-parse HEAD)" = "$3"
+done
+SH
+COPY cmake/patches/xodk-tls-timeout.patch /tmp/xodk-tls-timeout.patch
+RUN <<'SH'
+set -eu
+printf '%s\n' 'bb41edd31ab2c2e144caa86a454687a100f515c211941f72109e26244b3f8fda  production/lib/libxodk.a' | sha256sum -c -
+git -C source apply --check /tmp/xodk-tls-timeout.patch
+git -C source apply /tmp/xodk-tls-timeout.patch
+cp source/src/network/tls/tls.hpp production/include/xodk/network/tls.hpp
+mkdir -p production/timeout-extension
+cp source/src/network/tls/connection.cpp production/timeout-extension/connection.cpp
+"$XODK_ROOT/bin/xodk-c++" -I"$PWD/source/src" -isystem "$PWD/source/src/runtime/win32/include" \
+    -isystem "$PWD/mbedtls/include" -I"$PWD/source/make/mbedtls" \
+    '-DMBEDTLS_CONFIG_FILE="xodk_mbedtls_config.h"' \
+    -c production/timeout-extension/connection.cpp -o production/timeout-extension/connection.cpp.o
+"$XODK_LLVM/bin/llvm-ar" d production/lib/libxodk.a connection.cpp.o
+"$XODK_LLVM/bin/llvm-ar" r production/lib/libxodk.a production/timeout-extension/connection.cpp.o
+hash=$(sha256sum production/lib/libxodk.a); hash=${hash%% *}
+printf '{"base_commit":"2df93fdfee59cebdd8bd8b043d60eb8066aee16b","patch":"public TLS SetTimeout; no other SDK objects replaced","libxodk_sha256":"%s","llvm_version":"21.1.8"}\n' "$hash" > production/SE-TIMEOUT-EXTENSION.json
+SH
+
+FROM sdk_builder AS main_builder
 ENV CATALOG_NON_INTERACTIVE=1
 ARG JOBS=2
-ENV JOBS=${JOBS}
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential cmake ninja-build git ca-certificates python3 binutils xz-utils patch && \
-    rm -rf /var/lib/apt/lists/*
-WORKDIR /app
-COPY scripts/xodk/acquire-sdk.py scripts/xodk/build-sdk-timeout.py /app/scripts/xodk/
-RUN python3 scripts/xodk/acquire-sdk.py --output /opt/xodk-v0.1.3
-ENV XODK_ROOT=/opt/xodk-v0.1.3/production
-ENV XODK_LLVM=/opt/xodk-v0.1.3/llvm
-FROM sdk_builder AS main_builder
-WORKDIR /app
-COPY . .
 ARG SE_BUILD_COMMIT
 ARG SE_BUILD_CHANNEL=nightly
-ENV SE_BUILD_COMMIT=${SE_BUILD_COMMIT} SE_BUILD_CHANNEL=${SE_BUILD_CHANNEL}
-RUN test -n "$SE_BUILD_COMMIT" && scripts/ci/build-console.sh xbox /app/build-xbox
+WORKDIR /app
+COPY . .
+RUN test -n "$SE_BUILD_COMMIT" && \
+    cmake -S . -B build-xbox -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/xodk-toolchain.cmake \
+      -DCMAKE_BUILD_TYPE=Release -DCATALOG_CACHE_DIR=/app/build-xbox/.cache/catalog \
+      -DSE_BUILD_COMMIT="$SE_BUILD_COMMIT" -DSE_BUILD_CHANNEL="$SE_BUILD_CHANNEL" \
+      -DSE_RENDERER=xbox -DSE_WINDOWING=xbox -DSE_AUDIO_ENGINE=xbox \
+      -DSE_AUDIO=ON -DSE_JIT=ON -DSE_DOWNLOAD=ON -DSE_CLOUDVARS=ON -DSE_DECTALK=ON \
+      -DSE_MENU=ON -DSE_SVG=ON -DSE_BITMAP=ON -DSE_CUSTOM_EXTENSIONS=ON -DSE_BUNDLE=ON \
+      -DSE_SMART_TEXTURES=OFF -DSE_XODK_ALLOW_TEST_ENTROPY=OFF && \
+    cmake --build build-xbox -j "$JOBS"
+RUN <<'SH'
+set -eu
+mkdir -p build-xbox/dist/title build-xbox/dist/symbols build-xbox/dist/licenses/dependencies
+cp build-xbox/xbox/* build-xbox/dist/title/
+cp build-xbox/scratch-xbox.iso build-xbox/dist/
+cp build-xbox/scratch-xbox.exe build-xbox/scratch-xbox-symbols.elf build-xbox/version_config.h build-xbox/CMakeCache.txt build-xbox/dist/symbols/
+cp LICENSE build-xbox/dist/ScratchEverywhere-LICENSE.txt
+cp "$XODK_ROOT/THIRD_PARTY.md" build-xbox/dist/XODK-THIRD-PARTY.md
+cp -a "$XODK_ROOT/LICENSES" build-xbox/dist/licenses/XODK
+cp "$XODK_ROOT/SE-TIMEOUT-EXTENSION.json" build-xbox/dist/SDK-TIMEOUT-EXTENSION.json
+cp gfx/ingame/fonts/ScratchSavers-OFL.txt build-xbox/dist/licenses/
+find build-xbox/.cache/catalog build-xbox/_deps_cache -type f \( -iname 'license*' -o -iname 'copying*' -o -iname 'copyright*' -o -iname 'unlicense*' \) -exec cp --parents '{}' build-xbox/dist/licenses/dependencies/ \;
+cd build-xbox/dist
+find . -type f ! -name SHA256SUMS.txt -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt
+SH
 FROM scratch AS exporter
 COPY --from=main_builder /app/build-xbox/dist/ /
