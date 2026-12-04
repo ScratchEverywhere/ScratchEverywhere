@@ -43,10 +43,13 @@
   "version.prefix.nightly": "Nightly",
   "ui.settings.runtime": "Runtime",
   "ui.settings.renderer": "",
-  "ui.settings.windowing": "",
-  "ui.settings.audioEngine": "",
-  "ui.loading.caching": "",
-  "ui.popup.bytecodeCacheTooNew": "",
-  "version.prefix.alpha": "",
-  "version.prefix.dev": ""
+  "ui.settings.windowing": "Backend pentru Fereastră",
+  "ui.settings.audioEngine": "Backend de Audio",
+  "ui.loading.caching": "Cache grafic",
+  "ui.popup.bytecodeCacheTooNew": "Proiectul ăsta deschis este de la o versiune mai noua de Scratch Everywhere!, te rog deschide dinou sau folosește versiunea închisă.",
+  "version.prefix.alpha": "Versiune Alfa",
+  "version.prefix.dev": "Versiune Developer",
+  "ui.settings.onScreenControls": "Controale pe Ecran",
+  "ui.settings.auto": "AUTO",
+  "ui.settings.discord": "Prezentare pe Discord"
 }
