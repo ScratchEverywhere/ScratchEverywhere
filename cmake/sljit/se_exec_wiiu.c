@@ -18,7 +18,7 @@ static volatile int helperRunning = 0;
 static volatile OSCodegenSecMode requestedMode;
 static volatile int requestResult;
 
-static int helperMain(int argc, void *argv) {
+static int helperMain(int argc, const char **argv) {
     (void)argc;
     (void)argv;
     for (;;) {
@@ -38,7 +38,7 @@ static int start_helper(void) {
     }
     OSInitEvent(&requestEvent, false, OS_EVENT_MODE_AUTO);
     OSInitEvent(&doneEvent, false, OS_EVENT_MODE_AUTO);
-    if (!OSCreateThread(&helperThread, helperMain, 0, NULL, helperStack + SE_WIIU_HELPER_STACK, SE_WIIU_HELPER_STACK, 16,
+    if (!OSCreateThread(&helperThread, (OSThreadEntryPointFn)helperMain, 0, NULL, helperStack + SE_WIIU_HELPER_STACK, SE_WIIU_HELPER_STACK, 16,
                         (OSThreadAttributes)(1u << core))) {
         se_exec_fail("could not create the codegen helper thread");
         return 0;
