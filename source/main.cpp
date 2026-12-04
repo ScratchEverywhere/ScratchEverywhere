@@ -451,6 +451,10 @@ int main(int argc, char **argv) {
 #if !defined(__EMSCRIPTEN__) && defined(ENABLE_MENU)
     if (!Unzip::filePath.empty()) {
 #endif
+        if (!MenuManager::initMainMenu()) {
+            exitApp();
+            return 0;
+        }
         if (!MenuManager::loadProject()) {
             if (Unzip::projectOpened == -3) {
 #ifdef __EMSCRIPTEN__
