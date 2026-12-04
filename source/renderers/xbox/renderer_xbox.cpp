@@ -14,6 +14,7 @@
 #include <image.hpp>
 #include <input.hpp>
 #include <log.hpp>
+#include <new>
 #include <math.hpp>
 #include <menuManager.hpp>
 #include <os.hpp>
@@ -771,7 +772,7 @@ static void freeTextureStorage(NV2ATexture *t) {
 }
 
 static void flushRetiredTextures(bool syncGpu) {
-    if (s_retiredTextures.empty()) return;
+    if (s_retiredTextures.empty() && !syncGpu) return;
 
 #ifdef __XBOX__
     if (syncGpu) {
@@ -795,7 +796,8 @@ static void flushRetiredTextures(bool syncGpu) {
 NV2ATexture *Renderer_Xbox::createTexture(int width, int height, uint32_t format, bool swizzled, bool clearStorage) {
     if (width <= 0 || height <= 0) return nullptr;
 
-    auto *tex = new NV2ATexture();
+    auto *tex = new (std::nothrow) NV2ATexture();
+    if (!tex) return nullptr;
     tex->texWidth = width;
     tex->texHeight = height;
     tex->format = format;
@@ -892,7 +894,20 @@ void Renderer_Xbox::destroyTexture(NV2ATexture *&texture) {
 #ifdef __XBOX__
     // The GPU may still be reading this texture from commands already queued this frame: retire it instead of
     // freeing now. (The struct stays allocated until the flush, so the pointer can't be recycled under us.)
+#ifdef XODK
+    try {
+        s_retiredTextures.push_back(texture);
+    } catch (const std::bad_alloc &) {
+        // Retirement itself must work when the heap is exhausted. Drain queued
+        // draws before releasing storage, including when the retire list is empty.
+        flushRetiredTextures(true);
+        freeTextureStorage(texture);
+        texture = nullptr;
+        return;
+    }
+#else
     s_retiredTextures.push_back(texture);
+#endif
     if (s_retiredTextures.size() > 512) {
         flushRetiredTextures(true);
     }

@@ -1,6 +1,11 @@
 #include "text_xbox.hpp"
 #include "renderer_xbox.hpp"
 #include "xgu.h"
+#include "swizzle.h"
+#include <new>
+#ifdef XODK
+#include <xodk/debug/output.hpp>
+#endif
 #include <log.hpp>
 #include <os.hpp>
 #include <runtime.hpp>
@@ -23,74 +28,60 @@ void TextObjectXbox::uploadAtlas(FontGeneration &gen) {
     NV2ATexture *oldTex = static_cast<NV2ATexture *>(gen.backendHandle);
     NV2ATexture *tex = nullptr;
 
-    // On standard 64MB Xbox, prefer 16-bit A4R4G4B4 swizzled to conserve contiguous memory (half the size).
-    // On enhanced 128MB consoles with plenty of RAM, try 32-bit first.
-    const bool try32Bit = OS::isEnhancedPlatform();
-
-    if (try32Bit) {
-        tex = renderer->createTexture(gen.atlasWidth, gen.atlasHeight, XGU_TEXTURE_FORMAT_A8B8G8R8_SWIZZLED, true);
-        if (!tex) {
-            if (oldTex) {
-                renderer->destroyTexture(oldTex);
-                oldTex = nullptr;
-                gen.backendHandle = nullptr;
+    static bool reportedFailure = false;
+#ifdef XODK
+    try {
+#endif
+        // Keep cached text alive until a completely initialized replacement exists.
+        // On 64 MiB consoles the original 16-bit format remains the default.
+        const auto allocate = [&](uint32_t format) {
+            auto *candidate = renderer->createTexture(gen.atlasWidth, gen.atlasHeight, format, true);
+            if (!candidate) {
+                Scratch::freeUnusedCostumeImages();
+                candidate = renderer->createTexture(gen.atlasWidth, gen.atlasHeight, format, true);
             }
-            Scratch::freeUnusedCostumeImages();
-            tex = renderer->createTexture(gen.atlasWidth, gen.atlasHeight, XGU_TEXTURE_FORMAT_A8B8G8R8_SWIZZLED, true);
-        }
+            return candidate;
+        };
+        if (OS::isEnhancedPlatform()) tex = allocate(XGU_TEXTURE_FORMAT_A8B8G8R8_SWIZZLED);
+        if (!tex) tex = allocate(XGU_TEXTURE_FORMAT_A4R4G4B4_SWIZZLED);
         if (tex) {
-            std::vector<uint8_t> rgba(static_cast<size_t>(gen.atlasWidth) * gen.atlasHeight * 4);
-            for (size_t i = 0; i < gen.pixels.size(); ++i) {
-                rgba[i * 4 + 0] = 255;
-                rgba[i * 4 + 1] = 255;
-                rgba[i * 4 + 2] = 255;
-                rgba[i * 4 + 3] = gen.pixels[i];
+            // Fresh storage has no GPU readers. Avoid both the full-size conversion
+            // vector and updateTexture's staging buffer, preserving the same pixels.
+            if (swizzle_font_alpha(gen.pixels.data(), gen.atlasWidth, gen.atlasHeight,
+                                   tex->data, tex->dataWidth, tex->dataHeight, tex->bytesPerPixel)) {
+                renderer->commitTextureUpload(tex);
+                Renderer_Xbox *r = renderer;
+                // Install ownership before publishing; an allocation failure here
+                // must leave the previous texture and its callback intact.
+                std::function<void(void *)> destroy = [r](void *handle) {
+                    if (r && handle) {
+                        auto *t = static_cast<NV2ATexture *>(handle);
+                        r->destroyTexture(t);
+                    }
+                };
+                if (oldTex) renderer->destroyTexture(oldTex);
+                gen.destroyBackendHandle.swap(destroy);
+                gen.backendHandle = tex;
+                gen.dirty = false;
+                reportedFailure = false;
+                return;
             }
-            renderer->updateTexture(tex, rgba.data(), gen.atlasWidth * 4);
+            renderer->destroyTexture(tex);
         }
+#ifdef XODK
+    } catch (const std::bad_alloc &) {
+        if (tex) renderer->destroyTexture(tex);
     }
-
-    if (!tex) {
-        // 16-bit A4R4G4B4 swizzled (512KB for 512x512, 128KB for 256x256)
-        tex = renderer->createTexture(gen.atlasWidth, gen.atlasHeight, XGU_TEXTURE_FORMAT_A4R4G4B4_SWIZZLED, true);
-        if (!tex) {
-            if (oldTex) {
-                renderer->destroyTexture(oldTex);
-                oldTex = nullptr;
-                gen.backendHandle = nullptr;
-            }
-            Scratch::freeUnusedCostumeImages();
-            tex = renderer->createTexture(gen.atlasWidth, gen.atlasHeight, XGU_TEXTURE_FORMAT_A4R4G4B4_SWIZZLED, true);
-        }
-        if (tex) {
-            std::vector<uint16_t> a4(static_cast<size_t>(gen.atlasWidth) * gen.atlasHeight);
-            for (size_t i = 0; i < gen.pixels.size(); ++i) {
-                uint16_t a = gen.pixels[i] >> 4;
-                a4[i] = static_cast<uint16_t>((a << 12) | 0x0FFF);
-            }
-            renderer->updateTexture(tex, a4.data(), gen.atlasWidth * 2);
-        }
+#endif
+    // Leave dirty set so this upload retries when memory becomes available.
+    if (!reportedFailure) {
+        reportedFailure = true;
+#ifdef XODK
+        xodk::debug::output::Print("<WARN> Font atlas upload: out of memory; retaining cached text and retrying\n");
+#else
+        Log::logWarning("Font atlas upload failed; retaining cached text and retrying");
+#endif
     }
-
-    if (!tex) {
-        Log::logError("uploadAtlas: failed to create texture for bucket=" + std::to_string(gen.pixelSize) + " size=" + std::to_string(gen.atlasWidth) + "x" + std::to_string(gen.atlasHeight));
-        // Failed to allocate; keep old texture (if any) and leave dirty so it retries later
-        return;
-    }
-
-    if (oldTex) {
-        renderer->destroyTexture(oldTex);
-    }
-
-    gen.backendHandle = tex;
-    Renderer_Xbox *r = renderer;
-    gen.destroyBackendHandle = [r](void *handle) {
-        if (r && handle) {
-            NV2ATexture *t = static_cast<NV2ATexture *>(handle);
-            r->destroyTexture(t);
-        }
-    };
-    gen.dirty = false;
 }
 
 void TextObjectXbox::render(int xPos, int yPos) {
@@ -103,7 +94,10 @@ void TextObjectXbox::render(int xPos, int yPos) {
 
     FontGeneration &gen = touchGeneration();
     if (gen.dirty) uploadAtlas(gen);
-    if (!gen.backendHandle) {
+    // An old texture from before atlas growth has incompatible UV coordinates.
+    // Preserve it for ownership/cleanup, but do not render it with the new layout.
+    auto *uploaded = static_cast<NV2ATexture *>(gen.backendHandle);
+    if (!uploaded || uploaded->texWidth != gen.atlasWidth || uploaded->texHeight != gen.atlasHeight) {
         return;
     }
 
