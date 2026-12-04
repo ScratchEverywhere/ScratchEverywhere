@@ -87,6 +87,11 @@ class SE_EXPORT Scratch {
     static void setDirection(Sprite *sprite, double direction);
 
     static void setSize(Sprite *sprite, double percent);
+
+    static Sprite *createClone(Sprite *original);
+    static void deleteClone(Sprite *clone);
+
+    static void deleteSprite(Sprite *sprite);
     static void sortSprites();
     static void moveLayer(Sprite *s, int layers);
 

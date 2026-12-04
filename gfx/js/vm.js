@@ -59,6 +59,9 @@
 
 	const targetCache = new Map();
 	let targetsFrame = -1;
+	const invalidateTargets = () => {
+		targetsFrame = -1;
+	};
 	let frame = 0;
 	let targetInfos = [];
 
@@ -154,6 +157,12 @@
 				get costumes() {
 					return target.getCostumes();
 				},
+				get clones() {
+					const original = target._info.isClone
+						? getTarget(target._info.original)
+						: target;
+					return [original, ...original.clones];
+				},
 				sounds: [],
 			};
 		}
@@ -162,9 +171,13 @@
 		}
 		get clones() {
 			refreshTargets();
+			const original = this._info.isClone ? this._info.original : this.id;
 			return targetInfos.filter((info) =>
-				info.isClone && info.original === this.id
-			).map((info) => getTarget(info.id));
+				info.isClone && info.original === original
+			)
+				.sort((a, b) => a.spawn - b.spawn).map((info) =>
+					getTarget(info.id)
+				);
 		}
 		setXY(x, y) {
 			native.setXY(this.id, Number(x), Number(y));
@@ -228,9 +241,21 @@
 			return this.lookupVariableByNameAndType(name, "broadcast_msg");
 		}
 		makeClone() {
-			throw new Error(
-				"Creating clones from an extension is not supported yet.",
-			);
+			const id = native.makeClone(this.id);
+			if (id < 0) return null;
+			invalidateTargets();
+			return getTarget(id);
+		}
+		goBehindOther() {}
+		goToFront() {}
+		goToBack() {}
+		isSprite() {
+			return !this._info.isStage;
+		}
+		dispose() {
+			if (this._info.isStage) return;
+			native.deleteTarget(this.id);
+			invalidateTargets();
 		}
 		deleteMonitor() {}
 	}
@@ -281,6 +306,10 @@
 		},
 		stageWidth: { enumerable: true, get: () => stageInfo().width },
 		stageHeight: { enumerable: true, get: () => stageInfo().height },
+		_cloneCounter: {
+			enumerable: true,
+			get: () => JSON.parse(native.cloneCounter()).count,
+		},
 		currentStepTime: {
 			enumerable: true,
 			get: () => 1000 / (stageInfo().fps || 30),
@@ -306,6 +335,34 @@
 				!entry.isStage && !entry.isClone && entry.name === String(name)
 			);
 			return info ? getTarget(info.id) : undefined;
+		},
+		addTarget() {},
+		stopForTarget(target) {
+			if (target) native.stopTarget(target.id);
+		},
+		disposeTarget(target) {
+			if (target && !target._info.isStage) {
+				native.deleteTarget(target.id);
+				invalidateTargets();
+			}
+		},
+		clonesAvailable() {
+			const counter = JSON.parse(native.cloneCounter());
+			return counter.count < counter.max;
+		},
+		changeCloneCounter() {},
+		ext_scratch3_control: {
+			_createClone(requestedTarget, target) {
+				const cloneTarget = requestedTarget === "_myself_"
+					? target
+					: runtime.getSpriteTargetByName(requestedTarget);
+				if (!cloneTarget) return;
+				const clone = cloneTarget.makeClone();
+				if (clone) {
+					runtime.addTarget(clone);
+					clone.goBehindOther(cloneTarget);
+				}
+			},
 		},
 		getEditingTarget() {
 			return runtime.getTargetForStage();
@@ -399,6 +456,34 @@
 					),
 				);
 			},
+		},
+		deleteSprite(targetId) {
+			const target = runtime.getTargetById(targetId);
+			if (!target) return Promise.resolve(undefined);
+			if (target.isStage) {
+				throw new Error("Cannot delete non-sprite targets.");
+			}
+			native.deleteTarget(target.id);
+			invalidateTargets();
+			return Promise.resolve(() =>
+				Promise.reject(
+					new Error("Restoring a deleted sprite is not supported."),
+				)
+			);
+		},
+		renameSprite(targetId, newName) {
+			const target = runtime.getTargetById(targetId);
+			if (!target) throw new Error("No target with the given id.");
+			if (target.isStage) throw new Error("Cannot rename the stage.");
+			const taken = new Set(
+				runtime.targets.filter((other) =>
+					!other.isStage && other.isOriginal && other.id !== target.id
+				).map((other) => other.getName()),
+			);
+			let name = String(newName);
+			for (let n = 2; taken.has(name); n++) name = String(newName) + n;
+			native.rename(target.id, name);
+			invalidateTargets();
 		},
 		greenFlag() {
 			native.greenFlag();

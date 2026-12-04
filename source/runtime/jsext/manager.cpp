@@ -427,7 +427,7 @@ void pollHats() {
 
     for (const auto &[opcode, info] : hatInfos()) {
         if (!info.edge) continue;
-        for (Sprite *sprite : Scratch::sprites) {
+        for (Sprite *sprite : std::vector<Sprite *>(Scratch::sprites)) {
             if (sprite->toDelete) continue;
             auto hats = sprite->hats.find(opcode);
             if (hats == sprite->hats.end()) continue;

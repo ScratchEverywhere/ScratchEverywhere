@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <blockExecutor.hpp>
+#include <bytecode_executor.hpp>
 #include <cmath>
 #include <input.hpp>
 #include <math.hpp>
@@ -145,7 +146,7 @@ void jsext::vm::registerNatives(js::Context &context) {
         nlohmann::json list = nlohmann::json::array();
         auto describe = [&list](Sprite *sprite) {
             Sprite *original = sprite->isClone && sprite->cloneOriginal ? sprite->cloneOriginal : sprite;
-            list.push_back({{"id", jsext::vm::idFor(sprite)}, {"name", sprite->name}, {"isStage", sprite->isStage}, {"isClone", sprite->isClone}, {"original", jsext::vm::idFor(original)}});
+            list.push_back({{"id", jsext::vm::idFor(sprite)}, {"name", sprite->name}, {"isStage", sprite->isStage}, {"isClone", sprite->isClone}, {"original", jsext::vm::idFor(original)}, {"spawn", sprite->spawnOrder}});
         };
         if (Scratch::stageSprite) describe(Scratch::stageSprite);
         for (Sprite *sprite : Scratch::sprites)
@@ -235,6 +236,38 @@ void jsext::vm::registerNatives(js::Context &context) {
 
     context.defineNative("__se.vm.startHats", [](const std::vector<Scalar> &args) -> Scalar {
         return jsext::startHats(stringArg(args, 0), stringArg(args, 1), static_cast<int>(numberArg(args, 2, -1)));
+    });
+
+    context.defineNative("__se.vm.makeClone", [](const std::vector<Scalar> &args) -> Scalar {
+        Sprite *clone = Scratch::createClone(spriteArg(args));
+        return static_cast<double>(clone ? jsext::vm::idFor(clone) : -1);
+    });
+    context.defineNative("__se.vm.deleteTarget", [](const std::vector<Scalar> &args) -> Scalar {
+        Sprite *sprite = spriteArg(args);
+        if (!sprite || sprite->isStage) return false;
+        Scratch::deleteSprite(sprite);
+        return true;
+    });
+    context.defineNative("__se.vm.stopTarget", [](const std::vector<Scalar> &args) -> Scalar {
+        Sprite *sprite = spriteArg(args);
+        if (!sprite) return false;
+        for (ScriptThread *t : BlockExecutor::threads)
+            if (t->sprite == sprite) t->finished = true;
+        for (BytecodeThread *t : BytecodeExecutor::threads)
+            if (t->sprite == sprite) t->finished = true;
+        return true;
+    });
+    context.defineNative("__se.vm.cloneCounter", [](const std::vector<Scalar> &) -> Scalar {
+        return nlohmann::json({{"count", Scratch::cloneCount}, {"max", Scratch::maxClones}}).dump();
+    });
+    context.defineNative("__se.vm.rename", [](const std::vector<Scalar> &args) -> Scalar {
+        Sprite *sprite = spriteArg(args);
+        if (!sprite || sprite->isStage) return false;
+        Sprite *original = sprite->isClone && sprite->cloneOriginal ? sprite->cloneOriginal : sprite;
+        const std::string name = stringArg(args, 1);
+        for (Sprite *other : Scratch::sprites)
+            if (other == original || other->cloneOriginal == original) other->name = name;
+        return true;
     });
 
     context.defineNative("__se.vm.stage", [](const std::vector<Scalar> &) -> Scalar {
