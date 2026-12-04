@@ -1,3 +1,16 @@
+diff --git a/sljit_src/sljitLir.c b/sljit_src/sljitLir.c
+index e8c77f8..17b5b01 100644
+--- a/sljit_src/sljitLir.c
++++ b/sljit_src/sljitLir.c
+@@ -26,7 +26,7 @@
+ 
+ #include "sljitLir.h"
+ 
+-#ifdef _WIN32
++#if defined(_WIN32) && !defined(XODK)
+ 
+ #include <windows.h>
+ 
 diff --git a/sljit_src/sljitLir.h b/sljit_src/sljitLir.h
 index 5f61187..bc3b1fc 100644
 --- a/sljit_src/sljitLir.h
@@ -457,7 +470,7 @@ index 95faa74..a27686d 100644
  
  SLJIT_API_FUNC_ATTRIBUTE sljit_s32 sljit_emit_fcopy(struct sljit_compiler *compiler, sljit_s32 op,
 diff --git a/sljit_src/sljitNativeX86_common.c b/sljit_src/sljitNativeX86_common.c
-index 840443f..e9641ca 100644
+index 840443f..427a32b 100644
 --- a/sljit_src/sljitNativeX86_common.c
 +++ b/sljit_src/sljitNativeX86_common.c
 @@ -24,6 +24,12 @@
@@ -473,7 +486,7 @@ index 840443f..e9641ca 100644
  SLJIT_API_FUNC_ATTRIBUTE const char* sljit_get_platform_name(void)
  {
  	return "x86" SLJIT_CPUINFO;
-@@ -1033,7 +1039,9 @@
+@@ -1033,7 +1039,9 @@ SLJIT_API_FUNC_ATTRIBUTE sljit_s32 sljit_has_cpu_feature(sljit_s32 feature_type)
  {
  	switch (feature_type) {
  	case SLJIT_HAS_FPU:
@@ -484,7 +497,7 @@ index 840443f..e9641ca 100644
  		return (SLJIT_IS_FPU_AVAILABLE) != 0;
  #elif (defined SLJIT_DETECT_SSE2 && SLJIT_DETECT_SSE2)
  		if (cpu_feature_list == 0)
-@@ -1068,8 +1076,14 @@
+@@ -1068,8 +1076,14 @@ SLJIT_API_FUNC_ATTRIBUTE sljit_s32 sljit_has_cpu_feature(sljit_s32 feature_type)
  	case SLJIT_HAS_REV:
  	case SLJIT_HAS_ROT:
  	case SLJIT_HAS_PREFETCH:
@@ -499,7 +512,7 @@ index 840443f..e9641ca 100644
  	case SLJIT_HAS_ATOMIC:
  		return 1;
  
-@@ -3281,6 +3295,8 @@
+@@ -3281,6 +3295,8 @@ static sljit_s32 emit_groupf_ext(struct sljit_compiler *compiler,
  static SLJIT_INLINE sljit_s32 emit_sse2_load(struct sljit_compiler *compiler,
  	sljit_s32 single, sljit_s32 dst, sljit_s32 src, sljit_sw srcw)
  {
@@ -508,7 +521,7 @@ index 840443f..e9641ca 100644
  	return emit_groupf(compiler, MOVSD_x_xm | (single ? EX86_PREF_F3 : EX86_PREF_F2) | EX86_SSE2, dst, src, srcw);
  }
  
-@@ -3290,10 +3306,105 @@
+@@ -3290,10 +3306,105 @@ static SLJIT_INLINE sljit_s32 emit_sse2_store(struct sljit_compiler *compiler,
  	return emit_groupf(compiler, MOVSD_xm_x | (single ? EX86_PREF_F3 : EX86_PREF_F2) | EX86_SSE2, src, dst, dstw);
  }
  
@@ -614,7 +627,7 @@ index 840443f..e9641ca 100644
  	sljit_s32 dst_r;
  
  	CHECK_EXTRA_REGS(dst, dstw, (void)0);
-@@ -3309,12 +3420,40 @@
+@@ -3309,12 +3420,40 @@ static SLJIT_INLINE sljit_s32 sljit_emit_fop1_conv_sw_from_f64(struct sljit_comp
  	if (dst & SLJIT_MEM)
  		return emit_mov(compiler, dst, dstw, TMP_REG1, 0);
  	return SLJIT_SUCCESS;
@@ -655,7 +668,7 @@ index 840443f..e9641ca 100644
  	sljit_s32 dst_r = FAST_IS_REG(dst) ? dst : TMP_FREG;
  
  	CHECK_EXTRA_REGS(src, srcw, (void)0);
-@@ -3334,6 +3473,8 @@
+@@ -3334,6 +3473,8 @@ static SLJIT_INLINE sljit_s32 sljit_emit_fop1_conv_f64_from_sw(struct sljit_comp
  		srcw = 0;
  	}
  
@@ -664,7 +677,7 @@ index 840443f..e9641ca 100644
  	FAIL_IF(emit_groupf(compiler, CVTSI2SD_x_rm | EX86_SELECT_F2_F3(op) | EX86_SSE2_OP1, dst_r, src, srcw));
  
  #if (defined SLJIT_CONFIG_X86_64 && SLJIT_CONFIG_X86_64)
-@@ -3342,12 +3483,16 @@
+@@ -3342,12 +3483,16 @@ static SLJIT_INLINE sljit_s32 sljit_emit_fop1_conv_f64_from_sw(struct sljit_comp
  	if (dst_r == TMP_FREG)
  		return emit_sse2_store(compiler, op & SLJIT_32, dst, dstw, TMP_FREG);
  	return SLJIT_SUCCESS;
@@ -681,7 +694,7 @@ index 840443f..e9641ca 100644
  	switch (GET_FLAG_TYPE(op)) {
  	case SLJIT_ORDERED_EQUAL:
  		/* Also: SLJIT_UNORDERED_OR_NOT_EQUAL */
-@@ -3379,8 +3524,41 @@
+@@ -3379,8 +3524,41 @@ static SLJIT_INLINE sljit_s32 sljit_emit_fop1_cmp(struct sljit_compiler *compile
  	}
  
  	return emit_groupf(compiler, UCOMISD_x_xm | EX86_SELECT_66(op) | EX86_SSE2, src1, src2, src2w);
@@ -723,7 +736,7 @@ index 840443f..e9641ca 100644
  SLJIT_API_FUNC_ATTRIBUTE sljit_s32 sljit_emit_fop1(struct sljit_compiler *compiler, sljit_s32 op,
  	sljit_s32 dst, sljit_sw dstw,
  	sljit_s32 src, sljit_sw srcw)
-@@ -3395,6 +3573,9 @@
+@@ -3395,6 +3573,9 @@ SLJIT_API_FUNC_ATTRIBUTE sljit_s32 sljit_emit_fop1(struct sljit_compiler *compil
  	CHECK_ERROR();
  	SELECT_FOP1_OPERATION_WITH_CHECKS(compiler, op, dst, dstw, src, srcw);
  
@@ -733,7 +746,7 @@ index 840443f..e9641ca 100644
  	if (GET_OPCODE(op) == SLJIT_MOV_F64) {
  		if (FAST_IS_REG(dst))
  			return emit_sse2_load(compiler, op & SLJIT_32, dst, src, srcw);
-@@ -3461,13 +3642,64 @@
+@@ -3461,13 +3642,64 @@ SLJIT_API_FUNC_ATTRIBUTE sljit_s32 sljit_emit_fop1(struct sljit_compiler *compil
  	}
  
  	return emit_sse2_store(compiler, op & SLJIT_32, dst, dstw, TMP_FREG);
@@ -798,7 +811,7 @@ index 840443f..e9641ca 100644
  	sljit_s32 dst_r;
  
  	CHECK_ERROR();
-@@ -3520,6 +3752,7 @@
+@@ -3520,6 +3752,7 @@ SLJIT_API_FUNC_ATTRIBUTE sljit_s32 sljit_emit_fop2(struct sljit_compiler *compil
  	if (dst_r != dst)
  		return emit_sse2_store(compiler, op & SLJIT_32, dst, dstw, TMP_FREG);
  	return SLJIT_SUCCESS;
@@ -891,10 +904,3 @@ diff --git a/sljit_src/sljitNativePPC_common.c b/sljit_src/sljitNativePPC_common
  	if ((type & 0xff) != SLJIT_CALL_REG_ARG)
  		FAIL_IF(call_with_args(compiler, arg_types, &src));
  #endif
-
-diff --git a/sljit_src/sljitLir.c b/sljit_src/sljitLir.c
---- a/sljit_src/sljitLir.c
-+++ b/sljit_src/sljitLir.c
-@@ -29 +29 @@
--#ifdef _WIN32
-+#if defined(_WIN32) && !defined(XODK)
