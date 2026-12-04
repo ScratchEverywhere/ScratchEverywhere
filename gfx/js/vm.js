@@ -148,6 +148,16 @@
 		get drawableID() {
 			return this.id;
 		}
+		get renderer() {
+			return runtime.renderer;
+		}
+		get runtime() {
+			return runtime;
+		}
+		get dragging() {
+			return false;
+		}
+		emit() {}
 		get sprite() {
 			const target = this;
 			return {
@@ -617,6 +627,7 @@
 			return info ? getTarget(info.id) : undefined;
 		},
 		getTargetById(id) {
+			if (typeof id === "string" && /^\d+$/.test(id)) id = Number(id);
 			return typeof id === "number" ? getTarget(id) : undefined;
 		},
 		getSpriteTargetByName(name) {
@@ -944,6 +955,7 @@
 			host.vmEmit("RUNTIME_OPTIONS_CHANGED", after);
 		}
 	};
+	runtime.requestTargetsUpdate = () => {};
 	runtime.setStageSize = (width, height) => {
 		const before = stageInfo();
 		native.setStageSize(width, height);
@@ -968,7 +980,136 @@
 			renderer.emit("UseHighQualityRenderChanged", !!enabled);
 		}
 	};
+	const costumeCache = new Map();
+	const costumeOf = (id) => {
+		const target = getTarget(id);
+		if (!target) return null;
+		const key = id + ":" + target.currentCostume;
+		let entry = costumeCache.get(id);
+		if (entry && entry.key === key) return entry.value;
+		const infoText = native.costumeInfo(id);
+		let value = null;
+		if (infoText) {
+			const info = JSON.parse(infoText);
+			const mask = new Uint8Array(native.costumeMask(id));
+			value = { info, mask };
+		}
+		costumeCache.set(id, { key, value });
+		return value;
+	};
+	const skinFor = (id) => ({
+		get size() {
+			const costume = costumeOf(id);
+			return costume ? [costume.info.w, costume.info.h] : [0, 0];
+		},
+		get rotationCenter() {
+			const costume = costumeOf(id);
+			return costume ? [costume.info.rcx, costume.info.rcy] : [0, 0];
+		},
+		updateSilhouette() {},
+		isTouchingLinear([u, v]) {
+			const costume = costumeOf(id);
+			if (!costume || u < 0 || u > 1 || v < 0 || v > 1) return false;
+			const { mw, mh } = costume.info;
+			return costume
+				.mask[
+					Math.floor(v * (mh - 1)) * mw + Math.floor(u * (mw - 1))
+				] === 1;
+		},
+	});
+	const drawables = new Map();
+	const drawableFor = (id) => {
+		let drawable = drawables.get(id);
+		if (!drawable) {
+			const skin = skinFor(id);
+			drawable = {
+				id,
+				skin,
+				enabledEffects: 0,
+				_convexHullPoints: [],
+				get scale() {
+					const size = native.get(id, "size");
+					return [
+						(size * native.get(id, "stretchX")) / 100,
+						(size * native.get(id, "stretchY")) / 100,
+					];
+				},
+				needsConvexHullPoints: () => true,
+				setConvexHullPoints(points) {
+					this._convexHullPoints = points;
+				},
+			};
+			drawables.set(id, drawable);
+		}
+		return drawable;
+	};
+	renderer._allDrawables = new Proxy([], {
+		get: (
+			list,
+			key,
+		) => (/^\d+$/.test(String(key)) && getTarget(Number(key))
+			? drawableFor(Number(key))
+			: list[key]),
+	});
+	renderer._getConvexHullPointsForDrawable = (id) => {
+		const costume = costumeOf(id);
+		if (!costume) return [];
+		const { w, h, mw, mh } = costume.info;
+		const points = [];
+		for (let y = 0; y < mh; y++) {
+			let left = -1;
+			let right = -1;
+			for (let x = 0; x < mw; x++) {
+				if (costume.mask[y * mw + x] === 1) {
+					if (left < 0) left = x;
+					right = x;
+				}
+			}
+			if (left < 0) continue;
+			const top = (y * h) / mh;
+			const bottom = ((y + 1) * h) / mh;
+			points.push([(left * w) / mw, top], [(left * w) / mw, bottom]);
+			points.push([((right + 1) * w) / mw, top], [
+				((right + 1) * w) / mw,
+				bottom,
+			]);
+		}
+		points.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+		const cross = (o, a, b) =>
+			(a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+		const build = (list) => {
+			const chain = [];
+			for (const point of list) {
+				while (
+					chain.length >= 2 &&
+					cross(
+							chain[chain.length - 2],
+							chain[chain.length - 1],
+							point,
+						) <= 0
+				) chain.pop();
+				chain.push(point);
+			}
+			chain.pop();
+			return chain;
+		};
+		if (points.length < 3) return points;
+		const ring = build(points).concat(build(points.slice().reverse()));
+		ring.push(ring[0]);
+		return ring;
+	};
+	renderer.updateDrawableProperties = (id, properties) => {
+		const target = getTarget(id);
+		if (!target) return;
+		if (properties.position) {
+			target.setXY(properties.position[0], properties.position[1]);
+		}
+		if (typeof properties.direction === "number") {
+			target.setDirection(properties.direction);
+		}
+	};
 	vm.renderer = renderer;
+	runtime.renderer = renderer;
 	Scratch.renderer = renderer;
 	vm.setTurboMode = (enabled) => {
 		const before = engineOptions().turbo;

@@ -469,6 +469,27 @@ void jsext::vm::registerNatives(js::Context &context) {
         Scratch::useCustomUsername = true;
         return std::monostate{};
     });
+    context.defineNative("__se.vm.costumeInfo", [](const std::vector<Scalar> &args) -> Scalar {
+        Sprite *sprite = spriteArg(args);
+        if (!sprite) return std::string();
+        const auto mask = collision::currentMask(sprite);
+        if (!mask || mask->width == 0 || mask->height == 0) return std::string();
+        const Costume &costume = sprite->costumes[sprite->currentCostume];
+        const double width = sprite->spriteWidthExact > 0.0f ? sprite->spriteWidthExact : sprite->spriteWidth;
+        const double height = sprite->spriteHeightExact > 0.0f ? sprite->spriteHeightExact : sprite->spriteHeight;
+        return nlohmann::json({{"w", width}, {"h", height}, {"rcx", costume.rotationCenterX}, {"rcy", costume.rotationCenterY}, {"mw", mask->width}, {"mh", mask->height}}).dump();
+    });
+    context.defineNative("__se.vm.costumeMask", [](const std::vector<Scalar> &args) -> Scalar {
+        js::Bytes bytes;
+        Sprite *sprite = spriteArg(args);
+        const auto mask = sprite ? collision::currentMask(sprite) : nullptr;
+        if (!mask) return bytes;
+        bytes.data.resize(static_cast<size_t>(mask->width) * mask->height);
+        for (unsigned y = 0; y < mask->height; y++)
+            for (unsigned x = 0; x < mask->width; x++)
+                bytes.data[y * mask->width + x] = mask->getPixel(static_cast<int>(x), static_cast<int>(y)) ? 1 : 0;
+        return bytes;
+    });
     context.defineNative("__se.screen", [](const std::vector<Scalar> &) -> Scalar {
         return nlohmann::json({{"width", Render::getWidth()}, {"height", Render::getHeight()}}).dump();
     });

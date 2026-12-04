@@ -267,6 +267,11 @@ static bool silhouettePixel(const CollisionMask &mask, const Sprite *sprite, flo
     return true;
 }
 
+std::shared_ptr<CollisionMask> collision::currentMask(Sprite *sprite) {
+    if (!sprite || sprite->currentCostume < 0 || sprite->currentCostume >= static_cast<int>(sprite->costumes.size())) return nullptr;
+    return getValidCollisionMask(sprite);
+}
+
 bool collision::pointInSprite(Sprite *sprite, float x, float y, bool clickMode) {
     if (!sprite || !sprite->visible || sprite->ghostEffect >= 100.0f) return false;
 
