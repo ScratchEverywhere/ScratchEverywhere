@@ -84,6 +84,7 @@ ScriptThread *BlockExecutor::startThread(Sprite *sprite, Block *block, bool shou
     newThread->parentThread = nullptr;
     newThread->finished = false;
     newThread->id = nextThreadId();
+    newThread->originId = newThread->id;
     newThread->sprite = sprite;
 
     if (restartThreadIndex == -1) {

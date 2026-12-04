@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <atomic>
 #include <blockExecutor.hpp>
+#include <bytecode_executor.hpp>
 #include <chrono>
 #include <cstdlib>
 #include <deque>
@@ -179,6 +180,15 @@ bool parseBranch(const js::Scalar &value, int &branch, bool &isLoop) {
     return branch >= 1;
 }
 
+bool isStop(const js::Scalar &value) {
+    const auto *s = std::get_if<std::string>(&value);
+    return s && s->size() == 5 && (*s)[0] == '\0' && s->compare(1, 4, "stop") == 0;
+}
+
+double blockIdOf(Block *block) {
+    return static_cast<double>(reinterpret_cast<uintptr_t>(block));
+}
+
 double targetIdOf(Sprite *sprite) {
     return static_cast<double>(sprite ? jsext::vm::idFor(sprite) : -1);
 }
@@ -202,7 +212,7 @@ void registerBlock(const std::weak_ptr<LoadedFile> &weakFile, int extensionIndex
             if (!collectArguments(block, thread, sprite, args)) return BlockResult::REPEAT;
 
             const std::string key = resuming ? stateIt->second->name : std::to_string(nextBlockKey++);
-            result = file->context.call("__se.runBlock", {static_cast<double>(extensionIndex), opcode, std::move(args), key, targetIdOf(sprite)});
+            result = file->context.call("__se.runBlock", {static_cast<double>(extensionIndex), opcode, std::move(args), key, targetIdOf(sprite), static_cast<double>(thread->originId), blockIdOf(block)});
             (void)file->context.runPendingJobs();
             if (result.has_value() && isPending(*result)) {
                 BlockState *state = thread->getState(block);
@@ -225,6 +235,10 @@ void registerBlock(const std::weak_ptr<LoadedFile> &weakFile, int extensionIndex
             return thread->withoutScreenRefresh ? (thread->nextBlock = block, BlockResult::CONTINUE_IMMEDIATELY) : BlockResult::REPEAT;
         }
 
+        if (result.has_value() && isStop(*result)) {
+            if (thread->states.count(block) != 0) thread->eraseState(block);
+            return BlockResult::RETURN;
+        }
         if (resuming) thread->eraseState(block);
         if (!result.has_value()) {
             Log::logError("Error running JS extension block '" + fullName + "': " + result.error());
@@ -272,7 +286,7 @@ void registerBranchBlock(const std::weak_ptr<LoadedFile> &weakFile, int extensio
         } else {
             js::ObjectArg args;
             if (!collectArguments(block, thread, sprite, args)) return BlockResult::REPEAT;
-            result = file->context.call("__se.runBranch", {static_cast<double>(extensionIndex), opcode, std::move(args), key, targetIdOf(sprite), std::monostate{}, defaultIsLoop});
+            result = file->context.call("__se.runBranch", {static_cast<double>(extensionIndex), opcode, std::move(args), key, targetIdOf(sprite), static_cast<double>(thread->originId), blockIdOf(block), defaultIsLoop});
             (void)file->context.runPendingJobs();
         }
 
@@ -287,6 +301,10 @@ void registerBranchBlock(const std::weak_ptr<LoadedFile> &weakFile, int extensio
             return finish();
         }
         if (isYield(*result)) return again();
+        if (isStop(*result)) {
+            (void)finish();
+            return BlockResult::RETURN;
+        }
 
         int branch = 0;
         bool isLoop = false;
@@ -352,7 +370,7 @@ bool hatShouldStart(const HatInfo &info, Sprite *sprite, Block *hat) {
         if (!ready) return false;
 
         const std::string key = std::to_string(nextBlockKey++);
-        result = file->context.call("__se.runHat", {static_cast<double>(info.extensionIndex), info.shortOpcode, std::move(args), key, static_cast<double>(jsext::vm::idFor(sprite))});
+        result = file->context.call("__se.runHat", {static_cast<double>(info.extensionIndex), info.shortOpcode, std::move(args), key, static_cast<double>(jsext::vm::idFor(sprite)), 0.0, blockIdOf(hat)});
         (void)file->context.runPendingJobs();
         if (result.has_value() && isPending(*result)) {
             pendingHats[hat] = PendingHat{key, sprite, info.opcode};
@@ -806,6 +824,19 @@ bool jsext::loadById(const std::string &extensionId) {
 }
 
 void jsext::update() {
+    static unsigned frameCounter = 0;
+    if (!loadedFiles().empty() && ++frameCounter % 30 == 0) {
+        nlohmann::json live = nlohmann::json::array();
+        for (ScriptThread *t : BlockExecutor::threads)
+            if (!t->finished) live.push_back(t->originId ? t->originId : t->id);
+        for (BytecodeThread *t : BytecodeExecutor::threads)
+            if (!t->finished) live.push_back(t->id);
+        const std::string liveJson = live.dump();
+        for (const auto &file : loadedFiles()) {
+            auto r = file->context.call("__se.sweepThreads", {liveJson});
+            if (!r.has_value()) Log::logError("[" + file->filename + "] " + r.error());
+        }
+    }
     jsext::vm::pruneHandles();
     jsext::vm::runDeferred();
     jsext::emit("BEFORE_EXECUTE");

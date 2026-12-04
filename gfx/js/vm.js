@@ -321,9 +321,68 @@
 					target ? target.id : -1,
 				),
 			);
-			return started === null ? undefined : started;
+			return started === null
+				? undefined
+				: started.map((id) => host.threadFor(id));
 		},
 	});
+
+	const threadsById = new Map();
+
+	class Thread {
+		constructor(id) {
+			Object.defineProperty(this, "id", { value: id });
+			Object.defineProperty(this, "_context", {
+				value: null,
+				writable: true,
+			});
+			this.stackClick = false;
+			this.isCompiled = false;
+			this.status = 0;
+		}
+		getId() {
+			return String(this.id);
+		}
+		get target() {
+			const context = this._context;
+			return context && context.targetId >= 0
+				? getTarget(context.targetId)
+				: undefined;
+		}
+		peekStack() {
+			return this._context ? String(this._context.blockId) : null;
+		}
+		peekStackFrame() {
+			return {
+				executionContext: this._context
+					? host.frameFor(this._context.key)
+					: {},
+				warpMode: false,
+				isLoop: false,
+			};
+		}
+		stopThisScript() {
+			if (this._context) this._context.util._stopScript = true;
+		}
+	}
+
+	host.threadFor = (id) => {
+		if (!id) return new Thread(0);
+		let thread = threadsById.get(id);
+		if (!thread) {
+			thread = new Thread(id);
+			threadsById.set(id, thread);
+		}
+		return thread;
+	};
+	host.sweepThreads = (liveJson) => {
+		if (threadsById.size === 0) return 0;
+		const live = new Set(JSON.parse(liveJson));
+		for (const id of Array.from(threadsById.keys())) {
+			if (!live.has(id)) threadsById.delete(id);
+		}
+		return threadsById.size;
+	};
 
 	const vm = new Emitter();
 	Object.assign(vm, {
@@ -374,12 +433,15 @@
 
 	host.vmEmit = (event, ...args) => {
 		if (event === "BEFORE_EXECUTE") frame++;
-		if (event === "PROJECT_STOP_ALL") host.clearFrames();
+		if (event === "PROJECT_STOP_ALL") {
+			host.clearFrames();
+			threadsById.clear();
+		}
 		runtime.emit(event, ...args);
 		vm.emit(event, ...args);
 	};
 
-	host.makeUtil = (targetId, key) => {
+	host.makeUtil = (targetId, key, threadKey, blockId) => {
 		const util = {
 			_startedBranch: null,
 			_yielded: false,
@@ -391,6 +453,11 @@
 			},
 			get runtime() {
 				return runtime;
+			},
+			get thread() {
+				const thread = host.threadFor(threadKey);
+				thread._context = { targetId, key, blockId, util };
+				return thread;
 			},
 			startBranch(branchNum, isLoop) {
 				util._startedBranch = [branchNum, isLoop];

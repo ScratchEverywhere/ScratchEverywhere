@@ -63,6 +63,8 @@ struct SE_EXPORT ScriptThread {
     Block *blockHat;
     Block *nextBlock;
     ScriptThread *parentThread;
+
+    uint64_t originId = 0;
     std::unordered_map<Block *, BlockState *> states;
     int finished = true;
     bool withoutScreenRefresh = false;

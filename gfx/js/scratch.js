@@ -339,6 +339,7 @@
 	};
 
 	const YIELD = "\u0000yield";
+	const STOP = "\u0000stop";
 
 	const funcFor = (index, opcode) => {
 		const extension = registered[index];
@@ -359,11 +360,11 @@
 		key,
 		targetId,
 		threadKey,
-		afterPromise,
+		blockId,
 	) => {
 		const { extension, func } = funcFor(index, opcode);
 		const util = host.makeUtil
-			? host.makeUtil(targetId, key, threadKey)
+			? host.makeUtil(targetId, key, threadKey, blockId)
 			: { stackFrame: host.frameFor(key) };
 		const result = func.call(extension, args, util);
 		if (!isThenable(result)) return { util, result };
@@ -373,7 +374,6 @@
 			value: undefined,
 			error: undefined,
 			util,
-			afterPromise,
 		};
 		slots.set(key, slot);
 		result.then(
@@ -390,6 +390,10 @@
 	};
 
 	const finishBlock = (key, util, result) => {
+		if (util._stopScript) {
+			frames.delete(key);
+			return STOP;
+		}
 		if (util._yielded) {
 			util._yielded = false;
 			return YIELD;
@@ -399,6 +403,10 @@
 	};
 
 	const finishBranch = (key, util, result, defaultIsLoop) => {
+		if (util._stopScript) {
+			frames.delete(key);
+			return STOP;
+		}
 		if (util._yielded) {
 			util._yielded = false;
 			return YIELD;
@@ -419,7 +427,31 @@
 		return `\u0000branch:${Math.floor(branch)}:${isLoop ? 1 : 0}`;
 	};
 
-	host.runBlock = (index, opcode, args, key, targetId, threadKey) => {
+	const takeSlot = (key) => {
+		const slot = slots.get(key);
+		if (!slot) {
+			throw new Error(
+				"Lost the pending result of an asynchronous block.",
+			);
+		}
+		if (slot.state === "pending") return null;
+		slots.delete(key);
+		if (slot.state === "error") {
+			frames.delete(key);
+			throw slot.error;
+		}
+		return slot;
+	};
+
+	host.runBlock = (
+		index,
+		opcode,
+		args,
+		key,
+		targetId,
+		threadKey,
+		blockId,
+	) => {
 		const call = callBlock(
 			index,
 			opcode,
@@ -427,7 +459,7 @@
 			key,
 			targetId,
 			threadKey,
-			null,
+			blockId,
 		);
 		return call.pending
 			? PENDING
@@ -435,19 +467,8 @@
 	};
 
 	host.pollBlock = (key) => {
-		const slot = slots.get(key);
-		if (!slot) {
-			throw new Error(
-				"Lost the pending result of an asynchronous block.",
-			);
-		}
-		if (slot.state === "pending") return PENDING;
-		slots.delete(key);
-		if (slot.state === "error") {
-			frames.delete(key);
-			throw slot.error;
-		}
-		return finishBlock(key, slot.util, slot.value);
+		const slot = takeSlot(key);
+		return slot ? finishBlock(key, slot.util, slot.value) : PENDING;
 	};
 
 	host.runBranch = (
@@ -457,6 +478,7 @@
 		key,
 		targetId,
 		threadKey,
+		blockId,
 		defaultIsLoop,
 	) => {
 		const call = callBlock(
@@ -466,7 +488,7 @@
 			key,
 			targetId,
 			threadKey,
-			null,
+			blockId,
 		);
 		return call.pending
 			? PENDING
@@ -474,23 +496,22 @@
 	};
 
 	host.pollBranch = (key, defaultIsLoop) => {
-		const slot = slots.get(key);
-		if (!slot) {
-			throw new Error(
-				"Lost the pending result of an asynchronous block.",
-			);
-		}
-		if (slot.state === "pending") return PENDING;
-		slots.delete(key);
-		if (slot.state === "error") {
-			frames.delete(key);
-			throw slot.error;
-		}
-		return finishBranch(key, slot.util, slot.value, defaultIsLoop);
+		const slot = takeSlot(key);
+		return slot
+			? finishBranch(key, slot.util, slot.value, defaultIsLoop)
+			: PENDING;
 	};
 
-	host.runHat = (index, opcode, args, key, targetId) => {
-		const result = host.runBlock(index, opcode, args, key, targetId);
+	host.runHat = (index, opcode, args, key, targetId, threadKey, blockId) => {
+		const result = host.runBlock(
+			index,
+			opcode,
+			args,
+			key,
+			targetId,
+			threadKey,
+			blockId,
+		);
 		return result === PENDING ? PENDING : Boolean(result);
 	};
 	host.pollHat = (key) => {
