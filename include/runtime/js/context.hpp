@@ -30,7 +30,15 @@ using Arg = std::variant<std::monostate, bool, double, std::string, Bytes, Objec
 using NativeFn = std::function<Scalar(const std::vector<Scalar> &)>;
 
 struct ContextLimits {
+#if defined(GAMECUBE)
+    size_t memoryBytes = 2 * 1024 * 1024;
+#elif defined(__3DS__) || defined(WII) || defined(__XBOX__)
+    size_t memoryBytes = 4 * 1024 * 1024;
+#elif defined(VITA)
+    size_t memoryBytes = 8 * 1024 * 1024;
+#else
     size_t memoryBytes = 16 * 1024 * 1024;
+#endif
 #if defined(_WIN32)
     size_t stackBytes = 640 * 1024;
 #elif defined(__linux__) || defined(__APPLE__)

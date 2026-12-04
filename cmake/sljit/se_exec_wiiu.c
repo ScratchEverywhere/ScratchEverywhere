@@ -18,7 +18,7 @@ static volatile int helperRunning = 0;
 static volatile OSCodegenSecMode requestedMode;
 static volatile int requestResult;
 
-static int helperMain(int argc, const char **argv) {
+static int helperMain(int argc, void *argv) {
     (void)argc;
     (void)argv;
     for (;;) {

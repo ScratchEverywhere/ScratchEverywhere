@@ -45,19 +45,24 @@ class OverlayZipArchive : public ZipArchive {
     std::unordered_set<void *> owned_;
 };
 
+OverlayZipArchive *installedOverlay = nullptr;
+
 void unwrapArchive() {
-    if (auto *overlay = dynamic_cast<OverlayZipArchive *>(Unzip::zipArchive.get())) {
-        std::unique_ptr<ZipArchive> inner = overlay->release();
+    if (installedOverlay && Unzip::zipArchive.get() == installedOverlay) {
+        std::unique_ptr<ZipArchive> inner = installedOverlay->release();
         Unzip::zipArchive = std::move(inner);
     }
+    installedOverlay = nullptr;
 }
 
 } // namespace
 
 void ExtensionAssets::add(const std::string &name, std::vector<uint8_t> bytes) {
     assets()[name] = std::move(bytes);
-    if (Unzip::zipArchive && dynamic_cast<OverlayZipArchive *>(Unzip::zipArchive.get()) == nullptr) {
-        Unzip::zipArchive = std::make_unique<OverlayZipArchive>(std::move(Unzip::zipArchive));
+    if (Unzip::zipArchive && Unzip::zipArchive.get() != installedOverlay) {
+        auto overlay = std::make_unique<OverlayZipArchive>(std::move(Unzip::zipArchive));
+        installedOverlay = overlay.get();
+        Unzip::zipArchive = std::move(overlay);
     }
 }
 

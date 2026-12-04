@@ -4,6 +4,7 @@ set(SE_RENDERER_VALID_OPTIONS "sdl1" "sdl2" "sdl3")
 set(SE_AUDIO_ENGINE_VALID_OPTIONS "sdl1" "sdl2" "sdl3")
 set(SE_DEPS_VALID_OPTIONS "fallback" "system")
 set(SE_LUA_BACKEND_VALID_OPTIONS "fallback" "luajit")
+set(SE_ALLOW_JS_EXTENSIONS ON)
 
 set(SE_CACHING_DEFAULT ON)
 set(SE_DECTALK_DEFAULT ON)

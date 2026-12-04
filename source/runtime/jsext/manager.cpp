@@ -796,7 +796,11 @@ bool jsext::loadSource(const std::string &source, const std::string &filename) {
     double lastActivityMs = 0;
     while (isEmpty(infoJson)) {
         const double nowMs = waited.getTimeMsDouble();
-        if (!file->fetches.empty() || !file->sockets.empty()) lastActivityMs = nowMs;
+        bool busy = !file->fetches.empty();
+#ifdef SE_JS_HAS_WEBSOCKET
+        busy = busy || !file->sockets.empty();
+#endif
+        if (busy) lastActivityMs = nowMs;
         if (nowMs > 30000 || nowMs - lastActivityMs > 1000) break;
         SE_Thread::sleep(5);
         pumpFile(file);
