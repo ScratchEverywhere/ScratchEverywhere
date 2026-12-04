@@ -1,4 +1,5 @@
 #include <jsext/manager.hpp>
+#include <extension_assets.hpp>
 #include <jsext/vm_host.hpp>
 
 #include <algorithm>
@@ -940,6 +941,26 @@ std::string jsext::startHats(const std::string &opcode, const std::string &field
     return started.dump();
 }
 
+void jsext::emitTargetCreated(Sprite *target, Sprite *source) {
+    if (loadedFiles().empty()) return;
+    const double id = static_cast<double>(jsext::vm::idFor(target));
+    const double sourceId = source ? static_cast<double>(jsext::vm::idFor(source)) : -1.0;
+    for (const auto &file : loadedFiles()) {
+        auto r = file->context.call("__se.vmTargetCreated", {id, sourceId});
+        if (!r.has_value()) Log::logError("[" + file->filename + "] " + r.error());
+        (void)file->context.runPendingJobs();
+    }
+}
+
+void jsext::emitTargetRemoved(Sprite *target) {
+    if (loadedFiles().empty()) return;
+    const double id = static_cast<double>(jsext::vm::idFor(target));
+    for (const auto &file : loadedFiles()) {
+        auto r = file->context.call("__se.vmTargetRemoved", {id});
+        if (!r.has_value()) Log::logError("[" + file->filename + "] " + r.error());
+    }
+}
+
 bool jsext::active() {
     return !loadedFiles().empty();
 }
@@ -953,4 +974,5 @@ void jsext::cleanup() {
     for (const auto &file : loadedFiles())
         (void)file->context.call("__se.flush");
     loadedFiles().clear();
+    ExtensionAssets::clear();
 }

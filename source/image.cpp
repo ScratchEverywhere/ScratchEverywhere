@@ -7,6 +7,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <extension_assets.hpp>
 #include <log.hpp>
 #include <sb2_bitmap_layers.hpp>
 #ifdef __XBOX__
@@ -820,12 +822,21 @@ nonstd::expected<void, std::string> Image::init(std::string filePath, bool fromS
         }
         return OS::getRomFSLocation() + name;
     };
+    const std::string projectAssetName = filePath;
     filePath = resolvePath(filePath);
 
     const bool isSVG = hasSVGExtension(filePath);
     isSVGImage = isSVG;
 
-    auto buffer = readFileToBuffer(filePath, fromScratchProject);
+    nonstd::expected<std::vector<unsigned char>, std::string> buffer = nonstd::make_unexpected(std::string());
+    if (const auto *extra = fromScratchProject ? ExtensionAssets::find(projectAssetName) : nullptr) {
+        std::vector<unsigned char> copy(extra->size() + 1);
+        std::memcpy(copy.data(), extra->data(), extra->size());
+        copy[extra->size()] = '\0';
+        buffer = std::move(copy);
+    } else {
+        buffer = readFileToBuffer(filePath, fromScratchProject);
+    }
     if (!buffer.has_value()) return nonstd::make_unexpected(buffer.error());
     std::vector<unsigned char> textBuffer;
     if (layers) {

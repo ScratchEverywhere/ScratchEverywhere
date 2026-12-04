@@ -1,4 +1,7 @@
 #include "blockExecutor.hpp"
+#ifdef ENABLE_JS_EXTENSIONS
+#include <jsext/manager.hpp>
+#endif
 #include "bytecode_executor.hpp"
 #include "collision.hpp"
 #include "runtime.hpp"
@@ -210,6 +213,8 @@ Sprite *Scratch::createClone(Sprite *original) {
     spriteToClone->xPosition = original->xPosition;
     spriteToClone->yPosition = original->yPosition;
     spriteToClone->size = original->size;
+    spriteToClone->stretchX = original->stretchX;
+    spriteToClone->stretchY = original->stretchY;
     spriteToClone->rotation = original->rotation;
     spriteToClone->layer = original->layer;
     spriteToClone->rotationStyle = original->rotationStyle;
@@ -256,6 +261,9 @@ Sprite *Scratch::createClone(Sprite *original) {
     }
     BlockExecutor::sortSprites = true;
 
+#ifdef ENABLE_JS_EXTENSIONS
+    jsext::emitTargetCreated(spriteToClone, original);
+#endif
     BlockExecutor::runAllBlocksByOpcodeInSprite("control_start_as_clone", spriteToClone);
     Scratch::cloneCount++;
     return spriteToClone;

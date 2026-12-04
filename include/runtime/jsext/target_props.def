@@ -64,3 +64,19 @@ TARGET_PROP("effects.fisheye", { return static_cast<double>(s->fisheyeEffect); }
 TARGET_PROP("effects.whirl", { return static_cast<double>(s->whirlEffect); }, { s->whirlEffect = static_cast<float>(num(v)); Scratch::forceRedraw = true; return true; })
 TARGET_PROP("effects.pixelate", { return static_cast<double>(s->pixelateEffect); }, { s->pixelateEffect = static_cast<float>(num(v)); Scratch::forceRedraw = true; return true; })
 TARGET_PROP("effects.mosaic", { return static_cast<double>(s->mosaicEffect); }, { s->mosaicEffect = static_cast<float>(num(v)); Scratch::forceRedraw = true; return true; })
+
+TARGET_PROP("width", { return static_cast<double>(s->spriteWidthExact); }, { return false; })
+TARGET_PROP("height", { return static_cast<double>(s->spriteHeightExact); }, { return false; })
+
+TARGET_PROP("stretchX", { return static_cast<double>(s->stretchX); }, {
+    s->stretchX = static_cast<float>(std::abs(num(v)));
+    s->renderInfo.forceUpdate = true;
+    Scratch::forceRedraw = true;
+    return true;
+})
+TARGET_PROP("stretchY", { return static_cast<double>(s->stretchY); }, {
+    s->stretchY = static_cast<float>(std::abs(num(v)));
+    s->renderInfo.forceUpdate = true;
+    Scratch::forceRedraw = true;
+    return true;
+})

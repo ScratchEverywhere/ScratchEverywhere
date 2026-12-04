@@ -20,6 +20,8 @@ struct SE_EXPORT Parser {
     static bool usesExtensionBranchBlocks(Block *start);
     static bool spriteUsesExtensionBranchBlocks(Sprite *sprite);
 
+    static Sprite *loadSpriteSb3(const nlohmann::json &target, bool useBytecodeCache = false);
+
     static bool logParsing;
 
     static void loadUsernameFromSettings();
@@ -44,6 +46,7 @@ struct SE_EXPORT Parser {
     static void loadFieldsSb3(Block &block, const std::string &blockKey, const nlohmann::json &blockDatas, int indent);
     static void loadInputsSb3(Block &block, Sprite *newSprite, const std::string &blockKey, const nlohmann::json &blockDatas, int indent);
     static void setSubstackSb3(Block *startBlock, Block *stopBlock = nullptr);
+
     static void loadAdvancedProjectSettingsSb3(const nlohmann::json &json);
     static void resolveVariableTypes(Sprite *sprite);
     static void clearSpriteBlockOpcodes(Sprite *sprite);

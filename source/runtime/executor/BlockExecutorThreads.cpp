@@ -1,3 +1,6 @@
+#ifdef ENABLE_JS_EXTENSIONS
+#include <jsext/manager.hpp>
+#endif
 #include "blockExecutor.hpp"
 #include "bytecode_executor.hpp"
 #include <algorithm>
@@ -143,6 +146,9 @@ void BlockExecutor::cleanupSprites() {
                                SpeechManager *speechManager = Render::getSpeechManager();
                                if (speechManager) speechManager->clearSpeech(s);
                                sortSprites = true;
+#ifdef ENABLE_JS_EXTENSIONS
+                               jsext::emitTargetRemoved(s);
+#endif
                                delete s;
                                return true;
                            }

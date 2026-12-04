@@ -164,11 +164,11 @@ void SpeechManager::render(int offsetX, int offsetY) {
 #ifdef __XBOX__
         const Costume &costume = sprite->costumes[sprite->currentCostume];
         const double resScale = (Scratch::bitmapHalfQuality && !costume.isSVG && costume.bitmapResolution == 2) ? 1.0 : costume.bitmapResolution;
-        int spriteWidth = static_cast<int>(((sprite->spriteWidth / resScale) * sprite->size / 100.0) * scale);
-        int spriteHeight = static_cast<int>(((sprite->spriteHeight / resScale) * sprite->size / 100.0) * scale);
+        int spriteWidth = static_cast<int>(((sprite->spriteWidth / resScale) * sprite->size / 100.0 * sprite->stretchX / 100.0) * scale);
+        int spriteHeight = static_cast<int>(((sprite->spriteHeight / resScale) * sprite->size / 100.0 * sprite->stretchY / 100.0) * scale);
 #else
-        int spriteWidth = static_cast<int>((sprite->spriteWidth * sprite->size / 100.0) * scale);
-        int spriteHeight = static_cast<int>((sprite->spriteHeight * sprite->size / 100.0) * scale);
+        int spriteWidth = static_cast<int>((sprite->spriteWidth * sprite->size / 100.0 * sprite->stretchX / 100.0) * scale);
+        int spriteHeight = static_cast<int>((sprite->spriteHeight * sprite->size / 100.0 * sprite->stretchY / 100.0) * scale);
 #endif
 
         int spriteTop = spriteCenterY - (spriteHeight / 2);

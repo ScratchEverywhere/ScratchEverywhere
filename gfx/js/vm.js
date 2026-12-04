@@ -163,7 +163,9 @@
 						: target;
 					return [original, ...original.clones];
 				},
-				sounds: [],
+				get sounds() {
+					return target.getSounds();
+				},
 			};
 		}
 		getName() {
@@ -184,18 +186,26 @@
 		}
 		setDirection(direction) {
 			native.set(this.id, "direction", direction);
+			touchOverrides(this, "direction");
 		}
 		setSize(size) {
 			native.set(this.id, "size", size);
+			touchOverrides(this, "size");
 		}
 		setVisible(visible) {
 			native.set(this.id, "visible", visible);
 		}
 		setCostume(index) {
 			native.set(this.id, "currentCostume", index);
+			touchOverrides(this, "currentCostume");
 		}
 		setRotationStyle(style) {
 			native.set(this.id, "rotationStyle", style);
+			touchOverrides(this, "rotationStyle");
+		}
+		isTouchingSprite(spriteName) {
+			const other = runtime.getSpriteTargetByName(spriteName);
+			return other ? native.touchingTarget(this.id, other.id) : false;
 		}
 		getCostumes() {
 			return JSON.parse(native.costumes(this.id));
@@ -209,7 +219,7 @@
 			);
 		}
 		getSounds() {
-			return [];
+			return JSON.parse(native.sounds(this.id));
 		}
 		getLayerOrder() {
 			return 0;
@@ -279,9 +289,260 @@
 			},
 			set(value) {
 				native.set(this.id, property, value);
+				touchOverrides(this, property);
 			},
 		});
 	}
+
+	for (const property of ["width", "height"]) {
+		Object.defineProperty(Target.prototype, property, {
+			enumerable: true,
+			get() {
+				return native.get(this.id, property);
+			},
+		});
+	}
+
+	// These are mostly for dedicated support for extensions like Stretch that would typically not be supported
+	const overridable = {
+		_getRenderedDirectionAndScale: {
+			triggers: ["direction", "size", "rotationStyle", "currentCostume"],
+			default() {
+				const size = this.size;
+				const style = this.rotationStyle;
+				let direction = this.direction;
+				let scale = [size, size];
+				if (style === "don't rotate") {
+					direction = 90;
+				} else if (style === "left-right") {
+					direction = 90;
+					scale = [(this.direction < 0 ? -1 : 1) * size, size];
+				}
+				return { direction, scale };
+			},
+			apply(target, replacement) {
+				const base = overridable._getRenderedDirectionAndScale.default
+					.call(target);
+				let result;
+				try {
+					result = replacement.call(target);
+				} catch (error) {
+					console.error(error);
+					return;
+				}
+				const ratio = (changed, original) => {
+					const value = Math.abs(changed / original);
+					return Number.isFinite(value) ? value * 100 : 100;
+				};
+				const scale = (result && result.scale) || base.scale;
+				native.set(
+					target.id,
+					"stretchX",
+					ratio(scale[0], base.scale[0]),
+				);
+				native.set(
+					target.id,
+					"stretchY",
+					ratio(scale[1], base.scale[1]),
+				);
+			},
+		},
+	};
+
+	let prototypeOverridden = false;
+	const applyOverride = (target, name) => {
+		const spec = overridable[name];
+		const replacement = target[name];
+		const active = replacement !== spec.default;
+		if (
+			!active &&
+			!(target._appliedOverrides && target._appliedOverrides[name])
+		) return;
+		if (!target._appliedOverrides) {
+			Object.defineProperty(target, "_appliedOverrides", {
+				value: {},
+				writable: true,
+			});
+		}
+		target._appliedOverrides[name] = active;
+		spec.apply(target, replacement);
+	};
+	const touchOverrides = (target, property) => {
+		if (!prototypeOverridden && !target._appliedOverrides) return;
+		for (const name of Object.keys(overridable)) {
+			if (overridable[name].triggers.includes(property)) {
+				applyOverride(target, name);
+			}
+		}
+	};
+	for (const name of Object.keys(overridable)) {
+		const spec = overridable[name];
+		Object.defineProperty(Target.prototype, name, {
+			configurable: true,
+			get() {
+				return (this._replaced && this._replaced[name]) ||
+					spec.prototypeReplacement || spec.default;
+			},
+			set(replacement) {
+				if (this === Target.prototype) {
+					spec.prototypeReplacement = replacement;
+					prototypeOverridden = true;
+					for (const target of runtime.targets) {
+						applyOverride(target, name);
+					}
+					return;
+				}
+				if (!this._replaced) {
+					Object.defineProperty(this, "_replaced", { value: {} });
+				}
+				this._replaced[name] = replacement;
+				applyOverride(this, name);
+			},
+		});
+	}
+
+	const md5Hex = (bytes) => {
+		const K = new Int32Array(64);
+		for (let i = 0; i < 64; i++) {
+			K[i] = Math.floor(Math.abs(Math.sin(i + 1)) * 4294967296) | 0;
+		}
+		const S = [7, 12, 17, 22, 5, 9, 14, 20, 4, 11, 16, 23, 6, 10, 15, 21];
+		const length = bytes.length;
+		const padded = new Uint8Array(((length + 8) >> 6 << 6) + 64);
+		padded.set(bytes);
+		padded[length] = 0x80;
+		const view = new DataView(padded.buffer);
+		view.setUint32(padded.length - 8, (length << 3) >>> 0, true);
+		view.setUint32(padded.length - 4, Math.floor(length / 536870912), true);
+		let a0 = 0x67452301,
+			b0 = 0xefcdab89 | 0,
+			c0 = 0x98badcfe | 0,
+			d0 = 0x10325476;
+		for (let offset = 0; offset < padded.length; offset += 64) {
+			let a = a0, b = b0, c = c0, d = d0;
+			for (let i = 0; i < 64; i++) {
+				let f, g;
+				if (i < 16) {
+					f = (b & c) | (~b & d);
+					g = i;
+				} else if (i < 32) {
+					f = (d & b) | (~d & c);
+					g = (5 * i + 1) & 15;
+				} else if (i < 48) {
+					f = b ^ c ^ d;
+					g = (3 * i + 5) & 15;
+				} else {
+					f = c ^ (b | ~d);
+					g = (7 * i) & 15;
+				}
+				const rotated =
+					(a + f + K[i] + view.getInt32(offset + g * 4, true)) | 0;
+				const shift = S[(i >> 4) * 4 + (i & 3)];
+				a = d;
+				d = c;
+				c = b;
+				b = (b + ((rotated << shift) | (rotated >>> (32 - shift)))) | 0;
+			}
+			a0 = (a0 + a) | 0;
+			b0 = (b0 + b) | 0;
+			c0 = (c0 + c) | 0;
+			d0 = (d0 + d) | 0;
+		}
+		const out = new DataView(new ArrayBuffer(16));
+		out.setInt32(0, a0, true);
+		out.setInt32(4, b0, true);
+		out.setInt32(8, c0, true);
+		out.setInt32(12, d0, true);
+		return Array.from(
+			new Uint8Array(out.buffer),
+			(byte) => byte.toString(16).padStart(2, "0"),
+		).join("");
+	};
+
+	const AssetType = {
+		ImageBitmap: {
+			contentType: "image/png",
+			name: "ImageBitmap",
+			runtimeFormat: "png",
+			immutable: true,
+		},
+		ImageVector: {
+			contentType: "image/svg+xml",
+			name: "ImageVector",
+			runtimeFormat: "svg",
+			immutable: true,
+		},
+		Project: {
+			contentType: "application/json",
+			name: "Project",
+			runtimeFormat: "json",
+			immutable: false,
+		},
+		Sound: {
+			contentType: "audio/x-wav",
+			name: "Sound",
+			runtimeFormat: "wav",
+			immutable: true,
+		},
+		Sprite: {
+			contentType: "application/json",
+			name: "Sprite",
+			runtimeFormat: "json",
+			immutable: true,
+		},
+	};
+	const DataFormat = {
+		JPG: "jpg",
+		JSON: "json",
+		MP3: "mp3",
+		PNG: "png",
+		SB2: "sb2",
+		SB3: "sb3",
+		SVG: "svg",
+		WAV: "wav",
+		GIF: "gif",
+		BMP: "bmp",
+		WEBP: "webp",
+		OGG: "ogg",
+		TTF: "ttf",
+		OTF: "otf",
+		WOFF: "woff",
+		WOFF2: "woff2",
+	};
+
+	class Asset {
+		constructor(assetType, assetId, dataFormat, data, generateId) {
+			this.assetType = assetType;
+			this.assetId = assetId;
+			this.dataFormat = dataFormat || assetType.runtimeFormat;
+			this.data = null;
+			if (data) this.setData(data, dataFormat, generateId);
+		}
+		setData(data, dataFormat, generateId) {
+			if (dataFormat && !this.dataFormat) this.dataFormat = dataFormat;
+			this.data = data instanceof Uint8Array
+				? data
+				: new Uint8Array(data);
+			if (generateId) this.assetId = md5Hex(this.data);
+		}
+	}
+
+	const storage = {
+		Asset,
+		AssetType,
+		DataFormat,
+		createAsset(assetType, dataFormat, data, assetId, generateId) {
+			if (!dataFormat) {
+				throw new Error("Tried to create asset without a dataFormat");
+			}
+			if (!assetId && !generateId) {
+				throw new Error("Tried to create asset without an assetId");
+			}
+			const asset = new Asset(assetType, assetId, dataFormat);
+			asset.setData(data, dataFormat, generateId);
+			return asset;
+		},
+	};
 
 	const runtime = new Emitter();
 	const stageInfo = () => JSON.parse(native.stage());
@@ -317,6 +578,7 @@
 	});
 	Object.assign(runtime, {
 		isPackaged: true,
+		storage,
 		extensionStorage,
 		runtimeOptions: { maxClones: 300, miscLimits: true, fencing: true },
 		ioDevices: { keyboard, mouse },
@@ -444,6 +706,7 @@
 	const vm = new Emitter();
 	Object.assign(vm, {
 		runtime,
+		exports: { RenderedTarget: Target },
 		extensionManager: {
 			isExtensionLoaded: (id) =>
 				(host.loadedExtensionIds || []).includes(id),
@@ -485,6 +748,116 @@
 			native.rename(target.id, name);
 			invalidateTargets();
 		},
+		addCostume(md5ext, costumeObject, optTargetId) {
+			const target = optTargetId === undefined
+				? runtime.getEditingTarget()
+				: runtime.getTargetById(optTargetId);
+			if (!target) {
+				return Promise.reject(
+					new Error("No target with the given id."),
+				);
+			}
+			const asset = costumeObject && costumeObject.asset;
+			if (!asset || !asset.data) {
+				return Promise.reject(
+					new Error(
+						"addCostume() needs costumeObject.asset with its data.",
+					),
+				);
+			}
+			const dataFormat = String(
+				costumeObject.dataFormat || asset.dataFormat ||
+					String(md5ext).split(".").pop(),
+			).toLowerCase();
+			const assetId = String(
+				costumeObject.assetId || asset.assetId || md5Hex(asset.data),
+			);
+			const name = native.addCostume(
+				target.id,
+				String(
+					costumeObject.name === undefined
+						? "costume"
+						: costumeObject.name,
+				),
+				assetId,
+				`${assetId}.${dataFormat}`,
+				dataFormat,
+				asset.data,
+				costumeObject.rotationCenterX === undefined
+					? -6767.6767
+					: Number(costumeObject.rotationCenterX),
+				costumeObject.rotationCenterY === undefined
+					? -6767.6767
+					: Number(costumeObject.rotationCenterY),
+				Number(costumeObject.bitmapResolution) || 1,
+			);
+			return name
+				? Promise.resolve()
+				: Promise.reject(new Error("The costume could not be added."));
+		},
+		addSound(soundObject, optTargetId) {
+			const target = optTargetId === undefined
+				? runtime.getEditingTarget()
+				: runtime.getTargetById(optTargetId);
+			if (!target) {
+				return Promise.reject(
+					new Error("No target with the given id."),
+				);
+			}
+			const asset = soundObject && soundObject.asset;
+			if (!asset || !asset.data) {
+				return Promise.reject(
+					new Error(
+						"addSound() needs soundObject.asset with its data.",
+					),
+				);
+			}
+			const dataFormat = String(
+				soundObject.dataFormat || soundObject.format ||
+					asset.dataFormat ||
+					String(soundObject.md5 || "").split(".").pop() || "wav",
+			).toLowerCase();
+			const assetId = String(
+				soundObject.assetId || asset.assetId || md5Hex(asset.data),
+			);
+			const name = native.addSound(
+				target.id,
+				String(
+					soundObject.name === undefined ? "sound" : soundObject.name,
+				),
+				assetId,
+				`${assetId}.${dataFormat}`,
+				dataFormat,
+				asset.data,
+			);
+			return name
+				? Promise.resolve()
+				: Promise.reject(new Error("The sound could not be added."));
+		},
+		addSprite(input) {
+			let argument;
+			if (input instanceof ArrayBuffer || ArrayBuffer.isView(input)) {
+				argument = input instanceof ArrayBuffer
+					? new Uint8Array(input)
+					: new Uint8Array(
+						input.buffer,
+						input.byteOffset,
+						input.byteLength,
+					);
+			} else if (typeof input === "string") argument = input;
+			else if (input && typeof input === "object") {
+				argument = JSON.stringify(input);
+			} else {return Promise.reject(
+					new Error(
+						"addSprite() needs a sprite3 file or the sprite's JSON.",
+					),
+				);}
+			const result = JSON.parse(native.addSprite(argument));
+			invalidateTargets();
+			return result.error
+				? Promise.reject(new Error(result.error))
+				: Promise.resolve();
+		},
 		greenFlag() {
 			native.greenFlag();
 		},
@@ -516,8 +889,30 @@
 
 	Scratch.vm = vm;
 
+	host.vmTargetCreated = (id, sourceId) => {
+		invalidateTargets();
+		const target = getTarget(id);
+		if (target) {
+			runtime.emit(
+				"targetWasCreated",
+				target,
+				sourceId >= 0 ? getTarget(sourceId) : undefined,
+			);
+		}
+	};
+	host.vmTargetRemoved = (id) => {
+		const target = targetCache.get(id);
+		if (!target) return;
+		runtime.emit("targetWasRemoved", target);
+		targetCache.delete(id);
+	};
+
 	host.vmEmit = (event, ...args) => {
 		if (event === "BEFORE_EXECUTE") frame++;
+		if (
+			event === "PROJECT_LOADED" || event === "PROJECT_START" ||
+			event === "PROJECT_STOP_ALL"
+		) invalidateTargets();
 		if (event === "PROJECT_STOP_ALL") {
 			host.clearFrames();
 			threadsById.clear();

@@ -505,6 +505,9 @@ class SE_EXPORT Sprite {
 
     uint64_t spawnOrder = 0;
 
+    float stretchX = 100.0f;
+    float stretchY = 100.0f;
+
     const BytecodeChunk *bytecodeChunk() const {
         return bytecode ? bytecode.get() : (cloneOriginal ? cloneOriginal->bytecode.get() : nullptr);
     }

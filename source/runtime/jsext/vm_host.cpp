@@ -4,15 +4,20 @@
 
 #include <algorithm>
 #include <blockExecutor.hpp>
+#include <bytecode_compiler.hpp>
 #include <bytecode_executor.hpp>
 #include <cmath>
+#include <collision.hpp>
+#include <extension_assets.hpp>
 #include <input.hpp>
 #include <math.hpp>
 #include <nlohmann/json.hpp>
+#include <parser/parser.hpp>
 #include <runtime.hpp>
 #include <types.hpp>
 #include <unordered_map>
 #include <unordered_set>
+#include <zip_archive.hpp>
 
 namespace {
 
@@ -85,6 +90,39 @@ List *findList(Sprite *sprite, const std::string &id) {
         if (global != Scratch::stageSprite->lists.end()) return &global->second;
     }
     return nullptr;
+}
+
+std::string unusedName(const std::string &name, const std::unordered_set<std::string> &taken) {
+    if (taken.count(name) == 0) return name;
+    std::string base = name;
+    while (!base.empty() && std::isdigit(static_cast<unsigned char>(base.back())))
+        base.pop_back();
+    for (int n = 2;; n++) {
+        const std::string candidate = base + std::to_string(n);
+        if (taken.count(candidate) == 0) return candidate;
+    }
+}
+
+std::vector<Sprite *> spriteAndClones(Sprite *sprite) {
+    Sprite *original = sprite->isClone && sprite->cloneOriginal ? sprite->cloneOriginal : sprite;
+    std::vector<Sprite *> result{original};
+    for (Sprite *other : Scratch::sprites)
+        if (other != original && other->cloneOriginal == original) result.push_back(other);
+    return result;
+}
+
+std::string lowerAscii(std::string text) {
+    for (char &c : text)
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return text;
+}
+
+const js::Bytes *bytesArg(const std::vector<Scalar> &args, size_t index) {
+    return index < args.size() ? std::get_if<js::Bytes>(&args[index]) : nullptr;
+}
+
+std::string errorJson(const std::string &message) {
+    return nlohmann::json({{"error", message}}).dump();
 }
 
 double numberArg(const std::vector<Scalar> &args, size_t index, double fallback = 0) {
@@ -182,6 +220,14 @@ void jsext::vm::registerNatives(js::Context &context) {
         return list.dump();
     });
 
+    context.defineNative("__se.vm.sounds", [](const std::vector<Scalar> &args) -> Scalar {
+        nlohmann::json list = nlohmann::json::array();
+        if (Sprite *sprite = spriteArg(args)) {
+            for (const Sound &sound : sprite->sounds)
+                list.push_back({{"name", sound.name}, {"dataFormat", sound.dataFormat}, {"assetId", sound.id}});
+        }
+        return list.dump();
+    });
     context.defineNative("__se.vm.variables", [](const std::vector<Scalar> &args) -> Scalar {
         nlohmann::json list = nlohmann::json::array();
         if (Sprite *sprite = spriteArg(args)) {
@@ -234,6 +280,13 @@ void jsext::vm::registerNatives(js::Context &context) {
         return true;
     });
 
+    context.defineNative("__se.vm.touchingTarget", [](const std::vector<Scalar> &args) -> Scalar {
+        Sprite *a = spriteArg(args, 0);
+        Sprite *b = spriteArg(args, 1);
+        if (!a || !b || a->isStage || b->isStage || !a->visible || !b->visible) return false;
+        return collision::spriteInSprite(a, b);
+    });
+
     context.defineNative("__se.vm.startHats", [](const std::vector<Scalar> &args) -> Scalar {
         return jsext::startHats(stringArg(args, 0), stringArg(args, 1), static_cast<int>(numberArg(args, 2, -1)));
     });
@@ -268,6 +321,117 @@ void jsext::vm::registerNatives(js::Context &context) {
         for (Sprite *other : Scratch::sprites)
             if (other == original || other->cloneOriginal == original) other->name = name;
         return true;
+    });
+
+    context.defineNative("__se.vm.addCostume", [](const std::vector<Scalar> &args) -> Scalar {
+        Sprite *sprite = spriteArg(args);
+        const js::Bytes *bytes = bytesArg(args, 5);
+        if (!sprite || !bytes || bytes->data.empty()) return std::string();
+
+        const std::vector<Sprite *> owners = spriteAndClones(sprite);
+        std::unordered_set<std::string> taken;
+        for (const Costume &existing : owners.front()->costumes)
+            taken.insert(existing.name);
+
+        Costume costume;
+        costume.id = stringArg(args, 2);
+        costume.name = unusedName(stringArg(args, 1), taken);
+        costume.fullName = stringArg(args, 3);
+        costume.dataFormat = lowerAscii(stringArg(args, 4));
+        costume.isSVG = costume.dataFormat == "svg";
+        costume.rotationCenterX = numberArg(args, 6, -6767.6767);
+        costume.rotationCenterY = numberArg(args, 7, -6767.6767);
+        costume.bitmapResolution = static_cast<int>(numberArg(args, 8, 1));
+        if (costume.bitmapResolution < 1) costume.bitmapResolution = 1;
+
+        ExtensionAssets::add(costume.fullName, bytes->data);
+        for (Sprite *owner : owners) {
+            owner->costumeNameIndex.emplace(costume.name, owner->costumes.size());
+            owner->costumes.push_back(costume);
+        }
+        return costume.name;
+    });
+    context.defineNative("__se.vm.addSound", [](const std::vector<Scalar> &args) -> Scalar {
+        Sprite *sprite = spriteArg(args);
+        const js::Bytes *bytes = bytesArg(args, 5);
+        if (!sprite || !bytes || bytes->data.empty()) return std::string();
+
+        const std::vector<Sprite *> owners = spriteAndClones(sprite);
+        std::unordered_set<std::string> taken;
+        for (const Sound &existing : owners.front()->sounds)
+            taken.insert(existing.name);
+
+        Sound sound;
+        sound.id = stringArg(args, 2);
+        sound.name = unusedName(stringArg(args, 1), taken);
+        sound.fullName = stringArg(args, 3);
+        sound.dataFormat = lowerAscii(stringArg(args, 4));
+        sound.sampleRate = -1;
+        sound.sampleCount = -1;
+
+        ExtensionAssets::add(sound.fullName, bytes->data);
+        for (Sprite *owner : owners)
+            owner->sounds.push_back(sound);
+        return sound.name;
+    });
+    context.defineNative("__se.vm.addSprite", [](const std::vector<Scalar> &args) -> Scalar {
+        nlohmann::json target;
+        if (const js::Bytes *bytes = bytesArg(args, 0)) {
+            auto zip = createZipArchive();
+            if (!zip->openMemory(bytes->data.data(), bytes->data.size())) return errorJson("Not a valid sprite3 file.");
+            size_t size = 0;
+            void *jsonData = zip->extractToHeap("sprite.json", &size);
+            if (!jsonData) return errorJson("The sprite3 file has no sprite.json.");
+            target = nlohmann::json::parse(std::string(static_cast<const char *>(jsonData), size), nullptr, false);
+            zip->freeHeap(jsonData);
+            if (!target.is_object()) return errorJson("sprite.json is not valid.");
+
+            for (const char *kind : {"costumes", "sounds"}) {
+                if (!target.contains(kind) || !target[kind].is_array()) continue;
+                for (const auto &asset : target[kind]) {
+                    std::string fileName = asset.value("md5ext", "");
+                    if (fileName.empty() && asset.contains("assetId") && asset.contains("dataFormat")) fileName = asset.value("assetId", "") + "." + asset.value("dataFormat", "");
+                    if (fileName.empty()) continue;
+                    size_t assetSize = 0;
+                    if (void *data = zip->extractToHeap(fileName, &assetSize)) {
+                        ExtensionAssets::add(fileName, std::vector<uint8_t>(static_cast<uint8_t *>(data), static_cast<uint8_t *>(data) + assetSize));
+                        zip->freeHeap(data);
+                    }
+                }
+            }
+        } else {
+            target = nlohmann::json::parse(stringArg(args, 0), nullptr, false);
+            if (!target.is_object()) return errorJson("The sprite is not valid JSON.");
+        }
+        if (target.value("isStage", false)) return errorJson("The stage cannot be added as a sprite.");
+
+        std::unordered_set<std::string> takenSprites;
+        std::unordered_set<std::string> assetNames;
+        for (Sprite *other : Scratch::sprites) {
+            if (!other->isClone) takenSprites.insert(other->name);
+            for (const Costume &costume : other->costumes)
+                assetNames.insert(costume.name);
+            for (const Sound &sound : other->sounds)
+                assetNames.insert(sound.name);
+        }
+        for (const char *kind : {"costumes", "sounds"})
+            if (target.contains(kind) && target[kind].is_array())
+                for (const auto &asset : target[kind])
+                    if (asset.contains("name") && asset["name"].is_string()) assetNames.insert(asset["name"].get<std::string>());
+
+        if (Scratch::useBytecode) BytecodeCompiler::setReservedLiterals(std::move(assetNames));
+        Sprite *sprite = Parser::loadSpriteSb3(target, false);
+        BytecodeCompiler::clearReservedLiterals();
+
+        sprite->name = unusedName(target.value("name", "Sprite"), takenSprites);
+#ifdef ENABLE_CACHING
+        BlockExecutor::linkPointers(sprite);
+#endif
+        Scratch::sprites.insert(Scratch::sprites.begin(), sprite);
+        BlockExecutor::sortSprites = true;
+        Scratch::forceRedraw = true;
+        jsext::emitTargetCreated(sprite, nullptr);
+        return nlohmann::json({{"id", jsext::vm::idFor(sprite)}, {"name", sprite->name}}).dump();
     });
 
     context.defineNative("__se.vm.stage", [](const std::vector<Scalar> &) -> Scalar {

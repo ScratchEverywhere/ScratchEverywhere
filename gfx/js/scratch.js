@@ -222,6 +222,46 @@
 		return translate;
 	};
 
+	const checkExternalURL = (url) => {
+		url = String(url);
+		if (!/^(https?|data|blob):/i.test(url)) {
+			throw new Error(`Unsupported URL: ${url}`);
+		}
+		return url;
+	};
+	const external = {
+		async fetch(url) {
+			url = checkExternalURL(url);
+			const response = await g.fetch(url);
+			if (!response.ok) {
+				throw new Error(`HTTP ${response.status} fetching ${url}`);
+			}
+			return response;
+		},
+		async blob(url) {
+			return (await external.fetch(url)).blob();
+		},
+		async dataURL(url) {
+			const blob = await external.blob(url);
+			return new Promise((resolve, reject) => {
+				const reader = new FileReader();
+				reader.onload = () => resolve(reader.result);
+				reader.onerror = () => reject(reader.error);
+				reader.readAsDataURL(blob);
+			});
+		},
+		async evalAndReturn(url, returnExpression) {
+			const text = await (await external.fetch(url)).text();
+			return new Function(`${text}\nreturn ${returnExpression};`)();
+		},
+		async importModule(url) {
+			checkExternalURL(url);
+			throw new Error(
+				"Scratch.external.importModule() is not supported: there is no ES module loader.",
+			);
+		},
+	};
+
 	const registered = [];
 
 	const Scratch = {
@@ -231,6 +271,7 @@
 		TargetType,
 		Cast,
 		translate: createTranslate(),
+		external,
 		canFetch: async () => true,
 		fetch: async (url, options) => g.fetch(url, options),
 		canOpenWindow: async () => false,

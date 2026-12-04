@@ -1,3 +1,4 @@
+#include <extension_assets.hpp>
 #include "unzip.hpp"
 #include "input.hpp"
 #include "os.hpp"
@@ -383,6 +384,7 @@ std::vector<std::string> Unzip::getProjectFiles(const std::string &directory) {
 }
 
 void *Unzip::getFileInSB3(const std::string &fileName, size_t *outSize) {
+    if (void *extra = ExtensionAssets::copyToHeap(fileName, outSize)) return extra;
     if (!Unzip::loader) return nullptr;
     return Unzip::loader->getAsset(fileName, outSize);
 }
