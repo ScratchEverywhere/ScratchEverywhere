@@ -1,6 +1,8 @@
 #pragma once
 #include <nonstd/expected.hpp>
 #include <se_export.hpp>
+#include <string>
+#include <vector>
 
 namespace FileSystem {
 /**

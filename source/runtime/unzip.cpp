@@ -159,6 +159,8 @@ int Unzip::openFile(std::istream *&file, ProjectFormat format) {
         }
     }
     Scratch::projectType = ProjectType::UNEMBEDDED;
+    if (filePath.empty()) return -1;
+
     // SD card Project
     Log::logWarning("No embedded SB3 project, loading SD card project.");
 

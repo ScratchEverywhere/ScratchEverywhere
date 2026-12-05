@@ -312,7 +312,7 @@ bool MenuManager::loadProject() {
     Mixer::cleanupAudio();
 
     if (!Unzip::load()) {
-        Log::logCritical("Could not load project: " + Unzip::filePath + ".", true);
+        Log::logError("Could not load project: " + Unzip::filePath + ".");
         isProjectLoaded = false;
         return false;
     }
