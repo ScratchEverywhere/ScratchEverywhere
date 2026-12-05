@@ -5,6 +5,9 @@
 #include <window_xbox360.hpp>
 #include <xsdk/gpu.h>
 #include <xsdk/present.h>
+#ifdef ENABLE_MENU
+#include <menuManager.hpp>
+#endif
 
 WindowXbox360 *WindowXbox360::activeWindow_ = nullptr;
 
@@ -74,7 +77,27 @@ void WindowXbox360::pollEvents() {
 
     const uint16_t buttons = controller_.state().gamepad.buttons;
     const uint64_t nowMs = holdClock_.getTimeMs();
-    if (pauseHold_.update((buttons & INPUT_GAMEPAD_START) != 0, nowMs)) {
+    bool projectInput = !Input::isTextInputActive();
+#ifdef ENABLE_MENU
+    projectInput = projectInput && MenuManager::currentMenu == MenuId::Ingame;
+#endif
+    const uint16_t pauseChord = INPUT_GAMEPAD_BACK | INPUT_GAMEPAD_START;
+    const bool chordHeld = (buttons & pauseChord) == pauseChord;
+    const bool chordPressed = chordHeld && !pauseChordHeld_;
+    pauseChordHeld_ = chordHeld;
+    const bool startHeld = (buttons & INPUT_GAMEPAD_START) != 0;
+    if (!startHeld) pauseStartBlocked_ = false;
+    if (!projectInput) {
+        pauseStartBlocked_ = startHeld;
+        pauseHold_.update(false, nowMs);
+        pauseRequested_ = false;
+        return;
+    }
+    if (chordPressed) {
+        pauseRequested_ = true;
+        Log::log("Controller requested pause: Back+Start");
+    }
+    if (pauseHold_.update(startHeld && !pauseStartBlocked_, nowMs)) {
         pauseRequested_ = true;
         Log::log("Controller requested pause: Start held for three seconds");
     }

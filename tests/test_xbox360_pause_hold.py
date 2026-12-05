@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Focused host tests for Xbox 360 Start-hold PauseMenu activation and B-hold exit."""
+"""Focused host tests for Xbox 360 hold/chord pause activation and menu suppression."""
 import os
 import pathlib
 import subprocess
@@ -37,6 +37,7 @@ constexpr uint32_t XSDK_DISPLAY_720P = 0;
 
 enum {
     INPUT_GAMEPAD_START = 0x0010,
+    INPUT_GAMEPAD_BACK = 0x0020,
     INPUT_GAMEPAD_B = 0x2000,
 };
 
@@ -99,7 +100,12 @@ void logError(const std::string &m) { messages.push_back(m); }
 } // namespace Log
 
 struct InputDeviceXbox360 {};
+#define ENABLE_MENU
+enum class MenuId { Ingame, PauseMenu, MainMenu };
+namespace MenuManager { MenuId currentMenu = MenuId::Ingame; }
 namespace Input {
+bool textActive = false;
+bool isTextInputActive() { return textActive; }
 std::map<std::string, std::string> inputControls;
 InputDeviceXbox360 *dev = nullptr;
 void setGlobalInputDevice(InputDeviceXbox360 *d) { dev = d; }
@@ -132,6 +138,8 @@ class WindowXbox360 final : public WindowSE {
     Timer holdClock_;
     Xbox360::ButtonHold pauseHold_{3000};
     bool pauseRequested_ = false;
+    bool pauseChordHeld_ = false;
+    bool pauseStartBlocked_ = false;
     bool fail(NTSTATUS status, const char *operation);
 
   public:
@@ -165,11 +173,13 @@ struct PauseMenuMock {
     std::map<std::string, std::string> savedControls;
     bool shouldUnpause = false;
     PauseMenuMock() {
+        MenuManager::currentMenu = MenuId::PauseMenu;
         savedControls = Input::inputControls;
         Input::inputControls["start"] = "1";
         Input::inputControls["A"] = "a";
     }
     void restore() {
+        MenuManager::currentMenu = MenuId::Ingame;
         Input::inputControls = std::move(savedControls);
     }
 };
@@ -347,7 +357,59 @@ int main() {
     assert(!win.shouldClose() && !OS::toExit);
     assert(rt.pauseMenu == nullptr);
 
-    std::cout << "PASS: Xbox 360 Start-hold pause (2999/3000/5000ms, early release, unpause while held, re-hold, disconnect, B-hold removed)\n";
+
+    // A brief Back+Start combination pauses immediately, once per press.
+    setPad(13, INPUT_GAMEPAD_BACK | INPUT_GAMEPAD_START);
+    rt.step(win, false);
+    assert(rt.pauseMenu != nullptr);
+    rt.pauseMenu->shouldUnpause = true;
+    rt.step(win, false);
+    for (int i = 0; i < 5; ++i) {
+        g_now_ms += 1000;
+        rt.step(win, false);
+        assert(rt.pauseMenu == nullptr); // No re-open while combination remains held.
+    }
+    setPad(14, 0);
+    rt.step(win, false);
+    setPad(15, INPUT_GAMEPAD_BACK);
+    rt.step(win, false);
+    assert(rt.pauseMenu == nullptr);
+    // Model a Start pulse on release while Back remains held.
+    setPad(16, INPUT_GAMEPAD_BACK | INPUT_GAMEPAD_START);
+    rt.step(win, false);
+    assert(rt.pauseMenu != nullptr);
+    rt.pauseMenu->shouldUnpause = true;
+    setPad(17, 0);
+    rt.step(win, false);
+
+    // Menu and text input must never queue pause requests for a subsequent project.
+    MenuManager::currentMenu = MenuId::MainMenu;
+    setPad(18, INPUT_GAMEPAD_BACK | INPUT_GAMEPAD_START);
+    win.pollEvents();
+    g_now_ms += 4000;
+    win.pollEvents();
+    assert(!WindowXbox360::consumePauseRequest());
+    MenuManager::currentMenu = MenuId::Ingame;
+    win.pollEvents();
+    assert(!WindowXbox360::consumePauseRequest());
+    setPad(19, 0);
+    win.pollEvents();
+    Input::textActive = true;
+    setPad(20, INPUT_GAMEPAD_BACK | INPUT_GAMEPAD_START);
+    win.pollEvents();
+    assert(!WindowXbox360::consumePauseRequest());
+    Input::textActive = false;
+    win.pollEvents();
+    assert(!WindowXbox360::consumePauseRequest());
+    setPad(21, 0);
+    win.pollEvents();
+    setPad(22, INPUT_GAMEPAD_BACK | INPUT_GAMEPAD_START);
+    win.pollEvents();
+    assert(WindowXbox360::consumePauseRequest());
+    setPad(22, INPUT_GAMEPAD_BACK | INPUT_GAMEPAD_START, ERROR_DEVICE_NOT_CONNECTED);
+    win.pollEvents();
+    assert(!WindowXbox360::consumePauseRequest());
+    std::cout << "PASS: Xbox 360 Start-hold pause (2999/3000/5000ms, early release, unpause while held, re-hold, disconnect, Back+Start latch, menu/text suppression, B-hold removed)\n";
     return 0;
 }
 '''

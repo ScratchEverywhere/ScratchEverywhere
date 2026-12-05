@@ -13,6 +13,8 @@ class WindowXbox360 final : public WindowSE {
     Timer holdClock_;
     Xbox360::ButtonHold pauseHold_{3000};
     bool pauseRequested_ = false;
+    bool pauseChordHeld_ = false;
+    bool pauseStartBlocked_ = false;
     bool fail(NTSTATUS status, const char *operation);
 
   public:
