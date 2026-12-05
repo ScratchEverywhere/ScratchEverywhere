@@ -246,7 +246,7 @@ class Renderer {
     virtual void renderSprites() = 0;
     virtual void renderPenLayer() = 0;
     virtual void drawBox(int, int, int, int, uint8_t = 0, uint8_t = 0, uint8_t = 0, uint8_t = 255) = 0;
-    virtual void drawRoundedBox(int, int, int, int, int, uint8_t = 0, uint8_t = 0, uint8_t = 0, uint8_t = 255) = 0;
+    virtual void drawRoundedBox(int, int, int, int, const CornerRadii &, uint8_t = 0, uint8_t = 0, uint8_t = 0, uint8_t = 255) = 0;
     virtual bool appShouldRun() = 0;
     virtual void penMoveFast(double, double, double, double, Sprite *) = 0;
     virtual void penMoveAccurate(double, double, double, double, Sprite *) = 0;
@@ -513,6 +513,11 @@ int main() {
             encoding="utf-8",
         )
         exe = work / "test_pen_quality"
+        # Use the actual upstream corner structure in the lightweight renderer fixture.
+        real_header = (ROOT / "include/renderer.hpp").read_text()
+        corners = real_header[real_header.index("struct SE_EXPORT CornerRadii"):real_header.index("class SE_EXPORT Renderer {")].replace("SE_EXPORT ", "")
+        fixture = work / "renderer.hpp"
+        fixture.write_text(fixture.read_text().replace("class Renderer {", corners + "\nclass Renderer {"))
         subprocess.run(
             [
                 "c++",
