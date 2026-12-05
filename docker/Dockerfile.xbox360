@@ -52,6 +52,7 @@ ARG SE_DIAGNOSTIC_HOST=
 ARG SE_DIAGNOSTIC_PORT=18195
 RUN <<'SH'
 set -eu
+git ls-remote https://github.com/catalog-cmake/repo.git HEAD > /app/catalog-repository-before.txt
 cmake -S . -B build-xbox360 -G Ninja \
     -DCMAKE_TOOLCHAIN_FILE=cmake/xbox360-toolchain.cmake \
     -DCMAKE_BUILD_TYPE=Release \
@@ -59,6 +60,7 @@ cmake -S . -B build-xbox360 -G Ninja \
     '-DCMAKE_CXX_FLAGS_RELEASE=-O3 -DNDEBUG -g' \
     -DCATALOG_BOOTSTRAP_URL=file:///opt/catalog.cmake -DCATALOG_BOOTSTRAP_UPDATE=NEVER \
     -DCATALOG_CACHE_DIR=/app/build-xbox360/.cache/catalog \
+    -DCATALOG_RECORD_SOURCES=/app/build-xbox360/catalog-sources.tsv \
     -DSE_XBOX360_TRACE_LOG_HOST="$SE_DIAGNOSTIC_HOST" -DSE_XBOX360_TRACE_LOG_PORT="$SE_DIAGNOSTIC_PORT"
 cmake --build build-xbox360 -j "$JOBS"
 SH
@@ -92,7 +94,7 @@ out.mkdir()
 (out / 'symbols').mkdir()
 shutil.copy2(build / 'scratch-xbox360.xex', out / 'scratch-xbox360.xex')
 shutil.copy2(build / 'scratch-xbox360', out / 'symbols/scratch-xbox360.elf')
-for name in ['CMakeCache.txt', 'version_config.h']:
+for name in ['CMakeCache.txt', 'version_config.h', 'catalog-sources.tsv']:
     shutil.copy2(build / name, out / 'symbols' / name)
 shutil.copytree(build / 'romfs', out / 'romfs')
 for name in ['xsdk-LICENSE.txt', 'xsdk-THIRD_PARTY_NOTICES.md']:
@@ -129,6 +131,33 @@ compiler_match = re.search(r'set\(CMAKE_CXX_COMPILER "([^"]+)"\)', compiler_file
 if compiler_match is None:
     raise RuntimeError('Missing configured C++ compiler path')
 compiler = compiler_match.group(1)
+# Catalog resolves raw HEAD URLs rather than a Git checkout. Verify every
+# consumed repository file against an observed commit before reporting it.
+repo_url = 'https://github.com/catalog-cmake/repo.git'
+repo_before = (root / 'catalog-repository-before.txt').read_text().split()[0]
+repo_after = subprocess.check_output(['git','ls-remote',repo_url,'HEAD'],text=True).split()[0]
+repo_prefix = 'https://raw.githubusercontent.com/catalog-cmake/repo/HEAD/'
+recipe_files = {}
+for line in (build / 'catalog-sources.tsv').read_text().splitlines():
+    kind, name, url, ref, cache_name, digest = line.split('\t')
+    if url.startswith(repo_prefix):
+        cached = build / '.cache/catalog' / cache_name
+        if hashlib.sha256(cached.read_bytes()).hexdigest() != digest:
+            raise RuntimeError('Catalog source record mismatch: ' + url)
+        recipe_files[url[len(repo_prefix):]] = cached
+if not recipe_files:
+    raise RuntimeError('No consumed Catalog repository files were recorded')
+provenance = Path('/tmp/catalog-repository-provenance')
+subprocess.run(['git','init','-q',str(provenance)],check=True)
+repo_commit = None
+for candidate in dict.fromkeys([repo_before, repo_after]):
+    subprocess.run(['git','-C',str(provenance),'fetch','-q','--depth=1',repo_url,candidate],check=True)
+    if all(subprocess.check_output(['git','-C',str(provenance),'show',candidate+':'+path]) == cached.read_bytes()
+           for path, cached in recipe_files.items()):
+        repo_commit = candidate
+        break
+if repo_commit is None:
+    raise RuntimeError('Catalog repository changed during resolution; consumed files do not match observed commits')
 source_revision = subprocess.run(['git','rev-parse','HEAD'], cwd=root, capture_output=True, text=True)
 manifest = {
     'source_commit':source_revision.stdout.strip() if source_revision.returncode == 0 else None,
@@ -139,8 +168,10 @@ manifest = {
            'libxsdk_sha256':hashlib.sha256((sdk / 'build/libxsdk.a').read_bytes()).hexdigest(),
            'compiler':subprocess.check_output([compiler,'--version'],text=True).splitlines()[0]},
     'configuration':{k:v for k,v in cache.items() if k.startswith('SE_') or k.startswith('CMAKE_C_FLAGS') or k.startswith('CMAKE_CXX_FLAGS')},
-    'catalog_commit':'536191f33084fb8d00c637185c430f73d8b81e90',
-    'catalog_recipes_commit':'8f06cb499863cae277c4651915d7e4c2fbc90c74',
+    'catalog_commit':subprocess.check_output(['git','-C','/opt/catalog','rev-parse','HEAD'],text=True).strip(),
+    'catalog_recipes_commit':repo_commit,
+    'catalog_repository':{'url':repo_url, 'commit':repo_commit, 'head_before':repo_before, 'head_after':repo_after,
+                          'verified_files_sha256':{path:hashlib.sha256(cached.read_bytes()).hexdigest() for path,cached in recipe_files.items()}},
     'dependency_sources':sources, 'dependency_archives_sha256':archives,
 }
 manifest['artifacts'] = {str(p.relative_to(out)):{'bytes':p.stat().st_size,'sha256':hashlib.sha256(p.read_bytes()).hexdigest()}

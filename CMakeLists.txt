@@ -48,11 +48,7 @@ if(DEFINED SE_WINDOWING AND (CMAKE_SYSTEM_NAME MATCHES "^(Windows|Darwin|Linux|F
 endif()
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/cl-bootstrap.cmake")
-if(XBOX360)
-    cl_repo("catalog-cmake/repo@8f06cb499863cae277c4651915d7e4c2fbc90c74")
-else()
-    cl_repo()
-endif()
+cl_repo()
 cl_repo("${CMAKE_CURRENT_SOURCE_DIR}/cmake/recipes")
 
 if(APPLE AND NOT IOS)
