@@ -116,12 +116,12 @@ void ProjectSettingsMenu::build(UI::Builder &b) {
                                               });
                                           });
 
-                                section(b, "Info");
+                                section(b, "ui.menu.info");
 
                                 info(b, projectPath);
                                 info(b, fileSize);
 
-                                section(b, "Project Settings");
+                                section(b, "ui.menu.projectSettings");
 
                                 if (Input::hasConnectedGamepad()) {
                                     button(b, "ui.settings.controls", [&] {

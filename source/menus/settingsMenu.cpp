@@ -133,7 +133,7 @@ void SettingsMenu::section(UI::Builder &b, const std::string &name) {
                   .childGap = 5,
               },
               [&] {
-                  b.text({.text = name, .scale = 1.15, .color = {255, 255, 255, 255}});
+                  b.text({.text = TranslationManager::getTranslation(name), .scale = 1.15, .color = {255, 255, 255, 255}});
                   b.element({
                       .w = UI::Size::grow(),
                       .h = UI::Size::fixed(2),
@@ -214,7 +214,15 @@ void GlobalSettingsMenu::build(UI::Builder &b) {
                                 .align = UI::AlignMode::Left,
                             },
                             [&] {
-                                section(b, "Menu");
+                                section(b, "ui.menu.menu");
+
+#if !defined(__3DS__) && !defined(__PSP__) && !defined(VITA) && !defined(WII) && !defined(__SWITCH__) && !defined(__WIIU__)
+
+                                button(b, "ui.menu.exit", [&] {
+                                    OS::toExit = true;
+                                    return;
+                                });
+#endif
 
                                 button(b, "ui.settings.language", [&] {
                                     MenuManager::changeMenu(MenuId::LanguageMenu);
@@ -263,7 +271,7 @@ void GlobalSettingsMenu::build(UI::Builder &b) {
                                               });
                                           });
 
-                                section(b, "Project");
+                                section(b, "ui.menu.project");
 
                                 toggle(b, "EnableUsername", "ui.settings.username", false);
                                 if (isToggled("EnableUsername")) {
@@ -291,14 +299,14 @@ void GlobalSettingsMenu::build(UI::Builder &b) {
 #endif
 
                                 if (rendererList.size() >= 2 || windowingList.size() >= 2 || audioEngineList.size() >= 2) {
-                                    section(b, "Advanced");
+                                    section(b, "ui.menu.advanced");
 
                                     dropdown(b, "Renderer", "ui.settings.renderer", rendererList, RendererNames[static_cast<uint8_t>(Render::currentRenderer)]);
                                     dropdown(b, "Windowing", "ui.settings.windowing", windowingList, WindowingBackendNames[static_cast<uint8_t>(WindowSE::currentWindowingBackend)]);
                                     dropdown(b, "AudioEngine", "ui.settings.audioEngine", audioEngineList, AudioBackendNames[static_cast<uint8_t>(SoundPlayer::currentSoundBackend)]);
                                 }
 #ifdef ENABLE_DISCORD_RPC
-                                section(b, "Other");
+                                section(b, "ui.menu.other");
 
                                 toggle(b, "DiscordPresence", "ui.settings.discord", true, [](bool newState) {
                                     Discord::setEnabled(newState);
