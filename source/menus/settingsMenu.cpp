@@ -221,6 +221,14 @@ void GlobalSettingsMenu::build(UI::Builder &b) {
                                     return;
                                 });
 
+#if !defined(__3DS__) && !defined(__NDS__) && !defined(VITA) && !defined(__PSP__)
+                                button(b, "ui.settings.safeArea", [&] {
+                                    MenuManager::canChangeTabs = false;
+                                    MenuManager::changeMenu(MenuId::SafeAreaMenu);
+                                    return;
+                                });
+#endif
+
                                 toggle(b, "MenuMusic", "ui.settings.music", true, [](bool enabled) {
                                     if (enabled) MenuManager::initMenuMusic();
                                     else MenuManager::deinitMenuMusic();

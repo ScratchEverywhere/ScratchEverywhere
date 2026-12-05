@@ -28,6 +28,7 @@ enum class MenuId : uint8_t {
     PauseMenu,
     PopupMenu,
     TextInputMenu,
+    SafeAreaMenu,
 };
 
 namespace MenuManager {

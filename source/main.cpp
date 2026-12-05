@@ -53,6 +53,7 @@
 #endif
 
 static void exitApp() {
+    MenuManager::cleanup();
     Discord::shutdown();
 #ifdef ENABLE_AUDIO
     SoundPlayer::deinit();

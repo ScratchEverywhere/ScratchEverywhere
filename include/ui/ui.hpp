@@ -37,8 +37,19 @@ class Builder {
     uint16_t text(const TextProps &props);
     uint16_t image(const ImageProps &props);
 
+    struct Insets {
+        int16_t left = 0, top = 0, right = 0, bottom = 0;
+    };
+
+    void setSafeArea(float percentage, int screenW, int screenH) {
+        const int x = static_cast<int>(std::lround(screenW * (1.0f - percentage) * 0.5f));
+        const int y = static_cast<int>(std::lround(screenH * (1.0f - percentage) * 0.5f));
+        setSafeInsets({static_cast<int16_t>(x), static_cast<int16_t>(y), static_cast<int16_t>(x), static_cast<int16_t>(y)});
+    }
+
   private:
     static constexpr uint8_t MAX_DEPTH = 16;
+    Insets safeInsets;
 
     Element makeElement(const ElementProps &p);
     uint16_t append(const Element &e);
@@ -47,6 +58,11 @@ class Builder {
     void pop();
     Image *loadImage(const std::string &path);
     Rect windowRect() const;
+
+    void setSafeInsets(const Insets &i) {
+        safeInsets = i;
+        dirty = true;
+    }
 
     struct Axis {
         bool horizontal;

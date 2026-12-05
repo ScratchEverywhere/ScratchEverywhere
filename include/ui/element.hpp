@@ -112,7 +112,8 @@ struct ElementProps {
 };
 
 struct Pool {
-    Rect viewport; // window rect
+    Rect viewport;
+    Rect safeArea;
 
     std::array<Element, MAX_ELEMENTS> elements;
     uint16_t count = 0;

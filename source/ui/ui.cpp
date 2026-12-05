@@ -31,6 +31,11 @@ void Builder::begin(Pool *p) {
     pool->callbackCount = 0;
     pool->dragCallbackCount = 0;
     pool->viewport = windowRect();
+    const Rect &v = pool->viewport;
+    pool->safeArea = {
+        safeInsets.left, safeInsets.top,
+        static_cast<int16_t>(std::max(0, v.w - safeInsets.left - safeInsets.right)),
+        static_cast<int16_t>(std::max(0, v.h - safeInsets.top - safeInsets.bottom))};
 
     depth = 0;
     skipped = 0;
@@ -46,6 +51,10 @@ void Builder::end() {
 
 void Builder::layout() {
     measure();
+    if (pool->count > 0 && !(pool->elements[0].flags & Flag::Floating)) {
+        pool->elements[0].rect.x = pool->safeArea.x;
+        pool->elements[0].rect.y = pool->safeArea.y;
+    }
     for (uint16_t i = 0; i < pool->count; i++) {
         Element &parent = pool->elements[i];
         if (parent.firstChild == NONE) continue;
@@ -232,13 +241,13 @@ void Builder::measure() {
 }
 
 int Builder::parentContentWidth(const Element &e) const {
-    if (e.parent == NONE) return pool->viewport.w;
+    if (e.parent == NONE) return pool->safeArea.w;
     const Element &p = pool->elements[e.parent];
     return p.rect.w - p.padding.left - p.padding.right;
 }
 
 int Builder::parentContentHeight(const Element &e) const {
-    if (e.parent == NONE) return pool->viewport.h;
+    if (e.parent == NONE) return pool->safeArea.h;
     const Element &p = pool->elements[e.parent];
     return p.rect.h - p.padding.up - p.padding.down;
 }
@@ -250,7 +259,7 @@ void Builder::measureText(Element &e) {
     // TODO: perhaps make it an option to wrap?
 
     int wrapWidth = 0;
-    if (e.parent == NONE) wrapWidth = pool->viewport.w;
+    if (e.parent == NONE) wrapWidth = pool->safeArea.w;
     else if (!(pool->elements[e.parent].flags & Flag::ScrollY)) wrapWidth = parentContentWidth(e);
 
     if (wrapWidth > 0) text->setText(text->wrap(wrapWidth));

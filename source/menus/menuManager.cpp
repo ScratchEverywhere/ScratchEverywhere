@@ -9,6 +9,7 @@
 #include "projectMenu.hpp"
 #include "projectSettings.hpp"
 #include "renderer.hpp"
+#include "safeAreaMenu.hpp"
 #include "settings.hpp"
 #include "settingsMenu.hpp"
 #include "theme.hpp"
@@ -79,6 +80,13 @@ bool MenuManager::initMainMenu() {
     initMenuMusic();
     Input::endTextInput();
 
+#if !defined(__3DS__) && !defined(__NDS__) && !defined(VITA) && !defined(__PSP__)
+    nlohmann::json config = SettingsManager::getConfigSettings();
+    if (config.contains("SafeArea") && config["SafeArea"].is_number_float()) {
+        builder.setSafeArea(config["SafeArea"].get<float>(), Render::getWidth(), Render::getHeight());
+    }
+#endif
+
     loadedMenus[MenuId::MainMenu] = std::make_unique<MainMenu>();
     loadedMenus[MenuId::ProjectMenu] = std::make_unique<ProjectMenu>();
     loadedMenus[MenuId::GlobalSettingsMenu] = std::make_unique<GlobalSettingsMenu>();
@@ -125,6 +133,10 @@ void MenuManager::changeMenu(MenuId id) {
         }
         case MenuId::LoadingMenu: {
             loadedMenus[id] = std::make_unique<LoadingMenu>();
+            break;
+        }
+        case MenuId::SafeAreaMenu: {
+            loadedMenus[id] = std::make_unique<SafeAreaMenu>();
             break;
         }
         default: {

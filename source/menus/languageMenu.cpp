@@ -32,10 +32,22 @@ void LanguageMenu::build(UI::Builder &b) {
                                 for (auto &lang : languages) {
                                     button(b, lang.name, [&] {
                                         nlohmann::json &json = reinterpret_cast<GlobalSettingsMenu *>(MenuManager::loadedMenus[MenuId::GlobalSettingsMenu].get())->json;
+
+#if !defined(__PC__) && !defined(__3DS__) && !defined(__NDS__) && !defined(VITA) && !defined(__PSP__)
+                                        const bool safeareaMenuEnabled = true;
+#else
+                                        const bool safeareaMenuEnabled = false;
+#endif
+
                                         if (json.empty()) {
-                                            MenuManager::canChangeTabs = true;
-                                            MenuManager::changeMenu(MenuId::MainMenu);
+                                            if (safeareaMenuEnabled)
+                                                MenuManager::changeMenu(MenuId::SafeAreaMenu);
+                                            else {
+                                                MenuManager::canChangeTabs = true;
+                                                MenuManager::changeMenu(MenuId::MainMenu);
+                                            }
                                         } else {
+                                            MenuManager::canChangeTabs = true;
                                             MenuManager::changeMenu(MenuId::GlobalSettingsMenu);
                                         }
                                         TranslationManager::loadLanguage(lang.key);
