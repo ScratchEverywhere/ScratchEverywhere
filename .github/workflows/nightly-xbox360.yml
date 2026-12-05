@@ -11,7 +11,6 @@ on:
       - romfs/**
       - external-include/**
       - docker/Dockerfile.xbox360
-      - docker/Dockerfile.xbox360.dockerignore
       - .dockerignore
       - .github/workflows/nightly-xbox360.yml
   pull_request:

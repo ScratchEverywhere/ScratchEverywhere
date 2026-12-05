@@ -43,7 +43,11 @@ RUN git init -q /opt/catalog && \
     git -C /opt/catalog fetch --depth=1 https://github.com/catalog-cmake/catalog.git 536191f33084fb8d00c637185c430f73d8b81e90 && \
     git -C /opt/catalog checkout -q --detach FETCH_HEAD && \
     bash /opt/catalog/bundle.sh /opt/catalog.cmake
-COPY . .
+# Build only the committed tree. The shared Docker context filters remain upstream's;
+# untracked projects, caches and telemetry never enter the application source tree.
+RUN --mount=type=bind,target=/context \
+    git -c safe.directory=/context clone --no-local --single-branch --no-tags /context /app && \
+    git -C /app remote remove origin
 ARG SE_DIAGNOSTIC_HOST=
 ARG SE_DIAGNOSTIC_PORT=18195
 RUN <<'SH'
