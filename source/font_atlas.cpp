@@ -1,6 +1,7 @@
 #include "font_atlas.hpp"
 #include <algorithm>
 #include <cmath>
+#include <filesystem.hpp>
 #include <log.hpp>
 
 #define STB_TRUETYPE_IMPLEMENTATION

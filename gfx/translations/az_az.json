@@ -1,5 +1,5 @@
 {
-  "ui.controls.apply": "Tətbiq et (Y)",
+  "ui.action.apply": "Tətbiq et (Y)",
   "ui.headless.projectPrompt": "Açmaq istədiyin layihənin adını daxil et.",
   "ui.projects.noProjects": "Scratch layihələri tapılmadı!",
   "ui.projects.path": "Layihələri bu qovluğa yerləşdir: ",

@@ -1,5 +1,5 @@
 {
-  "ui.controls.apply": "Potwierdź (Y)",
+  "ui.action.apply": "Potwierdź (Y)",
   "ui.headless.projectPrompt": "Proszę wprowadź jaki projekt chcesz otworzyć.",
   "ui.projects.noProjects": "Brak znalezionych projektów Scratch!",
   "ui.projects.path": "Wprowadź projekty w ",

@@ -1,5 +1,5 @@
 {
-  "ui.controls.apply": "Aplicar (Y)",
+  "ui.action.apply": "Aplicar (Y)",
   "ui.headless.projectPrompt": "Por favor digita o projeto que quer abrir.",
   "ui.projects.noProjects": "Não foi encontrado nenhum projeto de Scratch/.sb3!",
   "ui.projects.path": "Insira projetos em ",
