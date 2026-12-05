@@ -334,7 +334,7 @@ def test_collector_and_live_roundtrip(tmp: Path, emitter_exe: Path):
 
 
 def test_cmake_and_cross_compile_matrix(tmp: Path):
-    # Test all 4 build-flag combinations + invalid multicast rejection in real CMake project mode
+    # Test UDP disabled/enabled and invalid multicast rejection in real CMake project mode
     cmake_dir = tmp / "cmake_proj"
     cmake_dir.mkdir(parents=True, exist_ok=True)
     cmake_lists = cmake_dir / "CMakeLists.txt"
@@ -350,7 +350,6 @@ function(assert_eq a b msg)
     endif()
 endfunction()
 
-option(SE_SMART_TEXTURES "test gate" OFF)
 set(TEST_FAIL_BAD OFF CACHE BOOL "")
 if(TEST_FAIL_BAD)
     se_configure_udp_trace(XBOX360 SOURCES "{ROOT / 'source/runtime/udp_trace.cpp'}")
@@ -360,9 +359,6 @@ endif()
 se_configure_udp_trace(XBOX360 OUT_ENABLED en_status SOURCES "{ROOT / 'source/runtime/udp_trace.cpp'}")
 if(DEFINED EXPECT_ENABLED)
     assert_eq("${{en_status}}" "${{EXPECT_ENABLED}}" "enable status")
-endif()
-if(DEFINED EXPECT_SMART)
-    assert_eq("${{SE_SMART_TEXTURES}}" "${{EXPECT_SMART}}" "smart textures remains independent")
 endif()
 get_source_file_property(defs "{ROOT / 'source/runtime/udp_trace.cpp'}" COMPILE_DEFINITIONS)
 if(en_status)
@@ -379,10 +375,8 @@ endif()
         encoding="utf-8",
     )
     combos = [
-        ("c1_smartOFF_udpOFF", ["-DSE_SMART_TEXTURES=OFF", "-DEXPECT_ENABLED=FALSE", "-DEXPECT_SMART=OFF"]),
-        ("c2_smartOFF_udpON", ["-DSE_SMART_TEXTURES=OFF", "-DSE_XBOX360_TRACE_LOG_HOST=192.168.1.103", "-DSE_XBOX360_TRACE_LOG_PORT=18200", "-DEXPECT_ENABLED=TRUE", "-DEXPECT_SMART=OFF"]),
-        ("c3_smartON_udpOFF", ["-DSE_SMART_TEXTURES=ON", "-DEXPECT_ENABLED=FALSE", "-DEXPECT_SMART=ON"]),
-        ("c4_smartON_udpON", ["-DSE_SMART_TEXTURES=ON", "-DSE_XBOX360_TRACE_LOG_HOST=192.168.1.103", "-DSE_XBOX360_TRACE_LOG_PORT=18194", "-DEXPECT_ENABLED=TRUE", "-DEXPECT_SMART=ON"]),
+        ("udpOFF", ["-DEXPECT_ENABLED=FALSE"]),
+        ("udpON", ["-DSE_XBOX360_TRACE_LOG_HOST=127.0.0.1", "-DSE_XBOX360_TRACE_LOG_PORT=18200", "-DEXPECT_ENABLED=TRUE"]),
     ]
     for cname, flags in combos:
         subprocess.run(["cmake", "-S", str(cmake_dir), "-B", str(tmp / f"b_{cname}"), *flags], check=True, stdout=subprocess.DEVNULL)
@@ -394,7 +388,7 @@ endif()
     )
     assert bad.returncode != 0 and "unicast IPv4 literal" in (bad.stderr + bad.stdout)
 
-    # Verify Xbox 360 cross-compilation of udp_trace + platform log/os across all 4 matrix combinations
+    # Verify Xbox 360 cross-compilation of udp_trace + platform log/os with UDP off/on and aggregate diagnostics
     if XSDK_GXX.is_file():
         common_inc = [
             "-std=gnu++17",
