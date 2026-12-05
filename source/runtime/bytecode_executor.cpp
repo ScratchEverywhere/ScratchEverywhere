@@ -495,6 +495,7 @@ BlockResult invokeHandler(BytecodeThread &thread, const BlockFunc *handler, Bloc
     thread.bridgeThread->finished = false;
     thread.bridgeThread->blockHat = thread.hatBlock;
     thread.bridgeThread->id = thread.id;
+    thread.bridgeThread->originId = thread.id;
 
     return (*handler)(block, thread.bridgeThread, thread.sprite, outValue);
 }
@@ -1271,6 +1272,7 @@ void BytecodeExecutor::runThread(BytecodeThread &thread) {
                     thread.bridgeThread->sprite = thread.sprite;
                 }
                 thread.bridgeThread->id = thread.id;
+                thread.bridgeThread->originId = thread.id;
                 thread.bridgeThread->blockHat = thread.hatBlock;
 
                 Value outValue;
@@ -1297,6 +1299,7 @@ void BytecodeExecutor::runThread(BytecodeThread &thread) {
                     thread.bridgeThread->sprite = thread.sprite;
                 }
                 thread.bridgeThread->id = thread.id;
+                thread.bridgeThread->originId = thread.id;
                 thread.bridgeThread->blockHat = thread.hatBlock;
                 thread.bridgeThread->nextBlock = nullptr;
 
@@ -1325,6 +1328,10 @@ void BytecodeExecutor::runThread(BytecodeThread &thread) {
                     }
                     newThread->nextBlock = resumeAt;
                     newThread->withoutScreenRefresh = thread.withoutScreenRefresh;
+                    newThread->originId = thread.id;
+                    for (auto &[stateBlock, state] : thread.bridgeThread->states)
+                        newThread->states[stateBlock] = state;
+                    thread.bridgeThread->states.clear();
                     thread.legacyThread = newThread;
                     thread.legacyThreadId = newThread->id;
                     thread.escapedToLegacy = true;
@@ -1350,6 +1357,7 @@ void BytecodeExecutor::runThread(BytecodeThread &thread) {
                     goto done;
                 }
                 newThread->withoutScreenRefresh = thread.withoutScreenRefresh;
+                newThread->originId = thread.id;
 
                 if (!thread.callStack.empty()) {
                     const BytecodeCallFrame &frame = thread.callStack.back();

@@ -96,8 +96,8 @@ void Image_GLCore::render(ImageRenderParams &params) {
     const float pixelateEffect = params.pixelateEffect;
     const float mosaicEffect = params.mosaicEffect;
 
-    const float scaleX = flip ? -std::abs(params.scale) : std::abs(params.scale);
-    const float scaleY = params.scale;
+    const float scaleX = (flip ? -std::abs(params.scale) : std::abs(params.scale)) * params.stretchX;
+    const float scaleY = params.scale * params.stretchY;
 
     float renderWidth, renderHeight;
     float u0 = 0.0f, v0 = 0.0f, u1 = 1.0f, v1 = 1.0f;

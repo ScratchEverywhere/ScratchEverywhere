@@ -4,15 +4,20 @@
 #include "parser.hpp"
 #include "runtime.hpp"
 #include "translation.hpp"
+#include <atomic>
 #include <cstring>
 #include <ctime>
 #include <errno.h>
+#include <extension_assets.hpp>
 #include <filesystem.hpp>
 #include <fstream>
 #include <image.hpp>
 #include <istream>
 #include <log.hpp>
+#ifdef ENABLE_MENU
 #include <menus/loading.hpp>
+#include <popupMenu.hpp>
+#endif
 #include <random>
 #include <settings.hpp>
 #include <sys/stat.h>
@@ -30,7 +35,7 @@
 #include <dirent.h>
 #endif
 
-#ifdef ENABLE_LOADSCREEN
+#if defined(ENABLE_LOADSCREEN) || defined(ENABLE_MENU)
 #include <thread.hpp>
 #endif
 
@@ -229,6 +234,58 @@ void loadInitialImages() {
 #endif
 }
 
+#ifdef ENABLE_MENU
+namespace {
+SE_Mutex &promptMutex() {
+    static SE_Mutex mutex;
+    return mutex;
+}
+std::string promptText;
+std::atomic<int> promptState{0};
+std::atomic<int> promptAnswer{0};
+std::atomic<bool> mainThreadServesPrompts{false};
+
+int showPopup(const std::string &text) {
+    PopupMenu *popup = new PopupMenu(PopupType::ALLOW_DENY_REMEMBER, text);
+    MenuManager::changeMenu(popup);
+    while (Render::appShouldRun() && popup->accepted == -1) {
+        MenuManager::render();
+    }
+    const int answer = popup->accepted;
+    popup->cleanup();
+    return answer;
+}
+
+void servePrompt() {
+    if (promptState.load() != 1) return;
+    promptMutex().lock();
+    const std::string text = promptText;
+    promptMutex().unlock();
+    promptAnswer = showPopup(text);
+    promptState = 2;
+}
+} // namespace
+#endif
+
+int Unzip::askAllowDeny(const std::string &text) {
+#ifdef ENABLE_MENU
+    if (Render::currentRenderer == Renderers::Headless) return 0;
+    if (!mainThreadServesPrompts.load()) return showPopup(text);
+
+    promptMutex().lock();
+    promptText = text;
+    promptMutex().unlock();
+    promptState = 1;
+    while (promptState.load() != 2)
+        SE_Thread::sleep(10);
+    const int answer = promptAnswer.load();
+    promptState = 0;
+    return answer;
+#else
+    return 0;
+#endif
+}
+
 bool Unzip::load() {
     Unzip::threadFinished = false;
     Unzip::projectOpened = 0;
@@ -237,11 +294,13 @@ bool Unzip::load() {
 
     SE_Thread projectThread;
     constexpr size_t loaderStackSize = 0x262144;
+    mainThreadServesPrompts = true;
     if (projectThread.create(projectLoaderThread, nullptr, loaderStackSize, 0, -1, "ProjectLoader")) {
         Loading loading;
         loading.init();
 
         while (!Unzip::threadFinished) {
+            servePrompt();
             loading.render();
 #ifdef __XBOX__
             SE_Thread::sleep(10);
@@ -249,6 +308,7 @@ bool Unzip::load() {
         }
 
         projectThread.join();
+        mainThreadServesPrompts = false;
 
         if (Unzip::projectOpened != 1) {
             loading.cleanup();
@@ -267,6 +327,7 @@ bool Unzip::load() {
         loading.cleanup();
         return true;
     } else {
+        mainThreadServesPrompts = false;
         Loading loading;
         loading.init();
         Unzip::setLoadingState(TranslationManager::getTranslation("ui.loading.opening"));
@@ -383,6 +444,7 @@ std::vector<std::string> Unzip::getProjectFiles(const std::string &directory) {
 }
 
 void *Unzip::getFileInSB3(const std::string &fileName, size_t *outSize) {
+    if (void *extra = ExtensionAssets::copyToHeap(fileName, outSize)) return extra;
     if (!Unzip::loader) return nullptr;
     return Unzip::loader->getAsset(fileName, outSize);
 }

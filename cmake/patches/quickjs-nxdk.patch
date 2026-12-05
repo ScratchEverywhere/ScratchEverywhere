@@ -1,0 +1,52 @@
+--- a/cutils.h
++++ b/cutils.h
+@@ -625,7 +625,7 @@
+ {
+ #if defined(__APPLE__)
+     return malloc_size(ptr);
+-#elif defined(_WIN32)
++#elif defined(_WIN32) && !defined(__XBOX__)
+     return _msize((void *)ptr);
+ #elif defined(__linux__) || defined(__ANDROID__) || defined(__CYGWIN__) || defined(__FreeBSD__) || defined(__GLIBC__) || defined(__wasi__)
+     return malloc_usable_size((void *)ptr);
+@@ -638,7 +638,7 @@
+ 
+ /* Cross-platform threading APIs. */
+ 
+-#if defined(EMSCRIPTEN) || defined(__wasi__) || defined(__DJGPP)
++#if defined(EMSCRIPTEN) || defined(__wasi__) || defined(__DJGPP) || defined(__XBOX__)
+ 
+ #define JS_HAVE_THREADS 0
+ 
+@@ -1633,7 +1633,7 @@
+     return ((int64_t)tv.tv_sec * 1000000) + tv.tv_usec;
+ }
+ 
+-#if defined(_WIN32)
++#if defined(_WIN32) && !defined(__XBOX__)
+ static inline int js_exepath(char *buffer, size_t *size_ptr) {
+     int utf8_len, utf16_buffer_len, utf16_len;
+     WCHAR* utf16_buffer;
+--- a/quickjs.c
++++ b/quickjs.c
+@@ -36,7 +36,7 @@
+ #include <timezoneapi.h>
+ #endif
+ #endif
+-#if defined(_WIN32)
++#if defined(_WIN32) && !defined(__XBOX__)
+ #include <intrin.h>
+ #endif
+ #include <time.h>
+@@ -49198,7 +49198,10 @@
+ /* OS dependent. d = argv[0] is in ms from 1970. Return the difference
+    between UTC time and local time 'd' in minutes */
+ static int getTimezoneOffset(int64_t time) {
+-#if defined(_WIN32)
++#if defined(__XBOX__)
++    (void)time; /* no time zone support */
++    return 0;
++#elif defined(_WIN32)
+     DWORD r;
+     TIME_ZONE_INFORMATION t;
+     r = GetTimeZoneInformation(&t);

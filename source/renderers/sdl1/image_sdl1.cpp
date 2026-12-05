@@ -57,7 +57,7 @@ void Image_SDL1::render(ImageRenderParams &params) {
         sourceSurface = formattedSurface;
     }
 
-    SDL_Surface *finalSurface = rotozoomSurfaceXY(sourceSurface, rotation, scale, scale, SMOOTHING_OFF);
+    SDL_Surface *finalSurface = rotozoomSurfaceXY(sourceSurface, rotation, scale * params.stretchX, scale * params.stretchY, SMOOTHING_OFF);
 
     if (params.subrect != nullptr) {
         SDL_FreeSurface(sourceSurface);

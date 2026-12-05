@@ -17,8 +17,8 @@ void Image_GL::render(ImageRenderParams &params) {
     float x = params.x;
     float y = params.y;
     double rotation = Math::radiansToDegrees(params.rotation);
-    float scaleX = params.scale;
-    float scaleY = params.scale;
+    float scaleX = params.scale * params.stretchX;
+    float scaleY = params.scale * params.stretchY;
     const float opacity = params.opacity;
     bool centered = params.centered;
     const bool flip = params.flip;

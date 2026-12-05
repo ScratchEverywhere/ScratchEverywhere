@@ -1,3 +1,6 @@
+#ifdef ENABLE_JS_EXTENSIONS
+#include <jsext/manager.hpp>
+#endif
 #include "blockExecutor.hpp"
 #include "bytecode_executor.hpp"
 #include <algorithm>
@@ -28,11 +31,14 @@ bool BlockExecutor::isThreadRunning(uint64_t id) {
     return false;
 }
 
-uint64_t BlockExecutor::startHat(Sprite *sprite, Block *hat) {
-    if (BytecodeThread *t = BytecodeExecutor::startThread(sprite, hat, true)) {
+uint64_t BlockExecutor::startHat(Sprite *sprite, Block *hat, bool shouldRestart) {
+    if (BytecodeThread *t = BytecodeExecutor::startThread(sprite, hat, shouldRestart)) {
         return t->id;
     }
-    return BlockExecutor::startThread(sprite, hat)->id;
+    if (ScriptThread *t = BlockExecutor::startThread(sprite, hat, shouldRestart)) {
+        return t->id;
+    }
+    return 0;
 }
 
 std::vector<uint64_t> BlockExecutor::startBroadcastHats(std::string broadcast) {
@@ -81,6 +87,7 @@ ScriptThread *BlockExecutor::startThread(Sprite *sprite, Block *block, bool shou
     newThread->parentThread = nullptr;
     newThread->finished = false;
     newThread->id = nextThreadId();
+    newThread->originId = newThread->id;
     newThread->sprite = sprite;
 
     if (restartThreadIndex == -1) {
@@ -153,6 +160,9 @@ void BlockExecutor::removeDeletedSprites() {
                                SpeechManager *speechManager = Render::getSpeechManager();
                                if (speechManager) speechManager->clearSpeech(s);
                                sortSprites = true;
+#ifdef ENABLE_JS_EXTENSIONS
+                               jsext::emitTargetRemoved(s);
+#endif
                                delete s;
                                return true;
                            }
