@@ -23,6 +23,7 @@
 #endif
 
 #include "../../../gfx/windows/resource.h"
+#include "../win32_titlebar.hpp"
 
 /* this beautiful code is not unicode safe but i am not going to care i am so sorry */
 
@@ -230,6 +231,7 @@ WindowWin32::WindowWin32(int width, int height, const std::string &title) {
 #endif
 
     setDarkTheme(this->hWnd, isDarkTheme());
+    applyWindowsTitlebarColor(this->hWnd);
 
     if (Render::currentRenderer == Renderers::GDI) {
 #if defined(RENDERER_GDI)
