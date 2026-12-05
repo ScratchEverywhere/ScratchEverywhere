@@ -92,6 +92,9 @@ void InputDeviceXbox360::getInput() {
     } else {
         cursorActive_ = false;
     }
+    // The UI consumes window pixels; Scratch continues to use stage coordinates.
+    Input::mousePointer.rawX = int(std::round(Input::mousePointer.x * Render::renderScale + Render::getWidth() * 0.5f));
+    Input::mousePointer.rawY = int(std::round(-Input::mousePointer.y * Render::renderScale + Render::getHeight() * 0.5f));
     if (!Input::inputKeys.empty()) Input::inputKeys.push_back("any");
     BlockExecutor::executeKeyHats();
     BlockExecutor::doSpriteClicking();

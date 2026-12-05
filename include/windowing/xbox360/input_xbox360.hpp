@@ -7,6 +7,7 @@ class InputDeviceXbox360 final : public InputDevice {
     bool cursorActive_ = false;
 
   public:
+    InputDeviceXbox360() { setControllerType(ControllerType::Xbox); }
     std::array<int, 2> getTouchPosition() override { return {0, 0}; }
     bool hasConnectedGamepad() override;
     void getInput() override;
