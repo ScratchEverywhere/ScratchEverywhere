@@ -73,5 +73,6 @@
   "ui.settings.auto": "AUTO",
   "ui.pause.unpause": "Odwstrzymaj projekt",
   "ui.settings.safeArea": "Ustaw bezpieczny obszar ekranu",
-  "ui.safeArea.directions": "Ustaw bezpieczny obszar ekranu tak aby wszystkie ramki będą w pełni widoczne."
+  "ui.safeArea.directions": "Ustaw bezpieczny obszar ekranu tak aby wszystkie ramki będą w pełni widoczne.",
+  "ui.settings.sharpvox": "Użyj SharpVox do tekstu na mowę"
 }
