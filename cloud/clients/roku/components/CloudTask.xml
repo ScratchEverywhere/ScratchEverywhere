@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<component name="CloudTask" extends="Task">
+    <interface>
+        <field id="gatewayUrl" type="string" value="" />
+        <field id="token" type="string" value="" />
+        <field id="projectUrl" type="string" value="" />
+        <field id="clientId" type="string" value="" />
+        <field id="restart" type="boolean" value="false" />
+
+        <field id="command" type="string" value="" />
+
+        <field id="inbox" type="array" />
+        <field id="inboxSeq" type="integer" value="0" />
+        <field id="ack" type="integer" value="0" />
+
+        <field id="outbox" type="array" />
+        <field id="outboxSeq" type="integer" value="0" />
+        <field id="outboxAck" type="integer" value="0" />
+
+        <field id="inputJson" type="string" value="" />
+        <field id="inputSeq" type="integer" value="0" />
+
+        <field id="connectionState" type="string" value="idle" />
+        <field id="connectionStatus" type="string" value="" />
+        <field id="sessionId" type="string" value="" />
+        <field id="wsOpen" type="boolean" value="false" />
+
+        <field id="volume" type="integer" value="80" />
+        <field id="muted" type="boolean" value="false" />
+        <field id="audioEnabled" type="boolean" value="true" />
+        <field id="audioPath" type="string" value="" alwaysNotify="true" />
+    </interface>
+
+    <script type="text/brightscript" uri="pkg:/source/SeUtil.brs" />
+    <script type="text/brightscript" uri="CloudTask.brs" />
+</component>

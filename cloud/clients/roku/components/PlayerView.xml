@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<component name="PlayerView" extends="Group">
+    <interface>
+        <!-- { gateway, token, project, title, restart }: starts a session -->
+        <field id="session" type="assocarray" alwaysNotify="true" onChange="onSessionRequest" />
+        <field id="active" type="boolean" value="false" onChange="onActive" />
+        <field id="finished" type="boolean" alwaysNotify="true" />
+    </interface>
+
+    <script type="text/brightscript" uri="pkg:/source/SeUtil.brs" />
+    <script type="text/brightscript" uri="PlayerView.brs" />
+
+    <children>
+        <Rectangle id="blackBg" width="1280" height="720" color="0x000000FF" />
+        <Group id="uiRoot" />
+
+        <Group id="loadGroup" visible="false">
+            <Rectangle width="1280" height="720" color="0x000000FF" />
+            <Poster id="loadLogo" translation="[64, 24]" />
+            <Poster id="spinner" uri="pkg:/images/spinner.png"
+                    translation="[608, 270]" width="64" height="64"
+                    scaleRotateCenter="[32, 32]" />
+            <Label id="loadTitle" translation="[140, 366]" width="1000" height="48"
+                   font="font:MediumBoldSystemFont" color="0xFFFFFFFF"
+                   horizAlign="center" vertAlign="center" />
+            <Label id="loadStatus" translation="[140, 420]" width="1000" height="90"
+                   font="font:SmallSystemFont" color="0xAAAAAAFF"
+                   horizAlign="center" vertAlign="top" wrap="true" />
+        </Group>
+
+        <TextPrompt id="prompt" />
+
+        <Animation id="spinAnim" duration="1.1" repeat="true" easeFunction="linear">
+            <FloatFieldInterpolator key="[0.0, 1.0]" keyValue="[6.2831853, 0.0]"
+                                    fieldToInterp="spinner.rotation" />
+        </Animation>
+    </children>
+</component>

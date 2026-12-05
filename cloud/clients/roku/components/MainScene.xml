@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<component name="MainScene" extends="Scene">
+    <script type="text/brightscript" uri="pkg:/source/SeUtil.brs" />
+    <script type="text/brightscript" uri="MainScene.brs" />
+
+    <children>
+        <Poster id="bg" uri="pkg:/images/bg.png" translation="[0, 0]" width="1280" height="720"
+                loadDisplayMode="scaleToZoom" />
+        <Poster id="logo" uri="pkg:/images/header_logo.png" translation="[64, 24]" />
+
+        <BrowseView id="browse" visible="false" />
+        <DetailView id="detail" visible="false" />
+        <AdvancedView id="advanced" visible="false" />
+        <PlayerView id="player" visible="false" />
+    </children>
+</component>

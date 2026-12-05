@@ -1,0 +1,13 @@
+# Gateway build output and dependencies
+gateway/node_modules/
+gateway/dist/
+
+# Per-session worker directories (project downloads, assets, protocol dumps)
+sessions/
+
+# Local development artifacts
+*.log
+.env
+
+# Packaged Roku channels
+clients/roku/*.zip

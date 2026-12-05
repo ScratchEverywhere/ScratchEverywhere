@@ -48,6 +48,9 @@
 #ifdef RENDERER_FLATLAND
 #include "renderer_flatland.hpp"
 #endif
+#ifdef RENDERER_CLOUD
+#include "renderer_cloud.hpp"
+#endif
 
 Renderer *globalRenderer = nullptr;
 
@@ -113,6 +116,9 @@ const std::vector<RendererInfo> Render::getAvailableRenderers() {
 #endif
 #ifdef RENDERER_FLATLAND
     add(Renderers::Flatland);
+#endif
+#ifdef RENDERER_CLOUD
+    add(Renderers::Cloud);
 #endif
 
     return renderers;
@@ -267,6 +273,15 @@ bool Render::init() {
 #ifdef RENDERER_FLATLAND
             Render::currentRenderer = Renderers::Flatland;
             globalRenderer = new Renderer_Flatland;
+            break;
+#else
+            continue;
+#endif
+        }
+        case Renderers::Cloud: {
+#ifdef RENDERER_CLOUD
+            Render::currentRenderer = Renderers::Cloud;
+            globalRenderer = new Renderer_Cloud;
             break;
 #else
             continue;

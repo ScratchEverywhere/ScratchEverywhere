@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<component name="BrowseView" extends="Group">
+    <interface>
+        <field id="apiBase" type="string" value="" onChange="onApiChanged" />
+        <field id="active" type="boolean" value="false" onChange="onActive" />
+        <!-- { id, name, description } of the chosen grid item -->
+        <field id="projectSelected" type="assocarray" alwaysNotify="true" />
+        <field id="advancedRequested" type="boolean" alwaysNotify="true" />
+    </interface>
+
+    <script type="text/brightscript" uri="pkg:/source/SeUtil.brs" />
+    <script type="text/brightscript" uri="BrowseView.brs" />
+
+    <children>
+        <ButtonGroup id="toolbar" translation="[500, 28]" layoutDirection="horiz"
+                     minWidth="140" maxWidth="220"
+                     buttonHeight="50" />
+        <Label id="info" translation="[64, 98]" width="1152" height="28"
+               font="font:SmallSystemFont" color="0xBBBBBBFF" vertAlign="center" />
+        <MarkupGrid id="grid" translation="[72, 134]"
+                    itemComponentName="ProjectCell"
+                    numColumns="6" numRows="3"
+                    itemSize="[176, 172]" itemSpacing="[16, 16]"
+                    drawFocusFeedback="true" vertFocusAnimationStyle="floatingFocus" />
+        <Label id="status" translation="[64, 300]" width="1152" height="120"
+               font="font:MediumSystemFont" color="0xFFFFFFFF"
+               horizAlign="center" vertAlign="center" wrap="true" />
+        <TextPrompt id="prompt" />
+    </children>
+</component>

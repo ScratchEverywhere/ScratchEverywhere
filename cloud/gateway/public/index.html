@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <meta name="theme-color" content="#000000" />
+  <title>SE! Cloud</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div id="app">
+    <button id="menuBtn" class="menu-btn" aria-label="Menu" title="Menu"><span></span><span></span><span></span></button>
+
+    <main class="stage-area">
+      <canvas id="canvas"></canvas>
+    </main>
+
+    <div id="notice" class="notice hidden"></div>
+
+    <aside id="sidebar" class="sidebar hidden">
+      <div class="sidebar-section">
+        <h3>Status</h3>
+        <div id="status" class="muted small">idle</div>
+        <div id="stats" class="muted small"></div>
+        <div id="sessionInfo" class="muted small"></div>
+      </div>
+
+      <div class="sidebar-section">
+        <h3>Project</h3>
+        <div id="projectUrlSection">
+          <input id="projectInput" type="text" spellcheck="false" placeholder="SB3 URL or ScratchBox ID" />
+          <button id="useProjectBtn">Use Project</button>
+        </div>
+      </div>
+
+      <div class="sidebar-section">
+        <h3>Controls</h3>
+        <div class="controls">
+          <button id="greenflag">Green Flag</button>
+          <button id="stopall">Stop All</button>
+          <button id="resync">Resync</button>
+          <button id="fullscreen">Fullscreen</button>
+          <button id="endSession">End Session</button>
+        </div>
+      </div>
+    </aside>
+
+    <div id="projectOverlay" class="hidden">
+      <h1 class="title">Enter Project</h1>
+      <input id="projectInputOverlay" type="text" spellcheck="false" placeholder="SB3 URL or ScratchBox ID" />
+      <div id="projectBtnGroup">
+        <button class="primary" id="useProjectBtnOverlay">Use Project</button>
+        <button id="closeProjectOverlay">Close</button>
+      </div>
+    </div>
+
+    <div id="askOverlay" class="ask-overlay hidden">
+      <div class="ask-overlay-content">
+        <div class="ask-overlay-header">
+          <span id="ask-label" class="ask-overlay-label"></span>
+          <button id="ask-close-btn" aria-label="Close ask">&times;</button>
+        </div>
+        <input id="ask-input" type="text" spellcheck="false" placeholder="Type your answer..." />
+        <div class="ask-overlay-actions">
+          <button id="ask-submit" class="primary">Send</button>
+          <button id="ask-cancel">Cancel</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>

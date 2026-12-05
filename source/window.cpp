@@ -40,6 +40,9 @@
 #ifdef WINDOWING_FLATLAND
 #include <window_flatland.hpp>
 #endif
+#ifdef WINDOWING_CLOUD
+#include <window_cloud.hpp>
+#endif
 
 WindowingBackends WindowSE::currentWindowingBackend = WindowingBackends::Headless;
 int WindowSE::msaaSamples = 0;
@@ -90,6 +93,9 @@ WindowSE *createWindow(int width, int height, const std::string &title, Windowin
             break;
         case Renderers::Flatland:
             b = WindowingBackends::Flatland;
+            break;
+        case Renderers::Cloud:
+            b = WindowingBackends::Cloud;
             break;
         case Renderers::Citro2D:
             b = WindowingBackends::N3DS;
@@ -237,6 +243,14 @@ WindowSE *createWindow(int width, int height, const std::string &title, Windowin
 #endif
         break;
     }
+    case WindowingBackends::Cloud: {
+#ifdef WINDOWING_CLOUD
+        WindowSE::currentWindowingBackend = WindowingBackends::Cloud;
+        window = new WindowCloud(width, height, title);
+        break;
+#endif
+        break;
+    }
     default: {
         Log::logCritical("add renderer to new window creation..", true);
         break;
@@ -290,6 +304,9 @@ const std::vector<WindowingBackendInfo> WindowSE::getAvailableWindowingBackends(
 #endif
 #ifdef WINDOWING_FLATLAND
     add(WindowingBackends::Flatland);
+#endif
+#ifdef WINDOWING_CLOUD
+    add(WindowingBackends::Cloud);
 #endif
 
     return windowingBackends;

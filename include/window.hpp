@@ -20,6 +20,7 @@ enum class SE_EXPORT WindowingBackends : uint8_t {
     Libretro,
     Headless,
     Flatland,
+    Cloud,
     _default,
 };
 
@@ -35,7 +36,8 @@ constexpr std::array WindowingBackendNames = {
     "Windows Native",
     "Libretro",
     "Headless",
-    "Flatland"};
+    "Flatland",
+    "Cloud"};
 
 struct WindowingBackendInfo {
     uint8_t id;

@@ -18,6 +18,7 @@ enum class SE_EXPORT AudioBackends : uint8_t {
     Headless,
     Disabled,
     Flatland,
+    Cloud,
     _default,
 };
 
@@ -34,7 +35,8 @@ constexpr std::array AudioBackendNames = {
     "Libretro",
     "Headless",
     "Disabled",
-    "Flatland"};
+    "Flatland",
+    "Cloud"};
 
 struct AudioBackendInfo {
     uint8_t id;

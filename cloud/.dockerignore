@@ -1,0 +1,7 @@
+gateway/node_modules
+gateway/dist
+sessions
+*.log
+.git
+build*
+node_modules

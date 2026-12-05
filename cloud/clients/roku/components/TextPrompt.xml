@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<component name="TextPrompt" extends="Group">
+    <interface>
+        <!-- { tag, title, hint, value, buttons: [..], domain } -->
+        <field id="request" type="assocarray" alwaysNotify="true" onChange="onRequest" />
+        <!-- { tag, button, text }; button is -1 when dismissed with Back -->
+        <field id="result" type="assocarray" alwaysNotify="true" />
+        <field id="dismiss" type="boolean" alwaysNotify="true" onChange="onDismiss" />
+        <field id="busy" type="boolean" value="false" />
+    </interface>
+
+    <script type="text/brightscript" uri="pkg:/source/SeUtil.brs" />
+    <script type="text/brightscript" uri="TextPrompt.brs" />
+</component>

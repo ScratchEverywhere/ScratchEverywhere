@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<component name="ProjectCell" extends="Group">
+    <interface>
+        <field id="itemContent" type="node" onChange="onContent" />
+        <field id="width" type="float" value="176" onChange="onLayout" />
+        <field id="height" type="float" value="172" onChange="onLayout" />
+        <field id="itemHasFocus" type="boolean" onChange="onFocus" />
+    </interface>
+
+    <script type="text/brightscript" uri="ProjectCell.brs" />
+
+    <children>
+        <Rectangle id="thumbBg" color="0x00000080" />
+        <Poster id="thumb"
+                loadDisplayMode="scaleToZoom"
+                loadingBitmapUri="pkg:/images/placeholder_thumb.png"
+                failedBitmapUri="pkg:/images/placeholder_thumb.png" />
+        <Label id="title" font="font:SmallSystemFont" color="0xDDDDDDFF"
+               wrap="true" maxLines="2" lineSpacing="0" vertAlign="top" />
+    </children>
+</component>
