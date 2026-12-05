@@ -12,3 +12,7 @@ endif()
 set(XBOX360 TRUE CACHE BOOL "Build for Xbox 360 using xsdk")
 list(APPEND CMAKE_TRY_COMPILE_PLATFORM_VARIABLES XSDK_ROOT)
 include("${XSDK_ROOT}/cmake/xsdk.cmake")
+
+# Optimize Release titles while preserving caller overrides and Debug settings.
+set(CMAKE_C_FLAGS_RELEASE "-O3 -DNDEBUG" CACHE STRING "C compiler flags for Release builds")
+set(CMAKE_CXX_FLAGS_RELEASE "-O3 -DNDEBUG" CACHE STRING "C++ compiler flags for Release builds")
