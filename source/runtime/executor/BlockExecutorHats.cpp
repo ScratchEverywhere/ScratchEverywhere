@@ -11,6 +11,7 @@
 #include <string>
 #include <touch_controls.hpp>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 // ToDo: That could be optimized, but it works for now and i want to move on to other stuff
@@ -40,7 +41,8 @@ void BlockExecutor::executeKeyHats() {
         Input::inputBuffer.clear();
         Input::codePressedBlockOpcodes.clear();
     }
-    for (const auto &key : menuKeys) Input::keyHeldDuration[key] = 0;
+    for (const auto &key : menuKeys)
+        Input::keyHeldDuration[key] = 0;
     if (MenuManager::currentMenu == MenuId::PauseMenu) return;
 #endif
 
