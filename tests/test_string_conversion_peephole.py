@@ -4,18 +4,8 @@ import pathlib
 import subprocess
 import tempfile
 import sys
-import argparse
-import os
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-
-parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("--json-include", default=os.environ.get("SE_TEST_JSON_INCLUDE", "/usr/include"))
-parser.add_argument("--expected-include", default=os.environ.get("SE_TEST_EXPECTED_INCLUDE", "/usr/include"))
-parser.add_argument("--ryu-source", default=os.environ.get("SE_TEST_RYU_SOURCE"), help="Directory containing ryu/d2s.c")
-args = parser.parse_args()
-if not args.ryu_source or not (pathlib.Path(args.ryu_source) / "ryu/d2s.c").is_file():
-    parser.error("Set --ryu-source or SE_TEST_RYU_SOURCE to the ryuJS source directory")
 
 test_source = r'''
 #include <cassert>
@@ -168,7 +158,7 @@ def run():
         src_file.write_text(test_source)
         (work / "renderer.hpp").write_text("""#pragma once
 #include <cstdint>
-enum class Renderers : uint8_t { D3D9, OpenGLCore, OpenGL, NV2A, Xbox, Xbox360, GX2, SDL3, SDL2, Citro2D, GL2D, SDL1, GDI, Flatland, Headless, _count };
+enum class Renderers : uint8_t { D3D9, OpenGLCore, OpenGL, NV2A, Xbox, GX2, SDL3, SDL2, Citro2D, GL2D, SDL1, GDI, Headless, _count };
 namespace Render { inline Renderers currentRenderer = Renderers::Xbox; }
 """)
         (work / "log.hpp").write_text("""#pragma once
@@ -183,11 +173,12 @@ namespace Log { inline void log(std::string) {} inline void logWarning(std::stri
             f"-I{ROOT}/include/runtime",
             f"-I{ROOT}/include/platforms",
             f"-I{ROOT}/source",
-            f"-I{args.json_include}",
-            f"-I{args.expected_include}",
-            f"-I{args.ryu_source}",
+            f"-I{ROOT}/build/xbox/.cache/catalog/src_11d6d5f2ef6c/src/include",
+            f"-I{ROOT}/build/xbox/.cache/catalog/src_3da314ddf466/include",
+            f"-I{ROOT}/build/xbox/.cache/catalog/src_b33bae3e797e/src/include",
+            f"-I{ROOT}/build/xbox/.cache/catalog/src_a0c7832b3d43/src",
             str(src_file),
-            str(pathlib.Path(args.ryu_source) / "ryu/d2s.c"),
+            f"{ROOT}/build/xbox/.cache/catalog/src_a0c7832b3d43/src/ryu/d2s.c",
             f"{ROOT}/source/runtime/math.cpp",
             f"{ROOT}/source/runtime/conversions.cpp",
             f"{ROOT}/source/runtime/value.cpp",
