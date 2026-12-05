@@ -1,4 +1,6 @@
 #include <net/tls.hpp>
+#include <ctime>
+#include <xodk/debug/output.hpp>
 #include <xodk/network/tls.hpp>
 namespace tls = xodk::network::tls;
 struct TlsStream::Impl {
@@ -22,6 +24,21 @@ bool TlsStream::handshake(const std::string &host, int ms) {
     settings.validityDates = tls::ValidityDates::ALWAYS_CHECK;
     result = tls::Secure(impl->connection, impl->socket.releaseNativeHandle(), host.c_str(), settings);
     if (result != tls::Result::SUCCESS) {
+        if (result == tls::Result::CERTIFICATE_EXPIRED) {
+            // Read the same C clock used by the SDK verifier. Dashboard time is
+            // not sufficient to diagnose a bad runtime epoch or UTC conversion.
+            const std::time_t now = std::time(nullptr);
+            std::tm utc{};
+            if (gmtime_r(&now, &utc)) {
+                xodk::debug::output::Print(
+                    "<WARN> TLS date rejection for %s; runtime UTC %04d-%02d-%02dT%02d:%02d:%02dZ (epoch %lld)\n",
+                    host.c_str(), utc.tm_year + 1900, utc.tm_mon + 1, utc.tm_mday,
+                    utc.tm_hour, utc.tm_min, utc.tm_sec, static_cast<long long>(now));
+            } else {
+                xodk::debug::output::Print("<WARN> TLS date rejection; runtime UTC conversion failed (epoch %lld)\n",
+                                           static_cast<long long>(now));
+            }
+        }
         lastError = tls::DescribeResult(result);
         return false;
     }
