@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import colorsys
+import os
 import math
 import pathlib
 import re
@@ -13,7 +14,7 @@ import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 HEADER = ROOT / "include/renderers/xbox360/costume_shaders_xbox360.hpp"
-TOOLCHAIN = pathlib.Path("/home/mikedev/xsdk/xenos-toolchain")
+TOOLCHAIN = pathlib.Path(os.environ.get("XSDK_ROOT", pathlib.Path.home() / "xsdk")) / "xenos-toolchain"
 sys.path.insert(0, str(TOOLCHAIN))
 
 from xdis.simulate import run_group  # noqa: E402

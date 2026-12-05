@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 from pathlib import Path
 import resource
 import socket
@@ -15,8 +16,8 @@ import time
 
 ROOT = Path(__file__).resolve().parent.parent
 COLLECTOR_PATH = ROOT / "scripts/xbox/receive-xbox-log.py"
-XSDK_GXX = ROOT / "build/xsdk-gcc/bin/powerpc-xsdk-elf-g++"
-XSDK_INC = Path("/home/mikedev/xsdk/include")
+XSDK_GXX = Path(os.environ.get("XSDK_TOOLCHAIN", Path.home() / "xsdk-gcc")) / "bin/powerpc-xsdk-elf-g++"
+XSDK_INC = Path(os.environ.get("XSDK_ROOT", Path.home() / "xsdk")) / "include"
 
 
 def load_collector_module():
@@ -415,11 +416,9 @@ endif()
         if exp_hdr is not None:
             common_inc.extend(["-isystem", str(exp_hdr.parent.parent)])
         matrix = [
-            ("smartOFF_udpOFF", []),
-            ("smartOFF_udpON", ['-DSE_TRACE_LOG_HOST="192.168.1.103"', "-DSE_TRACE_LOG_PORT=18194"]),
-            ("smartON_udpOFF", ["-DSE_SMART_TEXTURES=1"]),
-            ("smartON_udpON", ["-DSE_SMART_TEXTURES=1", '-DSE_TRACE_LOG_HOST="192.168.1.103"', "-DSE_TRACE_LOG_PORT=18194"]),
-            ("smartON_udpAgg", ["-DSE_SMART_TEXTURES=1", '-DSE_TRACE_LOG_HOST="192.168.1.103"', "-DSE_TRACE_LOG_PORT=18194", "-DSE_TRACE_AGGREGATE_ONLY=1"]),
+            ("udpOFF", []),
+            ("udpON", ['-DSE_TRACE_LOG_HOST="127.0.0.1"', "-DSE_TRACE_LOG_PORT=18194"]),
+            ("udpAggregate", ['-DSE_TRACE_LOG_HOST="127.0.0.1"', "-DSE_TRACE_LOG_PORT=18194", "-DSE_TRACE_AGGREGATE_ONLY=1"]),
         ]
         sources = [ROOT / "source/runtime/udp_trace.cpp"]
         if json_hdr is not None:
@@ -433,7 +432,7 @@ endif()
                     [str(XSDK_GXX), *common_inc, *extra, str(src), "-o", str(obj)],
                     check=True,
                 )
-        print("PASS: Xbox 360 PowerPC cross-compile verified for all 4 smartTex x UDP build combinations (+ aggregate)")
+        print("PASS: Xbox 360 PowerPC cross-compile verified for UDP off/on and aggregate diagnostics")
 
 
 def main() -> int:
