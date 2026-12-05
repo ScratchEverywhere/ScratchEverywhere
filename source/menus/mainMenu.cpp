@@ -51,7 +51,8 @@ void MainMenu::build(UI::Builder &b) {
                   .childDirection = UI::ChildDir::UpDown,
                   .childGap = 10,
                   .padding = UI::Padding::all(20),
-                  .align = UI::AlignMode::Center,
+                  .hAlign = UI::Align::Center,
+                  .vAlign = UI::Align::Center,
               },
               [&] {
                   b.image({
@@ -62,10 +63,10 @@ void MainMenu::build(UI::Builder &b) {
                       .fontId = 0,
                       .scale = 1.0f,
                       .color = {255, 177, 66, 255},
-                      .align = UI::AlignMode::Center,
+                      .hAlign = UI::Align::Center,
                   });
               });
-    b.element({.padding = UI::Padding::axis(10, 3), .align = UI::AlignMode::Right}, [&] {
-        b.text({.text = version, .fontId = 1, .scale = 0.75, .color = {255, 255, 255, 255}, .align = UI::AlignMode::Right});
+    b.element({.padding = UI::Padding::axis(10, 3), .hAlign = UI::Align::End}, [&] {
+        b.text({.text = version, .fontId = 1, .scale = 0.75, .color = {255, 255, 255, 255}, .hAlign = UI::Align::End});
     });
 }

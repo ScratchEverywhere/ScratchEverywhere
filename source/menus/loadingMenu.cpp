@@ -70,7 +70,8 @@ void LoadingMenu::build(UI::Builder &b) {
                   .childDirection = UI::ChildDir::UpDown,
                   .childGap = 10,
                   .padding = UI::Padding::all(20),
-                  .align = UI::AlignMode::Center,
+                  .hAlign = UI::Align::Center,
+                  .vAlign = UI::Align::Center,
               },
               [&] {
                   b.text({
@@ -78,7 +79,7 @@ void LoadingMenu::build(UI::Builder &b) {
                       .fontId = 0,
                       .scale = 1.0f,
                       .color = {255, 255, 255, 255},
-                      .align = UI::AlignMode::Center,
+                      .hAlign = UI::Align::Center,
                   });
               });
 }

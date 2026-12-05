@@ -55,10 +55,10 @@ enum class ChildDir : uint8_t {
     Grid,
 };
 
-enum class AlignMode : uint8_t {
-    Left,
+enum class Align : uint8_t {
+    Start,
     Center,
-    Right,
+    End,
 };
 
 enum class Direction : uint8_t {

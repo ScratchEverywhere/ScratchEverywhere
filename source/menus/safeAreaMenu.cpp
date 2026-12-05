@@ -41,7 +41,7 @@ void SafeAreaMenu::build(UI::Builder &b) {
                                     b.element({
                                         .w = UI::Size::fixed(32),
                                         .h = UI::Size::fixed(32),
-                                        .align = UI::AlignMode::Left,
+                                        .hAlign = UI::Align::Start,
                                         .color = {0, 52, 252, 255},
                                     });
                                     b.element({
@@ -51,7 +51,7 @@ void SafeAreaMenu::build(UI::Builder &b) {
                                     b.element({
                                         .w = UI::Size::fixed(32),
                                         .h = UI::Size::fixed(32),
-                                        .align = UI::AlignMode::Left,
+                                        .hAlign = UI::Align::Start,
                                         .color = {0, 52, 252, 255},
                                     });
                                 });
@@ -67,31 +67,32 @@ void SafeAreaMenu::build(UI::Builder &b) {
     b.element({
                   .w = UI::Size::grow(),
                   .h = UI::Size::grow(),
-                  .childGap = 5,
-                  .padding = UI::Padding::axis(5, 0),
+                  .childGap = 15,
+                  .padding = {5, 5, 15, 0},
               },
               [&] {
-                  b.text({.text = TranslationManager::getTranslation("ui.settings.safeArea"), .scale = 1.15, .color = {255, 255, 255, 255}, .align = UI::AlignMode::Center});
+                  b.text({.text = TranslationManager::getTranslation("ui.settings.safeArea"), .scale = 1.15, .color = {255, 255, 255, 255}, .hAlign = UI::Align::Center});
 
                   b.element({
                                 .w = UI::Size::grow(),
                                 .h = UI::Size::grow(),
                                 .childGap = 5,
                                 .padding = UI::Padding::axis(5, 0),
-                                .align = UI::AlignMode::Center,
+                                .hAlign = UI::Align::Center,
+                                .vAlign = UI::Align::Center,
                             },
                             [&] {
                                 b.text({
                                     .text = TranslationManager::getTranslation("ui.safeArea.directions"),
                                     .scale = 1.0,
                                     .color = {255, 255, 255, 255},
-                                    .align = UI::AlignMode::Center,
+                                    .hAlign = UI::Align::Center,
                                 });
                                 b.text({
                                     .text = std::to_string(static_cast<int>(safeArea * 100)) + "%",
                                     .scale = 1.0,
                                     .color = {255, 255, 255, 255},
-                                    .align = UI::AlignMode::Center,
+                                    .hAlign = UI::Align::Center,
                                 });
 
                                 button(b, "ui.action.apply", [&] {

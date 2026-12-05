@@ -22,11 +22,15 @@ bool InputHandler::Keys::right() {
 }
 
 bool InputHandler::Keys::select() {
-    return Input::keyHeldDuration["a"] == 1 || Input::keyHeldDuration["a"] > 20;
+    for (const char *key : {"a", "space", "enter"}) {
+        const auto held = Input::keyHeldDuration[key];
+        if (held == 1 || held > 20) return true;
+    }
+    return false;
 }
 
 bool InputHandler::Keys::selectHeld() {
-    return Input::keyHeldDuration["a"] > 0;
+    return Input::keyHeldDuration["a"] > 0 || Input::keyHeldDuration["space"] > 0 || Input::keyHeldDuration["enter"] > 0;
 }
 
 std::optional<Direction> InputHandler::Keys::direction() {

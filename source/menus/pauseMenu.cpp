@@ -24,6 +24,7 @@ void PauseMenu::pauseToggle(UI::Builder &b, const std::string &name, bool &value
                .childDirection = UI::ChildDir::LeftRight,
                .childGap = 5,
                .padding = UI::Padding::axis(5, 0),
+               .vAlign = UI::Align::Center,
                .style = UI::StyleId::TransparentButton,
                .onClick = [&value, &b] {
                    value = !value;
@@ -37,7 +38,7 @@ void PauseMenu::pauseToggle(UI::Builder &b, const std::string &name, bool &value
                   });
                   b.text({.text = TranslationManager::getTranslation(name),
                           .color = {255, 255, 255, 255},
-                          .align = UI::AlignMode::Left});
+                          .hAlign = UI::Align::Start});
               });
 }
 
@@ -47,10 +48,11 @@ void PauseMenu::build(UI::Builder &b) {
                   .h = UI::Size::grow(),
                   .childGap = 20,
                   .padding = {5, 5, 20, 0},
-                  .align = UI::AlignMode::Center,
+                  .hAlign = UI::Align::Center,
+                  .vAlign = UI::Align::Center,
               },
               [&] {
-                  b.text({.text = TranslationManager::getTranslation("ui.menu.paused"), .scale = 1.15, .color = {255, 255, 255, 255}, .align = UI::AlignMode::Center});
+                  b.text({.text = TranslationManager::getTranslation("ui.menu.paused"), .scale = 1.15, .color = {255, 255, 255, 255}, .hAlign = UI::Align::Center});
 
                   b.element({
                                 .flags = UI::Flag::ScrollY,
@@ -58,7 +60,7 @@ void PauseMenu::build(UI::Builder &b) {
                                 .h = UI::Size::grow(),
                                 .childDirection = UI::ChildDir::UpDown,
                                 .childGap = 20,
-                                .align = UI::AlignMode::Left,
+                                .hAlign = UI::Align::Start,
                             },
                             [&] {
                                 button(b, "ui.pause.unpause", [&] {

@@ -33,7 +33,7 @@ void Theme::load() {
     };
     styles[StyleId::Tab] = {
         .normal = {.color = {92, 60, 90, 255}, .round = CornerRadii::bottom(12)},
-        .focused = {.color = {206, 138, 184, 255}, .round = CornerRadii::bottom(12)},
+        .focused = {.color = {134, 88, 130, 255}, .round = CornerRadii::bottom(12)},
         .pressed = {.color = {118, 75, 114, 255}, .round = CornerRadii::bottom(12)},
         .has = StateFlag::Pressed | StateFlag::Focused,
     };
@@ -48,20 +48,20 @@ void Theme::load() {
     };
     styles[StyleId::ProjectButton] = {
         .normal = {.color = {225, 225, 235, 255}, .round = CornerRadii::all(8), .borderColor = {92, 60, 90, 255}, .borderThickness = 12},
-        .focused = {.color = {225, 225, 235, 255}, .round = CornerRadii::all(8), .borderColor = {243, 143, 235, 255}, .borderThickness = 12},
-        .pressed = {.color = {225, 225, 235, 255}, .round = CornerRadii::all(8), .borderColor = {0, 0, 0, 255}, .borderThickness = 12},
+        .focused = {.color = {236, 234, 242, 255}, .round = CornerRadii::all(8), .borderColor = {164, 114, 160, 255}, .borderThickness = 12},
+        .pressed = {.color = {205, 202, 216, 255}, .round = CornerRadii::all(8), .borderColor = {134, 88, 130, 255}, .borderThickness = 12},
         .has = StateFlag::Pressed | StateFlag::Focused,
     };
     styles[StyleId::Button] = {
         .normal = {.color = {92, 60, 90, 255}, .round = CornerRadii::all(8)},
-        .focused = {.color = {156, 105, 156, 255}, .round = CornerRadii::all(8)},
-        .pressed = {.color = {79, 42, 76, 255}, .round = CornerRadii::all(8)},
+        .focused = {.color = {134, 88, 130, 255}, .round = CornerRadii::all(8)},
+        .pressed = {.color = {156, 108, 152, 255}, .round = CornerRadii::all(8)},
         .has = StateFlag::Pressed | StateFlag::Focused,
     };
     styles[StyleId::TransparentButton] = {
         .normal = {.color = {0, 0, 0, 0}, .round = CornerRadii::all(8)},
-        .focused = styles[StyleId::Button].focused,
-        .pressed = styles[StyleId::Button].pressed,
+        .focused = {.color = {134, 88, 130, 255}, .round = CornerRadii::all(8)},
+        .pressed = {.color = {152, 104, 148, 255}, .round = CornerRadii::all(8)},
         .has = StateFlag::Pressed | StateFlag::Focused,
     };
     styles[StyleId::PageButton] = {

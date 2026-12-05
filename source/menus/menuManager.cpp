@@ -241,7 +241,8 @@ void MenuManager::buildMenuBar(UI::Builder &b) {
                   .childDirection = UI::ChildDir::LeftRight,
                   .childGap = 30,
                   .padding = {50, 50, 0, 5},
-                  .align = UI::AlignMode::Center,
+                  .hAlign = UI::Align::Center,
+                  .vAlign = UI::Align::Center,
                   .color = {0, 0, 0, 0},
               },
               [&] {
@@ -253,7 +254,8 @@ void MenuManager::buildMenuBar(UI::Builder &b) {
                                     .flags = flags,
                                     .w = UI::Size::grow(),
                                     .h = UI::Size::grow(),
-                                    .align = UI::AlignMode::Center,
+                                    .hAlign = UI::Align::Center,
+                                    .vAlign = UI::Align::Center,
                                     .style = pressed ? UI::StyleId::TabPressed : UI::StyleId::Tab,
                                     .onClick = onClickFn,
                                 },
@@ -261,7 +263,7 @@ void MenuManager::buildMenuBar(UI::Builder &b) {
                                     b.image({
                                         .imagePath = imagePath,
                                         .scale = 0.5f,
-                                        .align = UI::AlignMode::Center,
+                                        .hAlign = UI::Align::Center,
                                     });
                                 });
                   };
@@ -275,7 +277,8 @@ void MenuManager::buildMenuBar(UI::Builder &b) {
                                     .w = UI::Size::fit(),
                                     .h = UI::Size::grow(),
                                     .padding = UI::Padding::axis(15, 0),
-                                    .align = UI::AlignMode::Center,
+                                    .hAlign = UI::Align::Center,
+                                    .vAlign = UI::Align::Center,
                                     .style = UI::StyleId::Button,
                                 },
                                 [&] {
@@ -283,7 +286,7 @@ void MenuManager::buildMenuBar(UI::Builder &b) {
                                         .text = tooltip,
                                         .fontId = 0,
                                         .color = {255, 255, 255, 255},
-                                        .align = UI::AlignMode::Center,
+                                        .hAlign = UI::Align::Center,
                                     });
                                 });
                   };

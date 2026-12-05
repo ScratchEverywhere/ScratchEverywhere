@@ -69,12 +69,13 @@ void ProjectSettingsMenu::build(UI::Builder &b) {
     b.element({
                   .w = UI::Size::grow(),
                   .h = UI::Size::grow(),
-                  .childGap = 5,
-                  .padding = UI::Padding::axis(5, 0),
-                  .align = UI::AlignMode::Center,
+                  .childGap = 15,
+                  .padding = {5, 5, 15, 0},
+                  .hAlign = UI::Align::Center,
+                  .vAlign = UI::Align::Center,
               },
               [&] {
-                  b.text({.text = TranslationManager::getTranslation("ui.menu.project"), .scale = 1.15, .color = {255, 255, 255, 255}, .align = UI::AlignMode::Center});
+                  b.text({.text = TranslationManager::getTranslation("ui.menu.project"), .scale = 1.15, .color = {255, 255, 255, 255}, .hAlign = UI::Align::Center});
 
                   b.element({
                                 .flags = UI::Flag::ScrollY,
@@ -82,7 +83,7 @@ void ProjectSettingsMenu::build(UI::Builder &b) {
                                 .h = UI::Size::grow(),
                                 .childDirection = UI::ChildDir::UpDown,
                                 .childGap = 20,
-                                .align = UI::AlignMode::Left,
+                                .hAlign = UI::Align::Start,
                             },
                             [&] {
                                 b.element({
@@ -92,7 +93,8 @@ void ProjectSettingsMenu::build(UI::Builder &b) {
                                               .childDirection = UI::ChildDir::LeftRight,
                                               .childGap = 5,
                                               .padding = UI::Padding::all(10),
-                                              .align = UI::AlignMode::Center,
+                                              .hAlign = UI::Align::Center,
+                                              .vAlign = UI::Align::Center,
                                               .style = UI::StyleId::Button,
                                               .onClick = [&] {
                                                   if (isToggled("unpack")) {
@@ -112,7 +114,7 @@ void ProjectSettingsMenu::build(UI::Builder &b) {
                                               b.text({
                                                   .text = TranslationManager::getTranslation("ui.menu.play"),
                                                   .color = {255, 255, 255, 255},
-                                                  .align = UI::AlignMode::Center,
+                                                  .hAlign = UI::Align::Center,
                                               });
                                           });
 

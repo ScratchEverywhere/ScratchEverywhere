@@ -18,14 +18,16 @@ ProjectMenu::~ProjectMenu() {
 }
 
 void ProjectMenu::buildProjects(UI::Builder &b) {
-    b.text({.text = std::to_string(projectFiles.size()) + " " + TranslationManager::getTranslation("ui.menu.projects"), .scale = 1.15, .color = {255, 255, 255, 255}, .align = UI::AlignMode::Center});
+    b.text({.text = std::to_string(projectFiles.size()) + " " + TranslationManager::getTranslation("ui.menu.projects"), .scale = 1.15, .color = {255, 255, 255, 255}, .hAlign = UI::Align::Center});
 
     b.element({.flags = UI::Flag::ScrollY | UI::Flag::EqualRowHeight,
                .w = UI::Size::grow(),
                .h = UI::Size::grow(),
                .childDirection = UI::ChildDir::Grid,
                .childGap = 20,
-               .align = UI::AlignMode::Center,
+               .padding = {8, 8, 12, 12},
+               .hAlign = UI::Align::Center,
+               .vAlign = UI::Align::Center,
                .id = 1},
               [&] {
                   for (int i = 0 + (projectsPerPage * page); i < projectFiles.size() && i - (projectsPerPage * page) < projectsPerPage; i++) {
@@ -34,7 +36,8 @@ void ProjectMenu::buildProjects(UI::Builder &b) {
                                  .w = UI::Size::fixed(300),
                                  .h = UI::Size::fit(),
                                  .padding = UI::Padding::axis(8, 12),
-                                 .align = UI::AlignMode::Center,
+                                 .hAlign = UI::Align::Center,
+                                 .vAlign = UI::Align::Center,
                                  .color = {225, 225, 235, 255},
                                  .style = UI::StyleId::ProjectButton,
                                  .onClick = [project] {
@@ -44,7 +47,7 @@ void ProjectMenu::buildProjects(UI::Builder &b) {
                                      return;
                                  }},
                                 [&] {
-                                    b.text({.text = project.substr(0, project.size() - 4), .fontId = 1, .color = {0, 0, 0, 255}, .align = UI::AlignMode::Center});
+                                    b.text({.text = project.substr(0, project.size() - 4), .fontId = 1, .color = {0, 0, 0, 255}, .hAlign = UI::Align::Center});
                                 });
                   }
 
@@ -52,7 +55,8 @@ void ProjectMenu::buildProjects(UI::Builder &b) {
                                 .w = UI::Size::grow(),
                                 .childDirection = UI::ChildDir::LeftRight,
                                 .childGap = 10,
-                                .align = UI::AlignMode::Center,
+                                .hAlign = UI::Align::Center,
+                                .vAlign = UI::Align::Center,
                             },
                             [&] {
                                 if (projectFiles.size() > projectsPerPage) {
@@ -69,7 +73,7 @@ void ProjectMenu::buildProjects(UI::Builder &b) {
                                                       },
                                                   },
                                                   [&] {
-                                                      b.text({.text = "<", .color = {0, 0, 0, 255}, .align = UI::AlignMode::Center});
+                                                      b.text({.text = "<", .color = {0, 0, 0, 255}, .hAlign = UI::Align::Center});
                                                   });
 
                                     b.text({
@@ -89,7 +93,7 @@ void ProjectMenu::buildProjects(UI::Builder &b) {
                                                       },
                                                   },
                                                   [&] {
-                                                      b.text({.text = ">", .color = {0, 0, 0, 255}, .align = UI::AlignMode::Center});
+                                                      b.text({.text = ">", .color = {0, 0, 0, 255}, .hAlign = UI::Align::Center});
                                                   });
                                 }
                             });
@@ -97,19 +101,20 @@ void ProjectMenu::buildProjects(UI::Builder &b) {
 }
 
 void ProjectMenu::noProjects(UI::Builder &b) {
-    b.image({.imagePath = "gfx/menu/noProjects.svg", .align = UI::AlignMode::Center});
+    b.image({.imagePath = "gfx/menu/noProjects.svg", .hAlign = UI::Align::Center});
     b.text({.text = TranslationManager::getTranslation("ui.projects.noProjects"), .color = {255, 255, 255, 255}});
     b.text({.text = TranslationManager::getTranslation("ui.projects.path"), .color = {255, 255, 255, 255}});
-    b.text({.text = OS::getScratchFolderLocation(), .color = {255, 255, 255, 255}, .align = UI::AlignMode::Left});
+    b.text({.text = OS::getScratchFolderLocation(), .color = {255, 255, 255, 255}, .hAlign = UI::Align::Start});
 }
 
 void ProjectMenu::build(UI::Builder &b) {
     b.element({
                   .w = UI::Size::grow(),
                   .h = UI::Size::grow(),
-                  .childGap = 5,
-                  .padding = UI::Padding::axis(5, 0),
-                  .align = UI::AlignMode::Center,
+                  .childGap = 15,
+                  .padding = {5, 5, 15, 0},
+                  .hAlign = UI::Align::Center,
+                  .vAlign = UI::Align::Center,
               },
               [&] {
                   if (projectFiles.empty()) {

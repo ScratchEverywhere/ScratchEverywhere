@@ -13,12 +13,13 @@ void LanguageMenu::build(UI::Builder &b) {
     b.element({
                   .w = UI::Size::grow(),
                   .h = UI::Size::grow(),
-                  .childGap = 5,
-                  .padding = UI::Padding::axis(5, 0),
-                  .align = UI::AlignMode::Center,
+                  .childGap = 15,
+                  .padding = {5, 5, 15, 0},
+                  .hAlign = UI::Align::Center,
+                  .vAlign = UI::Align::Center,
               },
               [&] {
-                  b.text({.text = TranslationManager::getTranslation("ui.settings.language"), .scale = 1.15, .color = {255, 255, 255, 255}, .align = UI::AlignMode::Center});
+                  b.text({.text = TranslationManager::getTranslation("ui.settings.language"), .scale = 1.15, .color = {255, 255, 255, 255}, .hAlign = UI::Align::Center});
 
                   b.element({
                                 .flags = UI::Flag::ScrollY,
@@ -26,7 +27,7 @@ void LanguageMenu::build(UI::Builder &b) {
                                 .h = UI::Size::grow(),
                                 .childDirection = UI::ChildDir::UpDown,
                                 .childGap = 20,
-                                .align = UI::AlignMode::Left,
+                                .hAlign = UI::Align::Start,
                             },
                             [&] {
                                 for (auto &lang : languages) {
