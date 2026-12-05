@@ -112,6 +112,9 @@ const std::vector<RendererInfo> Render::getAvailableRenderers() {
 #ifdef RENDERER_GL2D
     add(Renderers::GL2D);
 #endif
+#ifdef RENDERER_XBOX360
+    add(Renderers::Xbox360);
+#endif
 #ifdef RENDERER_HEADLESS
     add(Renderers::Headless);
 #endif
@@ -119,9 +122,6 @@ const std::vector<RendererInfo> Render::getAvailableRenderers() {
     add(Renderers::Flatland);
 #endif
 
-#ifdef RENDERER_XBOX360
-    add(Renderers::Xbox360);
-#endif
     return renderers;
 }
 
