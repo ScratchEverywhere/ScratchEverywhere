@@ -1,0 +1,152 @@
+FROM debian:trixie@sha256:913f6706df59a68922d1dd08f78c2476560a8d367897200a6005b00e5f67c2d5 AS sdk_builder
+ENV CATALOG_NON_INTERACTIVE=1
+ARG JOBS=2
+ENV JOBS=${JOBS}
+WORKDIR /app
+
+# Match the Debian Trixie + GCC 15.3.0 / xsdk host build environment.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    cmake \
+    ninja-build \
+    git \
+    curl \
+    ca-certificates \
+    python3 \
+    perl \
+    bison \
+    flex \
+    texinfo \
+    gawk \
+    libgmp-dev \
+    libmpfr-dev \
+    libmpc-dev \
+    xz-utils && \
+    rm -rf /var/lib/apt/lists/*
+
+ENV XSDK_ROOT=/opt/xsdk
+ENV XSDK_TOOLCHAIN=/opt/xsdk-gcc
+ENV PATH="/opt/xsdk-gcc/bin:$PATH"
+
+RUN git clone https://github.com/xenosworks/xsdk.git /opt/xsdk && \
+    cd /opt/xsdk && \
+    git checkout 9e6de98f6b5d737bce0fecd2864edae94bdd2637 && \
+    git submodule update --init --recursive && \
+    JOBS=${JOBS} PREFIX=/opt/xsdk-gcc WORK=/tmp/xsdk-gcc-work bash /opt/xsdk/tools/toolchain/build.sh && \
+    rm -rf /tmp/xsdk-gcc-work && \
+    make -C /opt/xsdk -j"${JOBS}" TOOLCHAIN=/opt/xsdk-gcc/bin/powerpc-xsdk-elf- build/libxsdk.a
+
+FROM sdk_builder AS main_builder
+WORKDIR /app
+# Bootstrap Catalog itself from a fixed revision; Catalog acquires the libraries.
+RUN git init -q /opt/catalog && \
+    git -C /opt/catalog fetch --depth=1 https://github.com/catalog-cmake/catalog.git 536191f33084fb8d00c637185c430f73d8b81e90 && \
+    git -C /opt/catalog checkout -q --detach FETCH_HEAD && \
+    bash /opt/catalog/bundle.sh /opt/catalog.cmake
+COPY . .
+ARG SE_DIAGNOSTIC_HOST=
+ARG SE_DIAGNOSTIC_PORT=18195
+RUN <<'SH'
+set -eu
+cmake -S . -B build-xbox360 -G Ninja \
+    -DCMAKE_TOOLCHAIN_FILE=cmake/xbox360-toolchain.cmake \
+    -DCMAKE_BUILD_TYPE=Release \
+    '-DCMAKE_C_FLAGS_RELEASE=-O3 -DNDEBUG -g' \
+    '-DCMAKE_CXX_FLAGS_RELEASE=-O3 -DNDEBUG -g' \
+    -DCATALOG_BOOTSTRAP_URL=file:///opt/catalog.cmake -DCATALOG_BOOTSTRAP_UPDATE=NEVER \
+    -DCATALOG_CACHE_DIR=/app/build-xbox360/.cache/catalog \
+    -DSE_XBOX360_TRACE_LOG_HOST="$SE_DIAGNOSTIC_HOST" -DSE_XBOX360_TRACE_LOG_PORT="$SE_DIAGNOSTIC_PORT"
+cmake --build build-xbox360 -j "$JOBS"
+SH
+RUN <<'SH'
+set -eu
+python3 - <<'PY'
+from pathlib import Path
+import hashlib, json, os, re, shutil, subprocess
+root = Path('/app')
+build = root / 'build-xbox360'
+out = build / 'dist'
+cache = {}
+for line in (build / 'CMakeCache.txt').read_text().splitlines():
+    if '=' in line and not line.startswith(('#', '//')):
+        key, value = line.split('=', 1)
+        cache[key.split(':')[0]] = value
+required = {'CMAKE_BUILD_TYPE':'Release',
+            'SE_AUDIO_ENGINE':'xbox360', 'SE_TLS_BACKEND':'mbedtls', 'SE_JIT_BACKEND':'sljit',
+            'SE_ZIP_BACKEND':'miniz', 'SE_SMART_TEXTURES':'OFF', 'SE_BUNDLE':'ON',
+            'SE_SOUND_CACHE':'ON', 'SE_SOUND_CACHE_MB':'48'}
+required.update({key:'ON' for key in ['SE_AUDIO','SE_JIT','SE_DOWNLOAD','SE_CLOUDVARS','SE_DECTALK','SE_MENU','SE_SVG','SE_BITMAP','SE_JS_EXTENSIONS']})
+for key, expected in required.items():
+    if cache.get(key) != expected:
+        raise RuntimeError('Unexpected production configuration: ' + key)
+for backend in ['SE_RENDERER', 'SE_WINDOWING']:
+    if cache.get(backend) not in ['xbox360', 'all']:
+        raise RuntimeError('Unexpected production backend: ' + backend)
+if {p.name for p in (build / 'romfs').iterdir()} != {'gfx', 'certificates', '.bundle_project_empty'}:
+    raise RuntimeError('Unexpected ROMFS inputs')
+for name in ['mozilla_ca_bundle.pem', 'MPL-2.0.txt', 'README.txt']:
+    if not (build / 'romfs/certificates' / name).is_file():
+        raise RuntimeError('Missing trust data or license: ' + name)
+out.mkdir()
+(out / 'symbols').mkdir()
+shutil.copy2(build / 'scratch-xbox360.xex', out / 'scratch-xbox360.xex')
+shutil.copy2(build / 'scratch-xbox360', out / 'symbols/scratch-xbox360.elf')
+for name in ['CMakeCache.txt', 'version_config.h']:
+    shutil.copy2(build / name, out / 'symbols' / name)
+shutil.copytree(build / 'romfs', out / 'romfs')
+for name in ['xsdk-LICENSE.txt', 'xsdk-THIRD_PARTY_NOTICES.md']:
+    shutil.copy2(build / name, out / name)
+shutil.copy2(root / 'LICENSE', out / 'ScratchEverywhere-LICENSE.txt')
+(out / 'licenses/assets').mkdir(parents=True)
+shutil.copy2(root / 'gfx/ingame/fonts/ScratchSavers-OFL.txt', out / 'licenses/assets')
+sources, archives = {}, {}
+for path in sorted((build / '.cache/catalog').rglob('*')):
+    if path.is_file() and path.name.startswith('archive_'):
+        archives[str(path.relative_to(build))] = hashlib.sha256(path.read_bytes()).hexdigest()
+    if path.name == '.git':
+        source = path.parent
+        commit = subprocess.check_output(['git', '-C', str(source), 'rev-parse', 'HEAD'], text=True).strip()
+        sources[str(source.relative_to(build))] = commit
+    if path.is_file() and path.name.lower().startswith(('license', 'copying', 'copyright', 'unlicense')) and '.git' not in path.parts:
+        dest = out / 'licenses/dependencies' / path.relative_to(build / '.cache/catalog')
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(path, dest)
+for path in sorted((build / '_deps_cache').rglob('*')):
+    if not path.is_file():
+        continue
+    if path.name.endswith(('.tar.gz', '.tar.bz2', '.tar.xz', '.zip')):
+        archives[str(path.relative_to(build))] = hashlib.sha256(path.read_bytes()).hexdigest()
+    if path.name.lower().startswith(('license', 'copying', 'copyright', 'unlicense')):
+        dest = out / 'licenses/dependencies/source-cache' / path.relative_to(build / '_deps_cache')
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(path, dest)
+sdk = Path(os.environ['XSDK_ROOT'])
+compiler_files = list((build / 'CMakeFiles').glob('*/CMakeCXXCompiler.cmake'))
+if len(compiler_files) != 1:
+    raise RuntimeError('Expected one CMake C++ compiler record')
+compiler_match = re.search(r'set\(CMAKE_CXX_COMPILER "([^"]+)"\)', compiler_files[0].read_text())
+if compiler_match is None:
+    raise RuntimeError('Missing configured C++ compiler path')
+compiler = compiler_match.group(1)
+source_revision = subprocess.run(['git','rev-parse','HEAD'], cwd=root, capture_output=True, text=True)
+manifest = {
+    'source_commit':source_revision.stdout.strip() if source_revision.returncode == 0 else None,
+    'hardware_validation':'pending',
+    'sdk':{'commit':subprocess.check_output(['git','-C',str(sdk),'rev-parse','HEAD'],text=True).strip(),
+           'submodules':subprocess.check_output(['git','-C',str(sdk),'submodule','status','--recursive'],text=True).splitlines(),
+           'libxsdk_sha256':hashlib.sha256((sdk / 'build/libxsdk.a').read_bytes()).hexdigest(),
+           'compiler':subprocess.check_output([compiler,'--version'],text=True).splitlines()[0]},
+    'configuration':{k:v for k,v in cache.items() if k.startswith('SE_') or k.startswith('CMAKE_C_FLAGS') or k.startswith('CMAKE_CXX_FLAGS')},
+    'catalog_commit':'536191f33084fb8d00c637185c430f73d8b81e90',
+    'catalog_recipes_commit':'8f06cb499863cae277c4651915d7e4c2fbc90c74',
+    'dependency_sources':sources, 'dependency_archives_sha256':archives,
+}
+manifest['artifacts'] = {str(p.relative_to(out)):{'bytes':p.stat().st_size,'sha256':hashlib.sha256(p.read_bytes()).hexdigest()}
+                         for p in sorted(out.rglob('*')) if p.is_file()}
+(out / 'BUILD-MANIFEST.json').write_text(json.dumps(manifest, indent=2) + '\n')
+(out / 'SHA256SUMS.txt').write_text(''.join(hashlib.sha256(p.read_bytes()).hexdigest() + '  ' + str(p.relative_to(out)) + '\n'
+                                        for p in sorted(out.rglob('*')) if p.is_file() and p.name != 'SHA256SUMS.txt'))
+PY
+SH
+FROM scratch AS exporter
+COPY --from=main_builder /app/build-xbox360/dist/ /

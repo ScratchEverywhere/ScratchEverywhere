@@ -11,7 +11,7 @@ on:
       - cmake/windowing/sdl3.cmake
       - cmake/audio/sdl2.cmake
       - cmake/audio/sdl3.cmake
-      - cmake/deps/*
+      - cmake/recipes/**
       - clickable.yaml
       - clickable-16.04.yaml
       - source/runtime/**
