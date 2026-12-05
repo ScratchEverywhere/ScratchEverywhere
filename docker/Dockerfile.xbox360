@@ -122,6 +122,15 @@ for path in sorted((build / '.cache/catalog').rglob('*')):
         dest = out / 'licenses/dependencies' / path.relative_to(build / '.cache/catalog')
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(path, dest)
+for path in sorted((build / '_deps_cache').rglob('*')):
+    if not path.is_file():
+        continue
+    if path.name.endswith(('.tar.gz', '.tar.bz2', '.tar.xz', '.zip')):
+        archives[str(path.relative_to(build))] = hashlib.sha256(path.read_bytes()).hexdigest()
+    if path.name.lower().startswith(('license', 'copying', 'copyright', 'unlicense')):
+        dest = out / 'licenses/dependencies/source-cache' / path.relative_to(build / '_deps_cache')
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(path, dest)
 sdk = Path(os.environ['XSDK_ROOT'])
 compiler_files = list((build / 'CMakeFiles').glob('*/CMakeCXXCompiler.cmake'))
 if len(compiler_files) != 1:
