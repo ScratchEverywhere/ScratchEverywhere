@@ -107,68 +107,7 @@ SCRATCH_BLOCK_POSITIONAL_S_VOID(control, create_clone_of) {
         }
     }
 
-    if (!original || original->isStage) return;
-    Sprite *spriteToClone = new Sprite();
-    spriteToClone->name = original->name;
-    spriteToClone->isStage = false;
-    spriteToClone->draggable = original->draggable;
-    spriteToClone->visible = original->visible;
-    spriteToClone->isClone = true;
-    spriteToClone->toDelete = false;
-    spriteToClone->shouldDoSpriteClick = original->shouldDoSpriteClick;
-    spriteToClone->currentCostume = original->currentCostume;
-    spriteToClone->xPosition = original->xPosition;
-    spriteToClone->yPosition = original->yPosition;
-    spriteToClone->size = original->size;
-    spriteToClone->rotation = original->rotation;
-    spriteToClone->layer = original->layer;
-    spriteToClone->rotationStyle = original->rotationStyle;
-    spriteToClone->spriteWidth = original->spriteWidth;
-    spriteToClone->spriteHeight = original->spriteHeight;
-    spriteToClone->spriteWidthExact = original->spriteWidthExact;
-    spriteToClone->spriteHeightExact = original->spriteHeightExact;
-    spriteToClone->instrument = original->instrument;
-    spriteToClone->ghostEffect = original->ghostEffect;
-    spriteToClone->brightnessEffect = original->brightnessEffect;
-    spriteToClone->colorEffect = original->colorEffect;
-    spriteToClone->fisheyeEffect = original->fisheyeEffect;
-    spriteToClone->whirlEffect = original->whirlEffect;
-    spriteToClone->pixelateEffect = original->pixelateEffect;
-    spriteToClone->mosaicEffect = original->mosaicEffect;
-    spriteToClone->pitch = original->pitch;
-    spriteToClone->pan = original->pan;
-    spriteToClone->penData = original->penData;
-    spriteToClone->textToSpeechData = original->textToSpeechData;
-    spriteToClone->variables = original->variables;
-    spriteToClone->lists = original->lists;
-    spriteToClone->sounds = original->sounds;
-    spriteToClone->costumes = original->costumes;
-    spriteToClone->costumeNameIndex = original->costumeNameIndex;
-    spriteToClone->broadcasts = original->broadcasts;
-    spriteToClone->renderInfo.forceUpdate = true;
-    spriteToClone->hats = original->hats;
-
-    Sprite *trueOriginal = original->isClone ? original->cloneOriginal : original;
-    spriteToClone->cloneOriginal = trueOriginal;
-    BytecodeExecutor::buildCloneLinkTable(spriteToClone, trueOriginal);
-#ifdef ENABLE_CACHING
-    BlockExecutor::linkPointers(spriteToClone);
-#endif
-
-    int sourceIndex = (Scratch::sprites.size() - 1) - original->layer;
-    if (sourceIndex < 0) sourceIndex = 0;
-    if (sourceIndex >= (int)Scratch::sprites.size()) sourceIndex = Scratch::sprites.size() - 1;
-
-    auto it = Scratch::sprites.insert(Scratch::sprites.begin() + sourceIndex + 1, spriteToClone);
-
-    for (size_t i = 0; i < sourceIndex + 1; i++) {
-        Scratch::sprites[i]->layer = (Scratch::sprites.size() - 1) - i;
-    }
-    BlockExecutor::sortSprites = true;
-
-    BlockExecutor::runAllBlocksByOpcodeInSprite("control_start_as_clone", spriteToClone);
-    Scratch::cloneCount++;
-    return;
+    Scratch::createClone(original);
 }
 SCRATCH_BLOCK(control, create_clone_of) {
     if (Scratch::cloneCount >= Scratch::maxClones) return BlockResult::CONTINUE;
@@ -181,14 +120,7 @@ SCRATCH_BLOCK_SIGNATURE(control, create_clone_of, {"CLONE_OPTION", BytecodeStack
 
 SCRATCH_BLOCK(control, delete_this_clone) {
     if (!sprite->isClone) return BlockResult::CONTINUE;
-    sprite->toDelete = true;
-    for (ScriptThread *t : BlockExecutor::threads) {
-        if (t->sprite == sprite) t->finished = true;
-    }
-    for (BytecodeThread *t : BytecodeExecutor::threads) {
-        if (t->sprite == sprite) t->finished = true;
-    }
-    Scratch::cloneCount--;
+    Scratch::deleteClone(sprite);
     return BlockResult::RETURN;
 }
 SCRATCH_BLOCK_SIGNATURE(control, delete_this_clone);

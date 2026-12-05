@@ -63,6 +63,8 @@ struct SE_EXPORT ScriptThread {
     Block *blockHat;
     Block *nextBlock;
     ScriptThread *parentThread;
+
+    uint64_t originId = 0;
     std::unordered_map<Block *, BlockState *> states;
     int finished = true;
     bool withoutScreenRefresh = false;
@@ -487,6 +489,18 @@ class SE_EXPORT Sprite {
     } textToSpeechData;
 
     std::unordered_map<std::string, Variable> variables;
+    std::unordered_map<std::string, Variable *> variablesByName;
+    size_t variablesByNameFor = static_cast<size_t>(-1);
+    Variable *findVariableByName(const std::string &name) {
+        if (variablesByNameFor != variables.size()) {
+            variablesByName.clear();
+            for (auto &entry : variables)
+                variablesByName.emplace(entry.second.name, &entry.second);
+            variablesByNameFor = variables.size();
+        }
+        const auto it = variablesByName.find(name);
+        return it == variablesByName.end() ? nullptr : it->second;
+    }
     std::unordered_map<std::string, List> lists;
     std::vector<Sound> sounds;
     std::vector<Costume> costumes;
@@ -500,6 +514,11 @@ class SE_EXPORT Sprite {
     std::unique_ptr<BytecodeLinkTable> bytecodeLink;
 
     Sprite *cloneOriginal = nullptr;
+
+    uint64_t spawnOrder = 0;
+
+    float stretchX = 100.0f;
+    float stretchY = 100.0f;
 
     const BytecodeChunk *bytecodeChunk() const {
         return bytecode ? bytecode.get() : (cloneOriginal ? cloneOriginal->bytecode.get() : nullptr);

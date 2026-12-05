@@ -1,6 +1,7 @@
 #include "renderer_d3d9.hpp"
 #include "image_d3d9.hpp"
 #include "speech_manager_d3d9.hpp"
+#include <menuManager.hpp>
 
 #define WIN32_LEAN_AND_MEAN
 #include <algorithm>
@@ -276,10 +277,17 @@ void drawCircle(double x, double y, double r, D3DCOLOR color) {
         v[i].color = color;
 
         if (i > 0) {
-            double rad = (i - 1) * (360 / NSEG) / 180.0 * M_PI;
+            static const std::vector<std::pair<double, double>> unit = [] {
+                std::vector<std::pair<double, double>> table(NSEG + 1);
+                for (int k = 0; k <= NSEG; k++) {
+                    double rad = k * (360 / NSEG) / 180.0 * M_PI;
+                    table[k] = {cos(rad), sin(rad)};
+                }
+                return table;
+            }();
 
-            v[i].x = x + cos(rad) * r;
-            v[i].y = y + sin(rad) * r;
+            v[i].x = x + unit[i - 1].first * r;
+            v[i].y = y + unit[i - 1].second * r;
         } else {
             v[i].x = x;
             v[i].y = y;
@@ -747,8 +755,39 @@ void Renderer_D3D9::drawBox(int w, int h, int x, int y, uint8_t colorR, uint8_t 
 }
 
 /* TODO */
-void Renderer_D3D9::drawRoundedBox(int w, int h, int x, int y, int radius, uint8_t colorR, uint8_t colorG, uint8_t colorB, uint8_t colorA) {
+void Renderer_D3D9::drawRoundedBox(int w, int h, int x, int y, const CornerRadii &radii, uint8_t colorR, uint8_t colorG, uint8_t colorB, uint8_t colorA) {
     this->drawBox(w, h, x, y, colorR, colorG, colorB, colorA);
+}
+
+void Renderer_D3D9::setClip(int x, int y, int w, int h) {
+    const int rtW = getWidth();
+    const int rtH = getHeight();
+
+    const int left = std::clamp(x, 0, rtW);
+    const int top = std::clamp(y, 0, rtH);
+    const int right = std::clamp(x + w, 0, rtW);
+    const int bottom = std::clamp(y + h, 0, rtH);
+
+    if (right <= left || bottom <= top) {
+        RECT emptyRect = {0, 0, 1, 1};
+        pDev->SetScissorRect(&emptyRect);
+        pDev->SetRenderState(D3DRS_SCISSORTESTENABLE, TRUE);
+        return;
+    }
+
+    RECT scissorRect = {
+        static_cast<LONG>(left),
+        static_cast<LONG>(top),
+        static_cast<LONG>(right),
+        static_cast<LONG>(bottom)};
+
+    pDev->SetScissorRect(&scissorRect);
+    pDev->SetRenderState(D3DRS_SCISSORTESTENABLE, TRUE);
+}
+
+void Renderer_D3D9::clearClip() {
+    // Flush any pending batch here before disabling scissor test
+    pDev->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE);
 }
 
 void Renderer_D3D9::renderPenLayer() {
@@ -833,6 +872,8 @@ void Renderer_D3D9::renderSprites() {
             params.y = currentSprite->renderInfo.renderY;
             params.rotation = currentSprite->renderInfo.renderRotation;
             params.scale = currentSprite->renderInfo.renderScaleY;
+            params.stretchX = std::abs(currentSprite->stretchX) * 0.01f;
+            params.stretchY = std::abs(currentSprite->stretchY) * 0.01f;
             params.flip = (currentSprite->rotationStyle == currentSprite->LEFT_RIGHT && currentSprite->rotation < 0);
             params.opacity = 1.0f - (std::clamp(currentSprite->ghostEffect, 0.0f, 100.0f) * 0.01f);
             params.brightness = currentSprite->brightnessEffect;
@@ -857,7 +898,7 @@ void Renderer_D3D9::renderSprites() {
         speechManager->render();
     }
 
-    Render::renderMonitors();
+    MenuManager::render();
 
     drawBlackBars(this->getWidth(), this->getHeight());
     this->endFrame(true);

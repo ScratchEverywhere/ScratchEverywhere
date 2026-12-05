@@ -15,6 +15,12 @@ struct BytecodeChunk;
 
 struct SE_EXPORT Parser {
     static std::unordered_map<std::string, std::string> &getShadowBlocks();
+    static std::unordered_map<std::string, int> &getBranchBlocks();
+
+    static bool usesExtensionBranchBlocks(Block *start);
+    static bool spriteUsesExtensionBranchBlocks(Sprite *sprite);
+
+    static Sprite *loadSpriteSb3(const nlohmann::json &target, bool useBytecodeCache = false);
 
     static bool logParsing;
 
@@ -28,8 +34,9 @@ struct SE_EXPORT Parser {
     static bool relinkBytecode(Sprite *sprite, BytecodeChunk &&chunk, uint32_t blockOrdinalBase, uint32_t blockOrdinalEnd);
 
 #ifdef ENABLE_CLOUDVARS
-    static void initMist();
-    static void cleanupMist();
+    static void initCloud();
+    static void updateCloud();
+    static void cleanupCloud();
 #endif
   private:
     static void log(const std::string &message);
@@ -39,6 +46,7 @@ struct SE_EXPORT Parser {
     static void loadFieldsSb3(Block &block, const std::string &blockKey, const nlohmann::json &blockDatas, int indent);
     static void loadInputsSb3(Block &block, Sprite *newSprite, const std::string &blockKey, const nlohmann::json &blockDatas, int indent);
     static void setSubstackSb3(Block *startBlock, Block *stopBlock = nullptr);
+
     static void loadAdvancedProjectSettingsSb3(const nlohmann::json &json);
     static void resolveVariableTypes(Sprite *sprite);
     static void clearSpriteBlockOpcodes(Sprite *sprite);

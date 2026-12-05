@@ -1,5 +1,5 @@
 {
- "ui.controls.apply": "적용 (Y)",
+ "ui.action.apply": "적용 (Y)",
  "ui.headless.projectPrompt": "열고 싶은 프로젝트를 입력하세요.",
  "ui.projects.noProjects": "Scratch 프로젝트를 찾을 수 없습니다!",
  "ui.projects.path": "프로젝트를 다음 위치에 넣으세요: ",

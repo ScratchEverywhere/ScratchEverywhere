@@ -1,5 +1,5 @@
 {
-  "ui.controls.apply": "Appliquer (Y)",
+  "ui.action.apply": "Appliquer (Y)",
   "ui.headless.projectPrompt": "Veuillez indiquer le projet que vous souhaitez ouvrir.",
   "ui.projects.noProjects": "Aucun projet Scratch trouvé!",
   "ui.projects.path": "Mettre les projets dans ",

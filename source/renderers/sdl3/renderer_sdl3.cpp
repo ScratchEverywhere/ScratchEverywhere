@@ -1,6 +1,9 @@
 #include "renderer_sdl3.hpp"
+#include "SDL3/SDL_oldnames.h"
+#include "menuManager.hpp"
 #include "speech_manager_sdl3.hpp"
 #include "window_sdl3.hpp"
+#include <menuManager.hpp>
 #include <window.hpp>
 
 #include <algorithm>
@@ -13,6 +16,7 @@
 #include <input.hpp>
 #include <log.hpp>
 #include <math.hpp>
+#include <replay.hpp>
 #include <runtime.hpp>
 #include <string>
 #include <text.hpp>
@@ -47,7 +51,21 @@ SDL_Texture *penTexture = nullptr;
 
 static std::vector<SDL_Vertex> penVerts;
 
+static constexpr size_t kPenVertsFlushThreshold = 60000 * 6;
+
 static SDL_Surface *penColorSurface = nullptr;
+
+static void flushPenVertsIfLarge(SDL_Renderer *renderer) {
+    if (penVerts.size() < kPenVertsFlushThreshold || penTexture == nullptr) return;
+    Replay::DrawScope drawTime;
+    SDL_Texture *previous = SDL_GetRenderTarget(renderer);
+    SDL_SetRenderTarget(renderer, penTexture);
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    SDL_RenderGeometry(renderer, nullptr, penVerts.data(), static_cast<int>(penVerts.size()), nullptr, 0);
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
+    penVerts.clear();
+    SDL_SetRenderTarget(renderer, previous);
+}
 static SDL_Rect penColorRect = {0, 0, 0, 0};
 static double penColorScale = 1.0;
 static float penColorTexW = 0;
@@ -259,16 +277,13 @@ void Renderer_SDL3::penMoveAccurate(double x1, double y1, double x2, double y2, 
     }
 
     const unsigned int circleSegments = std::max(8.0, 8.0f * (sprite->penData.size / 150.0f));
-    const double angleStep = 2.0 * M_PI / circleSegments;
+    const auto &unit = Render::penCircleUnitTable(circleSegments);
 
-    for (int i = 0; i < circleSegments; ++i) {
-        const double angle1 = i * angleStep;
-        const double angle2 = (i + 1) * angleStep;
-
-        float x1_c = sx1 + static_cast<float>(cos(angle1) * drawWidth);
-        float y1_c = sy1 + static_cast<float>(sin(angle1) * drawWidth);
-        float x2_c = sx1 + static_cast<float>(cos(angle2) * drawWidth);
-        float y2_c = sy1 + static_cast<float>(sin(angle2) * drawWidth);
+    for (unsigned int i = 0; i < circleSegments; ++i) {
+        float x1_c = sx1 + static_cast<float>(unit[i].first * drawWidth);
+        float y1_c = sy1 + static_cast<float>(unit[i].second * drawWidth);
+        float x2_c = sx1 + static_cast<float>(unit[i + 1].first * drawWidth);
+        float y2_c = sy1 + static_cast<float>(unit[i + 1].second * drawWidth);
 
         const SDL_Vertex cv0 = {{sx1, sy1}, sdlColor, {0.0f, 0.0f}};
         const SDL_Vertex cv1 = {{x1_c, y1_c}, sdlColor, {0.0f, 0.0f}};
@@ -278,10 +293,10 @@ void Renderer_SDL3::penMoveAccurate(double x1, double y1, double x2, double y2, 
         penVerts.push_back(cv1);
         penVerts.push_back(cv2);
 
-        x1_c = sx2 + static_cast<float>(cos(angle1) * drawWidth);
-        y1_c = sy2 + static_cast<float>(sin(angle1) * drawWidth);
-        x2_c = sx2 + static_cast<float>(cos(angle2) * drawWidth);
-        y2_c = sy2 + static_cast<float>(sin(angle2) * drawWidth);
+        x1_c = sx2 + static_cast<float>(unit[i].first * drawWidth);
+        y1_c = sy2 + static_cast<float>(unit[i].second * drawWidth);
+        x2_c = sx2 + static_cast<float>(unit[i + 1].first * drawWidth);
+        y2_c = sy2 + static_cast<float>(unit[i + 1].second * drawWidth);
 
         const SDL_Vertex cv3 = {{sx2, sy2}, sdlColor, {0.0f, 0.0f}};
         const SDL_Vertex cv4 = {{x1_c, y1_c}, sdlColor, {0.0f, 0.0f}};
@@ -291,7 +306,7 @@ void Renderer_SDL3::penMoveAccurate(double x1, double y1, double x2, double y2, 
         penVerts.push_back(cv4);
         penVerts.push_back(cv5);
     }
-#endif
+    flushPenVertsIfLarge(Sdlrenderer);
 }
 
 void Renderer_SDL3::penDotAccurate(Sprite *sprite) {
@@ -317,16 +332,13 @@ void Renderer_SDL3::penDotAccurate(Sprite *sprite) {
         alpha};
 
     const unsigned int circleSegments = std::max(16.0, 16.0f * (sprite->penData.size / 150.0f));
-    const double angleStep = 2.0 * M_PI / circleSegments;
+    const auto &unit = Render::penCircleUnitTable(circleSegments);
 
-    for (int i = 0; i < circleSegments; ++i) {
-        const double angle1 = i * angleStep;
-        const double angle2 = (i + 1) * angleStep;
-
-        const float x1 = sx + static_cast<float>(cos(angle1) * radius);
-        const float y1 = sy + static_cast<float>(sin(angle1) * radius);
-        const float x2 = sx + static_cast<float>(cos(angle2) * radius);
-        const float y2 = sy + static_cast<float>(sin(angle2) * radius);
+    for (unsigned int i = 0; i < circleSegments; ++i) {
+        const float x1 = sx + static_cast<float>(unit[i].first * radius);
+        const float y1 = sy + static_cast<float>(unit[i].second * radius);
+        const float x2 = sx + static_cast<float>(unit[i + 1].first * radius);
+        const float y2 = sy + static_cast<float>(unit[i + 1].second * radius);
 
         const SDL_Vertex v0 = {{sx, sy}, sdlColor, {0.0f, 0.0f}};
         const SDL_Vertex v1 = {{x1, y1}, sdlColor, {0.0f, 0.0f}};
@@ -336,7 +348,7 @@ void Renderer_SDL3::penDotAccurate(Sprite *sprite) {
         penVerts.push_back(v1);
         penVerts.push_back(v2);
     }
-#endif
+    flushPenVertsIfLarge(Sdlrenderer);
 }
 
 void Renderer_SDL3::penMoveFast(double x1, double y1, double x2, double y2, Sprite *sprite) {
@@ -385,7 +397,7 @@ void Renderer_SDL3::penMoveFast(double x1, double y1, double x2, double y2, Spri
     penVerts.push_back(v1);
     penVerts.push_back(v3);
     penVerts.push_back(v2);
-#endif
+    flushPenVertsIfLarge(Sdlrenderer);
 }
 
 void Renderer_SDL3::penDotFast(Sprite *sprite) {
@@ -423,7 +435,7 @@ void Renderer_SDL3::penDotFast(Sprite *sprite) {
     penVerts.push_back(v1);
     penVerts.push_back(v3);
     penVerts.push_back(v2);
-#endif
+    flushPenVertsIfLarge(Sdlrenderer);
 }
 
 void Renderer_SDL3::penStamp(Sprite *sprite) {
@@ -441,7 +453,10 @@ void Renderer_SDL3::penStamp(Sprite *sprite) {
     // clear line draw queue so stamp can be rendered on top
     if (!penVerts.empty()) {
         SDL_SetRenderDrawBlendMode(Sdlrenderer, SDL_BLENDMODE_BLEND);
-        SDL_RenderGeometry(Sdlrenderer, nullptr, penVerts.data(), penVerts.size(), nullptr, 0);
+        {
+            Replay::DrawScope drawTime;
+            SDL_RenderGeometry(Sdlrenderer, nullptr, penVerts.data(), penVerts.size(), nullptr, 0);
+        }
         SDL_SetRenderDrawBlendMode(Sdlrenderer, SDL_BLENDMODE_NONE);
         penVerts.clear();
     }
@@ -453,8 +468,8 @@ void Renderer_SDL3::penStamp(Sprite *sprite) {
 
     // Pen mapping stuff
     const auto &cords = Scratch::screenToScratchCoords(sprite->renderInfo.renderX, sprite->renderInfo.renderY, getWidth(), getHeight());
-    int penX = cords.first + Scratch::projectWidth / 2;
-    int penY = -cords.second + Scratch::projectHeight / 2;
+    float penX = cords.first + Scratch::projectWidth / 2.0f;
+    float penY = -cords.second + Scratch::projectHeight / 2.0f;
 
     float penScale;
     if (Scratch::hqpen) {
@@ -531,7 +546,10 @@ void Renderer_SDL3::preparePenColorQuery(float minX, float minY, float maxX, flo
     SDL_SetRenderTarget(Sdlrenderer, penTexture);
     if (!penVerts.empty()) {
         SDL_SetRenderDrawBlendMode(Sdlrenderer, SDL_BLENDMODE_BLEND);
-        SDL_RenderGeometry(Sdlrenderer, nullptr, penVerts.data(), penVerts.size(), nullptr, 0);
+        {
+            Replay::DrawScope drawTime;
+            SDL_RenderGeometry(Sdlrenderer, nullptr, penVerts.data(), penVerts.size(), nullptr, 0);
+        }
         SDL_SetRenderDrawBlendMode(Sdlrenderer, SDL_BLENDMODE_NONE);
         penVerts.clear();
     }
@@ -567,43 +585,35 @@ void Renderer_SDL3::drawBox(int w, int h, int x, int y, uint8_t colorR, uint8_t 
     SDL_RenderFillRect(Sdlrenderer, &rect);
 }
 
-void Renderer_SDL3::drawRoundedBox(int w, int h, int x, int y, int radius, uint8_t colorR, uint8_t colorG, uint8_t colorB, uint8_t colorA) {
-    radius = std::clamp(radius, 0, std::min(w, h) / 2);
-    if (radius <= 0) {
+void Renderer_SDL3::drawRoundedBox(int w, int h, int x, int y, const CornerRadii &radii, uint8_t colorR, uint8_t colorG, uint8_t colorB, uint8_t colorA) {
+    if (w <= 0 || h <= 0) return;
+    if (radii.isZero()) {
         drawBox(w, h, x, y, colorR, colorG, colorB, colorA);
         return;
     }
 
+    const auto outline = Render::roundedBoxOutline(w, h, x, y, radii);
+    if (outline.size() < 3) return;
+
     const SDL_FColor col = {colorR / 255.0f, colorG / 255.0f, colorB / 255.0f, colorA / 255.0f};
-    const float left = x - w / 2.0f, right = x + w / 2.0f;
-    const float top = y - h / 2.0f, bottom = y + h / 2.0f;
-    const float r = static_cast<float>(radius);
-
-    constexpr int cornerSegments = 4;
-    std::vector<SDL_FPoint> outline;
-    outline.reserve((cornerSegments + 1) * 4);
-
-    auto addArc = [&](float cx, float cy, float startAngle) {
-        for (int i = 0; i <= cornerSegments; ++i) {
-            const float a = startAngle + (static_cast<float>(M_PI) / 2.0f) * (i / static_cast<float>(cornerSegments));
-            outline.push_back({cx + std::cos(a) * r, cy + std::sin(a) * r});
-        }
-    };
-
-    addArc(right - r, top + r, -static_cast<float>(M_PI) / 2.0f);
-    addArc(right - r, bottom - r, 0.0f);
-    addArc(left + r, bottom - r, static_cast<float>(M_PI) / 2.0f);
-    addArc(left + r, top + r, static_cast<float>(M_PI));
-
     std::vector<SDL_Vertex> verts;
     verts.reserve((outline.size() - 2) * 3);
     for (size_t i = 1; i + 1 < outline.size(); ++i) {
-        verts.push_back({outline[0], col, {0.0f, 0.0f}});
-        verts.push_back({outline[i], col, {0.0f, 0.0f}});
-        verts.push_back({outline[i + 1], col, {0.0f, 0.0f}});
+        verts.push_back({{outline[0].x, outline[0].y}, col, {0.0f, 0.0f}});
+        verts.push_back({{outline[i].x, outline[i].y}, col, {0.0f, 0.0f}});
+        verts.push_back({{outline[i + 1].x, outline[i + 1].y}, col, {0.0f, 0.0f}});
     }
 
     SDL_RenderGeometry(Sdlrenderer, nullptr, verts.data(), static_cast<int>(verts.size()), nullptr, 0);
+}
+
+void Renderer_SDL3::setClip(int x, int y, int w, int h) {
+    SDL_Rect r = {x, y, w, h};
+    SDL_SetRenderClipRect(Sdlrenderer, &r);
+}
+
+void Renderer_SDL3::clearClip() {
+    SDL_SetRenderClipRect(Sdlrenderer, nullptr);
 }
 
 void Renderer_SDL3::renderSprites() {
@@ -626,6 +636,8 @@ void Renderer_SDL3::renderSprites() {
             params.y = currentSprite->renderInfo.renderY;
             params.rotation = currentSprite->renderInfo.renderRotation;
             params.scale = currentSprite->renderInfo.renderScaleY;
+            params.stretchX = std::abs(currentSprite->stretchX) * 0.01f;
+            params.stretchY = std::abs(currentSprite->stretchY) * 0.01f;
             params.flip = (currentSprite->rotationStyle == currentSprite->LEFT_RIGHT && currentSprite->rotation < 0);
             params.opacity = 1.0f - (std::clamp(currentSprite->ghostEffect, 0.0f, 100.0f) * 0.01f);
             params.brightness = currentSprite->brightnessEffect;
@@ -641,7 +653,7 @@ void Renderer_SDL3::renderSprites() {
     }
 
     drawBlackBars(Sdlrenderer, getWidth(), getHeight());
-    Render::renderMonitors();
+    MenuManager::render();
     Render::renderTouchControls();
 
 #if !defined(PLATFORM_HAS_MOUSE) && !defined(PLATFORM_HAS_TOUCH)
@@ -666,7 +678,10 @@ void Renderer_SDL3::renderPenLayer() {
         SDL_SetRenderTarget(Sdlrenderer, penTexture);
         SDL_SetRenderDrawBlendMode(Sdlrenderer, SDL_BLENDMODE_BLEND);
 
-        SDL_RenderGeometry(Sdlrenderer, nullptr, penVerts.data(), penVerts.size(), nullptr, 0);
+        {
+            Replay::DrawScope drawTime;
+            SDL_RenderGeometry(Sdlrenderer, nullptr, penVerts.data(), penVerts.size(), nullptr, 0);
+        }
         penVerts.clear();
 
         SDL_SetRenderTarget(Sdlrenderer, mainRenderTarget);

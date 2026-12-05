@@ -14,6 +14,9 @@
 #include <whb/sdcard.h>
 #endif
 
+#ifdef ENABLE_JS_EXTENSIONS
+#include <jsext/manager.hpp>
+#endif
 #ifdef ENABLE_CUSTOM_EXTENSIONS
 #include <extensions/interface.hpp>
 #include <extensions/meta.hpp>
@@ -28,9 +31,10 @@
 
 #ifdef ENABLE_CLOUDVARS
 #include <ctime>
-#include <mist/mist.hpp>
+#include <net/cloud.hpp>
 #include <random>
 #include <sstream>
+#include <version_config.h>
 
 const uint64_t FNV_PRIME_64 = 1099511628211ULL;
 const uint64_t FNV_OFFSET_BASIS_64 = 14695981039346656037ULL;
@@ -38,15 +42,15 @@ const uint64_t FNV_OFFSET_BASIS_64 = 14695981039346656037ULL;
 std::string Scratch::cloudUsername;
 bool Scratch::cloudProject = false;
 
-std::unique_ptr<MistConnection> cloudConnection = nullptr;
+std::unique_ptr<CloudProvider> cloudConnection = nullptr;
 #endif
 
 #ifdef ENABLE_CLOUDVARS
-void Parser::initMist() {
-    Log::log("initMist: Starting cloud variable initialization");
+void Parser::initCloud() {
+    Log::log("initCloud: Starting cloud variable initialization");
 
     if (!OS::initWifi()) {
-        Log::logWarning("initMist: Network initialization failed, cannot connect to cloud variables.");
+        Log::logWarning("initCloud: Network initialization failed, cannot connect to cloud variables.");
         return;
     }
 
@@ -54,7 +58,7 @@ void Parser::initMist() {
 
     std::ifstream fileStream(usernameFilename.c_str());
     if (!fileStream.good()) {
-        Log::log("initMist: Generating new cloud username");
+        Log::log("initCloud: Generating new cloud username");
         std::random_device rd;
         std::ostringstream usernameStream;
         usernameStream << "player" << std::setw(7) << std::setfill('0') << rd() % 10000000;
@@ -64,15 +68,15 @@ void Parser::initMist() {
         if (usernameFile.good()) {
             usernameFile << Scratch::cloudUsername;
             usernameFile.close();
-            Log::log("initMist: Saved username to " + usernameFilename);
+            Log::log("initCloud: Saved username to " + usernameFilename);
         } else {
-            Log::logWarning("initMist: Failed to open " + usernameFilename + " for writing");
+            Log::logWarning("initCloud: Failed to open " + usernameFilename + " for writing");
         }
     } else {
         fileStream >> Scratch::cloudUsername;
     }
     fileStream.close();
-    Log::log("initMist: Cloud username is: " + Scratch::cloudUsername);
+    Log::log("initCloud: Cloud username is: " + Scratch::cloudUsername);
 
     std::vector<std::string> assetIds;
     for (const auto &sprite : Scratch::sprites) {
@@ -96,49 +100,24 @@ void Parser::initMist() {
     projectID << "ScratchEverywhere/hash-" << std::hex << std::setw(16) << std::setfill('0') << assetHash;
     const std::string cloudURL = SettingsManager::getConfigSettings().value("CloudVariableServer", "wss://clouddata.turbowarp.org/");
 
-    Log::log("initMist: Creating MistConnection with URL " + cloudURL + " and project ID " + projectID.str());
-    cloudConnection = std::make_unique<MistConnection>(cloudURL, projectID.str(), Scratch::cloudUsername, "contact@grady.link");
-
-#ifdef __XBOX__
-    cloudConnection->onConnectionStatus([](bool connected, const std::string &message) {
-        if (connected) {
-            Log::log("initMist: Mist++: " + message);
-            return;
-        }
-        Log::logWarning("initMist: Mist++ Disconnected: " + message);
-    });
-#else
-    cloudConnection->onConnectionStatus([](bool connected, const std::string &message) {
-        if (connected) {
-            Log::log("initMist: Mist++ Connected: " + message);
-            return;
-        }
-        Log::logWarning("initMist: Mist++ Disconnected: " + message);
-    });
-#endif
-
-#ifdef __XBOX__
+    Log::log("initCloud: Creating CloudProvider with URL " + cloudURL + " and project ID " + projectID.str());
+    cloudConnection = std::make_unique<CloudProvider>(cloudURL, projectID.str(), Scratch::cloudUsername, "ScratchEverywhere/" SE_VERSION_STRING " contact@grady.link");
     cloudConnection->onVariableUpdate([](const std::string &name, const std::string &value) {
-        Log::log("initMist: Variable update received: " + name + " = " + value);
         BlockExecutor::handleCloudVariableChange(name, value);
     });
-#else
-    cloudConnection->onVariableUpdate(BlockExecutor::handleCloudVariableChange);
-#endif
 
-    Log::log("initMist: Connecting to cloud variables with id: " + projectID.str());
-#if defined(__PC__) && !(defined(_WIN32) || defined(WIN32) || defined(__CYGWIN__) || defined(__MINGW32__))
-    bool connectSuccess = cloudConnection->connect();
-#else
-    bool connectSuccess = cloudConnection->connect(false);
-#endif
-    Log::log(std::string("initMist: cloudConnection->connect() returned ") + (connectSuccess ? "true" : "false"));
+    Log::log("initCloud: Connecting to cloud variables with id: " + projectID.str());
+    cloudConnection->start();
 }
 
-void Parser::cleanupMist() {
+void Parser::updateCloud() {
+    if (cloudConnection) cloudConnection->drainUpdates();
+}
+
+void Parser::cleanupCloud() {
     if (cloudConnection) {
-        Log::log("cleanupMist: Disconnecting and cleaning up MistConnection");
-        cloudConnection->disconnect();
+        Log::log("cleanupCloud: Disconnecting and cleaning up CloudProvider");
+        cloudConnection->stop();
         cloudConnection.reset();
     }
     Scratch::cloudProject = false;
@@ -148,6 +127,11 @@ void Parser::cleanupMist() {
 std::unordered_map<std::string, std::string> &Parser::getShadowBlocks() {
     static std::unordered_map<std::string, std::string> shadowBlocks;
     return shadowBlocks;
+}
+
+std::unordered_map<std::string, int> &Parser::getBranchBlocks() {
+    static std::unordered_map<std::string, int> branchBlocks;
+    return branchBlocks;
 }
 
 void Parser::loadUsernameFromSettings() {
@@ -200,7 +184,7 @@ static constexpr std::array<std::string_view, 13> builtInExtensions = {"music", 
 
 bool Parser::loadExtensions(const nlohmann::json &json) {
     bool hasNativeExts = false;
-#if defined(ENABLE_NATIVE_EXTENSIONS) || defined(ENABLE_CUSTOM_EXTENSIONS)
+#if defined(ENABLE_NATIVE_EXTENSIONS) || defined(ENABLE_CUSTOM_EXTENSIONS) || defined(ENABLE_JS_EXTENSIONS)
     const std::string folder = OS::getScratchFolderLocation() + "extensions/";
 
 #ifdef __APPLE__
@@ -209,6 +193,18 @@ bool Parser::loadExtensions(const nlohmann::json &json) {
     constexpr const char *libraryExtension = ".so";
 #endif
     if (!json.contains("extensions")) return false;
+#ifdef ENABLE_JS_EXTENSIONS
+    if (json.contains("extensionURLs") && json["extensionURLs"].is_object()) {
+        std::vector<std::string> remoteUrls;
+        for (const std::string &targetID : json["extensions"]) {
+            if (std::find(builtInExtensions.begin(), builtInExtensions.end(), targetID) != builtInExtensions.end()) continue;
+            if (!json["extensionURLs"].contains(targetID) || !json["extensionURLs"][targetID].is_string() || jsext::existsLocally(targetID)) continue;
+            const std::string url = json["extensionURLs"][targetID].get<std::string>();
+            if (url.compare(0, 8, "https://") == 0 || url.compare(0, 7, "http://") == 0) remoteUrls.push_back(url);
+        }
+        if (!remoteUrls.empty()) jsext::approveRemoteUrls(remoteUrls);
+    }
+#endif
     for (const std::string &targetID : json["extensions"]) {
         if (std::find(builtInExtensions.begin(), builtInExtensions.end(), targetID) != builtInExtensions.end()) continue;
 
@@ -223,6 +219,12 @@ bool Parser::loadExtensions(const nlohmann::json &json) {
                 hasNativeExts = true;
             }
             continue;
+        }
+#endif
+#ifdef ENABLE_JS_EXTENSIONS
+        if (jsext::loadById(targetID)) continue;
+        if (json.contains("extensionURLs") && json["extensionURLs"].is_object() && json["extensionURLs"].contains(targetID) && json["extensionURLs"][targetID].is_string()) {
+            if (jsext::loadFromUrl(targetID, json["extensionURLs"][targetID].get<std::string>())) continue;
         }
 #endif
 #ifdef ENABLE_CUSTOM_EXTENSIONS

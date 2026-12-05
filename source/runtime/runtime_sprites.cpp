@@ -1,3 +1,8 @@
+#include "blockExecutor.hpp"
+#ifdef ENABLE_JS_EXTENSIONS
+#include <jsext/manager.hpp>
+#endif
+#include "bytecode_executor.hpp"
 #include "collision.hpp"
 #include "runtime.hpp"
 #include <algorithm>
@@ -67,6 +72,7 @@ void Scratch::cleanupSprites() {
         }
     }
     Scratch::sprites.clear();
+    Scratch::spritesEpoch++;
 }
 
 bool Scratch::isColliding(const std::string &collisionType, Sprite *currentSprite, Sprite *targetSprite, const std::string &targetName) {
@@ -154,6 +160,178 @@ void Scratch::setDirection(Sprite *sprite, double direction) {
 
     sprite->rotation = direction - floor((direction + 179) / 360) * 360;
     if (sprite->visible) Scratch::forceRedraw = true;
+}
+
+void Scratch::setStageSize(int width, int height) {
+    width = std::clamp(width, 1, 4096);
+    height = std::clamp(height, 1, 4096);
+    if (width == projectWidth && height == projectHeight) return;
+    projectWidth = width;
+    projectHeight = height;
+    Render::cleanupPen();
+    Render::initPen();
+    Render::setRenderScale();
+    for (Sprite *sprite : sprites) sprite->renderInfo.forceUpdate = true;
+    forceRedraw = true;
+}
+
+void Scratch::setFramerate(int fps) {
+    fps = std::clamp(fps, 0, 250);
+    if (fps == 0) fps = Render::currentRenderer == Renderers::SDL2 ? 255 : 60;
+    FPS = fps;
+}
+
+void Scratch::setHighQualityPen(bool enabled) {
+    if (hqpen == enabled) return;
+    hqpen = enabled;
+    Render::cleanupPen();
+    Render::initPen();
+    Render::setRenderScale();
+    for (Sprite *sprite : sprites) sprite->renderInfo.forceUpdate = true;
+    forceRedraw = true;
+}
+
+void Scratch::setSize(Sprite *sprite, double requestedPercent) {
+    if (sprite->isStage) return;
+
+    if (!Scratch::fencing) {
+        sprite->size = requestedPercent;
+        Render::resizeSVGs(sprite);
+        return;
+    }
+
+    double minScale;
+    double maxScale;
+    if (sprite->spriteWidth < 1 || sprite->spriteHeight < 1) {
+        minScale = 0.01;
+        maxScale = 18.0;
+    } else {
+        const Costume &costume = sprite->costumes[sprite->currentCostume];
+        const double exactWidth = sprite->spriteWidthExact;
+        const double exactHeight = sprite->spriteHeightExact;
+#ifdef __XBOX__
+        const bool isHalved = Scratch::bitmapHalfQuality && !costume.isSVG && costume.bitmapResolution == 2;
+        const double sprWidth = isHalved ? exactWidth : exactWidth / costume.bitmapResolution;
+        const double sprHeight = isHalved ? exactHeight : exactHeight / costume.bitmapResolution;
+#else
+        const double sprWidth = exactWidth / costume.bitmapResolution;
+        const double sprHeight = exactHeight / costume.bitmapResolution;
+#endif
+        minScale = std::min(1.0, std::max(5.0 / sprWidth, 5.0 / sprHeight));
+        maxScale = std::min((1.5 * Scratch::projectWidth) / sprWidth, (1.5 * Scratch::projectHeight) / sprHeight);
+    }
+
+    sprite->size = std::clamp(requestedPercent / 100.0, minScale, maxScale) * 100.0;
+    Render::resizeSVGs(sprite);
+    if (sprite->visible) Scratch::forceRedraw = true;
+}
+
+Sprite *Scratch::createClone(Sprite *original) {
+    if (Scratch::cloneCount >= Scratch::maxClones) return nullptr;
+    if (!original || original->isStage) return nullptr;
+    static uint64_t spawnCounter = 0;
+    Sprite *spriteToClone = new Sprite();
+    spriteToClone->spawnOrder = ++spawnCounter;
+    spriteToClone->name = original->name;
+    spriteToClone->isStage = false;
+    spriteToClone->draggable = original->draggable;
+    spriteToClone->visible = original->visible;
+    spriteToClone->isClone = true;
+    spriteToClone->toDelete = false;
+    spriteToClone->shouldDoSpriteClick = original->shouldDoSpriteClick;
+    spriteToClone->currentCostume = original->currentCostume;
+    spriteToClone->xPosition = original->xPosition;
+    spriteToClone->yPosition = original->yPosition;
+    spriteToClone->size = original->size;
+    spriteToClone->stretchX = original->stretchX;
+    spriteToClone->stretchY = original->stretchY;
+    spriteToClone->rotation = original->rotation;
+    spriteToClone->layer = original->layer;
+    spriteToClone->rotationStyle = original->rotationStyle;
+    spriteToClone->spriteWidth = original->spriteWidth;
+    spriteToClone->spriteHeight = original->spriteHeight;
+    spriteToClone->spriteWidthExact = original->spriteWidthExact;
+    spriteToClone->spriteHeightExact = original->spriteHeightExact;
+    spriteToClone->instrument = original->instrument;
+    spriteToClone->ghostEffect = original->ghostEffect;
+    spriteToClone->brightnessEffect = original->brightnessEffect;
+    spriteToClone->colorEffect = original->colorEffect;
+    spriteToClone->fisheyeEffect = original->fisheyeEffect;
+    spriteToClone->whirlEffect = original->whirlEffect;
+    spriteToClone->pixelateEffect = original->pixelateEffect;
+    spriteToClone->mosaicEffect = original->mosaicEffect;
+    spriteToClone->pitch = original->pitch;
+    spriteToClone->pan = original->pan;
+    spriteToClone->penData = original->penData;
+    spriteToClone->textToSpeechData = original->textToSpeechData;
+    spriteToClone->variables = original->variables;
+    spriteToClone->lists = original->lists;
+    spriteToClone->sounds = original->sounds;
+    spriteToClone->costumes = original->costumes;
+    spriteToClone->costumeNameIndex = original->costumeNameIndex;
+    spriteToClone->broadcasts = original->broadcasts;
+    spriteToClone->renderInfo.forceUpdate = true;
+    spriteToClone->hats = original->hats;
+
+    Sprite *trueOriginal = original->isClone ? original->cloneOriginal : original;
+    spriteToClone->cloneOriginal = trueOriginal;
+    BytecodeExecutor::buildCloneLinkTable(spriteToClone, trueOriginal);
+#ifdef ENABLE_CACHING
+    BlockExecutor::linkPointers(spriteToClone);
+#endif
+
+    int sourceIndex = (Scratch::sprites.size() - 1) - original->layer;
+    if (sourceIndex < 0) sourceIndex = 0;
+    if (sourceIndex >= (int)Scratch::sprites.size()) sourceIndex = Scratch::sprites.size() - 1;
+
+    auto it = Scratch::sprites.insert(Scratch::sprites.begin() + sourceIndex + 1, spriteToClone);
+
+    for (size_t i = 0; i < sourceIndex + 1; i++) {
+        Scratch::sprites[i]->layer = (Scratch::sprites.size() - 1) - i;
+    }
+    BlockExecutor::sortSprites = true;
+
+#ifdef ENABLE_JS_EXTENSIONS
+    jsext::emitTargetCreated(spriteToClone, original);
+#endif
+    BlockExecutor::runAllBlocksByOpcodeInSprite("control_start_as_clone", spriteToClone);
+    Scratch::cloneCount++;
+    return spriteToClone;
+}
+
+void Scratch::deleteClone(Sprite *clone) {
+    if (!clone || !clone->isClone || clone->toDelete) return;
+    clone->toDelete = true;
+    BlockExecutor::spritesPendingDelete = true;
+    for (ScriptThread *t : BlockExecutor::threads) {
+        if (t->sprite == clone) t->finished = true;
+    }
+    for (BytecodeThread *t : BytecodeExecutor::threads) {
+        if (t->sprite == clone) t->finished = true;
+    }
+    Scratch::cloneCount--;
+}
+
+void Scratch::deleteSprite(Sprite *sprite) {
+    if (!sprite || sprite->isStage) return;
+    if (sprite->isClone) {
+        deleteClone(sprite);
+        return;
+    }
+
+    for (Sprite *other : std::vector<Sprite *>(Scratch::sprites)) {
+        if (other->isClone && other->cloneOriginal == sprite) deleteClone(other);
+    }
+    if (sprite->toDelete) return;
+    sprite->toDelete = true;
+    BlockExecutor::spritesPendingDelete = true;
+    for (ScriptThread *t : BlockExecutor::threads) {
+        if (t->sprite == sprite) t->finished = true;
+    }
+    for (BytecodeThread *t : BytecodeExecutor::threads) {
+        if (t->sprite == sprite) t->finished = true;
+    }
+    if (Input::draggingSprite == sprite) Input::draggingSprite = nullptr;
 }
 
 void Scratch::sortSprites() {

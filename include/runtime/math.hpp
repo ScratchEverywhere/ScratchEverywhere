@@ -1,10 +1,13 @@
 #pragma once
+#include <vector>
 #include <cstdint>
 #include <memory>
+#include <vector>
 #include <nonstd/expected.hpp>
 #include <ryu/d2s.h>
 #include <se_export.hpp>
 #include <string>
+#include <vector>
 #ifndef M_PI
 #define M_PI 3.1415926535897932
 #endif

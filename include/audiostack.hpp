@@ -5,6 +5,7 @@
 #endif
 
 #pragma once
+#include <memory>
 #include <se_export.hpp>
 #ifndef STB_VORBIS_IMPLEMENTATION
 #define STB_VORBIS_HEADER_ONLY
@@ -62,6 +63,7 @@ class SE_EXPORT SoundStream {
     SoundStream *nextRetired = nullptr;
     unsigned char *buffer = nullptr;
     size_t buffer_size = 0;
+    std::shared_ptr<unsigned char> bufferOwner;
     int (*callback)(SoundStream *strm, float *iwave, int length) = nullptr;
 
     bool loadAsWAV();
@@ -73,6 +75,8 @@ class SE_EXPORT SoundStream {
     void prepareResampler();
 
   public:
+    static void clearFileCache();
+
 #ifdef ENABLE_AUDIO
     drwav wav;
 #if !defined(NO_MP3)

@@ -108,6 +108,7 @@ void readExtensionControllers(PadState &state) {
 } // namespace
 
 InputDevice_WiiU::InputDevice_WiiU() {
+    Input::setControllerType(ControllerType::Nintendo);
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wdeprecated-declarations"
     VPADInit();
@@ -164,6 +165,10 @@ void InputDevice_WiiU::getInput() {
     BlockExecutor::executeKeyHats();
 
     if (touching) {
+        const std::array<int, 2> pos = getTouchPosition();
+        Input::mousePointer.rawX = pos[0];
+        Input::mousePointer.rawY = pos[1];
+
         if (Render::renderMode == Render::BOTH_SCREENS) {
             Input::mousePointer.x = (lastTouch[0] / GAMEPAD_SCREEN_WIDTH) * Scratch::projectWidth - (Scratch::projectWidth / 2.0f);
             Input::mousePointer.y = -(lastTouch[1] / GAMEPAD_SCREEN_HEIGHT) * (Scratch::projectHeight / 2.0f);

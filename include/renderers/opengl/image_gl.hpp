@@ -25,4 +25,5 @@ class SE_EXPORT Image_GL : public Image {
     void *getNativeTexture() override;
 
     nonstd::expected<void, std::string> refreshTexture() override;
+    bool setSmooth(bool) override { return true; }
 };

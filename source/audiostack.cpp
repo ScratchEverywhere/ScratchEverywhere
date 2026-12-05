@@ -1,4 +1,5 @@
 #include "nonstd/expected.hpp"
+#include <extension_assets.hpp>
 #define DR_MP3_IMPLEMENTATION
 #define DR_WAV_IMPLEMENTATION
 #define TSF_IMPLEMENTATION
@@ -16,11 +17,65 @@
 #include <array>
 #include <cstdio>
 #include <cstdlib>
+#include <deque>
 #include <fstream>
-#include <iostream>
 #include <limits>
 #include <thread>
+#include <unordered_map>
 #include <vector>
+
+#if defined(ENABLE_AUDIO) && defined(ENABLE_SOUND_CACHE)
+#define SE_SOUND_FILE_CACHE
+#endif
+
+#ifdef SE_SOUND_FILE_CACHE
+namespace {
+#ifndef SE_SOUND_CACHE_MB
+#define SE_SOUND_CACHE_MB 32
+#endif
+constexpr size_t kSoundFileCacheLimit = static_cast<size_t>(SE_SOUND_CACHE_MB) * 1024u * 1024u;
+std::mutex soundFileCacheMutex;
+std::unordered_map<std::string, std::pair<std::shared_ptr<unsigned char>, size_t>> soundFileCache;
+std::deque<std::string> soundFileCacheOrder;
+size_t soundFileCacheBytes = 0;
+
+std::shared_ptr<unsigned char> lookupSoundFile(const std::string &path, size_t &size) {
+    std::lock_guard<std::mutex> lock(soundFileCacheMutex);
+    const auto found = soundFileCache.find(path);
+    if (found == soundFileCache.end()) return nullptr;
+    size = found->second.second;
+    return found->second.first;
+}
+
+std::shared_ptr<unsigned char> storeSoundFile(const std::string &path, unsigned char *raw, size_t size) {
+    std::shared_ptr<unsigned char> shared(raw, [](unsigned char *p) { free(p); });
+    if (size > kSoundFileCacheLimit / 2) return shared; // too big to be worth keeping; still shared with the stream
+    std::lock_guard<std::mutex> lock(soundFileCacheMutex);
+    if (soundFileCache.count(path) != 0) return shared;
+    while (soundFileCacheBytes + size > kSoundFileCacheLimit && !soundFileCacheOrder.empty()) {
+        const auto victim = soundFileCache.find(soundFileCacheOrder.front());
+        if (victim != soundFileCache.end()) {
+            soundFileCacheBytes -= victim->second.second;
+            soundFileCache.erase(victim);
+        }
+        soundFileCacheOrder.pop_front();
+    }
+    soundFileCache.emplace(path, std::make_pair(shared, size));
+    soundFileCacheOrder.push_back(path);
+    soundFileCacheBytes += size;
+    return shared;
+}
+} // namespace
+#endif
+
+void SoundStream::clearFileCache() {
+#ifdef SE_SOUND_FILE_CACHE
+    std::lock_guard<std::mutex> lock(soundFileCacheMutex);
+    soundFileCache.clear();
+    soundFileCacheOrder.clear();
+    soundFileCacheBytes = 0;
+#endif
+}
 
 SoundConfig::SoundConfig() {
     this->volume = 100;
@@ -211,6 +266,23 @@ nonstd::expected<void, std::string> SoundStream::init(std::string path, bool cac
     this->buffer_size = 0;
 
     bool isSystemAsset = (path.rfind("gfx/", 0) == 0);
+
+    if (!isSystemAsset) {
+        if (const auto *extra = ExtensionAssets::find(path)) {
+            this->buffer_size = extra->size();
+            this->buffer = (unsigned char *)malloc(this->buffer_size);
+            if (!this->buffer) return nonstd::make_unexpected("Out of memory loading sound: " + path);
+            memcpy(this->buffer, extra->data(), this->buffer_size);
+
+            this->name = path;
+            commonInit();
+            if (!loadFromBuffer()) return nonstd::make_unexpected("Failed to load the sound an extension added: " + path);
+            prepareResampler();
+            Mixer::registerStream(path, this);
+            return {};
+        }
+    }
+
     std::string prefix = "";
     bool useProjectBundle = false;
 
@@ -315,13 +387,25 @@ nonstd::expected<void, std::string> SoundStream::init(ZipArchive *zip, std::stri
     this->buffer = nullptr;
     this->buffer_size = 0;
 
-    if (zip != nullptr) {
-        this->buffer = (unsigned char *)zip->extractToHeap(path, &this->buffer_size);
-        if (!this->buffer) {
-            return nonstd::make_unexpected("Audio not found in zip");
+#ifdef SE_SOUND_FILE_CACHE
+    this->bufferOwner = lookupSoundFile(path, this->buffer_size);
+    if (this->bufferOwner) this->buffer = this->bufferOwner.get();
+#endif
+    if (this->buffer == nullptr) {
+        if (zip != nullptr) {
+            this->buffer = (unsigned char *)zip->extractToHeap(path, &this->buffer_size);
+            if (!this->buffer) {
+                return nonstd::make_unexpected("Audio not found in zip");
+            }
+        } else {
+            this->buffer = (unsigned char *)Unzip::getFileInSB3(path, &this->buffer_size);
         }
-    } else {
-        this->buffer = (unsigned char *)Unzip::getFileInSB3(path, &this->buffer_size);
+#ifdef SE_SOUND_FILE_CACHE
+        if (this->buffer != nullptr) {
+            this->bufferOwner = storeSoundFile(path, this->buffer, this->buffer_size);
+            this->buffer = this->bufferOwner.get();
+        }
+#endif
     }
 
     this->name = path;
@@ -378,7 +462,10 @@ SoundStream::~SoundStream() {
 #endif
     }
 
-    if (this->type != SoundStreamStream && this->buffer != nullptr) {
+    if (this->bufferOwner) {
+        this->buffer = nullptr;
+        this->bufferOwner.reset();
+    } else if (this->type != SoundStreamStream && this->buffer != nullptr) {
         free(this->buffer);
         this->buffer = nullptr;
     }
@@ -417,8 +504,13 @@ bool Mixer::musicInitialized = false;
 std::atomic<bool> Mixer::musicPaused{false};
 
 namespace {
+#ifdef __NDS__
+constexpr size_t MAX_MIXER_STREAMS = 32;
+constexpr int MIX_CHUNK_FRAMES = 512;
+#else
 constexpr size_t MAX_MIXER_STREAMS = 2048;
 constexpr int MIX_CHUNK_FRAMES = 2048;
+#endif
 struct MixerStreamSnapshot {
     SoundStream *stream = nullptr;
     int channels = 0;
@@ -673,6 +765,7 @@ void Mixer::drainRetiredStreams() {
 
 void Mixer::cleanupAudio() {
 #ifdef ENABLE_AUDIO
+    SoundStream::clearFileCache();
     std::vector<SoundStream *> pendingStreams;
     SoundStream *pendingRetired = nullptr;
     Mixer::mutex.lock();

@@ -54,6 +54,7 @@ struct SE_EXPORT CollisionMask {
 
 namespace collision {
 SE_EXPORT std::shared_ptr<CollisionMask> generateCollisionMask(Sprite *sprite, unsigned int scaleFactor = bitmaskScaleFactor);
+SE_EXPORT std::shared_ptr<CollisionMask> currentMask(Sprite *sprite);
 SE_EXPORT bool pointInSprite(Sprite *sprite, float x, float y, bool clickMode = false);
 SE_EXPORT bool spriteInSprite(Sprite *a, Sprite *b);
 SE_EXPORT bool spriteOnEdge(Sprite *sprite);

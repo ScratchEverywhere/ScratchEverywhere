@@ -1,10 +1,15 @@
 #include "renderer_gl_core.hpp"
 #include "image_gl_core.hpp"
+#include "menuManager.hpp"
 #include "speech_manager_gl_core.hpp"
 #include <algorithm>
 #include <cmath>
 #include <log.hpp>
+#include <replay.hpp>
 #include <runtime.hpp>
+#include <unordered_map>
+#include <utility>
+#include <vector>
 #include <window.hpp>
 
 #ifdef LIBRETRO
@@ -19,6 +24,27 @@ extern struct retro_hw_render_callback hw_render;
 
 GLuint spriteProgram = 0;
 static GLuint solidProgram = 0;
+
+const SpriteUniforms &getSpriteUniforms() {
+    static SpriteUniforms cache;
+    static GLuint cachedProgram = 0;
+    if (cachedProgram != spriteProgram) {
+        cache.projection = glGetUniformLocation(spriteProgram, "u_projection");
+        cache.model = glGetUniformLocation(spriteProgram, "u_model");
+        cache.tex = glGetUniformLocation(spriteProgram, "u_tex");
+        cache.opacity = glGetUniformLocation(spriteProgram, "u_opacity");
+        cache.brightness = glGetUniformLocation(spriteProgram, "u_brightness");
+        cache.color = glGetUniformLocation(spriteProgram, "u_color");
+        cache.fisheye = glGetUniformLocation(spriteProgram, "u_fisheye");
+        cache.whirl = glGetUniformLocation(spriteProgram, "u_whirl");
+        cache.pixelate = glGetUniformLocation(spriteProgram, "u_pixelate");
+        cache.mosaic = glGetUniformLocation(spriteProgram, "u_mosaic");
+        cache.texSize = glGetUniformLocation(spriteProgram, "u_tex_size");
+        glUniform1i(cache.tex, 0); // the program is bound by the caller
+        cachedProgram = spriteProgram;
+    }
+    return cache;
+}
 
 GLuint quadVAO = 0;
 static GLuint quadVBO = 0;
@@ -90,6 +116,12 @@ static void flushPenBatch() {
 
 static void discardPenBatch() {
     penBatchVerts.clear();
+}
+
+static void flushPenBatchIfLarge() {
+    if (penBatchVerts.size() < kPenBatchFlushThreshold) return;
+    Replay::DrawScope drawTime;
+    flushPenBatch();
 }
 
 static GLuint compileShader(GLenum type, const char *src) {
@@ -378,10 +410,20 @@ static void appendSolidCircleTris(std::vector<float> &out, float cx, float cy, f
     const float twoPi = 2.0f * (float)M_PI;
     float prevX = cx + radius, prevY = cy;
     out.reserve(out.size() + segments * 3 * 6);
+    static std::unordered_map<int, std::vector<std::pair<float, float>>> unitTables;
+    auto unitIt = unitTables.find(segments);
+    if (unitIt == unitTables.end()) {
+        std::vector<std::pair<float, float>> table(segments + 1);
+        for (int i = 1; i <= segments; ++i) {
+            float angle = i * twoPi / segments;
+            table[i] = {std::cos(angle), std::sin(angle)};
+        }
+        unitIt = unitTables.emplace(segments, std::move(table)).first;
+    }
+    const auto &unit = unitIt->second;
     for (int i = 1; i <= segments; ++i) {
-        float angle = i * twoPi / segments;
-        float curX = cx + std::cos(angle) * radius;
-        float curY = cy + std::sin(angle) * radius;
+        float curX = cx + unit[i].first * radius;
+        float curY = cy + unit[i].second * radius;
         out.insert(out.end(), {cx, cy, r, g, b, a,
                                prevX, prevY, r, g, b, a,
                                curX, curY, r, g, b, a});
@@ -875,7 +917,7 @@ void Renderer_GLCore::penMoveAccurate(double x1, double y1, double x2, double y2
 
     penBegin();
     appendSolidCapsuleTris(penBatchVerts, px1, py1, px2, py2, radius, r, g, b, alpha);
-    if (penBatchVerts.size() >= kPenBatchFlushThreshold) flushPenBatch();
+    flushPenBatchIfLarge();
 }
 
 void Renderer_GLCore::penDotAccurate(Sprite *sprite) {
@@ -894,7 +936,7 @@ void Renderer_GLCore::penDotAccurate(Sprite *sprite) {
 
     penBegin();
     appendSolidCircleTris(penBatchVerts, px, py, radius, r, g, b, alpha);
-    if (penBatchVerts.size() >= kPenBatchFlushThreshold) flushPenBatch();
+    flushPenBatchIfLarge();
 }
 
 void Renderer_GLCore::penStamp(Sprite *sprite) {
@@ -968,38 +1010,36 @@ void Renderer_GLCore::drawBox(int w, int h, int x, int y,
                   proj);
 }
 
-void Renderer_GLCore::drawRoundedBox(int w, int h, int x, int y, int radius,
+void Renderer_GLCore::drawRoundedBox(int w, int h, int x, int y, const CornerRadii &radii,
                                      uint8_t colorR, uint8_t colorG, uint8_t colorB, uint8_t colorA) {
-    radius = std::clamp(radius, 0, std::min(w, h) / 2);
-    if (radius <= 0) {
+    if (w <= 0 || h <= 0) return;
+    if (radii.isZero()) {
         drawBox(w, h, x, y, colorR, colorG, colorB, colorA);
         return;
     }
 
-    const float left = x - w / 2.0f, right = x + w / 2.0f;
-    const float top = y - h / 2.0f, bottom = y + h / 2.0f;
-    const float r = static_cast<float>(radius);
+    const auto outline = Render::roundedBoxOutline(w, h, x, y, radii);
+    if (outline.size() < 3) return;
+
     const float cr = colorR / 255.0f, cg = colorG / 255.0f, cb = colorB / 255.0f, ca = colorA / 255.0f;
-
-    constexpr int cornerSegments = 4;
     std::vector<float> verts;
-    verts.reserve((cornerSegments + 1) * 4 * 6);
-
-    auto addArc = [&](float cx, float cy, float startAngle) {
-        for (int i = 0; i <= cornerSegments; ++i) {
-            const float a = startAngle + (static_cast<float>(M_PI) / 2.0f) * (i / static_cast<float>(cornerSegments));
-            verts.insert(verts.end(), {cx + std::cos(a) * r, cy + std::sin(a) * r, cr, cg, cb, ca});
-        }
-    };
-
-    addArc(right - r, top + r, -static_cast<float>(M_PI) / 2.0f);
-    addArc(right - r, bottom - r, 0.0f);
-    addArc(left + r, bottom - r, static_cast<float>(M_PI) / 2.0f);
-    addArc(left + r, top + r, static_cast<float>(M_PI));
+    verts.reserve(outline.size() * 6);
+    for (const auto &pt : outline) {
+        verts.insert(verts.end(), {pt.x, pt.y, cr, cg, cb, ca});
+    }
 
     float proj[16];
     buildOrtho(proj, 0.0f, (float)getWidth(), (float)getHeight(), 0.0f);
     drawSolidFan(verts, proj);
+}
+
+void Renderer_GLCore::setClip(int x, int y, int w, int h) {
+    glEnable(GL_SCISSOR_TEST);
+    glScissor(x, getHeight() - (y + h), w, h);
+}
+
+void Renderer_GLCore::clearClip() {
+    glDisable(GL_SCISSOR_TEST);
 }
 
 void Renderer_GLCore::renderPenLayer() {
@@ -1035,17 +1075,17 @@ void Renderer_GLCore::renderPenLayer() {
     model[15] = 1.0f;
 
     glUseProgram(spriteProgram);
-    glUniformMatrix4fv(glGetUniformLocation(spriteProgram, "u_projection"), 1, GL_FALSE, proj);
-    glUniformMatrix4fv(glGetUniformLocation(spriteProgram, "u_model"), 1, GL_FALSE, model);
-    glUniform1i(glGetUniformLocation(spriteProgram, "u_tex"), 0);
-    glUniform1f(glGetUniformLocation(spriteProgram, "u_opacity"), 1.0f);
-    glUniform1f(glGetUniformLocation(spriteProgram, "u_brightness"), 0.0f);
-    glUniform1f(glGetUniformLocation(spriteProgram, "u_color"), 0.0f);
-    glUniform1f(glGetUniformLocation(spriteProgram, "u_fisheye"), 0.0f);
-    glUniform1f(glGetUniformLocation(spriteProgram, "u_whirl"), 0.0f);
-    glUniform1f(glGetUniformLocation(spriteProgram, "u_pixelate"), 0.0f);
-    glUniform1f(glGetUniformLocation(spriteProgram, "u_mosaic"), 0.0f);
-    glUniform2f(glGetUniformLocation(spriteProgram, "u_tex_size"), (float)penWidth, (float)penHeight);
+    const SpriteUniforms &su = getSpriteUniforms();
+    glUniformMatrix4fv(su.projection, 1, GL_FALSE, proj);
+    glUniformMatrix4fv(su.model, 1, GL_FALSE, model);
+    glUniform1f(su.opacity, 1.0f);
+    glUniform1f(su.brightness, 0.0f);
+    glUniform1f(su.color, 0.0f);
+    glUniform1f(su.fisheye, 0.0f);
+    glUniform1f(su.whirl, 0.0f);
+    glUniform1f(su.pixelate, 0.0f);
+    glUniform1f(su.mosaic, 0.0f);
+    glUniform2f(su.texSize, (float)penWidth, (float)penHeight);
 
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, penTexture);
@@ -1085,6 +1125,8 @@ void Renderer_GLCore::renderSprites() {
             params.y = currentSprite->renderInfo.renderY;
             params.rotation = currentSprite->renderInfo.renderRotation;
             params.scale = currentSprite->renderInfo.renderScaleY;
+            params.stretchX = std::abs(currentSprite->stretchX) * 0.01f;
+            params.stretchY = std::abs(currentSprite->stretchY) * 0.01f;
             params.flip = (currentSprite->rotationStyle == currentSprite->LEFT_RIGHT && currentSprite->rotation < 0);
             params.opacity = 1.0f - std::clamp(currentSprite->ghostEffect, 0.0f, 100.0f) * 0.01f;
             params.brightness = currentSprite->brightnessEffect;
@@ -1103,7 +1145,7 @@ void Renderer_GLCore::renderSprites() {
     if (speechManager) speechManager->render();
 
     drawBlackBars(getWidth(), getHeight(), proj);
-    Render::renderMonitors();
+    MenuManager::render();
     Render::renderTouchControls();
 
     endFrame(true);

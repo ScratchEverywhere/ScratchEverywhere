@@ -1,5 +1,6 @@
 #pragma once
 #include "nonstd/expected.hpp"
+#include <cmath>
 #include <input.hpp>
 #include <math.hpp>
 #include <runtime.hpp>
@@ -7,7 +8,31 @@
 #include <speech_manager.hpp>
 #include <text.hpp>
 #include <types.hpp>
+#include <unordered_map>
+#include <utility>
+#include <vector>
 #include <window.hpp>
+
+namespace Render {
+struct Point2f {
+    float x;
+    float y;
+};
+
+inline const std::vector<std::pair<double, double>> &penCircleUnitTable(unsigned int segments) {
+    static std::unordered_map<unsigned int, std::vector<std::pair<double, double>>> tables;
+    auto it = tables.find(segments);
+    if (it != tables.end()) return it->second;
+    std::vector<std::pair<double, double>> table;
+    table.reserve(segments + 1);
+    const double angleStep = 2.0 * M_PI / segments;
+    for (unsigned int i = 0; i <= segments; ++i) {
+        const double angle = i * angleStep;
+        table.emplace_back(std::cos(angle), std::sin(angle));
+    }
+    return tables.emplace(segments, std::move(table)).first->second;
+}
+} // namespace Render
 
 // note: this is in priority order, so keep that in mind.
 // also make sure the order is the same between Renderers and RendererNames
@@ -46,6 +71,27 @@ constexpr std::array RendererNames = {
 struct RendererInfo {
     uint8_t id;
     std::string name;
+};
+
+struct SE_EXPORT CornerRadii {
+    int topLeft = 0;
+    int topRight = 0;
+    int bottomRight = 0;
+    int bottomLeft = 0;
+
+    static constexpr CornerRadii all(int r) { return {r, r, r, r}; }
+    static constexpr CornerRadii top(int r) { return {r, r, 0, 0}; }
+    static constexpr CornerRadii bottom(int r) { return {0, 0, r, r}; }
+    static constexpr CornerRadii left(int r) { return {r, 0, 0, r}; }
+    static constexpr CornerRadii right(int r) { return {0, r, r, 0}; }
+
+    constexpr bool isZero() const {
+        return topLeft <= 0 && topRight <= 0 && bottomRight <= 0 && bottomLeft <= 0;
+    }
+
+    constexpr bool isUniform() const {
+        return topLeft == topRight && topLeft == bottomRight && topLeft == bottomLeft;
+    }
 };
 
 class SE_EXPORT Renderer {
@@ -92,11 +138,17 @@ class SE_EXPORT Renderer {
     virtual int getHeight() = 0;
     virtual float getPixelDensity() = 0;
 
+    virtual void setClip(int x, int y, int w, int h) = 0;
+    virtual void clearClip() = 0;
+
     virtual void renderSprites() = 0;
     virtual void renderPenLayer() = 0;
 
     virtual void drawBox(int w, int h, int x, int y, uint8_t colorR = 0, uint8_t colorG = 0, uint8_t colorB = 0, uint8_t colorA = 255) = 0;
-    virtual void drawRoundedBox(int w, int h, int x, int y, int radius, uint8_t colorR = 0, uint8_t colorG = 0, uint8_t colorB = 0, uint8_t colorA = 255) = 0;
+    virtual void drawRoundedBox(int w, int h, int x, int y, const CornerRadii &radii, uint8_t colorR = 0, uint8_t colorG = 0, uint8_t colorB = 0, uint8_t colorA = 255) = 0;
+    void drawRoundedBox(int w, int h, int x, int y, int radius, uint8_t colorR = 0, uint8_t colorG = 0, uint8_t colorB = 0, uint8_t colorA = 255) {
+        drawRoundedBox(w, h, x, y, CornerRadii::all(radius), colorR, colorG, colorB, colorA);
+    }
 
     virtual bool appShouldRun() = 0;
 
@@ -131,20 +183,9 @@ enum RenderModes {
 };
 
 extern RenderModes renderMode;
-extern std::unordered_map<std::string, std::pair<std::unique_ptr<TextObject>, std::unique_ptr<TextObject>>> monitorTexts;
-
-struct ListMonitorRenderObjects {
-    std::unique_ptr<TextObject> name;
-    std::unique_ptr<TextObject> length;
-    std::vector<std::unique_ptr<TextObject>> items;
-    std::vector<std::unique_ptr<TextObject>> indices;
-    std::unique_ptr<TextObject> copyLabel;
-};
-extern std::unordered_map<std::string, ListMonitorRenderObjects> listMonitors;
-
 extern std::unordered_map<std::string, Monitor> monitors;
 
-const std::vector<RendererInfo> getAvailableRenderers();
+const std::vector<std::string> getAvailableRenderers();
 Renderer *getGlobalRenderer();
 
 // --- global renderer functions
@@ -200,12 +241,6 @@ std::string getListValueString(Value value);
 ColorRGBA getMonitorValueColor(const std::string &opcode);
 
 /**
- * Renders all visible variable and list monitors
- */
-void renderMonitors(const int &offsetX = 0, const int &offsetY = 0);
-bool isPointOverMonitor(int screenX, int screenY);
-
-/**
  * Renders touch-only on-screen controls over the game frame.
  */
 void renderTouchControls();
@@ -220,11 +255,6 @@ void deInit();
 
 void setRenderTarget(void *renderTarget, int width, int height);
 void clearRenderTarget();
-
-/**
- * [SDL] returns the current renderer.
- */
-// void *getRenderer();
 
 /**
  * Creates a global speech manager instance.
@@ -285,6 +315,11 @@ void renderPenLayer();
  */
 void drawBox(int w, int h, int x, int y, uint8_t colorR = 0, uint8_t colorG = 0, uint8_t colorB = 0, uint8_t colorA = 255);
 void drawRoundedBox(int w, int h, int x, int y, int radius, uint8_t colorR = 0, uint8_t colorG = 0, uint8_t colorB = 0, uint8_t colorA = 255);
+void drawRoundedBox(int w, int h, int x, int y, const CornerRadii &radii, uint8_t colorR = 0, uint8_t colorG = 0, uint8_t colorB = 0, uint8_t colorA = 255);
+std::vector<Point2f> roundedBoxOutline(int w, int h, int x, int y, const CornerRadii &radii, int cornerSegments = 4);
+
+void setClip(int x, int y, int w, int h);
+void clearClip();
 
 /**
  * Returns whether or not the app should be running.

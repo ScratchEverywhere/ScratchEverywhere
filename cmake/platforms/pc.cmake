@@ -10,14 +10,13 @@ set(SE_RENDERER_VALID_OPTIONS "sdl3" "sdl2" "opengl" "opengl_core")
 set(SE_AUDIO_ENGINE_VALID_OPTIONS  "sdl2" "sdl3")
 set(SE_DEPS_VALID_OPTIONS "source" "fallback" "system")
 set(SE_LUA_BACKEND_VALID_OPTIONS "fallback" "lua51" "luajit")
+set(SE_ALLOW_JS_EXTENSIONS ON)
 
 if(CMAKE_SYSTEM_NAME MATCHES "^(Linux|FreeBSD|DragonFly|NetBSD|OpenBSD|SunOS)$")
 	list(APPEND SE_AUDIO_ENGINE_VALID_OPTIONS "libpulse")
-	set(SE_AUDIO_ENGINE_DEFAULT "libpulse")
 elseif(WIN32)
 	list(APPEND SE_RENDERER_VALID_OPTIONS "gdi" "d3d9")
 	list(APPEND SE_AUDIO_ENGINE_VALID_OPTIONS "winmm")
-	set(SE_AUDIO_ENGINE_DEFAULT "winmm")
 endif()
 
 if(NOT APPLE)
@@ -25,12 +24,27 @@ if(NOT APPLE)
 	list(APPEND SE_AUDIO_ENGINE_VALID_OPTIONS "sdl1")
 endif()
 
+set(SE_AUDIO_ENGINE_DEFAULT "all")
+
 set(SE_CACHING_DEFAULT ON)
 set(SE_BUNDLE_DEFAULT ON)
 
 set(SE_ALLOW_BUNDLE ON)
 set(SE_ALLOW_CLOUDVARS ON)
 set(SE_ALLOW_DOWNLOAD ON)
+set(SE_ALLOW_SOUND_CACHE ON)
+set(SE_SOUND_CACHE_MB_DEFAULT 96)
+set(SE_SVG_GROWTH_PERCENT_DEFAULT 150)
+set(SE_TLS_BACKEND_VALID_OPTIONS "openssl" "mbedtls")
+if(APPLE)
+	list(APPEND SE_TLS_BACKEND_VALID_OPTIONS "securetransport")
+	set(SE_TLS_BACKEND_PRIORITY "securetransport")
+elseif(WIN32)
+	list(APPEND SE_TLS_BACKEND_VALID_OPTIONS "schannel")
+	set(SE_TLS_BACKEND_PRIORITY "schannel")
+else()
+	set(SE_TLS_BACKEND_PRIORITY "openssl")
+endif()
 if(UBUNTU_TOUCH)
 	set(SE_ALLOW_DISCORD_RPC OFF)
 else()
@@ -147,6 +161,31 @@ macro(package_platform)
 				install(FILES "${SE_LIBCXXABI_REAL}" DESTINATION "lib" RENAME "libc++abi.so.1")
 			endif()
 		endif()
+	endif()
+
+	if(APPLE AND NOT IOS AND NOT SE_LIBRARY AND TARGET scratch-everywhere)
+		set(SE_MACOS_PACKAGE_ARGS
+			--binary "$<TARGET_FILE:scratch-everywhere>"
+			--out "${CMAKE_CURRENT_BINARY_DIR}/macos"
+			--version "${SE_APP_VERSION}"
+			--name "${SE_APP_NAME}"
+		)
+		if(CMAKE_OSX_DEPLOYMENT_TARGET)
+			list(APPEND SE_MACOS_PACKAGE_ARGS --min-macos "${CMAKE_OSX_DEPLOYMENT_TARGET}")
+		endif()
+
+		add_custom_target(macos-app
+			COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/scripts/macos/package.sh" ${SE_MACOS_PACKAGE_ARGS} --app-only
+			DEPENDS scratch-everywhere
+			COMMENT "Creating the macOS .app bundle"
+			VERBATIM
+		)
+		add_custom_target(macos-installer
+			COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/scripts/macos/package.sh" ${SE_MACOS_PACKAGE_ARGS}
+			DEPENDS scratch-everywhere
+			COMMENT "Creating the macOS .app and .dmg"
+			VERBATIM
+		)
 	endif()
 
 	# "multiple definition of `wp_fractional_scale_manager_v1_interface'"

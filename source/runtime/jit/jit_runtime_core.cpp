@@ -4,6 +4,7 @@
 
 #include "blockExecutor.hpp"
 #include "bytecode.hpp"
+#include "bytecode_executor.hpp"
 #include "conversions.hpp"
 #include "ir/lir_caps.hpp"
 #include "jit_runtime.hpp"
@@ -22,6 +23,7 @@
 #include <string>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 namespace BytecodeJitInternal::Runtime {
 
@@ -185,6 +187,27 @@ Value materializeEntrySlow(Context *ctx, const ValueEntry &entry, uint32_t posit
     }
 }
 
+const Value *peekArgumentInPlace(Context *ctx, const ValueEntry &entry) {
+    const BytecodeThread &thread = *ctx->thread;
+    if (ctx->lazyDepth > 0) {
+        const NativeFrame &frame = frames[ctx->nativeDepth - 1];
+        const ExitDescriptor &callState = *frame.call->state;
+        const uint32_t argc = frame.call->argCount;
+        if (entry.constant >= argc || callState.values.size() < argc) return nullptr;
+        const uint32_t at = static_cast<uint32_t>(callState.values.size()) - argc + entry.constant;
+        const ValueEntry &arg = callState.values[at];
+        if (arg.kind == ValueEntry::Number || arg.kind == ValueEntry::Temp || arg.kind == ValueEntry::Argument || arg.kind == ValueEntry::VarValue) return nullptr;
+        if (arg.kind == ValueEntry::Constant) return &ctx->chunk->constants[arg.constant];
+        const size_t index = static_cast<size_t>(frame.stringAndValueBase >> 32) + at;
+        return index < thread.valueStack.size() ? &thread.valueStack[index] : nullptr;
+    }
+    if (thread.callStack.empty()) return nullptr;
+    const BytecodeCallFrame &frame = thread.callStack.back();
+    if (frame.stackBase < frame.argCount || entry.constant >= frame.argCount) return nullptr;
+    const size_t index = static_cast<size_t>(frame.stackBase - frame.argCount) + entry.constant;
+    return index < thread.valueStack.size() ? &thread.valueStack[index] : nullptr;
+}
+
 void refreshDepthLimit(Context *ctx) {
     const size_t depth = ctx->thread->callStack.size();
     ctx->depthLimit = depth >= MAX_CALL_DEPTH ? 0 : static_cast<uint32_t>(MAX_CALL_DEPTH - depth);
@@ -240,10 +263,6 @@ BytecodeJitLir::Word LIR_FUNC jitEnter(Context *ctx, BytecodeJitLir::Word entryI
         if (number != number) {
             ctx->slots[code.slotVariables + k] = 0.0;
             if (var == nullptr || var->value.index() == 2) continue;
-            if (code.strictNaN[k]) {
-                thread.jitSuppressOnce = true;
-                return 1;
-            }
             shadowValues[k] = BlockExecutor::getVariableValueAs<Value>(const_cast<Variable *>(var));
             ctx->shadowUsed[k >> 6] |= uint64_t(1) << (k & 63);
             ctx->dirty[k] = 3;
@@ -307,7 +326,7 @@ void syncStacks(Context *ctx, const ExitDescriptor *state) {
     }
 }
 
-void commitVariables(Context *ctx) {
+void commitVariables(Context *ctx, bool keepStrings) {
     BytecodeThread &thread = *ctx->thread;
     const Code &code = *ctx->code;
 
@@ -321,8 +340,9 @@ void commitVariables(Context *ctx) {
         if (kind == 1) var->value = value;
         else if (kind == 2) var->value = Value(value);
         else if (kind == 3) var->value = shadowValues[k];
-        else if (kind == 4) var->value = std::make_shared<std::string>(std::move(stringVariables[k]));
+        else if (kind == 4) var->value = keepStrings ? std::make_shared<std::string>(stringVariables[k]) : std::make_shared<std::string>(std::move(stringVariables[k]));
         else var->value = ctx->chunk->constants[kind - 5];
+        if (keepStrings && ctx->plainLoaded[k] && (kind == 1 || kind == 2)) ctx->loadedNumber[k] = value;
     }
 }
 
@@ -387,6 +407,7 @@ void materializeInlineFrames(Context *ctx, const ExitDescriptor *exit) {
 }
 
 BytecodeJitLir::Word LIR_FUNC jitExit(Context *ctx, const ExitDescriptor *exit) {
+    if (exit->suppressReentry) ctx->thread->jitSuppressOnce = true;
     materializeLazyFrames(ctx);
     syncStacks(ctx, exit);
     materializeInlineFrames(ctx, exit);
@@ -704,6 +725,87 @@ BytecodeJitLir::Word LIR_FUNC jitCallValueBool(Context *ctx, const ValueCallDesc
     return call->fnBool(peekEntry(ctx, call->item, call->itemPosition, scratch)) ? 1 : 0;
 }
 
+BytecodeJitLir::Word LIR_FUNC jitCallSpriteValueBool(Context *ctx, const ValueCallDescriptor *call) {
+    Value scratch;
+    return call->fnSpriteBool(static_cast<Sprite *>(ctx->sprite), peekEntry(ctx, call->item, call->itemPosition, scratch)) ? 1 : 0;
+}
+
+void LIR_FUNC jitSetEffectTo(Context *ctx, const ValueCallDescriptor *call) {
+    Value scratch;
+    bytecodeApplyEffect(static_cast<Sprite *>(ctx->sprite), call->index, peekEntry(ctx, call->item, call->itemPosition, scratch).get<double>(), true);
+}
+
+void LIR_FUNC jitChangeEffectBy(Context *ctx, double amount, BytecodeJitLir::Word effect) {
+    bytecodeApplyEffect(static_cast<Sprite *>(ctx->sprite), static_cast<uint32_t>(effect), amount, false);
+}
+
+void LIR_FUNC jitGoToFrontBack(Context *ctx, BytecodeJitLir::Word mode) {
+    bytecodeGoToFrontBack(static_cast<Sprite *>(ctx->sprite), static_cast<uint32_t>(mode));
+}
+
+void LIR_FUNC jitGoLayers(Context *ctx, double amount, BytecodeJitLir::Word mode) {
+    bytecodeGoLayers(static_cast<Sprite *>(ctx->sprite), amount, static_cast<uint32_t>(mode));
+}
+
+void LIR_FUNC jitSetRotationStyle(Context *ctx, BytecodeJitLir::Word style) {
+    static_cast<Sprite *>(ctx->sprite)->rotationStyle = style == 0 ? Sprite::LEFT_RIGHT : style == 1 ? Sprite::NONE
+                                                                                                     : Sprite::ALL_AROUND;
+}
+
+void LIR_FUNC jitSetDragMode(Context *ctx, BytecodeJitLir::Word on) {
+    static_cast<Sprite *>(ctx->sprite)->draggable = on == 1;
+}
+
+double LIR_FUNC jitCurrentDateTime(BytecodeJitLir::Word which) {
+    return bytecodeCurrentDateTime(static_cast<uint32_t>(which));
+}
+
+void LIR_FUNC jitBackdropNumberName(Context *ctx, BytecodeJitLir::Word position, BytecodeJitLir::Word byNumber) {
+    const Sprite *stage = Scratch::stageSprite;
+    Value result = byNumber == 0 ? Value(stage->costumes[stage->currentCostume].name) : Value(stage->currentCostume + 1);
+    ctx->slots[ctx->code->slotValues + position] = result.numberRaw();
+    temps[position] = std::move(result);
+    tempLazy[position] = 0;
+    ctx->tempHigh = std::max(ctx->tempHigh, static_cast<uint32_t>(position) + 1);
+}
+
+void LIR_FUNC jitPushList(Context *ctx, BytecodeJitLir::Word position, BytecodeJitLir::Word listSlot) {
+    Value result = bytecodeListValue(*ctx->thread, static_cast<BytecodeIndex>(listSlot));
+    ctx->slots[ctx->code->slotValues + position] = result.numberRaw();
+    temps[position] = std::move(result);
+    tempLazy[position] = 0;
+    ctx->tempHigh = std::max(ctx->tempHigh, static_cast<uint32_t>(position) + 1);
+}
+
+// kind: 0 show variable, 1 hide variable, 2 show list, 3 hide list.
+void LIR_FUNC jitMonitorVisible(Context *ctx, BytecodeJitLir::Word kind, BytecodeJitLir::Word slot) {
+    bytecodeSetMonitorVisible(*ctx->thread, kind >= 2, static_cast<BytecodeIndex>(slot), (kind & 1) == 0);
+}
+
+void LIR_FUNC jitPopColor(Context *ctx) {
+    ctx->thread->colorStack.pop_back();
+}
+
+void LIR_FUNC jitConvertColorToValue(Context *ctx, BytecodeJitLir::Word position) {
+    Value result(ctx->thread->colorStack.back());
+    ctx->thread->colorStack.pop_back();
+    ctx->slots[ctx->code->slotValues + position] = result.numberRaw();
+    temps[position] = std::move(result);
+    tempLazy[position] = 0;
+    ctx->tempHigh = std::max(ctx->tempHigh, static_cast<uint32_t>(position) + 1);
+}
+
+void LIR_FUNC jitStoreVarColor(Context *ctx, BytecodeJitLir::Word k) {
+    const Color color = ctx->thread->colorStack.back();
+    ctx->thread->colorStack.pop_back();
+    shadowValues[k] = Value(color);
+    const double number = shadowValues[k].numberRaw();
+    ctx->slots[ctx->code->slotVariables + k] = number == number ? number : 0.0;
+    ctx->numericTagged[k] = 0;
+    ctx->shadowUsed[k >> 6] |= uint64_t(1) << (k & 63);
+    ctx->dirty[k] = 3;
+}
+
 void LIR_FUNC jitConvertValueToColor(Context *ctx, const ValueCallDescriptor *call) {
     Value scratch;
     ctx->thread->colorStack.push_back(peekEntry(ctx, call->item, call->itemPosition, scratch).asColor());
@@ -767,6 +869,10 @@ double LIR_FUNC jitRandomInt(double a, double b) {
     const double from = std::min(a, b);
     const double to = std::max(a, b);
     return from + static_cast<double>(fastRandomBelow(static_cast<uint64_t>(to + 1.0 - from)));
+}
+
+BytecodeJitLir::Word LIR_FUNC jitYieldPass(Context *ctx) {
+    return BytecodeExecutor::fastPass(*ctx->thread) ? 1 : 0;
 }
 
 BytecodeJitLir::Word LIR_FUNC jitPreempt(Context *ctx, BytecodeJitLir::Word target) {
