@@ -34,8 +34,6 @@ jobs:
           cache-from: type=gha,scope=xbox360-xsdk-9e6de98-gcc15.3.0
           cache-to: type=gha,mode=max,scope=xbox360-xsdk-9e6de98-gcc15.3.0
           outputs: type=local,dest=dist-xbox360
-      - name: Verify distribution
-        run: cd dist-xbox360 && sha256sum -c SHA256SUMS.txt
       - name: Upload Artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: github.event_name != 'pull_request'

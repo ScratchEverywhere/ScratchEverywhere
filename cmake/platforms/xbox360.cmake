@@ -5,11 +5,6 @@ if(NOT XSDK OR NOT COMMAND xsdk_add_xex)
     message(FATAL_ERROR "Xbox 360 requires the xsdk CMake toolchain and runtime")
 endif()
 
-# Use optimized builds by default while allowing explicit debug configurations.
-if(NOT CMAKE_CONFIGURATION_TYPES AND NOT CMAKE_BUILD_TYPE)
-    set(CMAKE_BUILD_TYPE "Release" CACHE STRING "Build configuration" FORCE)
-endif()
-
 set(SE_RENDERER_VALID_OPTIONS "xbox360")
 set(SE_WINDOWING_VALID_OPTIONS "xbox360")
 set(SE_AUDIO_ENGINE_VALID_OPTIONS "xbox360")
