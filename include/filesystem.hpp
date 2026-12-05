@@ -1,4 +1,5 @@
 #pragma once
+#include <vector>
 #include <nonstd/expected.hpp>
 #include <se_export.hpp>
 #include <string>

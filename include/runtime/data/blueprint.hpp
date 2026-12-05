@@ -63,6 +63,8 @@ struct SE_EXPORT ScriptThread {
     Block *blockHat;
     Block *nextBlock;
     ScriptThread *parentThread;
+
+    uint64_t originId = 0;
     std::unordered_map<Block *, BlockState *> states;
     int finished = true;
     bool withoutScreenRefresh = false;
@@ -512,6 +514,11 @@ class SE_EXPORT Sprite {
     std::unique_ptr<BytecodeLinkTable> bytecodeLink;
 
     Sprite *cloneOriginal = nullptr;
+
+    uint64_t spawnOrder = 0;
+
+    float stretchX = 100.0f;
+    float stretchY = 100.0f;
 
     const BytecodeChunk *bytecodeChunk() const {
         return bytecode ? bytecode.get() : (cloneOriginal ? cloneOriginal->bytecode.get() : nullptr);

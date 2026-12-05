@@ -84,6 +84,8 @@ void Image_GL2D::render(ImageRenderParams &params) {
     int x = static_cast<int>(std::lround(params.x));
     int y = static_cast<int>(std::lround(params.y));
     float scale = params.scale;
+    const float stretchX = params.stretchX;
+    const float stretchY = params.stretchY;
     const int16_t rotation = Math::radiansToAngle16(params.rotation);
     const bool &centered = params.centered;
     bool &flip = params.flip;
@@ -104,9 +106,9 @@ void Image_GL2D::render(ImageRenderParams &params) {
 
     if (params.subrect != nullptr) {
         // TODO: implement subrects properly
-        glSpriteRotateScaleXY(x, y, rotation, renderScale / imgData.scale, renderScale / imgData.scale, flip_mode, &texture);
+        glSpriteRotateScaleXY(x, y, rotation, renderScale * stretchX / imgData.scale, renderScale * stretchY / imgData.scale, flip_mode, &texture);
     } else {
-        glSpriteRotateScaleXY(x, y, rotation, renderScale / imgData.scale, renderScale / imgData.scale, flip_mode, &texture);
+        glSpriteRotateScaleXY(x, y, rotation, renderScale * stretchX / imgData.scale, renderScale * stretchY / imgData.scale, flip_mode, &texture);
     }
 
     freeTimer = maxFreeTimer;

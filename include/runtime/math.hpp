@@ -1,4 +1,5 @@
 #pragma once
+#include <vector>
 #include <cstdint>
 #include <memory>
 #include <nonstd/expected.hpp>

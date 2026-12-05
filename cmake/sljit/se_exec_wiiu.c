@@ -38,7 +38,7 @@ static int start_helper(void) {
     }
     OSInitEvent(&requestEvent, false, OS_EVENT_MODE_AUTO);
     OSInitEvent(&doneEvent, false, OS_EVENT_MODE_AUTO);
-    if (!OSCreateThread(&helperThread, helperMain, 0, NULL, helperStack + SE_WIIU_HELPER_STACK, SE_WIIU_HELPER_STACK, 16,
+    if (!OSCreateThread(&helperThread, (OSThreadEntryPointFn)helperMain, 0, NULL, helperStack + SE_WIIU_HELPER_STACK, SE_WIIU_HELPER_STACK, 16,
                         (OSThreadAttributes)(1u << core))) {
         se_exec_fail("could not create the codegen helper thread");
         return 0;

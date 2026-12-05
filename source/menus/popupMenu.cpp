@@ -2,9 +2,7 @@
 #include "menuManager.hpp"
 #include "types.hpp"
 
-PopupMenu::PopupMenu(PopupType type, const std::string &text) {
-    this->text = text;
-    this->type = type;
+PopupMenu::PopupMenu(PopupType type, const std::string &text) : text(text), type(type) {
     MenuManager::canChangeTabs = false;
 }
 
@@ -27,25 +25,38 @@ void PopupMenu::build(UI::Builder &b) {
                             [&] {
                                 b.text({
                                     .text = text,
+                                    .fontId = 1,
                                     .color = {255, 255, 255, 255},
+                                    .align = UI::AlignMode::Center,
                                 });
                             });
+
                   b.element({
                                 .w = UI::Size::grow(),
                                 .h = UI::Size::fit(),
-                                .childDirection = UI::ChildDir::LeftRight,
-                                .childGap = 10,
-                                .padding = UI::Padding::axis(10, 5),
+                                .childDirection = UI::ChildDir::UpDown,
+                                .childGap = 8,
+                                .padding = UI::Padding::axis(10, 10),
                                 .align = UI::AlignMode::Center,
                             },
                             [&] {
-                                button(b, "ui.popup.accept", [&] {
-                                    state = PopupState::Accepted;
-                                });
-                                if (type == PopupType::AcceptOrCancel) {
-                                    button(b, "ui.popup.cancel", [&] {
-                                        state = PopupState::Cancelled;
-                                    });
+                                auto choice = [&](const std::string &label, int value) {
+                                    button(b, label, [this, value] { accepted = value; });
+                                };
+
+                                switch (type) {
+                                case PopupType::AcceptOrCancel:
+                                    choice("ui.popup.accept", 1);
+                                    choice("ui.popup.cancel", 0);
+                                    break;
+                                case PopupType::Acknowledgement:
+                                    choice("ui.popup.ok", 1);
+                                    break;
+                                case PopupType::AllowDenyRemember:
+                                    choice("ui.popup.allowAll", 1);
+                                    choice("ui.popup.deny", 0);
+                                    choice("ui.popup.alwaysAllowAll", 2);
+                                    break;
                                 }
                             });
               });

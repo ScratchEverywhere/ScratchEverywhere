@@ -49,6 +49,9 @@
 #include <emscripten.h>
 #endif
 
+#ifdef ENABLE_JS_EXTENSIONS
+#include <jsext/manager.hpp>
+#endif
 #ifdef ENABLE_CUSTOM_EXTENSIONS
 #include <extensions/interface.hpp>
 #include <extensions/meta.hpp>
@@ -158,11 +161,11 @@ bool Scratch::startScratchProject() {
     if (hasNativeExtensions) {
         PopupMenu *popupMenu = popup(PopupType::AcceptOrCancel, TranslationManager::getTranslation("ui.popup.extensions"));
 
-        while (Render::appShouldRun() && popupMenu->state == PopupState::None) {
+        while (Render::appShouldRun() && popupMenu->accepted == -1) {
             renderMenu();
         }
         MenuManager::toUnload = MenuId::PopupMenu;
-        if (popupMenu->state == PopupState::Cancelled) {
+        if (popupMenu->accepted < 1) {
             cleanupScratchProject();
             return false;
         }
@@ -172,7 +175,7 @@ bool Scratch::startScratchProject() {
 
     if (bytecodeCacheTooNew) {
         PopupMenu *popupMenu = popup(PopupType::Acknowledgement, TranslationManager::getTranslation("ui.popup.bytecodeCacheTooNew"));
-        while (Render::appShouldRun() && popupMenu->state == PopupState::None) {
+        while (Render::appShouldRun() && popupMenu->accepted == -1) {
             renderMenu();
         }
         MenuManager::toUnload = MenuId::PopupMenu;
@@ -182,6 +185,9 @@ bool Scratch::startScratchProject() {
 
 #endif
 
+#ifdef ENABLE_JS_EXTENSIONS
+    jsext::emit("PROJECT_LOADED");
+#endif
     std::pair<bool, bool> code;
     initializeScratchProject();
     Discord::setPlaying(Unzip::filePath);
@@ -205,6 +211,9 @@ void Scratch::cleanupScratchProject() {
 #endif
 #ifdef ENABLE_CUSTOM_EXTENSIONS
     extensions::cleanup();
+#endif
+#ifdef ENABLE_JS_EXTENSIONS
+    jsext::cleanup();
 #endif
 
     Input::draggingSprite = nullptr;

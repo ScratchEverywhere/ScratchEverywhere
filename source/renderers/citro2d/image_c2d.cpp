@@ -22,8 +22,8 @@ void Image_C2D::render(ImageRenderParams &params) {
 
     float x = params.x;
     float y = params.y;
-    float scaleX = params.scale;
-    const float scaleY = params.scale;
+    float scaleX = params.scale * params.stretchX;
+    const float scaleY = params.scale * params.stretchY;
     const int &brightness = params.brightness;
     const double rotation = params.rotation;
     const float &opacity = params.opacity;

@@ -1,4 +1,5 @@
 #include "nonstd/expected.hpp"
+#include <extension_assets.hpp>
 #define DR_MP3_IMPLEMENTATION
 #define DR_WAV_IMPLEMENTATION
 #define TSF_IMPLEMENTATION
@@ -265,6 +266,23 @@ nonstd::expected<void, std::string> SoundStream::init(std::string path, bool cac
     this->buffer_size = 0;
 
     bool isSystemAsset = (path.rfind("gfx/", 0) == 0);
+
+    if (!isSystemAsset) {
+        if (const auto *extra = ExtensionAssets::find(path)) {
+            this->buffer_size = extra->size();
+            this->buffer = (unsigned char *)malloc(this->buffer_size);
+            if (!this->buffer) return nonstd::make_unexpected("Out of memory loading sound: " + path);
+            memcpy(this->buffer, extra->data(), this->buffer_size);
+
+            this->name = path;
+            commonInit();
+            if (!loadFromBuffer()) return nonstd::make_unexpected("Failed to load the sound an extension added: " + path);
+            prepareResampler();
+            Mixer::registerStream(path, this);
+            return {};
+        }
+    }
+
     std::string prefix = "";
     bool useProjectBundle = false;
 

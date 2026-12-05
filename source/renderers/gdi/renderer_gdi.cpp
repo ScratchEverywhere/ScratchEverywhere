@@ -259,6 +259,8 @@ void Renderer_GDI::penStamp(Sprite *sprite) {
     params.x = sprite->renderInfo.renderX;
     params.y = sprite->renderInfo.renderY;
     params.scale = sprite->renderInfo.renderScaleY;
+    params.stretchX = std::abs(sprite->stretchX) * 0.01f;
+    params.stretchY = std::abs(sprite->stretchY) * 0.01f;
     params.rotation = sprite->renderInfo.renderRotation;
     params.flip = (sprite->rotationStyle == sprite->LEFT_RIGHT && sprite->rotation < 0);
     params.opacity = 1.0f - (std::clamp(sprite->ghostEffect, 0.0f, 100.0f) * 0.01f);
@@ -400,6 +402,8 @@ void Renderer_GDI::renderSprites() {
             params.y = currentSprite->renderInfo.renderY;
             params.rotation = currentSprite->renderInfo.renderRotation;
             params.scale = currentSprite->renderInfo.renderScaleY;
+            params.stretchX = std::abs(currentSprite->stretchX) * 0.01f;
+            params.stretchY = std::abs(currentSprite->stretchY) * 0.01f;
             params.flip = (currentSprite->rotationStyle == currentSprite->LEFT_RIGHT && currentSprite->rotation < 0);
             params.opacity = 1.0f - (std::clamp(currentSprite->ghostEffect, 0.0f, 100.0f) * 0.01f);
             params.brightness = currentSprite->brightnessEffect;
