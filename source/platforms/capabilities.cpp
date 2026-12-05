@@ -1,5 +1,8 @@
 #include <platforms/capabilities.hpp>
 
+#ifdef USE_BUNDLE
+#include <bundle_archives.hpp>
+#endif
 #include <audio.hpp>
 #include <audiostack.hpp>
 #include <bytecode_jit.hpp>
@@ -344,8 +347,17 @@ BOOL_FN(c_audio_output, audioCompiledWithRealBackend())
 BOOL_FN(a_audio_output, audioOutputAvailable())
 
 #if defined(ENABLE_AUDIO) && !defined(NO_MUSIC)
+bool soundFontAvailable() {
+    const std::string path = OS::getRomFSLocation() + "gfx/ingame/scratch.sf2";
+#ifdef USE_BUNDLE
+    const auto entry = Bundle::assets().find(path);
+    return entry && entry->size() > 0;
+#else
+    return FileSystem::fileExists(path);
+#endif
+}
 BOOL_FN(c_audio_music, audioCompiledWithRealBackend())
-BOOL_FN(a_audio_music, audioOutputAvailable() && (Mixer::musicInitialized ? (Mixer::hTsf != nullptr) : FileSystem::fileExists(OS::getRomFSLocation() + "gfx/ingame/scratch.sf2")))
+BOOL_FN(a_audio_music, audioOutputAvailable() && (Mixer::musicInitialized ? (Mixer::hTsf != nullptr) : soundFontAvailable()))
 #else
 BOOL_FN(c_audio_music, false)
 BOOL_FN(a_audio_music, false)

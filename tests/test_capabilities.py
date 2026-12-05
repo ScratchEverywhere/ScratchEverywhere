@@ -37,6 +37,13 @@ with tempfile.TemporaryDirectory(prefix="cap-test-") as tmpdir:
         "\nconstexpr std::array<const char*, 14> AudioBackendNames = {\"Libpulse\",\"Windows Native (WinMM)\",\"3DS\",\"NDS\",\"Wii U\",\"Xbox\",\"Xbox 360\",\"SDL3\",\"SDL2\",\"SDL1\",\"Libretro\",\"Headless\",\"Disabled\",\"Flatland\"};"
         "\nstruct SoundPlayer { static AudioBackends currentSoundBackend; static int getLoudness(); };\n"
     )
+    (stub / "bundle_archives.hpp").write_text(
+        "#pragma once\n#include <optional>\n#include <string>\nnamespace Bundle { inline bool sf2Exists = true; inline size_t sf2Size = 1024;"
+        " struct Entry { size_t size() const { return sf2Size; } };"
+        " struct Archive { std::optional<Entry> find(const std::string &path) const {"
+        " if (sf2Exists && path == \"romfs/gfx/ingame/scratch.sf2\") return Entry{}; return std::nullopt; } };"
+        " inline Archive assets() { return {}; } }\n"
+    )
     (stub / "audiostack.hpp").write_text("#pragma once\nstruct tsf {};\nstruct Mixer { static bool musicInitialized; static tsf *hTsf; };\n")
     (stub / "input.hpp").write_text("#pragma once\nnamespace Input { bool hasConnectedGamepad(); }\n")
     (stub / "window.hpp").write_text(
@@ -71,6 +78,10 @@ with tempfile.TemporaryDirectory(prefix="cap-test-") as tmpdir:
 #include <renderer.hpp>
 #include <runtime.hpp>
 #include <window.hpp>
+
+#ifdef USE_BUNDLE
+#include <bundle_archives.hpp>
+#endif
 
 namespace OS {
 bool g_online = true;
@@ -156,10 +167,29 @@ int main() {
     Render::currentRenderer = Renderers::SDL2; rend.w = 640; rend.h = 480; rend.sm = &sm;
     SoundPlayer::currentSoundBackend = AudioBackends::SDL2;
     FileSystem::g_sf2_exists = false;
+#ifdef USE_BUNDLE
+    Bundle::sf2Exists = false;
+#endif
     assert(Capabilities::isCompiled("audio.music") && !Capabilities::isAvailable("audio.music"));
     assert(Capabilities::query("audio.music").state == Capabilities::CapabilityState::CompiledUnavailable);
+#ifdef USE_BUNDLE
+    // A bundled font works without any loose file; empty/missing entries do not.
+    Bundle::sf2Exists = true;
+    Bundle::sf2Size = 0;
+    assert(!Capabilities::isAvailable("audio.music"));
+    Bundle::sf2Size = 1024;
+    assert(!FileSystem::g_sf2_exists);
+#else
     FileSystem::g_sf2_exists = true;
+#endif
     assert(Capabilities::isAvailable("audio.music"));
+    Mixer::musicInitialized = true;
+    assert(!Capabilities::isAvailable("audio.music")); // Failed initialization stays unavailable.
+    tsf synth;
+    Mixer::hTsf = &synth;
+    assert(Capabilities::isAvailable("audio.music"));
+    Mixer::hTsf = nullptr;
+    Mixer::musicInitialized = false;
 
     SoundPlayer::currentSoundBackend = AudioBackends::Headless;
     assert(!Capabilities::isAvailable("audio.output") && !Capabilities::isAvailable("audio.music"));
@@ -189,20 +219,22 @@ int main() {
 }
 '''
     (tmp / "test.cpp").write_text(test_cpp)
-    exe = tmp / "test_caps"
-    subprocess.run(
-        [
-            "c++", "-std=c++17", "-O2",
-            "-DENABLE_AUDIO", "-DENABLE_DECTALK", "-DENABLE_DOWNLOAD", "-DENABLE_CLOUDVARS",
-            "-DENABLE_SVG", "-DENABLE_BITMAP", "-DENABLE_MENU", "-DENABLE_LOADSCREEN",
-            "-DENABLE_CACHING", "-DSE_JIT", "-DJIT_BACKEND_SLJIT",
-            "-DPLATFORM_HAS_CONTROLLER", "-DPLATFORM_HAS_MOUSE", "-DPLATFORM_HAS_KEYBOARD",
-            "-I" + str(stub),
-            "-I" + str(ROOT / "include"),
-            str(ROOT / "source/platforms/capabilities.cpp"),
-            str(tmp / "test.cpp"),
-            "-o", str(exe),
-        ],
-        check=True,
-    )
-    subprocess.run([str(exe)], check=True)
+    for bundled in (False, True):
+        exe = tmp / ("test_caps_bundle" if bundled else "test_caps")
+        subprocess.run(
+            [
+                "c++", "-std=c++17", "-O2",
+                *(["-DUSE_BUNDLE"] if bundled else []),
+                "-DENABLE_AUDIO", "-DENABLE_DECTALK", "-DENABLE_DOWNLOAD", "-DENABLE_CLOUDVARS",
+                "-DENABLE_SVG", "-DENABLE_BITMAP", "-DENABLE_MENU", "-DENABLE_LOADSCREEN",
+                "-DENABLE_CACHING", "-DSE_JIT", "-DJIT_BACKEND_SLJIT",
+                "-DPLATFORM_HAS_CONTROLLER", "-DPLATFORM_HAS_MOUSE", "-DPLATFORM_HAS_KEYBOARD",
+                "-I" + str(stub),
+                "-I" + str(ROOT / "include"),
+                str(ROOT / "source/platforms/capabilities.cpp"),
+                str(tmp / "test.cpp"),
+                "-o", str(exe),
+            ],
+            check=True,
+        )
+        subprocess.run([str(exe)], check=True)
