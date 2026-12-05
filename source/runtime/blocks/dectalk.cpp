@@ -29,7 +29,7 @@ struct tts_value {
     bool finished = false;
     bool threaded = false;
     bool stop = false;
-    DT_HANDLE tts{};
+    DT_HANDLE tts = nullptr;
     std::string name;
     std::string text;
     std::vector<short> buffer;
