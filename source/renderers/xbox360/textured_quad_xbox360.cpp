@@ -91,11 +91,7 @@ TexturedQuadXbox360::TexturedQuadXbox360(const ImageData &image, int, int, bool 
         ++xbox360GpuStats().textureUploads;
         acquireQuadShaders();
         shadersAcquired_ = true;
-        XsdkSampler sampler{};
-        sampler.mag_filter = sampler.min_filter = linear ? XSDK_FILTER_LINEAR : XSDK_FILTER_POINT;
-        sampler.mip_filter = XSDK_FILTER_POINT;
-        sampler.address_u = sampler.address_v = XSDK_ADDRESS_CLAMP;
-        xsdk_texture_sampler_state(&sampler_, &sampler);
+        setSmooth(linear);
         XsdkBlend blend{};
         blend.color_source = XSDK_BLEND_SRC_ALPHA;
         blend.color_dest = XSDK_BLEND_ONE_MINUS_SRC_ALPHA;
@@ -244,4 +240,12 @@ void TexturedQuadXbox360::renderRegion(const ImageRenderParams &p, float w, floa
     xsdk_gpu_invalidate(xsdk_gpu_address(slot), sizeof data);
     render();
     vertexSlot_ = (vertexSlot_ + 1) % vertexSlots_;
+}
+
+void TexturedQuadXbox360::setSmooth(bool linear) {
+    XsdkSampler sampler{};
+    sampler.mag_filter = sampler.min_filter = linear ? XSDK_FILTER_LINEAR : XSDK_FILTER_POINT;
+    sampler.mip_filter = XSDK_FILTER_POINT;
+    sampler.address_u = sampler.address_v = XSDK_ADDRESS_CLAMP;
+    xsdk_texture_sampler_state(&sampler_, &sampler);
 }

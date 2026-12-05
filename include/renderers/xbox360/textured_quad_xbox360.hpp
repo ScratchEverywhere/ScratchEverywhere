@@ -28,6 +28,7 @@ class TexturedQuadXbox360 {
     void render();
 
   public:
+    void setSmooth(bool linear);
     void renderRegion(const ImageRenderParams &params, float width, float height, int screenWidth, int screenHeight, float u0, float v0, float u1, float v1);
     TexturedQuadXbox360(const ImageData &image, int screenWidth, int screenHeight, bool linear = false);
     ~TexturedQuadXbox360();

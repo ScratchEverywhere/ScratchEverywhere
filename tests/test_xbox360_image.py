@@ -72,6 +72,7 @@ class TexturedQuadXbox360 {
         }
         ++liveQuads;
     }
+    void setSmooth(bool) {}
     ~TexturedQuadXbox360() { if (liveQuads > 0) --liveQuads; }
     void render(const ImageRenderParams &, int, int, int, int) { ++renderCalls; }
     void renderRegion(const ImageRenderParams &, float, float, int, int, float, float, float, float) {}

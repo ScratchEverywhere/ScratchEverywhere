@@ -475,21 +475,37 @@ void Renderer_Xbox360::destroySpeechManager() {
     delete speechManager_;
     speechManager_ = nullptr;
 }
-void Renderer_Xbox360::drawRoundedBox(int w, int h, int x, int y, int radius, uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
+void Renderer_Xbox360::drawRoundedBox(int w, int h, int x, int y, const Render::CornerRadii &radii, uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
     if (w <= 0 || h <= 0) return;
-    radius = std::clamp(radius, 0, std::min(w, h) / 2);
     const int boxLeft = x - w / 2;
     const int boxTop = y - h / 2;
-    if (radius == 0) {
+    if (radii.isZero()) {
         fillRect(boxLeft, boxTop, w, h, r, g, b, a);
         return;
     }
-    fillRect(boxLeft, boxTop + radius, w, h - 2 * radius, r, g, b, a);
-    for (int row = 0; row < radius; ++row) {
-        const double dy = radius - row - 0.5;
-        const int inset = int(std::ceil(radius - std::sqrt(double(radius) * radius - dy * dy)));
-        fillRect(boxLeft + inset, boxTop + row, w - 2 * inset, 1, r, g, b, a);
-        fillRect(boxLeft + inset, boxTop + h - 1 - row, w - 2 * inset, 1, r, g, b, a);
+    float tl = std::max(0, radii.topLeft), tr = std::max(0, radii.topRight);
+    float br = std::max(0, radii.bottomRight), bl = std::max(0, radii.bottomLeft);
+    float scale = 1.0f;
+    if (tl + tr > w) scale = std::min(scale, w / (tl + tr));
+    if (bl + br > w) scale = std::min(scale, w / (bl + br));
+    if (tl + bl > h) scale = std::min(scale, h / (tl + bl));
+    if (tr + br > h) scale = std::min(scale, h / (tr + br));
+    tl *= scale; tr *= scale; br *= scale; bl *= scale;
+    const auto inset = [](float radius, int row) {
+        const float dy = radius - row - 0.5f;
+        return dy > 0 ? int(std::ceil(radius - std::sqrt(std::max(0.0f, radius * radius - dy * dy)))) : 0;
+    };
+    // Coalesce identical scanlines, retaining non-overlapping alpha-blended fills.
+    int firstRow = 0, lastLeft = -1, lastRight = -1;
+    for (int row = 0; row <= h; ++row) {
+        const int left = row < h ? std::max(inset(tl, row), inset(bl, h - 1 - row)) : -1;
+        const int right = row < h ? std::max(inset(tr, row), inset(br, h - 1 - row)) : -1;
+        if (row > 0 && (left != lastLeft || right != lastRight)) {
+            fillRect(boxLeft + lastLeft, boxTop + firstRow, w - lastLeft - lastRight, row - firstRow, r, g, b, a);
+            firstRow = row;
+        }
+        lastLeft = left;
+        lastRight = right;
     }
 }
 void Renderer_Xbox360::renderSprites() {

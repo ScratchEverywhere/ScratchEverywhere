@@ -22,7 +22,7 @@ Image_Xbox360::Image_Xbox360(const ImageData &data) {
 }
 nonstd::expected<void, std::string> Image_Xbox360::refreshTexture() {
     try {
-        auto replacement = std::make_unique<TexturedQuadXbox360>(imgData, Render::getWidth(), Render::getHeight());
+        auto replacement = std::make_unique<TexturedQuadXbox360>(imgData, Render::getWidth(), Render::getHeight(), smoothScaling);
         texture_ = std::move(replacement);
         return {};
     } catch (const std::exception &failure) {
@@ -101,4 +101,10 @@ Image_Xbox360::~Image_Xbox360() = default;
 bool Image_Xbox360::restoreGpuResource() {
     if (texture_) return true;
     return Image::ensureColorData() && refreshTexture().has_value();
+}
+
+bool Image_Xbox360::setSmooth(bool on) {
+    smoothScaling = on;
+    if (texture_) texture_->setSmooth(on);
+    return true;
 }

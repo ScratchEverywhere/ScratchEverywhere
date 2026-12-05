@@ -16,6 +16,7 @@ class Image_Xbox360 final : public Image {
     Image_Xbox360(std::string path, ZipArchive *zip, bool halfQuality, float scale);
     ~Image_Xbox360() override;
     void *getNativeTexture() override { return texture_.get(); }
+    bool setSmooth(bool on) override;
     void render(ImageRenderParams &params) override;
     void renderNineslice(double, double, double, double, double, bool) override;
 };
