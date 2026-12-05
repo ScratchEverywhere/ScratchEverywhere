@@ -22,6 +22,9 @@ class InputHandler {
         focusOrdinal = -1;
     }
 
+    void detachGestures(const Pool &pool);
+    void reattachGestures(const Pool &pool);
+
     // true after a key/button press, false after the pointer moves.
     bool isNavMode() const { return navMode; }
 
@@ -99,6 +102,9 @@ class InputHandler {
 
     uint16_t slideId = 0;
     bool sliding = false;
+
+    uint16_t dragTargetId = 0, flingTargetId = 0;
+    bool dragArmed = false, flingArmed = false;
 };
 
 } // namespace UI

@@ -94,7 +94,7 @@ void SafeAreaMenu::build(UI::Builder &b) {
                                     .align = UI::AlignMode::Center,
                                 });
 
-                                button(b, "ui.controls.apply", [&] {
+                                button(b, "ui.action.apply", [&] {
                                     nlohmann::json &json = reinterpret_cast<GlobalSettingsMenu *>(MenuManager::loadedMenus[MenuId::GlobalSettingsMenu].get())->json;
                                     MenuManager::canChangeTabs = true;
                                     MenuManager::changeMenu(MenuId::MainMenu);

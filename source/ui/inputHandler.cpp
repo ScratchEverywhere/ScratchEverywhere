@@ -371,4 +371,23 @@ uint16_t InputHandler::findNeighbor(const Pool &pool, uint16_t from, Direction d
     return best;
 }
 
+void InputHandler::detachGestures(const Pool &pool) {
+    dragArmed = dragTarget != NONE && dragTarget < pool.count;
+    if (dragArmed) dragTargetId = pool.elements[dragTarget].id;
+    flingArmed = flingTarget != NONE && flingTarget < pool.count;
+    if (flingArmed) flingTargetId = pool.elements[flingTarget].id;
+    dragTarget = flingTarget = NONE;
+}
+
+void InputHandler::reattachGestures(const Pool &pool) {
+    auto find = [&](uint16_t id) {
+        for (uint16_t i = 0; i < pool.count; i++)
+            if ((pool.elements[i].flags & Flag::ScrollY) && pool.elements[i].id == id) return i;
+        return NONE;
+    };
+    if (dragArmed) dragTarget = find(dragTargetId);
+    if (flingArmed) flingTarget = find(flingTargetId);
+    dragArmed = flingArmed = false;
+}
+
 } // namespace UI

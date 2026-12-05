@@ -24,6 +24,7 @@ bool Builder::shouldRebuild() {
 }
 
 void Builder::begin(Pool *p) {
+    if (p) inputHandler.detachGestures(*p);
     pool = p;
     pool->count = 0;
     pool->textCount = 0;
@@ -66,6 +67,7 @@ void Builder::layout() {
     pool->updateScrollBounds();
     pool->resolveScroll();
     inputHandler.restoreFocus(*pool);
+    inputHandler.reattachGestures(*pool);
 }
 
 void Builder::input() {

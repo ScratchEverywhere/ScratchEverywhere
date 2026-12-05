@@ -28,7 +28,7 @@ void SettingsMenu::toggle(UI::Builder &b, const std::string &jsonKey, const std:
                .h = UI::Size::fit(),
                .childDirection = UI::ChildDir::LeftRight,
                .childGap = 5,
-               .padding = UI::Padding::axis(5, 0),
+               .padding = UI::Padding::axis(5, 5),
                .style = UI::StyleId::TransparentButton,
                .onClick = [jsonKey, toggled, onChange, &b, this] {
                    bool newState = !toggled;
@@ -91,7 +91,7 @@ void SettingsMenu::dropdown(UI::Builder &b, const std::string &jsonKey, const st
 
                .childDirection = UI::ChildDir::LeftRight,
                .childGap = 10,
-               .padding = UI::Padding::axis(5, 0),
+               .padding = UI::Padding::axis(5, 5),
                .style = UI::StyleId::TransparentButton,
                .onClick = [this, &b, jsonKey, next] {
                    json[jsonKey] = next;

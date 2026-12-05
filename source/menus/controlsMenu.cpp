@@ -43,7 +43,7 @@ void ControlsMenu::build(UI::Builder &b) {
 
 void ControlsMenu::buildNoControls(UI::Builder &b) {
     b.text({.text = TranslationManager::getTranslation("ui.controls.none"), .color = {255, 255, 255, 255}});
-    button(b, "ui.settings.back", [&] {
+    button(b, "ui.action.back", [&] {
         MenuManager::changeMenu(MenuId::ProjectSettingsMenu);
         MenuManager::canChangeTabs = true;
         MenuManager::toUnload = MenuId::ControlsMenu;
@@ -113,7 +113,7 @@ void ControlsMenu::buildControls(UI::Builder &b) {
                       });
                   }
 
-                  button(b, "ui.controls.apply", [&] {
+                  button(b, "ui.action.apply", [&] {
                       listeningControl.clear();
                       MenuManager::changeMenu(MenuId::ProjectSettingsMenu);
                       MenuManager::canChangeTabs = true;

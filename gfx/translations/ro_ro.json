@@ -1,5 +1,5 @@
 {
-  "ui.controls.apply": "Aplică (Y)",
+  "ui.action.apply": "Aplică (Y)",
   "ui.headless.projectPrompt": "Scrie care proiect vrei să deschizi.",
   "ui.projects.noProjects": "Niciun proiect Scratch găsit!",
   "ui.projects.path": "Pune proiectele în ",

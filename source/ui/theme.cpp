@@ -41,7 +41,7 @@ void Theme::load() {
         .normal = {.color = {118, 75, 114, 255}, .round = 12},
     };
     styles[StyleId::Toggle] = {
-        .normal = {.color = {67, 57, 34, 255}, .round = 12},
+        .normal = {.color = {78, 50, 70, 255}, .round = 12},
     };
     styles[StyleId::TogglePressed] = {
         .normal = {.color = {255, 151, 46, 255}, .round = 12},

@@ -143,6 +143,9 @@ struct Pool {
     ScrollState *findOrCreateScroll(uint16_t id);
     const ScrollState *findScroll(uint16_t id) const;
 
+    uint16_t firstScrollDescendant(uint16_t host) const;
+    uint16_t scrollTarget(uint16_t hit) const;
+
     uint16_t scrollAncestor(uint16_t index) const;
     static void clampScroll(const Element &container, ScrollState &state);
 

@@ -253,7 +253,7 @@ void IngameMenu::list(UI::Builder &b, Monitor &var, float x, float y) {
         b.dirty = true;
     };
 
-    panel(b, scale, UI::StyleId::MonitorPanel, x, y, fixedPx(w), fixedPx(h), Inner{}, [&] {
+    panel(b, scale, UI::StyleId::MonitorPanel, x, y, fixedPx(w), fixedPx(h), Inner{.flags = UI::Flag::ScrollHost}, [&] {
         b.element({
                       .w = UI::Size::grow(),
                       .padding = UI::Padding::axis(0, px(2 * scale)),

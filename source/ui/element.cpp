@@ -54,6 +54,26 @@ void Pool::clampScroll(const Element &container, ScrollState &state) {
     state.y = static_cast<int16_t>(std::clamp<int>(state.y, 0, maxY));
 }
 
+uint16_t Pool::firstScrollDescendant(uint16_t host) const {
+    for (uint16_t i = host + 1; i < count; i++) {
+        if (!(elements[i].flags & Flag::ScrollY)) continue;
+        for (uint16_t p = elements[i].parent; p != NONE; p = elements[p].parent)
+            if (p == host) return i;
+    }
+    return NONE;
+}
+
+uint16_t Pool::scrollTarget(uint16_t hit) const {
+    for (uint16_t i = hit; i != NONE; i = elements[i].parent) {
+        if (elements[i].flags & Flag::ScrollY) return i;
+        if (elements[i].flags & Flag::ScrollHost) {
+            const uint16_t t = firstScrollDescendant(i);
+            if (t != NONE) return t;
+        }
+    }
+    return NONE;
+}
+
 void Pool::updateScrollBounds() {
     for (uint16_t i = 0; i < count; i++) {
         const Element &container = elements[i];
