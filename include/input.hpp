@@ -78,6 +78,7 @@ class SE_EXPORT Input {
     static Sprite *draggingSprite;
 
     static int mouseScrollDelta;
+    static float mouseScrollPrecise;
 
     static std::pair<float, float> leftJoystick;
     static std::pair<float, float> rightJoystick;

@@ -195,6 +195,12 @@ class SE_EXPORT Image {
 
     nonstd::expected<void, std::string> resizeSVG(float scale);
 
+    virtual bool setSmooth(bool on) {
+        (void)on;
+        return false;
+    }
+    bool smoothScaling = false;
+
     virtual void *getNativeTexture() = 0;
 
     virtual void render(ImageRenderParams &params) = 0;

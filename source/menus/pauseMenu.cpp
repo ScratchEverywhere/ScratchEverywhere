@@ -35,6 +35,7 @@ void PauseMenu::pauseToggle(UI::Builder &b, const std::string &name, bool &value
                       .w = UI::Size::fixed(32),
                       .h = UI::Size::fixed(32),
                       .color = color,
+                      .id = static_cast<uint16_t>(0x8000 | (std::hash<std::string>{}(name) & 0x7FFF)),
                   });
                   b.text({.text = TranslationManager::getTranslation(name),
                           .color = {255, 255, 255, 255},

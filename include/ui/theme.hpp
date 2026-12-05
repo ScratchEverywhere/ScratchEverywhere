@@ -43,6 +43,7 @@ struct Style {
     StateStyle normal, focused, pressed;
     uint8_t has = 0;
     bool tint = false;
+    uint8_t fadeMs = 40;
 
     const StateStyle &get(uint8_t state) const {
         if ((state & StateFlag::Pressed) && (has & StateFlag::Pressed)) return pressed;

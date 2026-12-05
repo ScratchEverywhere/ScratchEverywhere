@@ -42,9 +42,11 @@ void Theme::load() {
     };
     styles[StyleId::Toggle] = {
         .normal = {.color = {78, 50, 70, 255}, .round = CornerRadii::all(12)},
+        .fadeMs = 70,
     };
     styles[StyleId::TogglePressed] = {
         .normal = {.color = {255, 151, 46, 255}, .round = CornerRadii::all(12)},
+        .fadeMs = 70,
     };
     styles[StyleId::ProjectButton] = {
         .normal = {.color = {225, 225, 235, 255}, .round = CornerRadii::all(8), .borderColor = {92, 60, 90, 255}, .borderThickness = 12},

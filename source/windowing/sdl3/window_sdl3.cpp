@@ -171,6 +171,7 @@ bool WindowSDL3::shouldClose() {
 
 void WindowSDL3::pollEvents() {
     Input::mouseScrollDelta = 0;
+    Input::mouseScrollPrecise = 0.0f;
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
         switch (event.type) {
@@ -236,6 +237,7 @@ void WindowSDL3::pollEvents() {
 #if defined(__PC__)
         case SDL_EVENT_MOUSE_WHEEL:
             Input::mouseScrollDelta += static_cast<int>(event.wheel.y);
+            Input::mouseScrollPrecise += event.wheel.y;
             break;
 #endif
 #ifndef SDL3_NO_TEXT_INPUT

@@ -44,6 +44,7 @@ void SettingsMenu::toggle(UI::Builder &b, const std::string &jsonKey, const std:
                       .w = UI::Size::fixed(48),
                       .h = UI::Size::fixed(32),
                       .style = style,
+                      .id = static_cast<uint16_t>(0x8000 | (std::hash<std::string>{}(jsonKey) & 0x7FFF)),
                   });
                   b.text({.text = TranslationManager::getTranslation(name),
                           .color = {255, 255, 255, 255},

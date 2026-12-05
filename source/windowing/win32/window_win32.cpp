@@ -86,6 +86,7 @@ static void setDarkTheme(HWND hWnd, bool dark) {
 
 static LRESULT CALLBACK wndproc(HWND hWnd, UINT msg, WPARAM wp, LPARAM lp) {
     Input::mouseScrollDelta = 0;
+    Input::mouseScrollPrecise = 0.0f;
     WindowWin32 *self = (WindowWin32 *)GetWindowLongPtr(hWnd, GWLP_USERDATA);
     if (self == nullptr) return DefWindowProc(hWnd, msg, wp, lp);
 
@@ -145,6 +146,7 @@ static LRESULT CALLBACK wndproc(HWND hWnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_MOUSEWHEEL: {
         const short delta = static_cast<short>(HIWORD(wp));
         Input::mouseScrollDelta += delta / WHEEL_DELTA;
+        Input::mouseScrollPrecise += static_cast<float>(delta) / WHEEL_DELTA;
         break;
     }
     case WM_CHAR: {

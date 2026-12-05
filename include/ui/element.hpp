@@ -73,6 +73,11 @@ struct Element {
     uint16_t clipOwner = NONE;
     Rect rect;
 
+    // for fading
+    mutable Color shownColor, shownBorder;
+    mutable uint32_t shownAtMs = 0;
+    mutable bool hasShown = false;
+
     // layout - clip
     Rect screenRect() const {
         return {static_cast<int16_t>(rect.x - ox), static_cast<int16_t>(rect.y - oy), rect.w, rect.h};
@@ -160,3 +165,4 @@ struct Pool {
 };
 
 } // namespace UI
+

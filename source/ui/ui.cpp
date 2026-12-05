@@ -71,7 +71,7 @@ void Builder::layout() {
 }
 
 void Builder::input() {
-    inputHandler.update(*pool, keyboardNav);
+    inputHandler.update(*pool, keyboardNav, scale);
 }
 
 void Builder::cleanup() {
@@ -114,7 +114,16 @@ uint16_t Builder::append(const Element &e) {
 
     const uint16_t id = pool->count++;
     Element &el = pool->elements[id];
+    const bool carryFade = el.hasShown && el.id == e.id && (e.id != 0 || el.style == e.style);
+    const Color prevColor = el.shownColor, prevBorder = el.shownBorder;
+    const uint32_t prevAt = el.shownAtMs;
     el = e;
+    if (carryFade) {
+        el.shownColor = prevColor;
+        el.shownBorder = prevBorder;
+        el.shownAtMs = prevAt;
+        el.hasShown = true;
+    }
     el.firstChild = NONE;
     el.next = NONE;
 
@@ -202,6 +211,7 @@ Image *Builder::loadImage(const std::string &path) {
     }
 
     Image *raw = loaded.value().get();
+    raw->setSmooth(true);
     pool->imageData.emplace(path, std::move(loaded.value()));
     return raw;
 }
@@ -225,6 +235,17 @@ uint16_t Builder::image(const ImageProps &props) {
 
     ImageProps payload = props;
     payload.scale *= scale;
+
+#if defined(__3DS__) || defined(__NDS__) || defined(VITA) || defined(__PSP__) || defined(__WII__) || defined(__GAMECUBE__) || defined(__XBOX__)
+    constexpr float OVERSCALE = 1.0f;
+#else
+    constexpr float OVERSCALE = 2.0f;
+#endif
+    const float raster = payload.scale * (img && img->smoothScaling ? OVERSCALE : 1.0f);
+    if (img && raster > img->getScale()) {
+        auto resized = img->resizeSVG(raster);
+        if (!resized.has_value()) Log::logWarning("UI: failed to resize SVG " + props.imagePath + ": " + resized.error());
+    }
 
     e.payloadId = pool->imageCount;
     pool->images[pool->imageCount++] = std::move(payload);

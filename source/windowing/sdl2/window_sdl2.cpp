@@ -172,6 +172,7 @@ bool WindowSDL2::shouldClose() {
 
 void WindowSDL2::pollEvents() {
     Input::mouseScrollDelta = 0;
+    Input::mouseScrollPrecise = 0.0f;
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
         switch (event.type) {
@@ -252,6 +253,11 @@ void WindowSDL2::pollEvents() {
 #if defined(__PC__)
         case SDL_MOUSEWHEEL:
             Input::mouseScrollDelta += event.wheel.y;
+#if SDL_VERSION_ATLEAST(2, 0, 18)
+            Input::mouseScrollPrecise += event.wheel.preciseY;
+#else
+            Input::mouseScrollPrecise += static_cast<float>(event.wheel.y);
+#endif
             break;
 #endif
 #ifndef SDL2_NO_TEXT_INPUT

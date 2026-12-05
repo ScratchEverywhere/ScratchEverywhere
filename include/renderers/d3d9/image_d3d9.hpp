@@ -26,4 +26,8 @@ class SE_EXPORT Image_D3D9 : public Image {
     void *getNativeTexture() override;
 
     nonstd::expected<void, std::string> refreshTexture() override;
+    bool setSmooth(bool on) override {
+        smoothScaling = on;
+        return true;
+    }
 };
