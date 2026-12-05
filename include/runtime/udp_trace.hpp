@@ -71,8 +71,6 @@ size_t formatTelemetryStartBanner(char *buffer,
                                   const char *host,
                                   uint16_t port,
                                   bool aggregateOnly,
-                                  bool smartTextures,
-                                  bool debugConfig,
                                   const char *buildHash);
 
 size_t formatTelemetrySummaryBanner(char *buffer,

@@ -181,20 +181,16 @@ size_t formatTelemetryStartBanner(char *buffer,
                                   const char *host,
                                   uint16_t port,
                                   bool aggregateOnly,
-                                  bool smartTextures,
-                                  bool debugConfig,
                                   const char *buildHash) {
     if (!buffer || capacity == 0) return 0;
     const int n = std::snprintf(
         buffer,
         capacity,
-        "[Telemetry] platform=%s host=%s port=%u mode=%s smartTex=%d dbgCfg=%d build=%s",
+        "[Telemetry] platform=%s host=%s port=%u mode=%s build=%s",
         platform ? platform : "unknown",
         host ? host : "",
         static_cast<unsigned>(port),
         aggregateOnly ? "aggregate" : "detailed",
-        smartTextures ? 1 : 0,
-        debugConfig ? 1 : 0,
         (buildHash && buildHash[0]) ? buildHash : "unknown");
     if (n <= 0) {
         buffer[0] = '\0';

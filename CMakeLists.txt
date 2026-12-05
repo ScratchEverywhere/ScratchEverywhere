@@ -173,10 +173,6 @@ cmake_dependent_option(SE_JS_EXTENSIONS "Enables support for JavaScript extensio
 
 option(SE_SVG "Enable support for SVG images." ON)
 option(SE_BITMAP "Enable support for Bitmap images." ON)
-option(SE_SMART_TEXTURES "Reserved experimental texture option; unavailable in this release branch." OFF)
-if(SE_SMART_TEXTURES)
-    message(FATAL_ERROR "Adaptive textures are not included in this release branch; SE_SMART_TEXTURES must remain OFF.")
-endif()
 
 function(set_preferred_cache_var var_name priority_list valid_options_list doc_string)
     if(DEFINED ${var_name} AND NOT "${${var_name}}" STREQUAL "")
