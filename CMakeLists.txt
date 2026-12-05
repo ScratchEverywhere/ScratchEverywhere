@@ -534,6 +534,10 @@ foreach(DIR IN LISTS ABSOLUTE_SOURCES)
     list(APPEND SOURCE_FILES ${DIR_SOURCES})
 endforeach()
 
+if(NOT SE_PLATFORM MATCHES "^(xbox|xbox360)$")
+    list(FILTER SOURCE_FILES EXCLUDE REGEX ".*/source/runtime/udp_trace\\.cpp$")
+endif()
+
 if(XBOX360)
     list(FILTER SOURCE_FILES EXCLUDE REGEX ".*/source/log\\.cpp$")
 endif()
