@@ -8,7 +8,7 @@ static int ready = 0;
 
 static int ensure(void) {
     if (ready) return 1;
-    void * volatile anchor = se_xbox360_jit_pool_anchor;
+    void *volatile anchor = se_xbox360_jit_pool_anchor;
     (void)anchor;
     void *base = NULL;
     size_t bytes = 0;

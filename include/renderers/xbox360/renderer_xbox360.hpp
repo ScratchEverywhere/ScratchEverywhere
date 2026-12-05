@@ -11,7 +11,6 @@
 #include <xsdk/shader.h>
 #include <xsdk/texture.h>
 
-
 class SE_EXPORT Renderer_Xbox360 final : public Renderer {
     WindowXbox360 *surface_ = nullptr;
     SpeechManagerXbox360 *speechManager_ = nullptr;
@@ -71,7 +70,6 @@ class SE_EXPORT Renderer_Xbox360 final : public Renderer {
     void pushPenQuad(const PenVertex &v0, const PenVertex &v1, const PenVertex &v2, const PenVertex &v3);
     void addPenCircle(float cx, float cy, float radius, float r, float g, float b, float a, unsigned segments);
     void fillRect(int left, int top, int w, int h, uint8_t colorR, uint8_t colorG, uint8_t colorB, uint8_t colorA);
-    [[noreturn]] void unsupported(const char *feature);
 
   public:
     Renderer_Xbox360();

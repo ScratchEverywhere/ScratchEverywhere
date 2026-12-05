@@ -69,7 +69,7 @@ bool rendererImplementsPenColorSensing() {
     case Renderers::GDI:
     case Renderers::Xbox360:
         return true;
-    case Renderers::Citro2D:  // samplePenColor inherits default false
+    case Renderers::Citro2D: // samplePenColor inherits default false
     case Renderers::GL2D:
     case Renderers::Headless:
     case Renderers::Flatland:
@@ -113,8 +113,8 @@ bool rendererImplementsBrightnessEffect() {
     case Renderers::Citro2D:
     case Renderers::Xbox360:
         return true;
-    case Renderers::OpenGL:   // fixed-function glColor4f path ignores brightness
-    case Renderers::SDL1:     // TODO comment in image_sdl1.cpp
+    case Renderers::OpenGL: // fixed-function glColor4f path ignores brightness
+    case Renderers::SDL1:   // TODO comment in image_sdl1.cpp
     case Renderers::GDI:
     case Renderers::GL2D:
     case Renderers::Headless:
@@ -254,7 +254,7 @@ BOOL_FN(a_bytecode, Scratch::useBytecode)
 
 #ifdef SE_JIT
 BOOL_FN(c_jit, true)
-BOOL_FN(a_jit, Scratch::useBytecode && BytecodeJit::enabled())
+BOOL_FN(a_jit, Scratch::useBytecode &&BytecodeJit::enabled())
 #else
 BOOL_FN(c_jit, false)
 BOOL_FN(a_jit, false)
@@ -262,7 +262,7 @@ BOOL_FN(a_jit, false)
 
 #if defined(SE_JIT) && defined(JIT_BACKGROUND_COMPILE)
 BOOL_FN(c_jit_bg, true)
-BOOL_FN(a_jit_bg, Scratch::useBytecode && BytecodeJit::enabled())
+BOOL_FN(a_jit_bg, Scratch::useBytecode &&BytecodeJit::enabled())
 #else
 BOOL_FN(c_jit_bg, false)
 BOOL_FN(a_jit_bg, false)

@@ -75,18 +75,18 @@ UdpSocketOps defaultPosixSocketOps() {
 
 const char *udpTracePrefix(UdpTraceLevel level) {
     switch (level) {
-        case UdpTraceLevel::Log:
-            return "<LOG>";
-        case UdpTraceLevel::Warning:
-            return "<WARN>";
-        case UdpTraceLevel::Error:
-            return "<ERR>";
-        case UdpTraceLevel::Critical:
-            return "<CRIT>";
-        case UdpTraceLevel::Fatal:
-            return "<FATAL>";
-        case UdpTraceLevel::Raw:
-            return "";
+    case UdpTraceLevel::Log:
+        return "<LOG>";
+    case UdpTraceLevel::Warning:
+        return "<WARN>";
+    case UdpTraceLevel::Error:
+        return "<ERR>";
+    case UdpTraceLevel::Critical:
+        return "<CRIT>";
+    case UdpTraceLevel::Fatal:
+        return "<FATAL>";
+    case UdpTraceLevel::Raw:
+        return "";
     }
     return "<LOG>";
 }

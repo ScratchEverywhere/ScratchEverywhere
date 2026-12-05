@@ -1,4 +1,3 @@
-#include <cstddef>
 #include "costume_shaders_xbox360.hpp"
 #include "gpu_state_cache_xbox360.hpp"
 #include "gpu_stats_xbox360.hpp"
@@ -7,6 +6,7 @@
 #include "texture_shaders_xbox360.hpp"
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdio>
 #include <cstring>
 #include <input.hpp>
@@ -260,11 +260,6 @@ bool Renderer_Xbox360::appShouldRun() {
     surface_->pollEvents();
     return !OS::toExit && !surface_->shouldClose();
 }
-[[noreturn]] void Renderer_Xbox360::unsupported(const char *feature) {
-    const std::string message = std::string("Xbox 360 renderer does not support ") + feature;
-    Log::logError(message);
-    throw std::logic_error(message);
-}
 void Renderer_Xbox360::releasePen() {
     if (!penInitialized_ && !penQuadVerts_ && !penDrawVerts_) return;
     if (!NT_SUCCESS(timedGpuWait(xsdk_gpu_fence(), 5000))) {
@@ -290,7 +285,8 @@ void Renderer_Xbox360::releasePen() {
     penReadbackRowEnd_ = -1;
     penInitialized_ = false;
     penTargetActive_ = false;
-    for (bool &used : penQuadUsed_) used = false;
+    for (bool &used : penQuadUsed_)
+        used = false;
     penQuadSlot_ = 0;
     penDrawUsed_ = false;
 }

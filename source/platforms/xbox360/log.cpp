@@ -64,7 +64,8 @@ void trimToken(char *s) {
         s[--len] = '\0';
     }
     size_t start = 0;
-    while (s[start] == ' ' || s[start] == '\t') ++start;
+    while (s[start] == ' ' || s[start] == '\t')
+        ++start;
     if (start > 0) std::memmove(s, s + start, len - start + 1);
 }
 

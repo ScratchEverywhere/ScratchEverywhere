@@ -6,7 +6,8 @@ namespace Xbox360 {
 /// Packet-aware controller snapshot cache shared between window polling and engine input.
 /// Retains the last published state when XamInputGetState reports an unchanged packet_number,
 /// preventing transient same-packet reads from synthesizing false button releases.
-template <typename State> class ControllerCache {
+template <typename State>
+class ControllerCache {
     State state_{};
     uint32_t lastStatus_ = UINT32_MAX;
     bool connected_ = false;
