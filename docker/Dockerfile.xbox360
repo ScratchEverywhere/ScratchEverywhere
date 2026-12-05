@@ -44,20 +44,10 @@ RUN git init -q /opt/catalog && \
     git -C /opt/catalog checkout -q --detach FETCH_HEAD && \
     bash /opt/catalog/bundle.sh /opt/catalog.cmake
 COPY . .
-ARG SE_BUILD_COMMIT
-ARG SE_BUILD_CHANNEL=nightly
-ARG SE_BUILD_VARIANT=production
 ARG SE_DIAGNOSTIC_HOST=
 ARG SE_DIAGNOSTIC_PORT=18195
-ENV SE_BUILD_COMMIT=${SE_BUILD_COMMIT} SE_BUILD_CHANNEL=${SE_BUILD_CHANNEL} SE_BUILD_VARIANT=${SE_BUILD_VARIANT}
 RUN <<'SH'
 set -eu
-test -n "$SE_BUILD_COMMIT"
-case "$SE_BUILD_VARIANT" in
-    production) test -z "$SE_DIAGNOSTIC_HOST" ;;
-    diagnostic) test -n "$SE_DIAGNOSTIC_HOST" ;;
-    *) echo 'SE_BUILD_VARIANT must be production or diagnostic' >&2; exit 1 ;;
-esac
 cmake -S . -B build-xbox360 -G Ninja \
     -DCMAKE_TOOLCHAIN_FILE=cmake/xbox360-toolchain.cmake \
     -DCMAKE_BUILD_TYPE=Release \
@@ -65,7 +55,6 @@ cmake -S . -B build-xbox360 -G Ninja \
     '-DCMAKE_CXX_FLAGS_RELEASE=-O3 -DNDEBUG -g' \
     -DCATALOG_BOOTSTRAP_URL=file:///opt/catalog.cmake -DCATALOG_BOOTSTRAP_UPDATE=NEVER \
     -DCATALOG_CACHE_DIR=/app/build-xbox360/.cache/catalog \
-    -DSE_BUILD_COMMIT="$SE_BUILD_COMMIT" -DSE_BUILD_CHANNEL="$SE_BUILD_CHANNEL" \
     -DSE_XBOX360_TRACE_LOG_HOST="$SE_DIAGNOSTIC_HOST" -DSE_XBOX360_TRACE_LOG_PORT="$SE_DIAGNOSTIC_PORT"
 cmake --build build-xbox360 -j "$JOBS"
 SH
@@ -139,9 +128,10 @@ compiler_match = re.search(r'set\(CMAKE_CXX_COMPILER "([^"]+)"\)', compiler_file
 if compiler_match is None:
     raise RuntimeError('Missing configured C++ compiler path')
 compiler = compiler_match.group(1)
+source_revision = subprocess.run(['git','rev-parse','HEAD'], cwd=root, capture_output=True, text=True)
 manifest = {
-    'source_commit':os.environ['SE_BUILD_COMMIT'], 'variant':os.environ['SE_BUILD_VARIANT'],
-    'channel':os.environ['SE_BUILD_CHANNEL'], 'hardware_validation':'pending',
+    'source_commit':source_revision.stdout.strip() if source_revision.returncode == 0 else None,
+    'hardware_validation':'pending',
     'sdk':{'commit':subprocess.check_output(['git','-C',str(sdk),'rev-parse','HEAD'],text=True).strip(),
            'submodules':subprocess.check_output(['git','-C',str(sdk),'submodule','status','--recursive'],text=True).splitlines(),
            'libxsdk_sha256':hashlib.sha256((sdk / 'build/libxsdk.a').read_bytes()).hexdigest(),
