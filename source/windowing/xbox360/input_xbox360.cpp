@@ -8,6 +8,9 @@
 #include <windowing/xbox360/window_xbox360.hpp>
 #include <xsdk/thread.h>
 #include <xsdk/xam.h>
+#ifdef ENABLE_MENU
+#include <menuManager.hpp>
+#endif
 
 bool InputDeviceXbox360::hasConnectedGamepad() {
     const WindowXbox360 *window = WindowXbox360::active();
@@ -22,6 +25,13 @@ void InputDeviceXbox360::getInput() {
     cursorClock_.start();
     Input::leftJoystick = {0, 0};
     Input::rightJoystick = {0, 0};
+    if (textInputActive_) {
+        // Open outside UI callbacks so the builder can finish its current update first.
+        Input::inputText = openSoftwareKeyboard(textInputHint_.c_str());
+        endTextInput();
+        cursorActive_ = false;
+        return;
+    }
     const WindowXbox360 *window = WindowXbox360::active();
     if (!window || !window->hasConnectedGamepad()) {
         cursorActive_ = false;
@@ -70,7 +80,11 @@ void InputDeviceXbox360::getInput() {
     if (pad.left_trigger > 30) Input::buttonPress("LT");
     if (pad.right_trigger > 30) Input::buttonPress("RT");
 
-    if (pad.buttons & INPUT_GAMEPAD_LEFT_SHOULDER) {
+    bool projectInput = true;
+#ifdef ENABLE_MENU
+    projectInput = MenuManager::currentMenu == MenuId::Ingame;
+#endif
+    if (projectInput && (pad.buttons & INPUT_GAMEPAD_LEFT_SHOULDER)) {
         if (!cursorActive_) {
             cursorX_ = float(Input::mousePointer.x);
             cursorY_ = float(Input::mousePointer.y);
@@ -98,6 +112,18 @@ void InputDeviceXbox360::getInput() {
     if (!Input::inputKeys.empty()) Input::inputKeys.push_back("any");
     BlockExecutor::executeKeyHats();
     BlockExecutor::doSpriteClicking();
+}
+
+void InputDeviceXbox360::startTextInput(const std::string &hintText, bool) {
+    textInputHint_ = hintText;
+    textInputActive_ = true;
+}
+
+bool InputDeviceXbox360::isTextInputActive() { return textInputActive_; }
+
+void InputDeviceXbox360::endTextInput() {
+    textInputActive_ = false;
+    textInputHint_.clear();
 }
 
 std::string InputDeviceXbox360::openSoftwareKeyboard(const char *hintText) {
