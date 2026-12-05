@@ -796,7 +796,9 @@ if(WIN32 AND (SE_DOWNLOAD OR SE_CLOUDVARS))
 endif()
 
 if(SE_DECTALK)
-	set(SE_DECTALK_BACKEND_VALID_OPTIONS sharpvox dectalkmini)
+	if(NOT DEFINED SE_DECTALK_BACKEND_VALID_OPTIONS)
+		set(SE_DECTALK_BACKEND_VALID_OPTIONS sharpvox dectalkmini)
+	endif()
 	set(SE_DECTALK_BACKEND_PRIORITY sharpvox dectalkmini)
 	set_preferred_cache_var(SE_DECTALK_BACKEND "${SE_DECTALK_BACKEND_PRIORITY}" "${SE_DECTALK_BACKEND_VALID_OPTIONS}" "Which DECTalk implementation to use for local TTS, SharpVox is an independent implementation free of the licensing issues of dectalkmini.")
 
