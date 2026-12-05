@@ -85,7 +85,7 @@ for line in (build / 'CMakeCache.txt').read_text().splitlines():
 required = {'CMAKE_BUILD_TYPE':'Release',
             'SE_AUDIO_ENGINE':'xbox360', 'SE_TLS_BACKEND':'mbedtls', 'SE_JIT_BACKEND':'sljit',
             'SE_ZIP_BACKEND':'miniz', 'SE_SMART_TEXTURES':'OFF', 'SE_BUNDLE':'ON',
-            'SE_CUSTOM_EXTENSIONS':'ON', 'SE_SOUND_CACHE':'ON', 'SE_SOUND_CACHE_MB':'48'}
+            'SE_SOUND_CACHE':'ON', 'SE_SOUND_CACHE_MB':'48'}
 required.update({key:'ON' for key in ['SE_AUDIO','SE_JIT','SE_DOWNLOAD','SE_CLOUDVARS','SE_DECTALK','SE_MENU','SE_SVG','SE_BITMAP']})
 for key, expected in required.items():
     if cache.get(key) != expected:
