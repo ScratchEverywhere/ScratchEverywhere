@@ -66,5 +66,15 @@
   "ui.controls.none": "¡No se encontraron controles en el proyecto!",
   "ui.settings.onScreenControls": "Controles en pantalla",
   "ui.settings.auto": "AUTO",
-  "ui.settings.safeArea": "Ajustar área segura de pantalla"
+  "ui.settings.safeArea": "Ajustar área segura de pantalla",
+  "ui.safeArea.directions": "Ajusta el área segura hasta que todos los cuadros sean totalmente visibles.",
+  "ui.pause.unpause": "Reanudar proyecto",
+  "ui.popup.jsRemote": "Este proyecto pretende descargar y ejecutar {count} extensión(es) de JavaScript desde: {hosts}. Permítelo solo si confías en estas direcciones.",
+  "ui.popup.jsNetwork": "Las extensiones de JavaScript en este proyecto (que comienzan con \"{name}\") requieren acceso a la red. Podrán enviar y recibir datos a través de internet.",
+  "ui.popup.accept": "Aceptar",
+  "ui.popup.cancel": "Cancelar",
+  "ui.popup.ok": "De acuerdo",
+  "ui.popup.allowAll": "Permitir todo",
+  "ui.popup.deny": "Denegar",
+  "ui.popup.alwaysAllowAll": "Permitir siempre todo"
 }
