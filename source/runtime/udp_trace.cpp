@@ -163,8 +163,7 @@ bool isAggregateTelemetryMessage(UdpTraceLevel level, const char *message) {
         return true;
     }
     if (!message || message[0] == '\0') return false;
-    return startsWith(message, "[TexMgr:") ||
-           startsWith(message, "[XenosStats:") ||
+    return startsWith(message, "[XenosStats:") ||
            startsWith(message, "[Telemetry]") ||
            startsWith(message, "[Telemetry:") ||
            startsWith(message, "[PROJECT]") ||
