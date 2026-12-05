@@ -43,8 +43,8 @@ void Image_GX2::render(ImageRenderParams &params) {
     const bool centered = params.centered;
     const bool flip = params.flip;
 
-    const float scaleX = flip ? -std::abs(params.scale) : std::abs(params.scale);
-    const float scaleY = params.scale;
+    const float scaleX = (flip ? -std::abs(params.scale) : std::abs(params.scale)) * params.stretchX;
+    const float scaleY = params.scale * params.stretchY;
 
     int renderWidth, renderHeight;
     float u0 = 0.0f, v0 = 0.0f, u1 = 1.0f, v1 = 1.0f;

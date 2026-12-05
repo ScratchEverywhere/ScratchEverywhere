@@ -26,8 +26,8 @@ void Image_SDL3::render(ImageRenderParams &params) {
     const bool &centered = params.centered;
     SDL_FlipMode flip = params.flip ? SDL_FLIP_HORIZONTAL : SDL_FLIP_NONE;
 
-    const float floatW = imgData.width / imgData.scale * scale;
-    const float floatH = imgData.height / imgData.scale * scale;
+    const float floatW = imgData.width / imgData.scale * scale * params.stretchX;
+    const float floatH = imgData.height / imgData.scale * scale * params.stretchY;
     const float floatX = centered ? x - (floatW / 2.0f) : x;
     const float floatY = centered ? y - (floatH / 2.0f) : y;
 

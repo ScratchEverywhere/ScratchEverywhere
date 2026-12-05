@@ -108,8 +108,8 @@ void Renderer_Flatland::renderSprites() {
         flatland::SpriteTransform transform;
         transform.x = info.renderX;
         transform.y = info.renderY;
-        transform.width = image->getExactWidth() * info.renderScaleY * (flip ? -1.0 : 1.0);
-        transform.height = image->getExactHeight() * info.renderScaleY;
+        transform.width = image->getExactWidth() * info.renderScaleY * (std::abs(sprite->stretchX) * 0.01f) * (flip ? -1.0 : 1.0);
+        transform.height = image->getExactHeight() * info.renderScaleY * (std::abs(sprite->stretchY) * 0.01f);
         transform.rotation = Math::radiansToDegrees(info.renderRotation);
         transform.layer = ++layer;
 

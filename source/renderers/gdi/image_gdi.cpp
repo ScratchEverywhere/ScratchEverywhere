@@ -13,8 +13,8 @@ void Image_GDI::render(ImageRenderParams &params) {
 void Image_GDI::render(ImageRenderParams &params, HDC hDC) {
     POINT p[3];
     int i;
-    float renderWidth = this->imgData.width / this->imgData.scale * params.scale;
-    float renderHeight = this->imgData.height / this->imgData.scale * params.scale;
+    float renderWidth = this->imgData.width / this->imgData.scale * params.scale * params.stretchX;
+    float renderHeight = this->imgData.height / this->imgData.scale * params.scale * params.stretchY;
     float c = cos(params.rotation);
     float s = sin(params.rotation);
 

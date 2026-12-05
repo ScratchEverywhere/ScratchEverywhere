@@ -14,6 +14,9 @@
 #include <whb/sdcard.h>
 #endif
 
+#ifdef ENABLE_JS_EXTENSIONS
+#include <jsext/manager.hpp>
+#endif
 #ifdef ENABLE_CUSTOM_EXTENSIONS
 #include <extensions/interface.hpp>
 #include <extensions/meta.hpp>
@@ -29,9 +32,9 @@
 #ifdef ENABLE_CLOUDVARS
 #include <ctime>
 #include <net/cloud.hpp>
-#include <version_config.h>
 #include <random>
 #include <sstream>
+#include <version_config.h>
 
 const uint64_t FNV_PRIME_64 = 1099511628211ULL;
 const uint64_t FNV_OFFSET_BASIS_64 = 14695981039346656037ULL;
@@ -126,6 +129,11 @@ std::unordered_map<std::string, std::string> &Parser::getShadowBlocks() {
     return shadowBlocks;
 }
 
+std::unordered_map<std::string, int> &Parser::getBranchBlocks() {
+    static std::unordered_map<std::string, int> branchBlocks;
+    return branchBlocks;
+}
+
 void Parser::loadUsernameFromSettings() {
     Scratch::customUsername = "Player";
     Scratch::useCustomUsername = false;
@@ -176,7 +184,7 @@ static constexpr std::array<std::string_view, 13> builtInExtensions = {"music", 
 
 bool Parser::loadExtensions(const nlohmann::json &json) {
     bool hasNativeExts = false;
-#if defined(ENABLE_NATIVE_EXTENSIONS) || defined(ENABLE_CUSTOM_EXTENSIONS)
+#if defined(ENABLE_NATIVE_EXTENSIONS) || defined(ENABLE_CUSTOM_EXTENSIONS) || defined(ENABLE_JS_EXTENSIONS)
     const std::string folder = OS::getScratchFolderLocation() + "extensions/";
 
 #ifdef __APPLE__
@@ -185,6 +193,18 @@ bool Parser::loadExtensions(const nlohmann::json &json) {
     constexpr const char *libraryExtension = ".so";
 #endif
     if (!json.contains("extensions")) return false;
+#ifdef ENABLE_JS_EXTENSIONS
+    if (json.contains("extensionURLs") && json["extensionURLs"].is_object()) {
+        std::vector<std::string> remoteUrls;
+        for (const std::string &targetID : json["extensions"]) {
+            if (std::find(builtInExtensions.begin(), builtInExtensions.end(), targetID) != builtInExtensions.end()) continue;
+            if (!json["extensionURLs"].contains(targetID) || !json["extensionURLs"][targetID].is_string() || jsext::existsLocally(targetID)) continue;
+            const std::string url = json["extensionURLs"][targetID].get<std::string>();
+            if (url.compare(0, 8, "https://") == 0 || url.compare(0, 7, "http://") == 0) remoteUrls.push_back(url);
+        }
+        if (!remoteUrls.empty()) jsext::approveRemoteUrls(remoteUrls);
+    }
+#endif
     for (const std::string &targetID : json["extensions"]) {
         if (std::find(builtInExtensions.begin(), builtInExtensions.end(), targetID) != builtInExtensions.end()) continue;
 
@@ -199,6 +219,12 @@ bool Parser::loadExtensions(const nlohmann::json &json) {
                 hasNativeExts = true;
             }
             continue;
+        }
+#endif
+#ifdef ENABLE_JS_EXTENSIONS
+        if (jsext::loadById(targetID)) continue;
+        if (json.contains("extensionURLs") && json["extensionURLs"].is_object() && json["extensionURLs"].contains(targetID) && json["extensionURLs"][targetID].is_string()) {
+            if (jsext::loadFromUrl(targetID, json["extensionURLs"][targetID].get<std::string>())) continue;
         }
 #endif
 #ifdef ENABLE_CUSTOM_EXTENSIONS

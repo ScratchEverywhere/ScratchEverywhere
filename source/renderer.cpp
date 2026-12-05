@@ -527,8 +527,8 @@ void Render::calculateRenderPosition(Sprite *sprite, const bool isSVG) {
                 scale *= 2.0f;
             }
 
-            offsetX *= scale;
-            offsetY *= scale;
+            offsetX *= scale * (sprite->stretchX * 0.01f);
+            offsetY *= scale * (sprite->stretchY * 0.01f);
 
             // Offset based on rotation
             if (sprite->renderInfo.renderRotation != 0.0f) {

@@ -26,7 +26,11 @@ struct WebSocketState {
     bool networkHeld = false;
 
     SE_Mutex sendMutex;
-    std::deque<std::string> sendQueue;
+    std::deque<std::pair<bool, std::string>> sendQueue; // {binary, payload}
+
+    std::atomic<bool> closeReceived{false};
+    uint16_t closeStatus = 1005;
+    std::string closeText;
 
     int readTimeoutMs = 0;
     bool failed = false;
@@ -71,7 +75,12 @@ static int genmaskCallback(wslay_event_context_ptr, uint8_t *buf, size_t len, vo
 
 static void msgCallback(wslay_event_context_ptr, const struct wslay_event_on_msg_recv_arg *arg, void *user) {
     auto *s = static_cast<WebSocketState *>(user);
-    if (WSLAY_CONNECTION_CLOSE == arg->opcode) return;
+    if (WSLAY_CONNECTION_CLOSE == arg->opcode) {
+        s->closeStatus = arg->status_code ? arg->status_code : 1005;
+        s->closeText.assign(reinterpret_cast<const char *>(arg->msg), arg->msg_length);
+        s->closeReceived = true;
+        return;
+    }
     if (arg->opcode != WSLAY_TEXT_FRAME && arg->opcode != WSLAY_BINARY_FRAME) return;
     if (s->handler) s->handler(std::string(reinterpret_cast<const char *>(arg->msg), arg->msg_length), arg->opcode == WSLAY_BINARY_FRAME);
 }
@@ -93,6 +102,18 @@ void WebSocket::onMessage(MessageHandler handler) {
     state->handler = std::move(handler);
 }
 
+bool WebSocket::receivedClose() const {
+    return state->closeReceived.load();
+}
+
+uint16_t WebSocket::closeCode() const {
+    return state->closeStatus;
+}
+
+const std::string &WebSocket::closeReason() const {
+    return state->closeText;
+}
+
 bool WebSocket::isOpen() const {
     return state->open.load();
 }
@@ -106,6 +127,9 @@ bool WebSocket::connect(const std::string &urlStr, const std::vector<std::string
     close();
     state->error.clear();
     state->failed = false;
+    state->closeReceived = false;
+    state->closeStatus = 1005;
+    state->closeText.clear();
 
     NetUrl url;
     if (!NetUrl::parse(urlStr, url) || (url.scheme != "ws" && url.scheme != "wss")) {
@@ -223,7 +247,15 @@ bool WebSocket::connect(const std::string &urlStr, const std::vector<std::string
 bool WebSocket::sendText(const std::string &message) {
     if (!state->open.load()) return false;
     state->sendMutex.lock();
-    state->sendQueue.push_back(message);
+    state->sendQueue.emplace_back(false, message);
+    state->sendMutex.unlock();
+    return true;
+}
+
+bool WebSocket::sendBinary(const std::string &message) {
+    if (!state->open.load()) return false;
+    state->sendMutex.lock();
+    state->sendQueue.emplace_back(true, message);
     state->sendMutex.unlock();
     return true;
 }
@@ -232,12 +264,13 @@ bool WebSocket::pump(int timeoutMs) {
     if (!state->open.load()) return false;
 
     state->sendMutex.lock();
-    std::deque<std::string> pending;
+    std::deque<std::pair<bool, std::string>> pending;
     pending.swap(state->sendQueue);
     state->sendMutex.unlock();
-    for (const std::string &text : pending) {
+    for (const auto &entry : pending) {
+        const std::string &text = entry.second;
         wslay_event_msg msg;
-        msg.opcode = WSLAY_TEXT_FRAME;
+        msg.opcode = entry.first ? WSLAY_BINARY_FRAME : WSLAY_TEXT_FRAME;
         msg.msg = reinterpret_cast<const uint8_t *>(text.data());
         msg.msg_length = text.size();
         wslay_event_queue_msg(state->ctx, &msg);

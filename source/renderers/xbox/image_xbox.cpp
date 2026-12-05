@@ -1,3 +1,4 @@
+#include <extension_assets.hpp>
 #include <sb2_bitmap_layers.hpp>
 #include "image_xbox.hpp"
 #include "nonstd/expected.hpp"
@@ -486,8 +487,8 @@ void Image_Xbox::renderTiled(ImageRenderParams &params, bool gpuHue) {
     const uint8_t alpha = static_cast<uint8_t>(opacity * 255);
     if (alpha == 0) return;
 
-    float renderW = (imgData.width / imgData.scale) * scale;
-    float renderH = (imgData.height / imgData.scale) * scale;
+    float renderW = (imgData.width / imgData.scale) * scale * params.stretchX;
+    float renderH = (imgData.height / imgData.scale) * scale * params.stretchY;
     float renderX = params.centered ? (x - renderW / 2.0f) : x;
     float renderY = params.centered ? (y - renderH / 2.0f) : y;
 
@@ -2802,8 +2803,8 @@ void Image_Xbox::render(ImageRenderParams &params) {
     const uint8_t alpha = static_cast<uint8_t>(opacity * 255);
     if (alpha == 0) return;
 
-    float renderW = (imgData.width / imgData.scale) * scale;
-    float renderH = (imgData.height / imgData.scale) * scale;
+    float renderW = (imgData.width / imgData.scale) * scale * params.stretchX;
+    float renderH = (imgData.height / imgData.scale) * scale * params.stretchY;
     float renderX = params.centered ? (x - renderW / 2.0f) : x;
     float renderY = params.centered ? (y - renderH / 2.0f) : y;
 
@@ -3263,6 +3264,7 @@ bool Image_Xbox::loadFromCache(const std::string &cachePath) {
 }
 
 static void *extractProjectAsset(const std::string &assetName, size_t &outSize) {
+    if (void *extra = ExtensionAssets::copyToHeap(assetName, &outSize)) return extra;
     if (Unzip::loader) {
         void *data = Unzip::loader->getAsset(assetName, &outSize);
         if (data) return data;

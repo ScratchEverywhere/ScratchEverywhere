@@ -9,8 +9,8 @@
 void Image_D3D9::render(ImageRenderParams &params) {
     TEXVERTEX v[4];
     int i;
-    float renderWidth = this->imgData.width / this->imgData.scale * params.scale;
-    float renderHeight = this->imgData.height / this->imgData.scale * params.scale;
+    float renderWidth = this->imgData.width / this->imgData.scale * params.scale * params.stretchX;
+    float renderHeight = this->imgData.height / this->imgData.scale * params.scale * params.stretchY;
     float c = cos(params.rotation);
     float s = sin(params.rotation);
     const float opacity = params.opacity;

@@ -85,6 +85,17 @@ class SE_EXPORT Scratch {
     static bool isColliding(const std::string &collisionType, Sprite *currentSprite, Sprite *targetSprite = nullptr, const std::string &targetName = "");
     static void switchCostume(Sprite *sprite, double costumeIndex);
     static void setDirection(Sprite *sprite, double direction);
+
+    static void setSize(Sprite *sprite, double percent);
+
+    static void setStageSize(int width, int height);
+    static void setFramerate(int fps);
+    static void setHighQualityPen(bool enabled);
+
+    static Sprite *createClone(Sprite *original);
+    static void deleteClone(Sprite *clone);
+
+    static void deleteSprite(Sprite *sprite);
     static void sortSprites();
     static void moveLayer(Sprite *s, int layers);
 

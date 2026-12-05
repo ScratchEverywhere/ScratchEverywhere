@@ -145,14 +145,18 @@ Result request(const NetUrl &url, const HttpSink &sink, HttpResponse &response, 
         return Result::Failed;
     }
 
-    std::string req = "GET " + url.path + " HTTP/1.1\r\n";
+    std::string req = options.method + " " + url.path + " HTTP/1.1\r\n";
     req += "Host: " + url.hostHeader() + "\r\n";
     req += "User-Agent: " + options.userAgent + "\r\n";
     req += "Accept: */*\r\n";
     req += "Connection: close\r\n";
     for (const auto &h : options.headers)
         req += h.first + ": " + h.second + "\r\n";
+    if (!options.body.empty() || options.method == "POST" || options.method == "PUT" || options.method == "PATCH") {
+        req += "Content-Length: " + std::to_string(options.body.size()) + "\r\n";
+    }
     req += "\r\n";
+    req += options.body;
 
     if (stream.write(req.data(), req.size(), options.timeoutMs) < 0) {
         response.error = "Failed to send request";
@@ -205,10 +209,12 @@ Result request(const NetUrl &url, const HttpSink &sink, HttpResponse &response, 
         }
     }
 
-    if (status < 200 || status >= 300) {
+    if (!options.acceptErrorStatus && (status < 200 || status >= 300)) {
         response.error = "HTTP " + std::to_string(status);
         return Result::Failed;
     }
+
+    if (options.method == "HEAD" || status == 204 || status == 304 || (status >= 100 && status < 200)) return Result::Done;
 
     bool ok;
     auto te = response.headers.find("transfer-encoding");
@@ -251,10 +257,11 @@ bool Http::get(const std::string &urlStr, const HttpSink &sink, HttpResponse &re
     }
 
     bool success = false;
+    HttpOptions currentOptions = options;
     for (int redirects = 0;; redirects++) {
         response.finalUrl = url.scheme + "://" + url.hostHeader() + url.path;
         std::string location;
-        Result r = request(url, sink, response, options, location);
+        Result r = request(url, sink, response, currentOptions, location);
         if (r == Result::Done) {
             success = true;
             break;
@@ -265,6 +272,15 @@ bool Http::get(const std::string &urlStr, const HttpSink &sink, HttpResponse &re
             response.error = "Too many redirects";
             break;
         }
+        if (response.status == 303 || ((response.status == 301 || response.status == 302) && currentOptions.method == "POST")) {
+            if (currentOptions.method != "HEAD") currentOptions.method = "GET";
+            currentOptions.body.clear();
+            for (auto it = currentOptions.headers.begin(); it != currentOptions.headers.end();) {
+                const std::string name = toLower(it->first);
+                it = (name == "content-type" || name == "content-length") ? currentOptions.headers.erase(it) : it + 1;
+            }
+        }
+
         bool ok;
         const NetUrl next = url.resolve(location, &ok);
         if (!ok || (next.scheme != "http" && next.scheme != "https")) {

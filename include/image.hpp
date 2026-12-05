@@ -23,6 +23,8 @@ struct SE_EXPORT ImageRenderParams {
     float x = 0.0f;
     float y = 0.0f;
     float scale = 1.0f;
+    float stretchX = 1.0f;
+    float stretchY = 1.0f;
     bool centered = true;
     float opacity = 1.0f;
     int brightness = 0;
