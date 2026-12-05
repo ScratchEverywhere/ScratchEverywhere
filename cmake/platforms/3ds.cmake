@@ -5,14 +5,16 @@ set(SE_AUDIO_ENGINE_VALID_OPTIONS "sdl2" "sdl3" "3ds")
 set(SE_AUDIO_ENGINE_DEFAULT "3ds")
 set(SE_DEPS_VALID_OPTIONS "fallback" "system")
 set(SE_LUA_BACKEND_VALID_OPTIONS "fallback" "lua51")
+set(SE_ALLOW_JS_EXTENSIONS ON)
 
 set(SE_CACHING_DEFAULT OFF)
 
 set(SE_ALLOW_BUNDLE ON)
 set(SE_ALLOW_CLOUDVARS ON)
 set(SE_ALLOW_DOWNLOAD ON)
-
-set(SE_FORCE_CLOUDVARS_SOURCE_CURL ON)
+set(SE_ALLOW_SOUND_CACHE OFF)
+set(SE_TLS_BACKEND_VALID_OPTIONS "mbedtls")
+set(SE_TLS_BACKEND_PRIORITY "mbedtls")
 
 set(SE_PLATFORM_DEFINITIONS "__3DS__")
 
@@ -44,7 +46,7 @@ macro(package_platform)
 		endif()
 		configure_file("${CMAKE_CURRENT_SOURCE_DIR}/gfx/3ds/makerom.rsf.in" "${CMAKE_CURRENT_BINARY_DIR}/makerom.rsf") # For setting the amount of ram
 		add_custom_command(TARGET scratch-everywhere POST_BUILD
-			COMMAND ${SE_BANNERTOOL} makebanner -i "${CMAKE_CURRENT_SOURCE_DIR}/gfx/3ds/banner.png" -a "${CMAKE_CURRENT_SOURCE_DIR}/gfx/3ds/banner.wav" -o "${CMAKE_CURRENT_BINARY_DIR}/banner.bnr"
+			COMMAND ${SE_BANNERTOOL} makebanner -ci "${CMAKE_CURRENT_SOURCE_DIR}/gfx/3ds/banner.cgfx" -a "${CMAKE_CURRENT_SOURCE_DIR}/gfx/3ds/banner.wav" -o "${CMAKE_CURRENT_BINARY_DIR}/banner.bnr"
 			COMMAND ${SE_BANNERTOOL} makesmdh -s "${SE_APP_NAME}" -l "${SE_APP_DESCRIPTION}" -p "${SE_APP_AUTHOR}" -i "${CMAKE_CURRENT_SOURCE_DIR}/gfx/icon.png" -o "${CMAKE_CURRENT_BINARY_DIR}/icon.smdh"
 			COMMAND	${SE_MAKEROM} -f "cia" -o "${CMAKE_CURRENT_BINARY_DIR}/${SE_OUTPUT_NAME}.cia" -elf "${CMAKE_CURRENT_BINARY_DIR}/${SE_OUTPUT_NAME}.elf" -rsf "${CMAKE_CURRENT_BINARY_DIR}/makerom.rsf" -banner "${CMAKE_CURRENT_BINARY_DIR}/banner.bnr" -icon "${CMAKE_CURRENT_BINARY_DIR}/icon.smdh" -target t -exefslogo
 			COMMENT "Building ${SE_OUTPUT_NAME}.cia..."

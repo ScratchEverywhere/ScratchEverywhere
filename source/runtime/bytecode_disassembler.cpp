@@ -447,7 +447,7 @@ void appendOperandDetail(std::ostringstream &out, const BytecodeChunk &chunk, co
                 const BytecodePositionalFn &fn = link->positional[instr.a];
                 if (fn.nn_n || fn.n_n || fn.b_b || fn.bb_b || fn.ss_s || fn.ss_b || fn.s_n || fn.ns_s ||
                     fn.voidFn || fn.n_void || fn.nn_void || fn.s_void || fn.sn_void || fn.c_void ||
-                    fn.spriteS_n || fn.spriteS_b || fn.sprite_n || fn.sprite_b || fn.sprite_s || fn.v_void || fn.v_b || fn.spriteSS_v) out << " [positional fast path]";
+                    fn.spriteS_n || fn.spriteS_b || fn.sprite_n || fn.sprite_b || fn.sprite_s || fn.v_void || fn.v_b || fn.spriteV_b || fn.spriteSS_v) out << " [positional fast path]";
             }
         }
         return;

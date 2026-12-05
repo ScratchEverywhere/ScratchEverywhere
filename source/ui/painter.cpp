@@ -1,0 +1,140 @@
+#include "painter.hpp"
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+
+namespace UI {
+
+void Painter::render(const Pool *pool) {
+    Renderer *renderer = Render::getGlobalRenderer();
+    Rect activeClip = {-1, -1, -1, -1};
+
+    for (uint16_t i = 0; i < pool->count; i++) {
+        const Element &e = pool->elements[i];
+        const Rect bounds = e.screenRect();
+        const Rect clip = pool->visibleArea(e.clipOwner);
+
+        if (isCulled(*pool, e, bounds, clip)) continue;
+
+        if (!(activeClip.x == clip.x && activeClip.y == clip.y && activeClip.w == clip.w && activeClip.h == clip.h)) {
+            renderer->setClip(clip.x, clip.y, clip.w, clip.h);
+            activeClip = clip;
+        }
+
+        switch (e.kind) {
+        case ElementKind::Box:
+            drawBox(renderer, e, bounds);
+            break;
+        case ElementKind::Text:
+            drawText(*pool, e, bounds);
+            break;
+        case ElementKind::Image:
+            drawImage(*pool, e, bounds);
+            break;
+        }
+    }
+
+    drawScrollbars(renderer, *pool);
+    renderer->clearClip();
+}
+
+bool Painter::isCulled(const Pool &pool, const Element &e, const Rect &bounds, const Rect &clip) {
+    if (e.parent == NONE)
+        return bounds.x + bounds.w < 0 || bounds.y + bounds.h < 0 || bounds.x > pool.viewport.w || bounds.y > pool.viewport.h;
+    return !bounds.overlaps(clip);
+}
+
+Color Painter::fade(const Element &e, Color &shown, Color target, uint32_t nowMs, float fadeMs) {
+    if (!e.hasShown || fadeMs <= 0.0f) {
+        shown = target;
+        return shown;
+    }
+
+    const float t = 1.0f - std::exp(-static_cast<float>(nowMs - e.shownAtMs) / fadeMs);
+    auto step = [t](uint8_t from, uint8_t to) {
+        const float v = static_cast<float>(from) + (static_cast<float>(to) - static_cast<float>(from)) * t;
+        const int next = static_cast<int>(std::lround(v));
+        if (next == from && from != to) return static_cast<uint8_t>(from + (to > from ? 1 : -1)); // don't stall on rounding
+        return static_cast<uint8_t>(next);
+    };
+    if (shown.a == 0) shown = {target.r, target.g, target.b, 0};
+    const Color rgb = (target.a == 0) ? shown : target;
+    shown = {step(shown.r, rgb.r), step(shown.g, rgb.g), step(shown.b, rgb.b), step(shown.a, target.a)};
+    return shown;
+}
+
+void Painter::fillBox(Renderer *renderer, const Rect &bounds, int grow, const Color &color, const CornerRadii &round) {
+    const int w = bounds.w + grow;
+    const int h = bounds.h + grow;
+    const int centerX = bounds.x + bounds.w / 2;
+    const int centerY = bounds.y + bounds.h / 2;
+
+    if (round.isZero()) renderer->drawBox(w, h, centerX, centerY, color.r, color.g, color.b, color.a);
+    else renderer->drawRoundedBox(w, h, centerX, centerY, round, color.r, color.g, color.b, color.a);
+}
+
+void Painter::drawBox(Renderer *renderer, const Element &e, const Rect &bounds) {
+    const Style &theme = Theme::get(e.style);
+    const StateStyle &style = theme.get(e.state);
+    const Color target = (e.style == StyleId::None || theme.tint) ? e.color : style.color;
+
+    const uint32_t nowMs = static_cast<uint32_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                                     std::chrono::steady_clock::now().time_since_epoch())
+                                                     .count());
+    const Color color = fade(e, e.shownColor, target, nowMs, theme.fadeMs);
+    const Color border = fade(e, e.shownBorder, style.borderColor, nowMs, theme.fadeMs);
+    e.shownAtMs = nowMs;
+    e.hasShown = true;
+    if (color.a == 0 && !(style.borderThickness > 0 && border.a > 0)) return;
+
+    if (style.borderThickness > 0) fillBox(renderer, bounds, style.borderThickness, border, style.round);
+    if (color.a > 0) fillBox(renderer, bounds, 0, color, style.round);
+}
+
+void Painter::drawText(const Pool &pool, const Element &e, const Rect &bounds) {
+    pool.texts[e.payloadId]->render(bounds.x, bounds.y);
+}
+
+void Painter::drawImage(const Pool &pool, const Element &e, const Rect &bounds) {
+    const ImageProps &props = pool.images[e.payloadId];
+
+    const auto it = pool.imageData.find(props.imagePath);
+    if (it == pool.imageData.end()) return;
+
+    ImageRenderParams params = {
+        .x = static_cast<float>(bounds.x) + static_cast<float>(bounds.w) / 2.0f,
+        .y = static_cast<float>(bounds.y) + static_cast<float>(bounds.h) / 2.0f,
+        .scale = props.scale,
+        .centered = true,
+    };
+    it->second->render(params);
+}
+
+void Painter::drawScrollbars(Renderer *renderer, const Pool &pool) {
+    for (uint16_t i = 0; i < pool.count; i++) {
+        const Element &e = pool.elements[i];
+        if (!(e.flags & Flag::ScrollY)) continue;
+
+        const ScrollState *state = pool.findScroll(e.id);
+        const int viewHeight = e.rect.h;
+        if (!state || viewHeight <= 0 || state->extentH <= viewHeight) continue; // nothing to scroll
+
+        const Rect bounds = e.screenRect();
+        const Rect clip = pool.visibleArea(e.clipOwner);
+        if (!bounds.overlaps(clip)) continue;
+
+        renderer->setClip(clip.x, clip.y, clip.w, clip.h);
+
+        const int maxScroll = state->extentH - viewHeight;
+        const int thumbHeight = std::min(viewHeight, std::max(SCROLLBAR_MIN_THUMB, viewHeight * viewHeight / state->extentH));
+        const int travel = viewHeight - thumbHeight;
+        const int thumbTop = bounds.y + (state->y * travel) / maxScroll;
+
+        const int centerX = bounds.x + bounds.w - SCROLLBAR_MARGIN - SCROLLBAR_WIDTH + SCROLLBAR_WIDTH / 2;
+        const int centerY = thumbTop + thumbHeight / 2;
+
+        renderer->drawRoundedBox(SCROLLBAR_WIDTH, thumbHeight, centerX, centerY, SCROLLBAR_WIDTH / 2, 156, 105, 156, 150);
+    }
+}
+
+} // namespace UI

@@ -26,4 +26,5 @@ class SE_EXPORT Image_SDL3 : public Image {
     void *getNativeTexture() override;
 
     nonstd::expected<void, std::string> refreshTexture() override;
+    bool setSmooth(bool on) override;
 };

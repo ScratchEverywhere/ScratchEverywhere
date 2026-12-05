@@ -27,6 +27,7 @@ class SE_EXPORT Image_C2D : public Image {
     void *getNativeTexture() override;
 
     nonstd::expected<void, std::string> refreshTexture() override;
+    bool setSmooth(bool on) override;
 
     void render(ImageRenderParams &params) override;
     void renderNineslice(double xPos, double yPos, double width, double height, double padding, bool centered = false) override;

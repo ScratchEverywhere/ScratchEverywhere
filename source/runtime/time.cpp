@@ -11,6 +11,8 @@
 #endif
 
 namespace {
+int64_t virtualUnixMs = -1;
+
 std::tm localCalendar() {
 #if defined(__XBOX__)
     // NXDK's localtime() is a stub returning nullptr. Use its implemented
@@ -27,6 +29,16 @@ std::tm localCalendar() {
     calendar.tm_year = now.wYear - 1900;
     return calendar;
 #else
+    if (virtualUnixMs >= 0) {
+        const time_t virtualTime = static_cast<time_t>(virtualUnixMs / 1000);
+        std::tm calendar{};
+#ifdef _WIN32
+        gmtime_s(&calendar, &virtualTime);
+#else
+        gmtime_r(&virtualTime, &calendar);
+#endif
+        return calendar;
+    }
     const time_t unixTime = time(nullptr);
     return *localtime(&unixTime);
 #endif
@@ -71,7 +83,7 @@ double TimeSE::getDaysSince2000() {
     constexpr int64_t epoch2000 = 125911584000000000LL; // 100 ns since 1601-01-01.
     return (ticks - epoch2000) / 864000000000.0;
 #else
-    const auto now = std::chrono::system_clock::now();
+    const auto now = virtualUnixMs >= 0 ? std::chrono::system_clock::time_point(std::chrono::milliseconds(virtualUnixMs)) : std::chrono::system_clock::now();
 
     static const auto start = [] {
         struct tm start_tm = {.tm_sec = 0, .tm_min = 0, .tm_hour = 0, .tm_mday = 1, .tm_mon = 0, .tm_year = 2000 - 1900};
@@ -82,4 +94,8 @@ double TimeSE::getDaysSince2000() {
 
     return millis / 86400000.0;
 #endif
+}
+
+void TimeSE::setVirtualUnixMs(int64_t unixMs) {
+    virtualUnixMs = unixMs;
 }

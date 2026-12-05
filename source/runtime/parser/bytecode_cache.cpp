@@ -577,8 +577,10 @@ void BytecodeCache::processSprite(Sprite *sprite, uint32_t blockOrdinalBase, uin
         return;
     }
 
+    const bool bypassCache = Parser::spriteUsesExtensionBranchBlocks(sprite);
+
     bool usedCache = false;
-    if (status_ == LoadStatus::Ok) {
+    if (status_ == LoadStatus::Ok && !bypassCache) {
         const uint32_t count = blockOrdinalEnd - blockOrdinalBase;
         for (CachedSpriteEntry &entry : entries_) {
             if (entry.consumed || entry.name != sprite->name) continue;

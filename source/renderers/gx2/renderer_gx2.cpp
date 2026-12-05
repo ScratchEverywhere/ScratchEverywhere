@@ -2,12 +2,16 @@
 #include "gx2_gfx.hpp"
 #include "image_gx2.hpp"
 #include "speech_manager_gx2.hpp"
+#include <gx2/registers.h>
 #include <log.hpp>
+#include <menuManager.hpp>
 #include <runtime.hpp>
 #include <window.hpp>
 
 #include <algorithm>
 #include <cmath>
+#include <unordered_map>
+#include <utility>
 #include <vector>
 
 #ifndef M_PI
@@ -133,10 +137,20 @@ static void appendSolidCircleTris(std::vector<float> &out, float cx, float cy, f
     const float twoPi = 2.0f * static_cast<float>(M_PI);
     float prevX = cx + radius, prevY = cy;
     out.reserve(out.size() + segments * 3 * 6);
+    static std::unordered_map<int, std::vector<std::pair<float, float>>> unitTables;
+    auto unitIt = unitTables.find(segments);
+    if (unitIt == unitTables.end()) {
+        std::vector<std::pair<float, float>> table(segments + 1);
+        for (int i = 1; i <= segments; ++i) {
+            float angle = i * twoPi / segments;
+            table[i] = {std::cos(angle), std::sin(angle)};
+        }
+        unitIt = unitTables.emplace(segments, std::move(table)).first;
+    }
+    const auto &unit = unitIt->second;
     for (int i = 1; i <= segments; ++i) {
-        float angle = i * twoPi / segments;
-        float curX = cx + std::cos(angle) * radius;
-        float curY = cy + std::sin(angle) * radius;
+        float curX = cx + unit[i].first * radius;
+        float curY = cy + unit[i].second * radius;
         out.insert(out.end(), {cx, cy, r, g, b, a,
                                prevX, prevY, r, g, b, a,
                                curX, curY, r, g, b, a});
@@ -557,38 +571,56 @@ void Renderer_GX2::drawBox(int w, int h, int x, int y,
                   proj);
 }
 
-void Renderer_GX2::drawRoundedBox(int w, int h, int x, int y, int radius,
+void Renderer_GX2::drawRoundedBox(int w, int h, int x, int y, const CornerRadii &radii,
                                   uint8_t colorR, uint8_t colorG, uint8_t colorB, uint8_t colorA) {
-    radius = std::clamp(radius, 0, std::min(w, h) / 2);
-    if (radius <= 0) {
+    if (w <= 0 || h <= 0) return;
+    if (radii.isZero()) {
         drawBox(w, h, x, y, colorR, colorG, colorB, colorA);
         return;
     }
 
-    const float left = x - w / 2.0f, right = x + w / 2.0f;
-    const float top = y - h / 2.0f, bottom = y + h / 2.0f;
-    const float r = static_cast<float>(radius);
+    const auto outline = Render::roundedBoxOutline(w, h, x, y, radii);
+    if (outline.size() < 3) return;
+
     const float cr = colorR / 255.0f, cg = colorG / 255.0f, cb = colorB / 255.0f, ca = colorA / 255.0f;
-
-    constexpr int cornerSegments = 4;
     std::vector<float> verts;
-    verts.reserve((cornerSegments + 1) * 4 * 6);
-
-    auto addArc = [&](float cx, float cy, float startAngle) {
-        for (int i = 0; i <= cornerSegments; ++i) {
-            const float a = startAngle + (static_cast<float>(M_PI) / 2.0f) * (i / static_cast<float>(cornerSegments));
-            verts.insert(verts.end(), {cx + std::cos(a) * r, cy + std::sin(a) * r, cr, cg, cb, ca});
-        }
-    };
-
-    addArc(right - r, top + r, -static_cast<float>(M_PI) / 2.0f);
-    addArc(right - r, bottom - r, 0.0f);
-    addArc(left + r, bottom - r, static_cast<float>(M_PI) / 2.0f);
-    addArc(left + r, top + r, static_cast<float>(M_PI));
+    verts.reserve(outline.size() * 6);
+    for (const auto &pt : outline) {
+        verts.insert(verts.end(), {pt.x, pt.y, cr, cg, cb, ca});
+    }
 
     float proj[16];
     GX2Gfx::buildOrtho(proj, 0.0f, static_cast<float>(getWidth()), static_cast<float>(getHeight()), 0.0f);
     drawSolidFan(verts, proj);
+}
+
+void Renderer_GX2::setClip(int x, int y, int w, int h) {
+    flushPenTarget(window);
+
+    const int targetW = getWidth();
+    const int targetH = getHeight();
+
+    const int left = std::clamp(x, 0, targetW);
+    const int top = std::clamp(y, 0, targetH);
+    const int right = std::clamp(x + w, 0, targetW);
+    const int bottom = std::clamp(y + h, 0, targetH);
+
+    if (right <= left || bottom <= top) {
+        GX2SetScissor(0, 0, 0, 0);
+        return;
+    }
+
+    GX2SetScissor(static_cast<uint32_t>(left),
+                  static_cast<uint32_t>(top),
+                  static_cast<uint32_t>(right - left),
+                  static_cast<uint32_t>(bottom - top));
+}
+
+void Renderer_GX2::clearClip() {
+    flushPenTarget(window);
+    GX2SetScissor(0, 0,
+                  static_cast<uint32_t>(getWidth()),
+                  static_cast<uint32_t>(getHeight()));
 }
 
 void Renderer_GX2::preparePenColorQuery(float minX, float minY, float maxX, float maxY) {
@@ -691,6 +723,8 @@ void Renderer_GX2::renderSprites() {
             params.y = currentSprite->renderInfo.renderY;
             params.rotation = currentSprite->renderInfo.renderRotation;
             params.scale = currentSprite->renderInfo.renderScaleY;
+            params.stretchX = std::abs(currentSprite->stretchX) * 0.01f;
+            params.stretchY = std::abs(currentSprite->stretchY) * 0.01f;
             params.flip = (currentSprite->rotationStyle == currentSprite->LEFT_RIGHT && currentSprite->rotation < 0);
             params.opacity = 1.0f - std::clamp(currentSprite->ghostEffect, 0.0f, 100.0f) * 0.01f;
             params.brightness = currentSprite->brightnessEffect;
@@ -709,8 +743,7 @@ void Renderer_GX2::renderSprites() {
     if (speechManager) speechManager->render();
 
     if (!dualScreen) drawBlackBars(getWidth(), getHeight(), proj);
-    Render::renderMonitors();
-    Render::renderTouchControls();
+    MenuManager::render();
 
     if (dualScreen) {
         flushPenTarget(window);

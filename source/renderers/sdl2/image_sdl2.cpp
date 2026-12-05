@@ -7,8 +7,10 @@
 #include <stdexcept>
 #include <string>
 
+#ifdef __UBUNTUTOUCH__
 #ifndef SDL_PIXELFORMAT_RGBA32
 #define SDL_PIXELFORMAT_RGBA32 SDL_PIXELFORMAT_ABGR8888
+#endif
 #endif
 
 void Image_SDL2::render(ImageRenderParams &params) {
@@ -22,8 +24,8 @@ void Image_SDL2::render(ImageRenderParams &params) {
     const bool &centered = params.centered;
     SDL_RendererFlip flip = params.flip ? SDL_FLIP_HORIZONTAL : SDL_FLIP_NONE;
 
-    const float floatW = imgData.width / imgData.scale * scale;
-    const float floatH = imgData.height / imgData.scale * scale;
+    const float floatW = imgData.width / imgData.scale * scale * params.stretchX;
+    const float floatH = imgData.height / imgData.scale * scale * params.stretchY;
     const float floatX = centered ? x - (floatW / 2.0f) : x;
     const float floatY = centered ? y - (floatH / 2.0f) : y;
 
@@ -122,7 +124,7 @@ void Image_SDL2::renderNineslice(double xPos, double yPos, double width, double 
     const SDL_Rect dstBottomRight = {iDestX + iSrcPadding + dstCenterWidth, iDestY + iSrcPadding + dstCenterHeight, iSrcPadding, iSrcPadding};
 
     SDL_Texture *originalTexture = texture;
-#if SDL_VERSION_ATLEAST(2,0,12)
+#if SDL_VERSION_ATLEAST(2, 0, 12)
     SDL_ScaleMode originalScaleMode;
     SDL_GetTextureScaleMode(originalTexture, &originalScaleMode);
     SDL_SetTextureScaleMode(originalTexture, SDL_ScaleModeNearest);
@@ -138,7 +140,7 @@ void Image_SDL2::renderNineslice(double xPos, double yPos, double width, double 
     SDL_RenderCopy(sdlRenderer, originalTexture, &srcBottom, &dstBottom);
     SDL_RenderCopy(sdlRenderer, originalTexture, &srcBottomRight, &dstBottomRight);
 
-#if SDL_VERSION_ATLEAST(2,0,12)
+#if SDL_VERSION_ATLEAST(2, 0, 12)
     SDL_SetTextureScaleMode(originalTexture, originalScaleMode);
 #endif
     freeTimer = maxFreeTimer;
@@ -175,6 +177,7 @@ nonstd::expected<void, std::string> Image_SDL2::setInitialTexture() {
     }
 
     SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_BLEND);
+    if (smoothScaling) SDL_SetTextureScaleMode(texture, SDL_ScaleModeLinear);
 
 #ifndef __PS4__
     if (SDL_UpdateTexture(texture, nullptr, imgData.pixels, imgData.pitch) < 0) {
@@ -185,6 +188,12 @@ nonstd::expected<void, std::string> Image_SDL2::setInitialTexture() {
     discardColorData();
 
     return {};
+}
+
+bool Image_SDL2::setSmooth(bool on) {
+    smoothScaling = on;
+    if (texture) SDL_SetTextureScaleMode(texture, on ? SDL_ScaleModeLinear : SDL_ScaleModeNearest);
+    return true;
 }
 
 nonstd::expected<void, std::string> Image_SDL2::refreshTexture() {

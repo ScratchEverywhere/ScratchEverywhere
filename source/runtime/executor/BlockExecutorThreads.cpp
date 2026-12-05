@@ -1,3 +1,6 @@
+#ifdef ENABLE_JS_EXTENSIONS
+#include <jsext/manager.hpp>
+#endif
 #include "blockExecutor.hpp"
 #include "bytecode_executor.hpp"
 #include <algorithm>
@@ -28,11 +31,14 @@ bool BlockExecutor::isThreadRunning(uint64_t id) {
     return false;
 }
 
-uint64_t BlockExecutor::startHat(Sprite *sprite, Block *hat) {
-    if (BytecodeThread *t = BytecodeExecutor::startThread(sprite, hat, true)) {
+uint64_t BlockExecutor::startHat(Sprite *sprite, Block *hat, bool shouldRestart) {
+    if (BytecodeThread *t = BytecodeExecutor::startThread(sprite, hat, shouldRestart)) {
         return t->id;
     }
-    return BlockExecutor::startThread(sprite, hat)->id;
+    if (ScriptThread *t = BlockExecutor::startThread(sprite, hat, shouldRestart)) {
+        return t->id;
+    }
+    return 0;
 }
 
 std::vector<uint64_t> BlockExecutor::startBroadcastHats(std::string broadcast) {
@@ -81,6 +87,7 @@ ScriptThread *BlockExecutor::startThread(Sprite *sprite, Block *block, bool shou
     newThread->parentThread = nullptr;
     newThread->finished = false;
     newThread->id = nextThreadId();
+    newThread->originId = newThread->id;
     newThread->sprite = sprite;
 
     if (restartThreadIndex == -1) {
@@ -122,6 +129,20 @@ void BlockExecutor::runThreads() {
 }
 
 void BlockExecutor::cleanupSprites() {
+    if (spritesPendingDelete) {
+        spritesPendingDelete = false;
+        removeDeletedSprites();
+    }
+
+    if (sortSprites) {
+        for (unsigned int i = 0; i < Scratch::sprites.size(); i++) {
+            Scratch::sprites[i]->layer = (Scratch::sprites.size() - 1) - i;
+        }
+        sortSprites = false;
+    }
+}
+
+void BlockExecutor::removeDeletedSprites() {
     Scratch::sprites.erase(
         std::remove_if(Scratch::sprites.begin(), Scratch::sprites.end(),
                        [](Sprite *s) {
@@ -139,19 +160,15 @@ void BlockExecutor::cleanupSprites() {
                                SpeechManager *speechManager = Render::getSpeechManager();
                                if (speechManager) speechManager->clearSpeech(s);
                                sortSprites = true;
+#ifdef ENABLE_JS_EXTENSIONS
+                               jsext::emitTargetRemoved(s);
+#endif
                                delete s;
                                return true;
                            }
                            return false;
                        }),
         Scratch::sprites.end());
-
-    if (sortSprites) {
-        for (unsigned int i = 0; i < Scratch::sprites.size(); i++) {
-            Scratch::sprites[i]->layer = (Scratch::sprites.size() - 1) - i;
-        }
-        sortSprites = false;
-    }
 }
 
 BlockResult BlockExecutor::runThread(ScriptThread &thread, Sprite &sprite) {
@@ -218,7 +235,7 @@ void BlockExecutor::runAllBlocksByOpcodeInSprite(const std::string &opcode, Spri
     if (sprite->hats[opcode].empty()) return;
     std::vector<Block *> tempHats(sprite->hats[opcode].begin(), sprite->hats[opcode].end());
 
-    for (auto it = tempHats.rbegin(); it != tempHats.rend(); ++it) {
+    for (auto it = tempHats.begin(); it != tempHats.end(); ++it) {
         auto &hat = *it;
 
         if (out == nullptr && BytecodeExecutor::startThread(sprite, hat, true) != nullptr) continue;

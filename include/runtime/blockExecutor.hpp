@@ -79,13 +79,19 @@ class SE_EXPORT BlockExecutor {
     static void runThreads();
     // Reconcile clone deletion and layer ordering after both execution engines have run.
     static void cleanupSprites();
+    static void removeDeletedSprites();
     static BlockResult runThread(ScriptThread &thread, Sprite &sprite);
     static std::vector<ScriptThread *> threads;
 
     static uint64_t nextThreadId();
     static bool isThreadRunning(uint64_t id);
 
-    static uint64_t startHat(Sprite *sprite, Block *hat);
+    /**
+     * Starts the script under a hat block.
+     * @param shouldRestart if the hat already has a running thread: true stops it and starts a new one, false leaves it alone.
+     * @return the new thread's id, or 0 if nothing was started.
+     */
+    static uint64_t startHat(Sprite *sprite, Block *hat, bool shouldRestart = true);
 
     /**
      * Starts every "when I receive" hat listening for the given broadcast (case-insensitive).
@@ -95,6 +101,7 @@ class SE_EXPORT BlockExecutor {
 
     // If true, all sprites will be sorted at the end of the frame.
     static bool sortSprites;
+    static bool spritesPendingDelete;
 
     // If true, the project will stop at the end of the frame.
     static bool stopClicked;

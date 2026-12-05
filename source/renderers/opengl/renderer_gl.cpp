@@ -2,6 +2,7 @@
 #include "speech_manager_gl.hpp"
 #include <image_gl.hpp>
 #include <log.hpp>
+#include <menuManager.hpp>
 #include <window.hpp>
 
 #include <algorithm>
@@ -36,9 +37,16 @@ void drawCircle(float x, float y, float radius, ColorRGBA color, uint8_t alpha) 
     glBegin(GL_TRIANGLE_FAN);
     glColor4ub((uint8_t)color.r, (uint8_t)color.g, (uint8_t)color.b, alpha);
     glVertex2f(x, y);
+    static const std::vector<std::pair<float, float>> unit = [segments] {
+        std::vector<std::pair<float, float>> table;
+        for (int i = 0; i <= segments; i++) {
+            float angle = i * 2.0f * M_PI / segments;
+            table.emplace_back(std::cos(angle), std::sin(angle));
+        }
+        return table;
+    }();
     for (int i = 0; i <= segments; i++) {
-        float angle = i * 2.0f * M_PI / segments;
-        glVertex2f(x + std::cos(angle) * radius, y + std::sin(angle) * radius);
+        glVertex2f(x + unit[i].first * radius, y + unit[i].second * radius);
     }
     glEnd();
 }
@@ -444,37 +452,33 @@ void Renderer_GL::drawBox(int w, int h, int x, int y, uint8_t colorR, uint8_t co
     glEnable(GL_TEXTURE_2D);
 }
 
-void Renderer_GL::drawRoundedBox(int w, int h, int x, int y, int radius, uint8_t colorR, uint8_t colorG, uint8_t colorB, uint8_t colorA) {
-    radius = std::clamp(radius, 0, std::min(w, h) / 2);
-    if (radius <= 0) {
+void Renderer_GL::drawRoundedBox(int w, int h, int x, int y, const CornerRadii &radii, uint8_t colorR, uint8_t colorG, uint8_t colorB, uint8_t colorA) {
+    if (w <= 0 || h <= 0) return;
+    if (radii.isZero()) {
         drawBox(w, h, x, y, colorR, colorG, colorB, colorA);
         return;
     }
 
-    const float left = x - w / 2.0f, right = x + w / 2.0f;
-    const float top = y - h / 2.0f, bottom = y + h / 2.0f;
-    const float r = static_cast<float>(radius);
-
-    constexpr int cornerSegments = 4;
+    const auto outline = Render::roundedBoxOutline(w, h, x, y, radii);
+    if (outline.size() < 3) return;
 
     glDisable(GL_TEXTURE_2D);
     glColor4ub(colorR, colorG, colorB, colorA);
     glBegin(GL_TRIANGLE_FAN);
-
-    auto addArc = [&](float cx, float cy, float startAngle) {
-        for (int i = 0; i <= cornerSegments; ++i) {
-            const float a = startAngle + (static_cast<float>(M_PI) / 2.0f) * (i / static_cast<float>(cornerSegments));
-            glVertex2f(cx + std::cos(a) * r, cy + std::sin(a) * r);
-        }
-    };
-
-    addArc(right - r, top + r, -static_cast<float>(M_PI) / 2.0f);
-    addArc(right - r, bottom - r, 0.0f);
-    addArc(left + r, bottom - r, static_cast<float>(M_PI) / 2.0f);
-    addArc(left + r, top + r, static_cast<float>(M_PI));
-
+    for (const auto &pt : outline) {
+        glVertex2f(pt.x, pt.y);
+    }
     glEnd();
     glEnable(GL_TEXTURE_2D);
+}
+
+void Renderer_GL::setClip(int x, int y, int w, int h) {
+    glEnable(GL_SCISSOR_TEST);
+    glScissor(x, getHeight() - (y + h), w, h);
+}
+
+void Renderer_GL::clearClip() {
+    glDisable(GL_SCISSOR_TEST);
 }
 
 void Renderer_GL::renderPenLayer() {
@@ -546,6 +550,8 @@ void Renderer_GL::renderSprites() {
             params.y = currentSprite->renderInfo.renderY;
             params.rotation = currentSprite->renderInfo.renderRotation;
             params.scale = currentSprite->renderInfo.renderScaleY;
+            params.stretchX = std::abs(currentSprite->stretchX) * 0.01f;
+            params.stretchY = std::abs(currentSprite->stretchY) * 0.01f;
             params.flip = (currentSprite->rotationStyle == currentSprite->LEFT_RIGHT && currentSprite->rotation < 0);
             params.opacity = 1.0f - (std::clamp(currentSprite->ghostEffect, 0.0f, 100.0f) * 0.01f);
             params.brightness = currentSprite->brightnessEffect;
@@ -561,7 +567,7 @@ void Renderer_GL::renderSprites() {
     }
 
     drawBlackBars(getWidth(), getHeight());
-    Render::renderMonitors();
+    MenuManager::render();
     Render::renderTouchControls();
 
     endFrame(true);

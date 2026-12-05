@@ -54,6 +54,14 @@ class SE_EXPORT Scratch {
      */
     static std::pair<bool, bool> stepScratchProject(ScriptThread &monitorDisplayThread);
     static bool startScratchProject();
+#ifdef __EMSCRIPTEN__
+    /**
+     * True while a project is running on WASM. Browsers cannot block in a loop,
+     * so startScratchProject() runs a single step per call and must be called
+     * again on the next frame until this becomes false.
+     */
+    static bool projectStepping;
+#endif
     static void cleanupScratchProject();
 
     static void greenFlagClicked();
@@ -85,6 +93,17 @@ class SE_EXPORT Scratch {
     static bool isColliding(const std::string &collisionType, Sprite *currentSprite, Sprite *targetSprite = nullptr, const std::string &targetName = "");
     static void switchCostume(Sprite *sprite, double costumeIndex);
     static void setDirection(Sprite *sprite, double direction);
+
+    static void setSize(Sprite *sprite, double percent);
+
+    static void setStageSize(int width, int height);
+    static void setFramerate(int fps);
+    static void setHighQualityPen(bool enabled);
+
+    static Sprite *createClone(Sprite *original);
+    static void deleteClone(Sprite *clone);
+
+    static void deleteSprite(Sprite *sprite);
     static void sortSprites();
     static void moveLayer(Sprite *s, int layers);
 
@@ -141,6 +160,7 @@ class SE_EXPORT Scratch {
 #endif
 
     static std::vector<Sprite *> sprites;
+    static uint64_t spritesEpoch;
     static Sprite *stageSprite;
     static std::vector<Block *> blocks;
     static std::string answer;

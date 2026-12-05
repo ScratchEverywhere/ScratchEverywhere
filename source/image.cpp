@@ -7,7 +7,10 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <extension_assets.hpp>
 #include <log.hpp>
+#include <replay.hpp>
 #include <sb2_bitmap_layers.hpp>
 #ifdef __XBOX__
 #include <runtime.hpp>
@@ -612,6 +615,11 @@ nonstd::expected<unsigned char *, std::string> Image::loadSVGFromMemory(const ch
     return nullptr;
 }
 
+#ifndef SE_SVG_GROWTH_PERCENT
+#define SE_SVG_GROWTH_PERCENT 100
+#endif
+static constexpr float svgGrowth = SE_SVG_GROWTH_PERCENT / 100.0f;
+
 nonstd::expected<void, std::string> Image::resizeSVG(float scale) {
 #ifdef ENABLE_SVG
     if constexpr (maxScale == 1) return {};
@@ -621,6 +629,14 @@ nonstd::expected<void, std::string> Image::resizeSVG(float scale) {
 
     if (!svgDocument || scale <= imgData.scale) return {};
     if (svgDocument->width() <= 0.0f || svgDocument->height() <= 0.0f) return {};
+
+    Replay::DrawScope drawTime;
+
+    if constexpr (svgGrowth > 1.0f) {
+        if (imgData.scale > 0.0f) scale = std::max(scale, imgData.scale * svgGrowth);
+        if constexpr (maxScale != 0)
+            if (scale > maxScale) scale = maxScale;
+    }
 
     // TODO: De-duplicate code.
 
@@ -833,12 +849,21 @@ nonstd::expected<void, std::string> Image::init(std::string filePath, bool fromS
         }
         return OS::getRomFSLocation() + name;
     };
+    const std::string projectAssetName = filePath;
     filePath = resolvePath(filePath);
 
     const bool isSVG = hasSVGExtension(filePath);
     isSVGImage = isSVG;
 
-    auto buffer = readFileToBuffer(filePath, fromScratchProject);
+    nonstd::expected<std::vector<unsigned char>, std::string> buffer = nonstd::make_unexpected(std::string());
+    if (const auto *extra = fromScratchProject ? ExtensionAssets::find(projectAssetName) : nullptr) {
+        std::vector<unsigned char> copy(extra->size() + 1);
+        std::memcpy(copy.data(), extra->data(), extra->size());
+        copy[extra->size()] = '\0';
+        buffer = std::move(copy);
+    } else {
+        buffer = readFileToBuffer(filePath, fromScratchProject);
+    }
     if (!buffer.has_value()) return nonstd::make_unexpected(buffer.error());
     std::vector<unsigned char> textBuffer;
     if (layers) {

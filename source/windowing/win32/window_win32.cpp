@@ -1,10 +1,16 @@
 #include "window_win32.hpp"
 #include "renderers/d3d9/renderer_d3d9.hpp"
+#include <algorithm>
 #include <input_win32.hpp>
 #include <libdlgmod/libdlgmod.h>
+#include <shellapi.h>
+#include <string>
+#include <utility>
 #include <log.hpp>
 #include <math.hpp>
+#include <os.hpp>
 #include <renderer.hpp>
+#include <utf8.hpp>
 
 #if defined(RENDERER_OPENGL_CORE)
 #include <renderers/opengl_core/renderer_gl_core.hpp>
@@ -17,6 +23,7 @@
 #endif
 
 #include "../../../gfx/windows/resource.h"
+#include "../win32_titlebar.hpp"
 
 /* this beautiful code is not unicode safe but i am not going to care i am so sorry */
 
@@ -24,6 +31,32 @@ typedef HRESULT(WINAPI *PFNDWMSETWINDOWATTRIBUTE)(HWND hWnd, DWORD dwAttribute, 
 
 static PFNDWMSETWINDOWATTRIBUTE _DwmSetWindowAttribute = nullptr;
 static HMODULE dwmapi = nullptr;
+
+static std::string ansiToUtf8(const std::string &s) {
+    if (s.empty()) return s;
+    const int wlen = MultiByteToWideChar(CP_ACP, 0, s.c_str(), (int)s.size(), nullptr, 0);
+    if (wlen <= 0) return s;
+    std::wstring w(wlen, L'\0');
+    MultiByteToWideChar(CP_ACP, 0, s.c_str(), (int)s.size(), w.data(), wlen);
+    const int ulen = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), wlen, nullptr, 0, nullptr, nullptr);
+    if (ulen <= 0) return s;
+    std::string out(ulen, '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w.c_str(), wlen, out.data(), ulen, nullptr, nullptr);
+    return out;
+}
+
+static std::string clipboardText(HWND hWnd) {
+    std::string text;
+    if (!OpenClipboard(hWnd)) return text;
+    if (HANDLE h = GetClipboardData(CF_TEXT)) {
+        if (const char *p = static_cast<const char *>(GlobalLock(h))) text = p;
+        GlobalUnlock(h);
+    }
+    CloseClipboard();
+    text.erase(std::remove(text.begin(), text.end(), '\r'), text.end());
+    text.erase(std::remove(text.begin(), text.end(), '\n'), text.end());
+    return ansiToUtf8(text);
+}
 
 static bool isDarkTheme() {
     DWORD dw;
@@ -53,6 +86,8 @@ static void setDarkTheme(HWND hWnd, bool dark) {
 }
 
 static LRESULT CALLBACK wndproc(HWND hWnd, UINT msg, WPARAM wp, LPARAM lp) {
+    Input::mouseScrollDelta = 0;
+    Input::mouseScrollPrecise = 0.0f;
     WindowWin32 *self = (WindowWin32 *)GetWindowLongPtr(hWnd, GWLP_USERDATA);
     if (self == nullptr) return DefWindowProc(hWnd, msg, wp, lp);
 
@@ -90,9 +125,48 @@ static LRESULT CALLBACK wndproc(HWND hWnd, UINT msg, WPARAM wp, LPARAM lp) {
         self->resize(LOWORD(lp), HIWORD(lp));
         break;
     }
+#ifdef SE_FILE_DROP
+    case WM_DROPFILES: {
+        HDROP drop = (HDROP)wp;
+        const UINT len = DragQueryFileW(drop, 0, nullptr, 0);
+        if (len > 0 && OS::pendingOpenFile.empty()) {
+            std::wstring wide(len + 1, L'\0');
+            DragQueryFileW(drop, 0, wide.data(), len + 1);
+            wide.resize(len);
+            const int utf8Len = WideCharToMultiByte(CP_UTF8, 0, wide.c_str(), -1, nullptr, 0, nullptr, nullptr);
+            if (utf8Len > 1) {
+                std::string path(utf8Len - 1, '\0');
+                WideCharToMultiByte(CP_UTF8, 0, wide.c_str(), -1, path.data(), utf8Len, nullptr, nullptr);
+                OS::pendingOpenFile = std::move(path);
+            }
+        }
+        DragFinish(drop);
+        break;
+    }
+#endif
     case WM_MOUSEWHEEL: {
         const short delta = static_cast<short>(HIWORD(wp));
         Input::mouseScrollDelta += delta / WHEEL_DELTA;
+        Input::mouseScrollPrecise += static_cast<float>(delta) / WHEEL_DELTA;
+        break;
+    }
+    case WM_CHAR: {
+        if (!Input::isTextInputActive()) break;
+        switch (wp) {
+        case '\b':
+            utf8::eraseLast(Input::inputText, 1);
+            break;
+        case '\r':
+        case 27: // escape
+            Input::endTextInput();
+            break;
+        case 0x16: // Ctrl+V
+            Input::inputText += clipboardText(hWnd);
+            break;
+        default:
+            if (wp >= 32 && wp != 127) Input::inputText += ansiToUtf8(std::string(1, static_cast<char>(wp)));
+            break;
+        }
         break;
     }
     default: {
@@ -152,7 +226,12 @@ WindowWin32::WindowWin32(int width, int height, const std::string &title) {
 
     widget_set_owner(std::to_string((unsigned long long)(void *)this->hWnd).c_str());
 
+#ifdef SE_FILE_DROP
+    DragAcceptFiles(this->hWnd, TRUE);
+#endif
+
     setDarkTheme(this->hWnd, isDarkTheme());
+    applyWindowsTitlebarColor(this->hWnd);
 
     if (Render::currentRenderer == Renderers::GDI) {
 #if defined(RENDERER_GDI)

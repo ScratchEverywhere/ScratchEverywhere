@@ -23,6 +23,8 @@ struct SE_EXPORT ImageRenderParams {
     float x = 0.0f;
     float y = 0.0f;
     float scale = 1.0f;
+    float stretchX = 1.0f;
+    float stretchY = 1.0f;
     bool centered = true;
     float opacity = 1.0f;
     int brightness = 0;
@@ -192,6 +194,12 @@ class SE_EXPORT Image {
     inline std::pair<float, float> getSVGViewOffset() const { return svgViewOffset; }
 
     nonstd::expected<void, std::string> resizeSVG(float scale);
+
+    virtual bool setSmooth(bool on) {
+        (void)on;
+        return false;
+    }
+    bool smoothScaling = false;
 
     virtual void *getNativeTexture() = 0;
 
