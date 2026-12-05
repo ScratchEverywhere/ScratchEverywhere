@@ -54,7 +54,7 @@ RUN mkdir -p /dist/licenses && \
     cp build-xbox360/scratch-xbox360.xex build-xbox360/xsdk-LICENSE.txt build-xbox360/xsdk-THIRD_PARTY_NOTICES.md /dist/ && \
     cp LICENSE /dist/licenses/ScratchEverywhere-LICENSE.txt && \
     cp gfx/ingame/fonts/ScratchSavers-OFL.txt /dist/licenses/ && \
-    for source in /root/.cache/catalog/src_* /root/.cache/catalog/src_*/src; do \
+    for source in build-xbox360/.cache/catalog/src_* build-xbox360/.cache/catalog/src_*/src; do \
         [ -d "$source" ] || continue; \
         for notice in "$source"/LICENSE* "$source"/COPYING* "$source"/COPYRIGHT* "$source"/UNLICENSE*; do \
             [ -f "$notice" ] || continue; \
