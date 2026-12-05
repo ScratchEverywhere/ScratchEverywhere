@@ -52,10 +52,10 @@ void SettingsMenu::toggle(UI::Builder &b, const std::string &jsonKey, const std:
               });
 }
 
-void SettingsMenu::button(UI::Builder &b, const std::string &name, std::function<void()> onClick) {
+void SettingsMenu::button(UI::Builder &b, const std::string &name, std::function<void()> onClick, bool fullWidth) {
 
     b.element({.flags = UI::Flag::Focusable,
-               .w = UI::Size::fit(),
+               .w = fullWidth ? UI::Size::grow() : UI::Size::fit(),
                .h = UI::Size::fit(),
                .childDirection = UI::ChildDir::LeftRight,
                .childGap = 5,
@@ -71,7 +71,7 @@ void SettingsMenu::button(UI::Builder &b, const std::string &name, std::function
               [&] {
                   b.text({.text = TranslationManager::getTranslation(name),
                           .color = {255, 255, 255, 255},
-                          .hAlign = UI::Align::Center});
+                          .hAlign = fullWidth ? UI::Align::Start : UI::Align::Center});
               });
 }
 

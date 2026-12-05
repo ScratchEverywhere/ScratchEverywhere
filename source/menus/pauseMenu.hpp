@@ -4,6 +4,7 @@
 
 class SE_EXPORT PauseMenu : public SettingsMenu {
   private:
+    static constexpr int SIDEBAR_WIDTH = 300;
     std::map<std::string, std::string> gameControls;
     void pauseToggle(UI::Builder &b, const std::string &name, bool &value);
 

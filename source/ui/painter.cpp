@@ -57,7 +57,9 @@ Color Painter::fade(const Element &e, Color &shown, Color target, uint32_t nowMs
         if (next == from && from != to) return static_cast<uint8_t>(from + (to > from ? 1 : -1)); // don't stall on rounding
         return static_cast<uint8_t>(next);
     };
-    shown = {step(shown.r, target.r), step(shown.g, target.g), step(shown.b, target.b), step(shown.a, target.a)};
+    if (shown.a == 0) shown = {target.r, target.g, target.b, 0};
+    const Color rgb = (target.a == 0) ? shown : target;
+    shown = {step(shown.r, rgb.r), step(shown.g, rgb.g), step(shown.b, rgb.b), step(shown.a, target.a)};
     return shown;
 }
 

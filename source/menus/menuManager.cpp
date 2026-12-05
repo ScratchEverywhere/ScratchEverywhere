@@ -163,7 +163,8 @@ void MenuManager::render() {
     if (builder.shouldRebuild()) {
         builder.begin(elements.get());
 
-        if (currentMenu == MenuId::Ingame) {
+        if (currentMenu == MenuId::Ingame || currentMenu == MenuId::PauseMenu) {
+            builder.keyboardNav = currentMenu == MenuId::PauseMenu;
             builder.element({
                                 .w = UI::Size::grow(),
                                 .h = UI::Size::grow(),
