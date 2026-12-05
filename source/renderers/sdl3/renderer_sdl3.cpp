@@ -349,6 +349,7 @@ void Renderer_SDL3::penDotAccurate(Sprite *sprite) {
         penVerts.push_back(v2);
     }
     flushPenVertsIfLarge(Sdlrenderer);
+#endif
 }
 
 void Renderer_SDL3::penMoveFast(double x1, double y1, double x2, double y2, Sprite *sprite) {
@@ -398,6 +399,7 @@ void Renderer_SDL3::penMoveFast(double x1, double y1, double x2, double y2, Spri
     penVerts.push_back(v3);
     penVerts.push_back(v2);
     flushPenVertsIfLarge(Sdlrenderer);
+#endif
 }
 
 void Renderer_SDL3::penDotFast(Sprite *sprite) {
@@ -436,6 +438,7 @@ void Renderer_SDL3::penDotFast(Sprite *sprite) {
     penVerts.push_back(v3);
     penVerts.push_back(v2);
     flushPenVertsIfLarge(Sdlrenderer);
+#endif
 }
 
 void Renderer_SDL3::penStamp(Sprite *sprite) {
@@ -526,6 +529,7 @@ void Renderer_SDL3::cleanupPen() {
 }
 
 void Renderer_SDL3::preparePenColorQuery(float minX, float minY, float maxX, float maxY) {
+    #ifndef __PS2__
     SDL_DestroySurface(penColorSurface);
     penColorSurface = nullptr;
     if (penTexture == nullptr) return;
@@ -555,14 +559,17 @@ void Renderer_SDL3::preparePenColorQuery(float minX, float minY, float maxX, flo
     }
     penColorSurface = SDL_RenderReadPixels(Sdlrenderer, &penColorRect);
     SDL_SetRenderTarget(Sdlrenderer, previous);
+    #endif
 }
 
 bool Renderer_SDL3::samplePenColor(float x, float y, uint8_t &r, uint8_t &g, uint8_t &b, uint8_t &a) {
+    #ifndef __PS2__
     if (penColorSurface == nullptr) return false;
     const int px = static_cast<int>(std::floor(x * penColorScale + penColorTexW / 2.0)) - penColorRect.x;
     const int py = static_cast<int>(std::floor(-y * penColorScale + penColorTexH / 2.0)) - penColorRect.y;
     if (px < 0 || py < 0 || px >= penColorRect.w || py >= penColorRect.h) return false;
     return SDL_ReadSurfacePixel(penColorSurface, px, py, &r, &g, &b, &a) && a != 0;
+    #endif
 }
 
 void Renderer_SDL3::beginFrame(int screen, int colorR, int colorG, int colorB) {

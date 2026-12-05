@@ -325,6 +325,8 @@ void Renderer_SDL2::penMoveFast(double x1, double y1, double x2, double y2, Spri
 #if SDL_HAS_GEOMETRY
     flushPenVertsIfLarge(Sdlrenderer);
 #endif
+
+#endif
 }
 
 void Renderer_SDL2::penDotFast(Sprite *sprite) {
@@ -364,6 +366,8 @@ void Renderer_SDL2::penDotFast(Sprite *sprite) {
     penVerts.push_back(v2);
 #if SDL_HAS_GEOMETRY
     flushPenVertsIfLarge(Sdlrenderer);
+#endif
+
 #endif
 }
 
@@ -446,6 +450,8 @@ void Renderer_SDL2::penMoveAccurate(double x1, double y1, double x2, double y2, 
 #if SDL_HAS_GEOMETRY
     flushPenVertsIfLarge(Sdlrenderer);
 #endif
+
+#endif
 }
 
 void Renderer_SDL2::penDotAccurate(Sprite *sprite) {
@@ -489,6 +495,8 @@ void Renderer_SDL2::penDotAccurate(Sprite *sprite) {
     }
 #if SDL_HAS_GEOMETRY
     flushPenVertsIfLarge(Sdlrenderer);
+#endif
+
 #endif
 }
 
@@ -586,6 +594,7 @@ void Renderer_SDL2::cleanupPen() {
 }
 
 void Renderer_SDL2::preparePenColorQuery(float minX, float minY, float maxX, float maxY) {
+    #ifndef __PS2__
     penColorPixels.clear();
     penColorRect = {0, 0, 0, 0};
     if (penTexture == nullptr) return;
@@ -616,9 +625,11 @@ void Renderer_SDL2::preparePenColorQuery(float minX, float minY, float maxX, flo
     if (SDL_RenderReadPixels(Sdlrenderer, &rect, SDL_PIXELFORMAT_RGBA32, penColorPixels.data(), rect.w * 4) == 0) penColorRect = rect;
     else penColorPixels.clear();
     SDL_SetRenderTarget(Sdlrenderer, previous);
+    #endif
 }
 
 bool Renderer_SDL2::samplePenColor(float x, float y, uint8_t &r, uint8_t &g, uint8_t &b, uint8_t &a) {
+    #ifndef __PS2__
     if (penColorPixels.empty()) return false;
     const int px = static_cast<int>(std::floor(x * penColorScale + penColorTexW / 2.0)) - penColorRect.x;
     const int py = static_cast<int>(std::floor(-y * penColorScale + penColorTexH / 2.0)) - penColorRect.y;
@@ -629,6 +640,7 @@ bool Renderer_SDL2::samplePenColor(float x, float y, uint8_t &r, uint8_t &g, uin
     b = pixel[2];
     a = pixel[3];
     return a != 0;
+    #endif
 }
 
 void Renderer_SDL2::beginFrame(int screen, int colorR, int colorG, int colorB) {
