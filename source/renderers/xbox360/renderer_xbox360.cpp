@@ -493,6 +493,8 @@ void Renderer_Xbox360::renderSprites() {
         p.x = sprite->renderInfo.renderX;
         p.y = sprite->renderInfo.renderY;
         p.scale = sprite->renderInfo.renderScaleY;
+        p.stretchX = std::abs(sprite->stretchX) * 0.01f;
+        p.stretchY = std::abs(sprite->stretchY) * 0.01f;
         p.rotation = sprite->renderInfo.renderRotation;
         p.flip = sprite->rotationStyle == Sprite::LEFT_RIGHT && sprite->rotation < 0;
         p.opacity = 1 - std::clamp(sprite->ghostEffect, 0.0f, 100.0f) * 0.01f;
@@ -783,6 +785,8 @@ void Renderer_Xbox360::penStamp(Sprite *sprite) {
     p.x = penX;
     p.y = penY;
     p.scale = penScale;
+    p.stretchX = std::abs(sprite->stretchX) * 0.01f;
+    p.stretchY = std::abs(sprite->stretchY) * 0.01f;
     p.rotation = sprite->renderInfo.renderRotation;
     p.flip = sprite->rotationStyle == Sprite::LEFT_RIGHT && sprite->rotation < 0;
     p.opacity = 1.0f - std::clamp(sprite->ghostEffect, 0.0f, 100.0f) * 0.01f;

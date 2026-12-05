@@ -194,15 +194,15 @@ void TexturedQuadXbox360::render(const ImageRenderParams &p, int iw, int ih, int
         const float v0 = static_cast<float>(p.subrect->y) / static_cast<float>(ih);
         const float u1 = static_cast<float>(p.subrect->x + p.subrect->w) / static_cast<float>(iw);
         const float v1 = static_cast<float>(p.subrect->y + p.subrect->h) / static_cast<float>(ih);
-        renderRegion(p, p.subrect->w * p.scale, p.subrect->h * p.scale, sw, sh, u0, v0, u1, v1);
+        renderRegion(p, p.subrect->w * p.scale * p.stretchX, p.subrect->h * p.scale * p.stretchY, sw, sh, u0, v0, u1, v1);
         return;
     }
-    renderRegion(p, iw * p.scale, ih * p.scale, sw, sh, 0, 0, 1, 1);
+    renderRegion(p, iw * p.scale * p.stretchX, ih * p.scale * p.stretchY, sw, sh, 0, 0, 1, 1);
 }
 void TexturedQuadXbox360::renderRegion(const ImageRenderParams &p, float w, float h, int sw, int sh, float u0, float v0, float u1, float v1) {
-    if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.scale) || !std::isfinite(p.rotation))
+    if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.scale) || !std::isfinite(p.rotation) || !std::isfinite(w) || !std::isfinite(h))
         throw std::invalid_argument("Non-finite image transform");
-    if (p.scale == 0 || p.opacity <= 0) return;
+    if (p.scale == 0 || w == 0 || h == 0 || p.opacity <= 0) return;
     if (!std::isfinite(p.opacity) || !std::isfinite(p.colorEffect) || !std::isfinite(p.mosaicEffect) ||
         !std::isfinite(p.pixelateEffect) || !std::isfinite(p.whirlEffect) || !std::isfinite(p.fisheyeEffect))
         throw std::invalid_argument("Non-finite costume effect");

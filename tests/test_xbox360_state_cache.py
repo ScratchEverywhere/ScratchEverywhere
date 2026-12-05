@@ -444,6 +444,7 @@ enum ImageFormat { IMAGE_FORMAT_NONE, IMAGE_FORMAT_RGBA32 };
 struct ImageSubrect { int x = 0, y = 0, w = 0, h = 0; };
 struct ImageRenderParams {
     float x = 0, y = 0, scale = 1;
+    float stretchX = 1, stretchY = 1;
     bool centered = true;
     float opacity = 1;
     int brightness = 0;
@@ -546,6 +547,7 @@ struct Sprite {
     bool visible = true;
     int currentCostume = 0;
     float xPosition = 0, yPosition = 0, size = 100, rotation = 90;
+    float stretchX = 100, stretchY = 100;
     RotationStyle rotationStyle = ALL_AROUND;
     float ghostEffect = 0, brightnessEffect = 0, colorEffect = 0, fisheyeEffect = 0, whirlEffect = 0, pixelateEffect = 0, mosaicEffect = 0;
     int spriteWidth = 0, spriteHeight = 0;

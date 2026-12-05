@@ -188,6 +188,7 @@ inline WindowXbox360 *createWindow(int w, int h, const std::string &, WindowingB
 struct ImageSubrect { int x = 0, y = 0, w = 0, h = 0; };
 struct ImageRenderParams {
     float x = 0, y = 0, scale = 1;
+    float stretchX = 1, stretchY = 1;
     bool centered = true;
     float opacity = 1;
     int brightness = 0;
@@ -294,6 +295,7 @@ struct Sprite {
     double xPosition = 0;
     double yPosition = 0;
     double size = 100;
+    double stretchX = 100, stretchY = 100;
     double rotation = 90;
     float ghostEffect = 0, brightnessEffect = 0, colorEffect = 0, fisheyeEffect = 0, whirlEffect = 0, pixelateEffect = 0, mosaicEffect = 0;
     int spriteWidth = 64, spriteHeight = 64;
@@ -450,6 +452,8 @@ int main() {
         sprite.xPosition = 50.0;
         sprite.yPosition = 25.0;
         sprite.size = 100.0;
+        sprite.stretchX = 200.0;
+        sprite.stretchY = 50.0;
         sprite.costumes[0].bitmapResolution = 2;
         auto img = std::make_shared<Image>();
         Scratch::costumeImages[sprite.costumes[0].fullName] = img;
@@ -463,6 +467,8 @@ int main() {
         assert(std::abs(Image::stamps[0].params.x - 290.0f) < 1e-3f);
         assert(std::abs(Image::stamps[0].params.y - 155.0f) < 1e-3f);
         assert(std::abs(Image::stamps[0].params.scale - 0.5f) < 1e-4f);
+        assert(Image::stamps[0].params.stretchX == 2.0f);
+        assert(Image::stamps[0].params.stretchY == 0.5f);
         // Window resolution & cached renderInfo remain consistent after penStamp
         assert(renderer.getWidth() == 1280 && renderer.getHeight() == 720);
         assert(std::abs(sprite.renderInfo.renderScaleY - 1.0f) < 1e-4f);

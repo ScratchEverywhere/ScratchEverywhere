@@ -174,6 +174,7 @@ struct MockGpuDrawTrace {
     uint32_t pixelShaderId = 0;
     uint32_t pushCount = 0;
     float pushValues[12]{};
+    float vertices[36]{};
     uint32_t literalWrites = 0;
     uint32_t blendColorSource = 999;
 };
@@ -190,8 +191,16 @@ inline volatile uint32_t *xsdk_gpu_alloc(uint32_t bytes) {
     return p;
 }
 inline void xsdk_gpu_free(volatile uint32_t *p) { delete[] const_cast<uint32_t *>(p); }
-inline uint32_t xsdk_gpu_address(volatile const uint32_t *p) { return static_cast<uint32_t>(reinterpret_cast<uintptr_t>(p)); }
-inline void xsdk_gpu_invalidate(uint32_t, uint32_t) {}
+inline volatile const uint32_t *&mockAddressPointer() { static volatile const uint32_t *p = nullptr; return p; }
+inline uint32_t xsdk_gpu_address(volatile const uint32_t *p) { mockAddressPointer() = p; return static_cast<uint32_t>(reinterpret_cast<uintptr_t>(p)); }
+inline void xsdk_gpu_invalidate(uint32_t, uint32_t bytes) {
+    if (bytes == 36 * sizeof(float)) {
+        for (int i = 0; i < 36; ++i) {
+            const uint32_t word = mockAddressPointer()[i];
+            std::memcpy(&mockPendingDraw().vertices[i], &word, sizeof word);
+        }
+    }
+}
 inline uint32_t xsdk_gpu_fence() { return 1; }
 inline bool xsdk_gpu_fence_done(uint32_t) { return true; }
 inline NTSTATUS xsdk_gpu_wait(uint32_t, uint32_t) { return 0; }
@@ -230,6 +239,7 @@ enum ImageFormat { IMAGE_FORMAT_NONE, IMAGE_FORMAT_RGBA32 };
 struct ImageSubrect { int x = 0, y = 0, w = 0, h = 0; };
 struct ImageRenderParams {
     float x = 0, y = 0, scale = 1;
+    float stretchX = 1, stretchY = 1;
     bool centered = true;
     float opacity = 1;
     int brightness = 0;
@@ -366,6 +376,26 @@ int main() {
     assert(stats.textureRequests == 5);
     assert(stats.textureBindings == 1);
     assert(stats.textureSkipped == 4);
+
+    // Upstream JS stretch properties must reach the actual generated geometry.
+    p = ImageRenderParams{};
+    p.scale = 2;
+    p.stretchX = 1.5f;
+    p.stretchY = 0.25f;
+    quad.render(p, 32, 32, 1280, 720);
+    auto &stretched = mockDrawTraces().back();
+    assert(std::abs((stretched.vertices[6] - stretched.vertices[0]) * 640 - 96) < 1e-3f);
+    assert(std::abs((stretched.vertices[1] - stretched.vertices[13]) * 360 - 16) < 1e-3f);
+    ImageSubrect crop{0, 0, 8, 16};
+    p.subrect = &crop;
+    quad.render(p, 32, 32, 1280, 720);
+    auto &cropped = mockDrawTraces().back();
+    assert(std::abs((cropped.vertices[6] - cropped.vertices[0]) * 640 - 24) < 1e-3f);
+    assert(std::abs((cropped.vertices[1] - cropped.vertices[13]) * 360 - 8) < 1e-3f);
+    const size_t drawCount = mockDrawTraces().size();
+    p.stretchX = 0;
+    quad.render(p, 32, 32, 1280, 720);
+    assert(mockDrawTraces().size() == drawCount);
     return 0;
 }
 """,
