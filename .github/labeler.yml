@@ -45,3 +45,6 @@ Linux:
 
 Xbox:
     - '### Device\(s\)\s*.*Original Xbox'
+
+Ubuntu Touch:
+    - '### Device\(s\)\s*.*Ubuntu Touch'

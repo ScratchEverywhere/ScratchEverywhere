@@ -35,6 +35,7 @@ body:
               - PS4
               - Libretro
               - Original Xbox
+              - Ubuntu Touch
       validations:
           required: false
     - type: textarea

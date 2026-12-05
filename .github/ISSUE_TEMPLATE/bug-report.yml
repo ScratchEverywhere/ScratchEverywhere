@@ -51,6 +51,7 @@ body:
               - PS4
               - Libretro
               - Original Xbox
+              - Ubuntu Touch
     - type: textarea
       id: additional-context
       attributes:
