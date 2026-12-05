@@ -2,6 +2,7 @@
 #include <vector>
 #include <cstdint>
 #include <memory>
+#include <vector>
 #include <nonstd/expected.hpp>
 #include <ryu/d2s.h>
 #include <se_export.hpp>
