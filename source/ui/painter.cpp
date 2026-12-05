@@ -62,10 +62,10 @@ Color Painter::fade(const Element &e, Color &shown, Color target, uint32_t nowMs
 }
 
 void Painter::fillBox(Renderer *renderer, const Rect &bounds, int grow, const Color &color, const CornerRadii &round) {
-    const int w = (bounds.w + grow + 1) & ~1;
-    const int h = (bounds.h + grow + 1) & ~1;
-    const int centerX = bounds.x - grow / 2 + w / 2;
-    const int centerY = bounds.y - grow / 2 + h / 2;
+    const int w = bounds.w + grow;
+    const int h = bounds.h + grow;
+    const int centerX = bounds.x + bounds.w / 2;
+    const int centerY = bounds.y + bounds.h / 2;
 
     if (round.isZero()) renderer->drawBox(w, h, centerX, centerY, color.r, color.g, color.b, color.a);
     else renderer->drawRoundedBox(w, h, centerX, centerY, round, color.r, color.g, color.b, color.a);

@@ -405,8 +405,8 @@ std::vector<Render::Point2f> Render::roundedBoxOutline(int w, int h, int x, int 
     rBR *= scale;
     rBL *= scale;
 
-    const float left = x - w / 2.0f, right = x + w / 2.0f;
-    const float top = y - h / 2.0f, bottom = y + h / 2.0f;
+    const float left = static_cast<float>(x - w / 2), right = left + static_cast<float>(w);
+    const float top = static_cast<float>(y - h / 2), bottom = top + static_cast<float>(h);
 
     outline.reserve((cornerSegments + 1) * 4);
 
