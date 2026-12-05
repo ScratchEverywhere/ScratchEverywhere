@@ -24,9 +24,9 @@
 
 #ifdef ENABLE_MENU
 #include <pauseMenu.hpp>
+#endif
 #ifdef __XBOX360__
 #include <windowing/xbox360/window_xbox360.hpp>
-#endif
 #endif
 
 #ifdef ENABLE_INSPECTOR
