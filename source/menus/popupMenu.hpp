@@ -1,29 +1,27 @@
 #pragma once
-#include "mainMenu.hpp"
-#include "menuObjects.hpp"
-#include "text.hpp"
+#include "menuManager.hpp"
+#include "settingsMenu.hpp"
 #include <se_export.hpp>
+#include <string>
 
 enum class PopupType : uint8_t {
-    ACCEPT_OR_CANCEL,
-    ACKNOWLEDGE,
+    AcceptOrCancel,
+    Acknowledgement,
+    AllowDenyRemember,
 };
 
-class SE_EXPORT PopupMenu : public Menu {
+class SE_EXPORT PopupMenu : public SettingsMenu {
   private:
-    PopupType type;
     std::string text;
+    PopupType type;
 
   public:
-    MenuText *textObj;
-    ControlObject *control = nullptr;
-    std::vector<ButtonObject *> buttons;
+    // -1 = still waiting for an answer.
+    // AcceptOrCancel: 1 accept, 0 cancel. Acknowledgement: 1.
+    // AllowDenyRemember: 1 allow, 0 deny, 2 always allow.
     int accepted = -1;
 
     PopupMenu(PopupType type, const std::string &text);
-    ~PopupMenu();
-
-    void init() override;
-    void render() override;
-    void cleanup() override;
+    ~PopupMenu() override;
+    void build(UI::Builder &b) override;
 };

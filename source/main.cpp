@@ -1,3 +1,4 @@
+#include "menuManager.hpp"
 #ifndef LIBRETRO
 #include "image.hpp"
 #include "replay.hpp"
@@ -22,11 +23,10 @@
 #include <discord.hpp>
 #include <log.hpp>
 #ifdef ENABLE_MENU
-#include <menus/mainMenu.hpp>
+#include <mainMenu.hpp>
 #endif
 #include <cstdlib>
 #include <inspector.hpp>
-#include <menus/mainMenu.hpp>
 #include <renderer.hpp>
 #ifdef RENDERER_FLATLAND
 #include <flatland_backend.hpp>
@@ -53,6 +53,7 @@
 #endif
 
 static void exitApp() {
+    MenuManager::cleanup();
     Discord::shutdown();
 #ifdef ENABLE_AUDIO
     SoundPlayer::deinit();
@@ -72,18 +73,24 @@ enum class MenuStep { Running,
 
 static void beginMainMenu() {
     Unzip::filePath = "";
+    if (!MenuManager::initMainMenu()) return;
 #ifdef SE_FILE_DROP
     OS::pendingOpenFile.clear();
 #endif
     Discord::setInMenu();
-    MainMenu *menu = new MainMenu();
-    MenuManager::changeMenu(menu);
 }
 
 static MenuStep stepMainMenu() {
     if (!Render::appShouldRun()) return MenuStep::Quit;
 
+    // TODO: move these somewhere else?
+    Input::getInput();
+#ifdef __3DS__
+    Render::beginFrame(0, 68, 44, 66);
+#endif
+    Render::beginFrame(1, 68, 44, 66);
     MenuManager::render();
+    Render::endFrame(false);
 
 #ifdef SE_FILE_DROP
     if (!OS::pendingOpenFile.empty() && MenuManager::isProjectLoaded == 0) {
@@ -93,9 +100,8 @@ static MenuStep stepMainMenu() {
     }
 #endif
 
-    if (MenuManager::isProjectLoaded != 0) {
-        if (MenuManager::isProjectLoaded == -1) return MenuStep::Quit;
-        MenuManager::isProjectLoaded = 0;
+    if (MenuManager::isProjectLoaded) {
+        MenuManager::isProjectLoaded = false;
         return MenuStep::Loaded;
     }
 
@@ -168,7 +174,7 @@ void mainLoop() {
 
     if (Scratch::nextProject) {
         Log::log(Unzip::filePath);
-        if (Unzip::load()) {
+        if (MenuManager::loadProject()) {
             goto skipCheck;
         }
 
@@ -207,7 +213,7 @@ static void waitForUpload() {
     if (!uploadComplete) return;
 
     emscripten_cancel_main_loop();
-    if (!Unzip::load()) {
+    if (!MenuManager::loadProject()) {
         Log::logCritical("Failed to load uploaded project.", false);
         exitApp();
         return;
@@ -425,7 +431,7 @@ int main(int argc, char **argv) {
         // ready to be copied straight into romfs/project for a bundle.cmake build.
         Unzip::filePath = unpackToDest;
         Unzip::unpackedFormatHint = format;
-        if (!Unzip::load()) {
+        if (!MenuManager::loadProject()) {
             Log::logCritical("Unpacked project to " + unpackToDest + ", but failed to load it back to bake its bytecode cache.", true);
             exitApp();
             return 1;
@@ -447,28 +453,38 @@ int main(int argc, char **argv) {
     }
 #endif
 
-    if (!Unzip::load()) {
-        if (Unzip::projectOpened == -3) {
+#if !defined(__EMSCRIPTEN__) && defined(ENABLE_MENU)
+    if (!Unzip::filePath.empty()) {
+#endif
+        if (!MenuManager::initMainMenu()) {
+            exitApp();
+            return 0;
+        }
+        if (!MenuManager::loadProject()) {
+            if (Unzip::projectOpened == -3) {
 #ifdef __EMSCRIPTEN__
-            emscripten_browser_file::upload(".sb3,.sb2,.sb", [](std::string const &filename, std::string const &mime_type, std::string_view buffer, void *userdata) {
+                emscripten_browser_file::upload(".sb3,.sb2,.sb", [](std::string const &filename, std::string const &mime_type, std::string_view buffer, void *userdata) {
                 if (!FileSystem::fileExists(OS::getScratchFolderLocation())) FileSystem::createDirectory(OS::getScratchFolderLocation());
                 std::ofstream f(OS::getScratchFolderLocation() + filename, std::ios::binary);
                 f.write(buffer.data(), buffer.size());
                 f.close();
                 Unzip::filePath = OS::getScratchFolderLocation() + filename;
                 *(bool *)userdata = true; }, &uploadComplete);
-            emscripten_set_main_loop(waitForUpload, 0, 1);
-#else
-            if (!activateMainMenu()) {
+                emscripten_set_main_loop(waitForUpload, 0, 1);
+#endif
+            } else {
                 exitApp();
                 return 0;
             }
-#endif
-        } else {
+        }
+#if !defined(__EMSCRIPTEN__) && defined(ENABLE_MENU)
+    } else {
+        if (!activateMainMenu()) {
             exitApp();
             return 0;
         }
     }
+#endif
 
     if (!Replay::begin()) {
         exitApp();

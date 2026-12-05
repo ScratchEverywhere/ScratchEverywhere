@@ -2,6 +2,7 @@
 #include "nonstd/expected.hpp"
 #include <algorithm>
 #include <cmath>
+#include <log.hpp>
 #include <math.hpp>
 #include <os.hpp>
 #include <pixel_snap.hpp>
@@ -21,8 +22,8 @@ void Image_C2D::render(ImageRenderParams &params) {
 
     float x = params.x;
     float y = params.y;
-    float scaleX = params.scale;
-    const float scaleY = params.scale;
+    float scaleX = params.scale * params.stretchX;
+    const float scaleY = params.scale * params.stretchY;
     const int &brightness = params.brightness;
     const double rotation = params.rotation;
     const float &opacity = params.opacity;
@@ -176,7 +177,7 @@ nonstd::expected<void, std::string> Image_C2D::setInitialTexture() {
         return nonstd::make_unexpected("Texture initializing failed!");
     }
 
-    C3D_TexSetFilter(tex, GPU_NEAREST, GPU_LINEAR);
+    C3D_TexSetFilter(tex, smoothScaling ? GPU_LINEAR : GPU_NEAREST, GPU_LINEAR);
 
     if (!tex->data) {
         C3D_TexDelete(tex);
@@ -252,6 +253,12 @@ ImageData Image_C2D::getPixels(ImageSubrect rect) {
     const int dstPitch = rect.w * bytesPerPixel;
 
     uint32_t *dstPixels = (uint32_t *)malloc(rect.w * rect.h * sizeof(uint32_t));
+    if (!dstPixels) {
+        Log::logError("[C2D] Failed to allocate " + std::to_string(rect.w * rect.h * 4) + " bytes in getPixels");
+        out.format = IMAGE_FORMAT_NONE;
+        return out;
+    }
+
     const uint32_t *src = (const uint32_t *)texture.tex->data;
 
     int texWidth = texture.tex->width;
@@ -279,6 +286,12 @@ ImageData Image_C2D::getPixels(ImageSubrect rect) {
 
 void *Image_C2D::getNativeTexture() {
     return &texture;
+}
+
+bool Image_C2D::setSmooth(bool on) {
+    smoothScaling = on;
+    if (texture.tex) C3D_TexSetFilter(texture.tex, on ? GPU_LINEAR : GPU_NEAREST, GPU_LINEAR);
+    return true;
 }
 
 nonstd::expected<void, std::string> Image_C2D::refreshTexture() {

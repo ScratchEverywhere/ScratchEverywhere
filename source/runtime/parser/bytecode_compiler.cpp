@@ -606,6 +606,34 @@ void BytecodeCompiler::clearReservedLiterals() {
     canonicalizeLiterals = false;
 }
 
+bool Parser::usesExtensionBranchBlocks(Block *start) {
+    const auto &branchBlocks = getBranchBlocks();
+    if (branchBlocks.empty() || start == nullptr) return false;
+
+    std::unordered_set<Block *> seen;
+    std::vector<Block *> pending{start};
+    while (!pending.empty()) {
+        Block *block = pending.back();
+        pending.pop_back();
+        if (block == nullptr || !seen.insert(block).second) continue;
+
+        if (branchBlocks.count(block->opcode) != 0) return true;
+        pending.push_back(block->nextBlock);
+        for (const auto &input : block->inputs)
+            if (input.second.block != nullptr) pending.push_back(input.second.block);
+        if (block->MyBlockDefinitionID != nullptr) pending.push_back(block->MyBlockDefinitionID);
+    }
+    return false;
+}
+
+bool Parser::spriteUsesExtensionBranchBlocks(Sprite *sprite) {
+    if (getBranchBlocks().empty()) return false;
+    for (const auto &[opcode, hatBlocks] : sprite->hats)
+        for (Block *hat : hatBlocks)
+            if (usesExtensionBranchBlocks(hat)) return true;
+    return false;
+}
+
 void Parser::compileBytecode(Sprite *sprite) {
     BytecodeCompiler compiler(sprite);
 
@@ -617,6 +645,8 @@ void Parser::compileBytecode(Sprite *sprite) {
     for (const auto &[opcode, hatBlocks] : sprite->hats) {
         for (Block *hat : hatBlocks) {
             if (hat == nullptr) continue;
+
+            if (usesExtensionBranchBlocks(hat)) continue;
 
             BytecodeScript script;
             script.opcodeIndex = compiler.chunk().internString(opcode);

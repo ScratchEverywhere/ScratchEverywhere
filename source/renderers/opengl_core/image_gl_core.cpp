@@ -96,8 +96,8 @@ void Image_GLCore::render(ImageRenderParams &params) {
     const float pixelateEffect = params.pixelateEffect;
     const float mosaicEffect = params.mosaicEffect;
 
-    const float scaleX = flip ? -std::abs(params.scale) : std::abs(params.scale);
-    const float scaleY = params.scale;
+    const float scaleX = (flip ? -std::abs(params.scale) : std::abs(params.scale)) * params.stretchX;
+    const float scaleY = params.scale * params.stretchY;
 
     float renderWidth, renderHeight;
     float u0 = 0.0f, v0 = 0.0f, u1 = 1.0f, v1 = 1.0f;
@@ -303,14 +303,25 @@ void *Image_GLCore::getNativeTexture() {
 void Image_GLCore::setInitialTexture() {
     glGenTextures(1, &textureID);
     glBindTexture(GL_TEXTURE_2D, textureID);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    const GLint filter = smoothScaling ? GL_LINEAR : GL_NEAREST;
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA,
                  imgData.width, imgData.height,
                  0, GL_RGBA, GL_UNSIGNED_BYTE, imgData.pixels);
     discardColorData();
+}
+
+bool Image_GLCore::setSmooth(bool on) {
+    smoothScaling = on;
+    if (!textureID) return true;
+    const GLint filter = on ? GL_LINEAR : GL_NEAREST;
+    glBindTexture(GL_TEXTURE_2D, textureID);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
+    return true;
 }
 
 nonstd::expected<void, std::string> Image_GLCore::refreshTexture() {

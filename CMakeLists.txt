@@ -162,6 +162,8 @@ else()
 endif()
 cmake_dependent_option(SE_CUSTOM_EXTENSIONS "Enables support for custom extensions." ON "SE_ALLOW_CUSTOM_EXTENSIONS" OFF)
 
+cmake_dependent_option(SE_JS_EXTENSIONS "Enables support for JavaScript extensions (quickjs-ng)." ON "SE_ALLOW_JS_EXTENSIONS" OFF)
+
 option(SE_SVG "Enable support for SVG images." ON)
 option(SE_BITMAP "Enable support for Bitmap images." ON)
 
@@ -427,8 +429,17 @@ if(NOT SE_SVG)
     list(FILTER GFXFILES EXCLUDE REGEX ".*/gfx/ingame/fonts/.*")
 endif()
 
-if(NINTENDO_DS OR NINTENDO_3DS OR NINTENDO_GAMECUBE OR PSP OR XBOX OR (SE_PLATFORM STREQUAL "xbox"))
-    list(FILTER GFXFILES EXCLUDE REGEX ".*/gfx/menu/Ubuntu-Bold.ttf")
+if(SE_JS_EXTENSIONS)
+    file(GLOB_RECURSE SE_JS_GFXFILES "${CMAKE_CURRENT_SOURCE_DIR}/gfx/js/*")
+    list(APPEND GFXFILES ${SE_JS_GFXFILES})
+endif()
+
+if(NINTENDO_3DS OR NINTENDO_GAMECUBE OR PSP OR XBOX OR (SE_PLATFORM STREQUAL "xbox"))
+    list(FILTER GFXFILES EXCLUDE REGEX ".*/gfx/menu/RedditSansFudge-(Bold|Regular)(-small)?\\.ttf$")
+elseif(NINTENDO_DS)
+    list(FILTER GFXFILES EXCLUDE REGEX ".*/gfx/menu/RedditSans.*")
+else()
+    list(FILTER GFXFILES EXCLUDE REGEX ".*/gfx/menu/RedditSansFudge-(Bold|Regular)-small\\.ttf$")
 endif()
 
 foreach(file IN LISTS GFXFILES)
@@ -442,14 +453,23 @@ foreach(file IN LISTS GFXFILES)
     configure_file("${file}" "${DEST_PATH}" COPYONLY)
 endforeach()
 
-if((NINTENDO_DS OR NINTENDO_GAMECUBE OR PSP OR NINTENDO_3DS OR XBOX OR (SE_PLATFORM STREQUAL "xbox")) AND (SE_MENU OR NINTENDO_DS OR XBOX OR (SE_PLATFORM STREQUAL "xbox")))
-    configure_file("${CMAKE_CURRENT_SOURCE_DIR}/gfx/nds/Ubuntu-Bold.ttf" "${CMAKE_CURRENT_SOURCE_DIR}/romfs/gfx/menu/Ubuntu-Bold.ttf" COPYONLY)
+if(SE_MENU AND (NINTENDO_3DS OR NINTENDO_GAMECUBE OR PSP OR XBOX OR (SE_PLATFORM STREQUAL "xbox")))
+    configure_file(
+        "${CMAKE_CURRENT_SOURCE_DIR}/gfx/menu/RedditSansFudge-Bold-small.ttf"
+        "${CMAKE_CURRENT_SOURCE_DIR}/romfs/gfx/menu/RedditSansFudge-Bold.ttf"
+        COPYONLY
+    )
+    configure_file(
+        "${CMAKE_CURRENT_SOURCE_DIR}/gfx/menu/RedditSansFudge-Regular-small.ttf"
+        "${CMAKE_CURRENT_SOURCE_DIR}/romfs/gfx/menu/RedditSansFudge-Regular.ttf"
+        COPYONLY
+    )
 endif()
 
 set(PLATFORM_DIRS ${SE_PLATFORM})
 list(TRANSFORM PLATFORM_DIRS PREPEND "source/platforms/")
 
-set(SOURCES "source" "source/runtime" "source/runtime/executor" "source/runtime/blocks" "source/runtime/parser" "source/runtime/jit" "source/runtime/jit/ir" "source/runtime/zip/${SE_ZIP_BACKEND}" "source/platforms" ${PLATFORM_DIRS} ${SE_EXTRA_SOURCE_DIRS})
+set(SOURCES "source" "source/runtime"  "source/ui" "source/menus" "source/runtime/executor" "source/runtime/blocks" "source/runtime/parser" "source/runtime/jit" "source/runtime/jit/ir" "source/runtime/zip/${SE_ZIP_BACKEND}" "source/platforms" ${PLATFORM_DIRS} ${SE_EXTRA_SOURCE_DIRS})
 
 if(SE_JIT_SUPPORTED)
     list(APPEND SOURCES "source/runtime/jit/backends/${SE_JIT_BACKEND}")
@@ -493,8 +513,8 @@ if(SE_CUSTOM_EXTENSIONS)
     list(APPEND SOURCES "source/runtime/extensions")
 endif()
 
-if(SE_MENU)
-    list(APPEND SOURCES "source/menus")
+if(SE_JS_EXTENSIONS)
+    list(APPEND SOURCES "source/runtime/js" "source/runtime/jsext")
 endif()
 
 set(ABSOLUTE_SOURCES "")
@@ -857,6 +877,29 @@ if(DEFINED SE_WINDOWING AND (CMAKE_SYSTEM_NAME MATCHES "^(Windows|Darwin|Linux|F
     else()
         cl_add_dep(se-interface libdlgmod)
     endif()
+endif()
+
+if(SE_JS_EXTENSIONS)
+    if(NOT SE_ALLOW_NATIVE_EXTENSIONS)
+        set(CMAKE_DL_LIBS "")
+    endif()
+    if(XBOX)
+        set(CL_quickjs-ng_PATCHES "${CMAKE_CURRENT_SOURCE_DIR}/cmake/patches/quickjs-nxdk.patch")
+    endif()
+    set(QJS_ENABLE_INSTALL OFF CACHE BOOL "Enable quickjs installation" FORCE)
+    cl_add_dep(se-interface quickjs-ng OPTIONS QJS_BUILD_LIBC OFF)
+    if(TARGET qjs)
+        target_compile_definitions(qjs PRIVATE __STDC_NO_THREADS__ __STDC_NO_ATOMICS__)
+
+        get_target_property(_qjs_source_dir qjs SOURCE_DIR)
+        get_property(_qjs_targets DIRECTORY "${_qjs_source_dir}" PROPERTY BUILDSYSTEM_TARGETS)
+        foreach(_qjs_target IN LISTS _qjs_targets)
+            if(NOT _qjs_target STREQUAL "qjs")
+                set_target_properties(${_qjs_target} PROPERTIES EXCLUDE_FROM_ALL TRUE)
+            endif()
+        endforeach()
+    endif()
+    target_compile_definitions(se-interface INTERFACE ENABLE_JS_EXTENSIONS)
 endif()
 
 if(SE_CUSTOM_EXTENSIONS)

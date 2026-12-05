@@ -14,6 +14,11 @@ struct SE_EXPORT HttpOptions {
     int maxRedirects = 5;
     std::string userAgent = std::string("ScratchEverywhere/") + SE_VERSION_STRING;
     std::vector<std::pair<std::string, std::string>> headers;
+
+    std::string method = "GET";
+    std::string body;
+
+    bool acceptErrorStatus = false;
 };
 
 struct SE_EXPORT HttpResponse {

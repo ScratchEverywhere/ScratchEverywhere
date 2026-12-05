@@ -27,12 +27,17 @@ class SE_EXPORT WebSocket {
                  const std::vector<std::pair<std::string, std::string>> &headers = {}, int timeoutMs = 15000);
 
     bool sendText(const std::string &message);
+    bool sendBinary(const std::string &message);
 
     bool pump(int timeoutMs);
 
     void close(uint16_t code = 1000);
 
     bool isOpen() const;
+
+    bool receivedClose() const;
+    uint16_t closeCode() const;
+    const std::string &closeReason() const;
     const std::string &error() const;
 
   private:

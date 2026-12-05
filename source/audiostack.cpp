@@ -1,4 +1,5 @@
 #include "nonstd/expected.hpp"
+#include <extension_assets.hpp>
 #define DR_MP3_IMPLEMENTATION
 #define DR_WAV_IMPLEMENTATION
 #define TSF_IMPLEMENTATION
@@ -18,7 +19,6 @@
 #include <cstdlib>
 #include <deque>
 #include <fstream>
-#include <iostream>
 #include <limits>
 #include <thread>
 #include <unordered_map>
@@ -266,6 +266,23 @@ nonstd::expected<void, std::string> SoundStream::init(std::string path, bool cac
     this->buffer_size = 0;
 
     bool isSystemAsset = (path.rfind("gfx/", 0) == 0);
+
+    if (!isSystemAsset) {
+        if (const auto *extra = ExtensionAssets::find(path)) {
+            this->buffer_size = extra->size();
+            this->buffer = (unsigned char *)malloc(this->buffer_size);
+            if (!this->buffer) return nonstd::make_unexpected("Out of memory loading sound: " + path);
+            memcpy(this->buffer, extra->data(), this->buffer_size);
+
+            this->name = path;
+            commonInit();
+            if (!loadFromBuffer()) return nonstd::make_unexpected("Failed to load the sound an extension added: " + path);
+            prepareResampler();
+            Mixer::registerStream(path, this);
+            return {};
+        }
+    }
+
     std::string prefix = "";
     bool useProjectBundle = false;
 
@@ -487,8 +504,13 @@ bool Mixer::musicInitialized = false;
 std::atomic<bool> Mixer::musicPaused{false};
 
 namespace {
+#ifdef __NDS__
+constexpr size_t MAX_MIXER_STREAMS = 32;
+constexpr int MIX_CHUNK_FRAMES = 512;
+#else
 constexpr size_t MAX_MIXER_STREAMS = 2048;
 constexpr int MIX_CHUNK_FRAMES = 2048;
+#endif
 struct MixerStreamSnapshot {
     SoundStream *stream = nullptr;
     int channels = 0;
