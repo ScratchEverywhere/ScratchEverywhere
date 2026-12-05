@@ -335,9 +335,9 @@ void Renderer_GDI::drawBox(int w, int h, int x, int y, uint8_t colorR, uint8_t c
     DeleteObject(brush);
 }
 
-void Renderer_GDI::drawRoundedBox(int w, int h, int x, int y, int radius, uint8_t colorR, uint8_t colorG, uint8_t colorB, uint8_t colorA) {
-    radius = std::clamp(radius, 0, std::min(w, h) / 2);
-    if (radius <= 0) {
+void Renderer_GDI::drawRoundedBox(int w, int h, int x, int y, const CornerRadii &radii, uint8_t colorR, uint8_t colorG, uint8_t colorB, uint8_t colorA) {
+    if (w <= 0 || h <= 0) return;
+    if (radii.isZero()) {
         drawBox(w, h, x, y, colorR, colorG, colorB, colorA);
         return;
     }
@@ -347,7 +347,20 @@ void Renderer_GDI::drawRoundedBox(int w, int h, int x, int y, int radius, uint8_
     HGDIOBJ oldBrush = SelectObject(renderer, brush);
     HGDIOBJ oldPen = SelectObject(renderer, pen);
 
-    RoundRect(renderer, x - w / 2, y - h / 2, x + w / 2, y + h / 2, radius * 2, radius * 2);
+    if (radii.isUniform()) {
+        const int radius = std::clamp(radii.topLeft, 0, std::min(w, h) / 2);
+        RoundRect(renderer, x - w / 2, y - h / 2, x + w / 2, y + h / 2, radius * 2, radius * 2);
+    } else {
+        const auto outline = Render::roundedBoxOutline(w, h, x, y, radii);
+        if (outline.size() >= 3) {
+            std::vector<POINT> pts;
+            pts.reserve(outline.size());
+            for (const auto &pt : outline) {
+                pts.push_back({static_cast<LONG>(std::lround(pt.x)), static_cast<LONG>(std::lround(pt.y))});
+            }
+            Polygon(renderer, pts.data(), static_cast<int>(pts.size()));
+        }
+    }
 
     SelectObject(renderer, oldBrush);
     SelectObject(renderer, oldPen);

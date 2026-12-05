@@ -28,59 +28,59 @@ void Theme::loadIngameFonts() {
 // just a default theme for now, later i want this to load from a file
 void Theme::load() {
     styles[StyleId::None] = {
-        .normal = {.color = {0, 0, 0, 0}, .round = 0},
+        .normal = {.color = {0, 0, 0, 0}},
         .has = 0,
     };
     styles[StyleId::Tab] = {
-        .normal = {.color = {92, 60, 90, 255}, .round = 12},
-        .focused = {.color = {206, 138, 184, 255}, .round = 12},
-        .pressed = {.color = {118, 75, 114, 255}, .round = 12},
+        .normal = {.color = {92, 60, 90, 255}, .round = CornerRadii::bottom(12)},
+        .focused = {.color = {206, 138, 184, 255}, .round = CornerRadii::bottom(12)},
+        .pressed = {.color = {118, 75, 114, 255}, .round = CornerRadii::bottom(12)},
         .has = StateFlag::Pressed | StateFlag::Focused,
     };
     styles[StyleId::TabPressed] = {
-        .normal = {.color = {118, 75, 114, 255}, .round = 12},
+        .normal = {.color = {118, 75, 114, 255}, .round = CornerRadii::bottom(12)},
     };
     styles[StyleId::Toggle] = {
-        .normal = {.color = {78, 50, 70, 255}, .round = 12},
+        .normal = {.color = {78, 50, 70, 255}, .round = CornerRadii::all(12)},
     };
     styles[StyleId::TogglePressed] = {
-        .normal = {.color = {255, 151, 46, 255}, .round = 12},
+        .normal = {.color = {255, 151, 46, 255}, .round = CornerRadii::all(12)},
     };
     styles[StyleId::ProjectButton] = {
-        .normal = {.color = {225, 225, 235, 255}, .round = 8, .borderColor = {92, 60, 90, 255}, .borderThickness = 12},
-        .focused = {.color = {225, 225, 235, 255}, .round = 8, .borderColor = {243, 143, 235, 255}, .borderThickness = 12},
-        .pressed = {.color = {225, 225, 235, 255}, .round = 8, .borderColor = {0, 0, 0, 255}, .borderThickness = 12},
+        .normal = {.color = {225, 225, 235, 255}, .round = CornerRadii::all(8), .borderColor = {92, 60, 90, 255}, .borderThickness = 12},
+        .focused = {.color = {225, 225, 235, 255}, .round = CornerRadii::all(8), .borderColor = {243, 143, 235, 255}, .borderThickness = 12},
+        .pressed = {.color = {225, 225, 235, 255}, .round = CornerRadii::all(8), .borderColor = {0, 0, 0, 255}, .borderThickness = 12},
         .has = StateFlag::Pressed | StateFlag::Focused,
     };
     styles[StyleId::Button] = {
-        .normal = {.color = {92, 60, 90, 255}, .round = 8},
-        .focused = {.color = {156, 105, 156, 255}, .round = 8},
-        .pressed = {.color = {79, 42, 76, 255}, .round = 8},
+        .normal = {.color = {92, 60, 90, 255}, .round = CornerRadii::all(8)},
+        .focused = {.color = {156, 105, 156, 255}, .round = CornerRadii::all(8)},
+        .pressed = {.color = {79, 42, 76, 255}, .round = CornerRadii::all(8)},
         .has = StateFlag::Pressed | StateFlag::Focused,
     };
     styles[StyleId::TransparentButton] = {
-        .normal = {.color = {0, 0, 0, 0}, .round = 8},
+        .normal = {.color = {0, 0, 0, 0}, .round = CornerRadii::all(8)},
         .focused = styles[StyleId::Button].focused,
         .pressed = styles[StyleId::Button].pressed,
         .has = StateFlag::Pressed | StateFlag::Focused,
     };
     styles[StyleId::PageButton] = {
-        .normal = {.color = {255, 255, 255, 255}, .round = 3, .borderColor = {194, 204, 217, 255}, .borderThickness = 2},
-        .focused = {.color = {229, 240, 255, 255}, .round = 3, .borderColor = {194, 204, 217, 255}, .borderThickness = 2},
-        .pressed = {.color = {194, 204, 217, 255}, .round = 3, .borderColor = {194, 204, 217, 255}, .borderThickness = 2},
+        .normal = {.color = {255, 255, 255, 255}, .round = CornerRadii::all(3), .borderColor = {194, 204, 217, 255}, .borderThickness = 2},
+        .focused = {.color = {229, 240, 255, 255}, .round = CornerRadii::all(3), .borderColor = {194, 204, 217, 255}, .borderThickness = 2},
+        .pressed = {.color = {194, 204, 217, 255}, .round = CornerRadii::all(3), .borderColor = {194, 204, 217, 255}, .borderThickness = 2},
         .has = StateFlag::Pressed | StateFlag::Focused};
     styles[StyleId::AskBox] = {
-        .normal = {.color = {255, 255, 255, 255}, .round = 4, .borderColor = {217, 217, 217, 255}, .borderThickness = 3}};
+        .normal = {.color = {255, 255, 255, 255}, .round = CornerRadii::all(4), .borderColor = {217, 217, 217, 255}, .borderThickness = 3}};
     styles[StyleId::AskTextInput] = {
-        .normal = {.color = {255, 255, 255, 255}, .round = 15, .borderColor = {217, 217, 217, 255}, .borderThickness = 2},
-        .focused = {.color = {255, 255, 255, 255}, .round = 15, .borderColor = {0, 115, 253, 255}, .borderThickness = 4},
-        .pressed = {.color = {255, 255, 255, 255}, .round = 15, .borderColor = {100, 200, 255, 255}, .borderThickness = 8},
+        .normal = {.color = {255, 255, 255, 255}, .round = CornerRadii::all(15), .borderColor = {217, 217, 217, 255}, .borderThickness = 2},
+        .focused = {.color = {255, 255, 255, 255}, .round = CornerRadii::all(15), .borderColor = {0, 115, 253, 255}, .borderThickness = 4},
+        .pressed = {.color = {255, 255, 255, 255}, .round = CornerRadii::all(15), .borderColor = {100, 200, 255, 255}, .borderThickness = 8},
         .has = StateFlag::Pressed | StateFlag::Focused,
     };
     styles[StyleId::AskConfirm] = {
-        .normal = {.color = {0, 115, 253, 255}, .round = 15},
-        .focused = {.color = {100, 200, 255, 255}, .round = 15},
-        .pressed = {.color = {100, 200, 255, 255}, .round = 15},
+        .normal = {.color = {0, 115, 253, 255}, .round = CornerRadii::all(15)},
+        .focused = {.color = {100, 200, 255, 255}, .round = CornerRadii::all(15)},
+        .pressed = {.color = {100, 200, 255, 255}, .round = CornerRadii::all(15)},
         .has = StateFlag::Pressed | StateFlag::Focused,
     };
     styles[StyleId::KeyboardBackground] = {
@@ -93,17 +93,17 @@ void Theme::load() {
         .has = StateFlag::Pressed | StateFlag::Focused,
     };
     const Color monitorBorder = {194, 204, 217, 255};
-    styles[StyleId::MonitorPanel] = {.normal = {.color = {229, 240, 255, 255}, .round = 5, .borderColor = monitorBorder, .borderThickness = 2}};
-    styles[StyleId::MonitorLarge] = {.normal = {.color = {0, 0, 0, 255}, .round = 5, .borderColor = monitorBorder, .borderThickness = 2}, .tint = true};
-    styles[StyleId::MonitorValue] = {.normal = {.color = {0, 0, 0, 255}, .round = 5}, .tint = true};
+    styles[StyleId::MonitorPanel] = {.normal = {.color = {229, 240, 255, 255}, .round = CornerRadii::all(5), .borderColor = monitorBorder, .borderThickness = 2}};
+    styles[StyleId::MonitorLarge] = {.normal = {.color = {0, 0, 0, 255}, .round = CornerRadii::all(5), .borderColor = monitorBorder, .borderThickness = 2}, .tint = true};
+    styles[StyleId::MonitorValue] = {.normal = {.color = {0, 0, 0, 255}, .round = CornerRadii::all(5)}, .tint = true};
     styles[StyleId::MonitorListBar] = {.normal = {.color = {255, 255, 255, 255}}};
     styles[StyleId::MonitorListItem] = {
-        .normal = {.color = {252, 102, 44, 255}, .round = 3, .borderColor = {0, 0, 0, 38}, .borderThickness = 2},
-        .focused = {.color = {255, 128, 72, 255}, .round = 3, .borderColor = {0, 0, 0, 38}, .borderThickness = 2},
-        .pressed = {.color = {214, 84, 28, 255}, .round = 3, .borderColor = {0, 0, 0, 38}, .borderThickness = 2},
+        .normal = {.color = {252, 102, 44, 255}, .round = CornerRadii::all(3), .borderColor = {0, 0, 0, 38}, .borderThickness = 2},
+        .focused = {.color = {255, 128, 72, 255}, .round = CornerRadii::all(3), .borderColor = {0, 0, 0, 38}, .borderThickness = 2},
+        .pressed = {.color = {214, 84, 28, 255}, .round = CornerRadii::all(3), .borderColor = {0, 0, 0, 38}, .borderThickness = 2},
         .has = StateFlag::Pressed | StateFlag::Focused};
-    styles[StyleId::MonitorSliderTrack] = {.normal = {.color = {239, 239, 239, 255}, .round = 3, .borderColor = {178, 178, 178, 255}, .borderThickness = 2}};
-    styles[StyleId::MonitorSliderHandle] = {.normal = {.color = {0, 115, 252, 255}, .round = 15, .borderColor = {255, 255, 255, 255}, .borderThickness = 2}};
+    styles[StyleId::MonitorSliderTrack] = {.normal = {.color = {239, 239, 239, 255}, .round = CornerRadii::all(3), .borderColor = {178, 178, 178, 255}, .borderThickness = 2}};
+    styles[StyleId::MonitorSliderHandle] = {.normal = {.color = {0, 115, 252, 255}, .round = CornerRadii::all(15), .borderColor = {255, 255, 255, 255}, .borderThickness = 2}};
 }
 
 } // namespace UI

@@ -185,7 +185,7 @@ void Renderer_GL2D::drawBox(int w, int h, int x, int y, uint8_t colorR, uint8_t 
     glBoxFilled(x - w / 2, y - h / 2, x + w / 2, y + h / 2, Math::color(colorR, colorG, colorB, colorA));
 }
 
-void Renderer_GL2D::drawRoundedBox(int w, int h, int x, int y, int radius, uint8_t colorR, uint8_t colorG, uint8_t colorB, uint8_t colorA) {
+void Renderer_GL2D::drawRoundedBox(int w, int h, int x, int y, const CornerRadii &radii, uint8_t colorR, uint8_t colorG, uint8_t colorB, uint8_t colorA) {
     drawBox(w, h, x, y, colorR, colorG, colorB, colorA);
 }
 

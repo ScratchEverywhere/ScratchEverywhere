@@ -41,13 +41,13 @@ bool Painter::isCulled(const Pool &pool, const Element &e, const Rect &bounds, c
     return !bounds.overlaps(clip);
 }
 
-void Painter::fillBox(Renderer *renderer, const Rect &bounds, int grow, const Color &color, uint8_t round) {
+void Painter::fillBox(Renderer *renderer, const Rect &bounds, int grow, const Color &color, const CornerRadii &round) {
     const int w = bounds.w + grow;
     const int h = bounds.h + grow;
     const int centerX = bounds.x + bounds.w / 2;
     const int centerY = bounds.y + bounds.h / 2;
 
-    if (round == 0) renderer->drawBox(w, h, centerX, centerY, color.r, color.g, color.b, color.a);
+    if (round.isZero()) renderer->drawBox(w, h, centerX, centerY, color.r, color.g, color.b, color.a);
     else renderer->drawRoundedBox(w, h, centerX, centerY, round, color.r, color.g, color.b, color.a);
 }
 

@@ -2,6 +2,7 @@
 #pragma once
 #include "types.hpp"
 #include <array>
+#include <renderer.hpp>
 #include <string>
 
 namespace UI {
@@ -33,7 +34,7 @@ enum StyleId : uint8_t {
 struct StateStyle {
     Color color;
     Color textColor;
-    uint8_t round = 0;
+    CornerRadii round;
     Color borderColor;
     uint8_t borderThickness = 0;
 };

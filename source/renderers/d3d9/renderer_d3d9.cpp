@@ -755,7 +755,7 @@ void Renderer_D3D9::drawBox(int w, int h, int x, int y, uint8_t colorR, uint8_t 
 }
 
 /* TODO */
-void Renderer_D3D9::drawRoundedBox(int w, int h, int x, int y, int radius, uint8_t colorR, uint8_t colorG, uint8_t colorB, uint8_t colorA) {
+void Renderer_D3D9::drawRoundedBox(int w, int h, int x, int y, const CornerRadii &radii, uint8_t colorR, uint8_t colorG, uint8_t colorB, uint8_t colorA) {
     this->drawBox(w, h, x, y, colorR, colorG, colorB, colorA);
 }
 

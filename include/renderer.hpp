@@ -14,6 +14,11 @@
 #include <window.hpp>
 
 namespace Render {
+struct Point2f {
+    float x;
+    float y;
+};
+
 inline const std::vector<std::pair<double, double>> &penCircleUnitTable(unsigned int segments) {
     static std::unordered_map<unsigned int, std::vector<std::pair<double, double>>> tables;
     auto it = tables.find(segments);
@@ -68,6 +73,27 @@ struct RendererInfo {
     std::string name;
 };
 
+struct SE_EXPORT CornerRadii {
+    int topLeft = 0;
+    int topRight = 0;
+    int bottomRight = 0;
+    int bottomLeft = 0;
+
+    static constexpr CornerRadii all(int r) { return {r, r, r, r}; }
+    static constexpr CornerRadii top(int r) { return {r, r, 0, 0}; }
+    static constexpr CornerRadii bottom(int r) { return {0, 0, r, r}; }
+    static constexpr CornerRadii left(int r) { return {r, 0, 0, r}; }
+    static constexpr CornerRadii right(int r) { return {0, r, r, 0}; }
+
+    constexpr bool isZero() const {
+        return topLeft <= 0 && topRight <= 0 && bottomRight <= 0 && bottomLeft <= 0;
+    }
+
+    constexpr bool isUniform() const {
+        return topLeft == topRight && topLeft == bottomRight && topLeft == bottomLeft;
+    }
+};
+
 class SE_EXPORT Renderer {
   private:
   public:
@@ -119,7 +145,10 @@ class SE_EXPORT Renderer {
     virtual void renderPenLayer() = 0;
 
     virtual void drawBox(int w, int h, int x, int y, uint8_t colorR = 0, uint8_t colorG = 0, uint8_t colorB = 0, uint8_t colorA = 255) = 0;
-    virtual void drawRoundedBox(int w, int h, int x, int y, int radius, uint8_t colorR = 0, uint8_t colorG = 0, uint8_t colorB = 0, uint8_t colorA = 255) = 0;
+    virtual void drawRoundedBox(int w, int h, int x, int y, const CornerRadii &radii, uint8_t colorR = 0, uint8_t colorG = 0, uint8_t colorB = 0, uint8_t colorA = 255) = 0;
+    void drawRoundedBox(int w, int h, int x, int y, int radius, uint8_t colorR = 0, uint8_t colorG = 0, uint8_t colorB = 0, uint8_t colorA = 255) {
+        drawRoundedBox(w, h, x, y, CornerRadii::all(radius), colorR, colorG, colorB, colorA);
+    }
 
     virtual bool appShouldRun() = 0;
 
@@ -286,6 +315,8 @@ void renderPenLayer();
  */
 void drawBox(int w, int h, int x, int y, uint8_t colorR = 0, uint8_t colorG = 0, uint8_t colorB = 0, uint8_t colorA = 255);
 void drawRoundedBox(int w, int h, int x, int y, int radius, uint8_t colorR = 0, uint8_t colorG = 0, uint8_t colorB = 0, uint8_t colorA = 255);
+void drawRoundedBox(int w, int h, int x, int y, const CornerRadii &radii, uint8_t colorR = 0, uint8_t colorG = 0, uint8_t colorB = 0, uint8_t colorA = 255);
+std::vector<Point2f> roundedBoxOutline(int w, int h, int x, int y, const CornerRadii &radii, int cornerSegments = 4);
 
 void setClip(int x, int y, int w, int h);
 void clearClip();

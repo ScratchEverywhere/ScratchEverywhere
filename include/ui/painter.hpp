@@ -22,7 +22,7 @@ class Painter {
     static void drawImage(const Pool &pool, const Element &e, const Rect &bounds);
     static void drawScrollbars(Renderer *renderer, const Pool &pool);
 
-    static void fillBox(Renderer *renderer, const Rect &bounds, int grow, const Color &color, uint8_t round);
+    static void fillBox(Renderer *renderer, const Rect &bounds, int grow, const Color &color, const CornerRadii &round);
 };
 
 } // namespace UI
