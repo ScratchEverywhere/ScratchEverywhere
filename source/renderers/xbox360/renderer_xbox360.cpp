@@ -15,10 +15,6 @@
 #include <renderer_xbox360.hpp>
 #include <runtime/color.hpp>
 #include <runtime/runtime.hpp>
-#ifdef SE_SMART_TEXTURES
-#include <renderers/xbox360/texture_backend_xenos.hpp>
-#include <runtime/texture_manager.hpp>
-#endif
 #include <stdexcept>
 #include <time.h>
 #include <xsdk/gpu.h>
@@ -74,20 +70,8 @@ Renderer_Xbox360::Renderer_Xbox360() {
     lastXsdkDwords_ = baseGpu.dwords;
     lastXsdkKicks_ = baseGpu.kicks;
     Log::log("Xbox 360 renderer initialized");
-#ifdef SE_SMART_TEXTURES
-    smartTextureBackend_ = std::make_unique<se::XenosTextureBackend>();
-    smartTextureScope_ = std::make_unique<se::ScopedTextureBackend>();
-    smartTextureScope_->attach(smartTextureBackend_.get());
-#endif
 }
 Renderer_Xbox360::~Renderer_Xbox360() {
-#ifdef SE_SMART_TEXTURES
-    if (smartTextureScope_) {
-        smartTextureScope_->detach();
-        smartTextureScope_.reset();
-    }
-    smartTextureBackend_.reset();
-#endif
     if (hasFrameBegan) endFrame(false);
     harvestGpuFrameClocks();
     if (xbox360GpuStats().frames > lastReportedFrames_) {
@@ -553,9 +537,6 @@ void Renderer_Xbox360::renderSprites() {
         xbox360GpuStats().cpuPrepUs += (totalPrepUs > waitDeltaUs) ? (totalPrepUs - waitDeltaUs) : 0;
     }
     endFrame();
-#ifdef SE_SMART_TEXTURES
-    se::globalTextureManager().clearPinFlagsAll(se::TEXTURE_PIN_IN_FLIGHT_GPU);
-#endif
 }
 void Renderer_Xbox360::drawPenQuad(float x, float y, float w, float h, int sw, int sh, bool opaque) {
     if (penQuadUsed_[penQuadSlot_] && !xsdk_gpu_fence_done(penQuadFences_[penQuadSlot_])) {
@@ -815,13 +796,7 @@ void Renderer_Xbox360::penStamp(Sprite *sprite) {
     p.whirlEffect = sprite->whirlEffect;
     p.pixelateEffect = sprite->pixelateEffect;
     p.mosaicEffect = sprite->mosaicEffect;
-#ifdef SE_SMART_TEXTURES
-    se::globalTextureManager().setPinFlags(costume.fullName, se::TEXTURE_PIN_PEN_OR_COLLISION, true);
     image.render(p);
-    se::globalTextureManager().setPinFlags(costume.fullName, se::TEXTURE_PIN_PEN_OR_COLLISION, false);
-#else
-    image.render(p);
-#endif
     static unsigned stampLogs = 0;
     if (stampLogs < 8) {
         Log::log("Renderer_Xbox360::penStamp costume=" + costume.fullName +

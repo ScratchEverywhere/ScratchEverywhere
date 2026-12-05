@@ -166,18 +166,10 @@ cmake_dependent_option(SE_CUSTOM_EXTENSIONS "Enables support for custom extensio
 
 option(SE_SVG "Enable support for SVG images." ON)
 option(SE_BITMAP "Enable support for Bitmap images." ON)
-option(SE_SMART_TEXTURES "Enable shared project-aware smart texture subsystem and hardware backend integration." OFF)
-if(NOT SE_SMART_TEXTURES AND SE_EXPERIMENTAL_TEXTURE_DEBUG_CONFIG)
-    message(AUTHOR_WARNING "SE_EXPERIMENTAL_TEXTURE_DEBUG_CONFIG requires SE_SMART_TEXTURES=ON; debug config loading stays disabled.")
-    set(SE_EXPERIMENTAL_TEXTURE_DEBUG_CONFIG OFF CACHE BOOL "Allow loading debug tex_policy.cfg for texture manager testing (requires SE_SMART_TEXTURES)." FORCE)
+option(SE_SMART_TEXTURES "Reserved experimental texture option; unavailable in this release branch." OFF)
+if(SE_SMART_TEXTURES)
+    message(FATAL_ERROR "Adaptive textures are not included in this release branch; SE_SMART_TEXTURES must remain OFF.")
 endif()
-cmake_dependent_option(
-    SE_EXPERIMENTAL_TEXTURE_DEBUG_CONFIG
-    "Allow loading debug tex_policy.cfg for texture manager testing (requires SE_SMART_TEXTURES)."
-    OFF
-    "SE_SMART_TEXTURES"
-    OFF
-)
 
 function(set_preferred_cache_var var_name priority_list valid_options_list doc_string)
     if(DEFINED ${var_name} AND NOT "${${var_name}}" STREQUAL "")
@@ -533,24 +525,6 @@ foreach(DIR IN LISTS ABSOLUTE_SOURCES)
     list(APPEND SOURCE_FILES ${DIR_SOURCES})
 endforeach()
 
-if(SE_SMART_TEXTURES)
-    set(_SE_SMART_TEX_ACTIVE_RENDERERS "${SE_RENDERER}")
-    if(SE_RENDERER STREQUAL "all")
-        set(_SE_SMART_TEX_ACTIVE_RENDERERS ${SE_RENDERER_VALID_OPTIONS})
-        list(REMOVE_ITEM _SE_SMART_TEX_ACTIVE_RENDERERS "all")
-    endif()
-    foreach(_SE_TEX_RENDERER IN LISTS _SE_SMART_TEX_ACTIVE_RENDERERS)
-        if(NOT _SE_TEX_RENDERER MATCHES "^(xbox|xbox360|headless)$")
-            message(FATAL_ERROR "SE_SMART_TEXTURES=ON is not supported with SE_RENDERER='${SE_RENDERER}' (includes '${_SE_TEX_RENDERER}'). Supported renderers: xbox, xbox360, headless.")
-        endif()
-    endforeach()
-else()
-    list(FILTER SOURCE_FILES EXCLUDE REGEX ".*/source/runtime/texture_manager\\.cpp$")
-    list(FILTER SOURCE_FILES EXCLUDE REGEX ".*/source/runtime/texture_compression\\.cpp$")
-    list(FILTER SOURCE_FILES EXCLUDE REGEX ".*/source/renderers/xbox/texture_backend_nv2a\\.cpp$")
-    list(FILTER SOURCE_FILES EXCLUDE REGEX ".*/source/renderers/xbox360/texture_backend_xenos\\.cpp$")
-endif()
-
 if(XBOX360)
     list(FILTER SOURCE_FILES EXCLUDE REGEX ".*/source/log\\.cpp$")
 endif()
@@ -816,13 +790,6 @@ endif()
 if(SE_DECTALK_DEFAULT)
     target_compile_definitions(se-interface INTERFACE DECTALK_DEFAULT)
 endif()
-if(SE_SMART_TEXTURES)
-    target_compile_definitions(se-interface INTERFACE SE_SMART_TEXTURES=1)
-    if(SE_EXPERIMENTAL_TEXTURE_DEBUG_CONFIG)
-        target_compile_definitions(se-interface INTERFACE SE_EXPERIMENTAL_TEXTURE_DEBUG_CONFIG=1)
-    endif()
-endif()
-
 if(SE_CUSTOM_EXTENSIONS)
     target_compile_definitions(se-interface INTERFACE ENABLE_CUSTOM_EXTENSIONS)
 endif()

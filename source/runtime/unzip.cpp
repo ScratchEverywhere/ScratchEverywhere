@@ -3,7 +3,6 @@
 #include "os.hpp"
 #include "parser.hpp"
 #include "runtime.hpp"
-#include "runtime/texture_manager.hpp"
 #include "translation.hpp"
 #include <cstring>
 #include <ctime>
@@ -158,19 +157,6 @@ int Unzip::openFile(std::istream *&file, ProjectFormat format) {
             file = nullptr;
         }
     }
-#ifdef SE_EXPERIMENTAL_TEXTURE_DEBUG_CONFIG
-#ifdef __XBOX__
-    file = new std::ifstream("D:\\project.sb3", std::ios::binary | std::ios::ate);
-    if (file != nullptr) {
-        if (*file) {
-            Unzip::filePath = "D:\\project.sb3";
-            return 1;
-        }
-        delete file;
-        file = nullptr;
-    }
-#endif
-#endif
     // Main menu
     Log::logWarning("No sb3 project, trying Main Menu.");
     Scratch::projectType = ProjectType::UNEMBEDDED;
@@ -220,51 +206,6 @@ void projectLoaderThread(void *data) {
 }
 
 void loadInitialImages() {
-#ifdef SE_SMART_TEXTURES
-    auto &texMgr = se::globalTextureManager();
-    bool loggedTexMgrConfig = false;
-#ifdef SE_EXPERIMENTAL_TEXTURE_DEBUG_CONFIG
-    {
-        bool loadedDbgCfg = texMgr.loadDebugConfigFromFile(OS::getConfigFolderLocation() + "tex_policy.cfg");
-#ifdef __XBOX__
-        if (!loadedDbgCfg) loadedDbgCfg = texMgr.loadDebugConfigFromFile("D:\\tex_policy.cfg");
-#elif defined(__XBOX360__)
-        if (!loadedDbgCfg) loadedDbgCfg = texMgr.loadDebugConfigFromFile("game:/tex_policy.cfg");
-#endif
-        if (!loadedDbgCfg) loadedDbgCfg = texMgr.loadDebugConfigFromFile("tex_policy.cfg");
-        if (loadedDbgCfg) {
-            Log::log(texMgr.formatConfigSummary());
-            loggedTexMgrConfig = true;
-        }
-    }
-#endif
-#ifdef SE_TRACE_LOG_HOST
-    if (!loggedTexMgrConfig) {
-        Log::log(texMgr.formatConfigSummary());
-    }
-#else
-    (void)loggedTexMgrConfig;
-#endif
-    texMgr.beginProject(Unzip::filePath);
-    for (auto *sprite : Scratch::sprites) {
-        if (!sprite) continue;
-        for (size_t idx = 0; idx < sprite->costumes.size(); ++idx) {
-            const auto &costume = sprite->costumes[idx];
-            const bool isCurrent = (sprite->currentCostume >= 0 && static_cast<size_t>(sprite->currentCostume) == idx);
-            se::AssetRole role = se::AssetRole::SpriteAlternate;
-            if (sprite->isStage && isCurrent) role = se::AssetRole::Backdrop;
-            else if (isCurrent) role = sprite->visible ? se::AssetRole::VisibleSpriteCurrent : se::AssetRole::HiddenSpriteCurrent;
-            const auto fmt = costume.isSVG ? se::AssetFormatKind::SVG : se::AssetFormatKind::Raster;
-            texMgr.registerAsset(costume.fullName, sprite->name, role, fmt, static_cast<uint32_t>(idx), true);
-            if (isCurrent) {
-                const auto tier = sprite->isStage
-                                      ? se::PreloadPriorityTier::CurrentBackdrop
-                                      : (sprite->visible ? se::PreloadPriorityTier::VisibleCurrentCostume : se::PreloadPriorityTier::RemainingAsset);
-                texMgr.enqueuePreload(costume.fullName, tier, sprite->name, 0, false);
-            }
-        }
-    }
-#endif
 
 #ifdef __XBOX__
     Unzip::setLoadingState(TranslationManager::getTranslation("ui.loading.images"));
@@ -392,16 +333,9 @@ void Unzip::openScratchProject(void *arg) {
 
 #ifdef RENDERER_XBOX
     if (Render::currentRenderer == Renderers::Xbox) {
-        bool doPrecache = true;
-#ifdef SE_SMART_TEXTURES
-        const auto &cfg = se::globalTextureManager().config();
-        doPrecache = (!cfg.enableExperimentalXbox || cfg.enablePreload);
-#endif
-        if (doPrecache) {
-            Log::log("Precaching project textures...");
-            Image_Xbox::precacheProjectTextures();
-            Log::log("Project texture precache finished.");
-        }
+        Log::log("Precaching project textures...");
+        Image_Xbox::precacheProjectTextures();
+        Log::log("Project texture precache finished.");
     }
 #endif
 

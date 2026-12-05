@@ -1,6 +1,5 @@
 #include "bytecode_jit.hpp"
 #include "runtime.hpp"
-#include "runtime/texture_manager.hpp"
 #include "audiostack.hpp"
 #include "blockExecutor.hpp"
 #include "bytecode_executor.hpp"
@@ -206,12 +205,6 @@ void Scratch::cleanupScratchProject() {
         Render::destroySpeechManager();
 
     Scratch::cleanupSprites();
-#ifdef SE_SMART_TEXTURES
-    if (se::globalTextureManager().telemetry().tick > 0 || se::globalTextureManager().telemetry().uploads > 0) {
-        Log::log(se::globalTextureManager().formatTelemetryLine("project_end"));
-    }
-    se::globalTextureManager().endProject();
-#endif
     costumeImages.clear();
     failedCostumeImages.clear();
     Mixer::cleanupAudio();

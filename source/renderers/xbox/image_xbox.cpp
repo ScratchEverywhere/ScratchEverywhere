@@ -8,7 +8,6 @@
 
 #include <algorithm>
 #include <cctype>
-#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -25,9 +24,6 @@
 #include <math.hpp>
 #include <os.hpp>
 #include <runtime.hpp>
-#ifdef SE_SMART_TEXTURES
-#include <runtime/texture_manager.hpp>
-#endif
 #include <stb_image.h>
 #include <string>
 #include <translation.hpp>
@@ -2581,12 +2577,6 @@ void Image_Xbox::render(ImageRenderParams &params) {
         nv2aRenderer = static_cast<Renderer_Xbox *>(Render::getGlobalRenderer());
     }
     if (!nv2aRenderer) return;
-    if (!texture && tiles.empty() && !restoreGpuResource()) return;
-#ifdef SE_SMART_TEXTURES
-    if (!cachedAssetPath.empty()) {
-        se::globalTextureManager().setPinFlags(cachedAssetPath, se::TEXTURE_PIN_IN_FLIGHT_GPU, true);
-    }
-#endif
 
     const uint16_t colorStep = getColorEffectStep(params.colorEffect);
     const bool hasColor = (colorStep != EFFECT_NO_HUE);
@@ -2922,7 +2912,6 @@ void Image_Xbox::render(ImageRenderParams &params) {
 }
 
 void Image_Xbox::renderNineslice(double xPos, double yPos, double width, double height, double padding, bool centered) {
-    if (!texture && tiles.empty() && !restoreGpuResource()) return;
     if (!texture) return;
     if (!nv2aRenderer && Render::getGlobalRenderer()) {
         nv2aRenderer = static_cast<Renderer_Xbox *>(Render::getGlobalRenderer());
@@ -3035,81 +3024,43 @@ nonstd::expected<void, std::string> Image_Xbox::setInitialTexture() {
     const uint32_t codec16 = isOpaqueImg ? CODEC_RGB565 : (isBinaryAlpha ? CODEC_ARGB1555 : CODEC_ARGB4444);
     const uint32_t codecDXT = (isOpaqueImg || isBinaryAlpha) ? CODEC_DXT1 : CODEC_DXT5;
 
-    lastUploadPrepUs_ = 0;
-    lastGpuUploadUs_ = 0;
-    uint64_t prepUs = 0;
-    uint64_t gpuUs = 0;
-    auto createWithTiming = [&](auto &&createFn) -> NV2ATexture * {
-        const auto tu0 = std::chrono::steady_clock::now();
-        NV2ATexture *res = createFn();
-        gpuUs += static_cast<uint64_t>(
-            std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - tu0).count());
-        return res;
-    };
-
     if (prefer32Bit) {
-        texture = createWithTiming([&]() {
-            return createRawTexture(nv2aRenderer, imgData.width, imgData.height,
-                                    CODEC_RGBA32, src, this, imgData.pitch);
-        });
-        if (texture) { lastUploadPrepUs_ = prepUs; lastGpuUploadUs_ = gpuUs; return {}; }
+        texture = createRawTexture(nv2aRenderer, imgData.width, imgData.height,
+                                   CODEC_RGBA32, src, this, imgData.pitch);
+        if (texture) return {};
     }
 
     if (prefer16Bit) {
-        const auto tp0 = std::chrono::steady_clock::now();
         const auto packed = encodeRegionCache(src, imgData.pitch, imgData.width, imgData.height,
                                               0, 0, imgData.width, imgData.height, codec16, isOpaqueImg, false);
-        prepUs += static_cast<uint64_t>(
-            std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - tp0).count());
-        texture = packed.empty() ? nullptr : createWithTiming([&]() {
-            return createRawTexture(nv2aRenderer, imgData.width, imgData.height, codec16, packed.data(), this);
-        });
-        if (texture) { lastUploadPrepUs_ = prepUs; lastGpuUploadUs_ = gpuUs; return {}; }
+        texture = packed.empty() ? nullptr : createRawTexture(nv2aRenderer, imgData.width, imgData.height, codec16, packed.data(), this);
+        if (texture) return {};
     }
 
     // DXT is the compact path for textures that are being downscaled at render time or when
     // the contiguous heap is tight. Spend more encoder effort on SVGs and 1:1 textures.
-    {
-        const auto tp0 = std::chrono::steady_clock::now();
-        const auto dxtData = encodeRegionDXT(src, imgData.pitch, imgData.width, imgData.height,
-                                             0, 0, imgData.width, imgData.height, codecDXT,
-                                             isOpaqueImg, imgData.scale <= 1.0f || isSVGImage);
-        prepUs += static_cast<uint64_t>(
-            std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - tp0).count());
-        texture = dxtData.empty() ? nullptr : createWithTiming([&]() {
-            return createDXTTexture(nv2aRenderer, imgData.width, imgData.height, codecDXT, dxtData.data(), this);
-        });
-        if (texture) { lastUploadPrepUs_ = prepUs; lastGpuUploadUs_ = gpuUs; return {}; }
-    }
+    const auto dxtData = encodeRegionDXT(src, imgData.pitch, imgData.width, imgData.height,
+                                         0, 0, imgData.width, imgData.height, codecDXT,
+                                         isOpaqueImg, imgData.scale <= 1.0f || isSVGImage);
+    texture = dxtData.empty() ? nullptr : createDXTTexture(nv2aRenderer, imgData.width, imgData.height, codecDXT, dxtData.data(), this);
+    if (texture) return {};
 
     if (!prefer16Bit) {
-        const auto tp0 = std::chrono::steady_clock::now();
         const auto packed = encodeRegionCache(src, imgData.pitch, imgData.width, imgData.height,
                                               0, 0, imgData.width, imgData.height, codec16, isOpaqueImg, false);
-        prepUs += static_cast<uint64_t>(
-            std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - tp0).count());
-        texture = packed.empty() ? nullptr : createWithTiming([&]() {
-            return createRawTexture(nv2aRenderer, imgData.width, imgData.height, codec16, packed.data(), this);
-        });
-        if (texture) { lastUploadPrepUs_ = prepUs; lastGpuUploadUs_ = gpuUs; return {}; }
+        texture = packed.empty() ? nullptr : createRawTexture(nv2aRenderer, imgData.width, imgData.height, codec16, packed.data(), this);
+        if (texture) return {};
     }
 
     if (!prefer32Bit) {
-        texture = createWithTiming([&]() {
-            return createRawTexture(nv2aRenderer, imgData.width, imgData.height,
-                                    CODEC_RGBA32, src, this, imgData.pitch);
-        });
-        if (texture) { lastUploadPrepUs_ = prepUs; lastGpuUploadUs_ = gpuUs; return {}; }
+        texture = createRawTexture(nv2aRenderer, imgData.width, imgData.height,
+                                   CODEC_RGBA32, src, this, imgData.pitch);
+        if (texture) return {};
     }
 
     if (imgData.width > TILE_SIZE || imgData.height > TILE_SIZE) {
         Scratch::freeUnusedCostumeImages(this);
-        const auto tu0 = std::chrono::steady_clock::now();
-        const auto tiledRes = buildTiles();
-        lastUploadPrepUs_ = prepUs;
-        lastGpuUploadUs_ = gpuUs + static_cast<uint64_t>(
-            std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - tu0).count());
-        return tiledRes;
+        return buildTiles();
     }
     return nonstd::make_unexpected("Failed to create NV2A texture");
 }
@@ -3242,8 +3193,6 @@ bool Image_Xbox::loadFromCache(const std::string &cachePath) {
                              (OS::isEnhancedPlatform() && freeMem > 20u * 1024u * 1024u);
     const bool allowRaw16 = imagePixels <= 128u * 128u || freeMem > 8u * 1024u * 1024u;
 
-    lastUploadPrepUs_ = 0;
-    lastGpuUploadUs_ = 0;
     for (uint32_t i = 0; i < header.numTiles; ++i) {
         XBTTileHeader th{};
         if (fread(&th, sizeof(th), 1, f) != 1) return fail(true);
@@ -3271,18 +3220,12 @@ bool Image_Xbox::loadFromCache(const std::string &cachePath) {
             return fail(false);
         }
 
-        const auto tr0 = std::chrono::steady_clock::now();
         std::vector<uint8_t> data(th.dataSize);
         if (fread(data.data(), 1, th.dataSize, f) != th.dataSize) return fail(true);
-        lastUploadPrepUs_ += static_cast<uint64_t>(
-            std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - tr0).count());
 
-        const auto tu0 = std::chrono::steady_clock::now();
         NV2ATexture *t = isDXTCodec(th.codec)
                              ? createDXTTexture(nv2aRenderer, th.w, th.h, th.codec, data.data(), this)
                              : createRawTexture(nv2aRenderer, th.w, th.h, th.codec, data.data(), this);
-        lastGpuUploadUs_ += static_cast<uint64_t>(
-            std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - tu0).count());
         if (!t) return fail(false);
 
         if (!header.isTiled) {
@@ -3316,15 +3259,6 @@ bool Image_Xbox::loadFromCache(const std::string &cachePath) {
     alphaMaskPitch = alphaMask.empty() ? 0 : static_cast<int>((header.width + 7) / 8);
     texture = loadedTexture;
     tiles = std::move(loadedTiles);
-#ifdef SE_SMART_TEXTURES
-    if (!cachedAssetPath.empty()) {
-        auto &mgr = se::globalTextureManager();
-        mgr.setAssetHasXbtCache(cachedAssetPath, true);
-        const auto *ent = mgr.findAsset(cachedAssetPath);
-        const bool isRestore = (ent != nullptr && ent->evictCount > 0);
-        mgr.recordGpuUpload(cachedAssetPath, getGpuResidentBytes(), lastGpuUploadUs_, lastUploadPrepUs_, isRestore);
-    }
-#endif
     return true;
 }
 
@@ -3647,11 +3581,6 @@ void Image_Xbox::precacheProjectTextures() {
 }
 
 nonstd::expected<void, std::string> Image_Xbox::refreshTexture() {
-    return refreshTextureWithMode(false, nullptr);
-}
-
-nonstd::expected<void, std::string> Image_Xbox::refreshTextureWithMode(bool isRestore, bool *outUsedXbt) {
-    if (outUsedXbt) *outUsedXbt = false;
     releaseEffects();
     destroyTiles();
 
@@ -3669,267 +3598,69 @@ nonstd::expected<void, std::string> Image_Xbox::refreshTextureWithMode(bool isRe
     if (!cachedAssetPath.empty() && !isSVGImage && !isSvgAssetPath(cachedAssetPath)) {
         std::string cachePath = getTextureCachePath(cachedAssetPath);
         if (!cachePath.empty() && FileSystem::fileExists(cachePath)) {
-            if (loadFromCache(cachePath)) {
-                if (outUsedXbt) *outUsedXbt = true;
-                return {};
-            }
+            if (loadFromCache(cachePath)) return {};
         }
         std::string altCachePath = getLegacyXboxTextureCachePath(cachedAssetPath);
         if (!altCachePath.empty() && FileSystem::fileExists(altCachePath)) {
-            if (loadFromCache(altCachePath)) {
-                if (outUsedXbt) *outUsedXbt = true;
-                return {};
-            }
+            if (loadFromCache(altCachePath)) return {};
         }
     }
-    const auto res = setInitialTexture();
-#ifdef SE_SMART_TEXTURES
-    if (!res.has_value()) {
-        se::globalTextureManager().recordAllocationFailure();
-    } else if (!cachedAssetPath.empty()) {
-        se::globalTextureManager().recordGpuUpload(cachedAssetPath, getGpuResidentBytes(), lastGpuUploadUs_, lastUploadPrepUs_, isRestore);
-    }
-#else
-    (void)isRestore;
-#endif
-    return res;
-}
-
-bool Image_Xbox::tryLoadAnyCache(const std::string &filePath) {
-    if (isSvgAssetPath(filePath)) return false;
-    std::string cachePath = getTextureCachePath(filePath);
-    if (!cachePath.empty() && FileSystem::fileExists(cachePath) && loadFromCache(cachePath)) return true;
-    std::string altCachePath = getLegacyXboxTextureCachePath(filePath);
-    return !altCachePath.empty() && FileSystem::fileExists(altCachePath) && loadFromCache(altCachePath);
-}
-
-void Image_Xbox::finishInitialTextureSetup(uint64_t decodeUs) {
-#ifdef SE_SMART_TEXTURES
-    if (!cachedAssetPath.empty() && imgData.pixels) {
-        se::globalTextureManager().recordDecode(
-            cachedAssetPath, uint32_t(imgData.width), uint32_t(imgData.height), imgData.scale,
-            size_t(imgData.height) * size_t(imgData.pitch), decodeUs, false);
-    }
-#else
-    (void)decodeUs;
-#endif
-    const auto potentialError = setInitialTexture();
-    if (!potentialError.has_value()) {
-        error = potentialError.error();
-#ifdef SE_SMART_TEXTURES
-        se::globalTextureManager().recordAllocationFailure();
-    } else if (!cachedAssetPath.empty()) {
-        se::globalTextureManager().recordGpuUpload(cachedAssetPath, getGpuResidentBytes(), lastGpuUploadUs_, lastUploadPrepUs_, false);
-#endif
-    }
+    return setInitialTexture();
 }
 
 Image_Xbox::Image_Xbox(std::string filePath, ZipArchive *zip, bool bitmapHalfQuality, float scale) {
     nv2aRenderer = static_cast<Renderer_Xbox *>(Render::getGlobalRenderer());
     maxTextureSize = {1024, 1024};
     cachedAssetPath = filePath;
-    if (tryLoadAnyCache(filePath)) return;
 
-    const auto td0 = std::chrono::steady_clock::now();
+    if (!isSvgAssetPath(filePath)) {
+        std::string cachePath = getTextureCachePath(filePath);
+        if (!cachePath.empty() && FileSystem::fileExists(cachePath)) {
+            if (loadFromCache(cachePath)) return;
+        }
+        std::string altCachePath = getLegacyXboxTextureCachePath(filePath);
+        if (!altCachePath.empty() && FileSystem::fileExists(altCachePath)) {
+            if (loadFromCache(altCachePath)) return;
+        }
+    }
+
     const auto initResult = init(filePath, zip, bitmapHalfQuality, scale);
-    const auto decodeUs = static_cast<uint64_t>(
-        std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - td0).count());
     if (!initResult.has_value()) {
         error = initResult.error();
         return;
     }
-    finishInitialTextureSetup(decodeUs);
+    const auto potentialError = setInitialTexture();
+    if (!potentialError.has_value()) error = potentialError.error();
 }
 
 Image_Xbox::Image_Xbox(std::string filePath, bool fromScratchProject, bool bitmapHalfQuality, float scale) {
     nv2aRenderer = static_cast<Renderer_Xbox *>(Render::getGlobalRenderer());
     maxTextureSize = {1024, 1024};
+
     if (fromScratchProject) {
         cachedAssetPath = filePath;
-        if (tryLoadAnyCache(filePath)) return;
+        if (!isSvgAssetPath(filePath)) {
+            std::string cachePath = getTextureCachePath(filePath);
+            if (!cachePath.empty() && FileSystem::fileExists(cachePath)) {
+                if (loadFromCache(cachePath)) return;
+            }
+            std::string altCachePath = getLegacyXboxTextureCachePath(filePath);
+            if (!altCachePath.empty() && FileSystem::fileExists(altCachePath)) {
+                if (loadFromCache(altCachePath)) return;
+            }
+        }
     }
 
-    const auto td0 = std::chrono::steady_clock::now();
     const auto initResult = init(filePath, fromScratchProject, bitmapHalfQuality, scale);
-    const auto decodeUs = static_cast<uint64_t>(
-        std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - td0).count());
     if (!initResult.has_value()) {
         error = initResult.error();
         return;
     }
-    finishInitialTextureSetup(decodeUs);
-}
-
-size_t Image_Xbox::getGpuResidentBytes() const {
-    size_t total = texture ? texture->allocationSize : 0;
-    for (const auto &tile : tiles) {
-        if (tile.texture) total += tile.texture->allocationSize;
-    }
-    return total;
-}
-
-bool Image_Xbox::ensureColorData() {
-    if (imgData.pixels) return true;
-#ifdef SE_SMART_TEXTURES
-    std::vector<uint8_t> restored;
-    if (!cachedAssetPath.empty() && se::globalTextureManager().restoreAssetBacking(cachedAssetPath, restored)) {
-        imgData.pixels = malloc(restored.size());
-        if (!imgData.pixels) return false;
-        memcpy(imgData.pixels, restored.data(), restored.size());
-        return true;
-    }
-#endif
-    return Image::ensureColorData();
-}
-
-bool Image_Xbox::releaseGpuResource() {
-#ifdef SE_SMART_TEXTURES
-    if (!se::globalTextureManager().config().enableExperimentalXbox) return false;
-    if (!texture && tiles.empty()) return false;
-    releaseEffects();
-    destroyTiles();
-    if (texture && nv2aRenderer) {
-        nv2aRenderer->destroyTexture(texture);
-        texture = nullptr;
-    }
-    if (!cachedAssetPath.empty()) {
-        se::globalTextureManager().recordGpuEviction(cachedAssetPath);
-    }
-    return true;
-#else
-    return false;
-#endif
-}
-
-bool Image_Xbox::restoreGpuResource() {
-    if (texture || !tiles.empty()) return true;
-#ifndef SE_SMART_TEXTURES
-    return Image::ensureColorData() && refreshTexture().has_value();
-#else
-    const auto wall0 = std::chrono::steady_clock::now();
-    auto &mgr = se::globalTextureManager();
-    if (mgr.config().enableExperimentalXbox && mgr.config().policyMode != se::ResidencyPolicyMode::Legacy) {
-        const size_t estBytes = (imgData.width > 0 && imgData.height > 0)
-                                    ? static_cast<size_t>(imgData.width) * static_cast<size_t>(imgData.height) * 4u
-                                    : 0u;
-        if (estBytes > 0) {
-            if (mgr.backend()) {
-                mgr.ensureBackendGpuHeadroom(estBytes, cachedAssetPath);
-            } else {
-                mgr.ensureGpuHeadroom(
-                    estBytes,
-                    [](const std::string &assetId, se::TextureAssetEntry &) {
-                        auto it = Scratch::costumeImages.find(assetId);
-                        if (it != Scratch::costumeImages.end() && it->second) {
-                            it->second->releaseGpuResource();
-                        }
-                    },
-                    cachedAssetPath);
-            }
-        }
-    }
-
-    auto finishRestore = [&](se::RestorePathKind path, bool ok) -> bool {
-        const auto wallUs = static_cast<uint64_t>(
-            std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - wall0).count());
-        mgr.recordRestoreEvent(cachedAssetPath, path, ok, wallUs);
-        return ok;
-    };
-
-    auto uploadFromCurrentPixels = [&](se::RestorePathKind path) -> bool {
-        const auto res = setInitialTexture();
-        if (!res.has_value()) {
-            mgr.recordAllocationFailure();
-            return finishRestore(path, false);
-        }
-        if (!cachedAssetPath.empty()) {
-            mgr.recordGpuUpload(cachedAssetPath, getGpuResidentBytes(), lastGpuUploadUs_, lastUploadPrepUs_, true);
-        }
-        return finishRestore(path, true);
-    };
-    if (imgData.pixels) {
-        return uploadFromCurrentPixels(se::RestorePathKind::GpuFromCpuPixels);
-    }
-    if (!cachedAssetPath.empty()) {
-        std::vector<uint8_t> restored;
-        if (mgr.restoreAssetBacking(cachedAssetPath, restored)) {
-            imgData.pixels = malloc(restored.size());
-            if (imgData.pixels) {
-                memcpy(imgData.pixels, restored.data(), restored.size());
-                return uploadFromCurrentPixels(se::RestorePathKind::CompressedBacking);
-            }
-            return finishRestore(se::RestorePathKind::CompressedBacking, false);
-        }
-    }
-    if (reloadInfo.valid) {
-        // Prefer XBT cache first when restoring raster textures cleanly without re-decoding PNGs.
-        if (!isSVGImage && !cachedAssetPath.empty() && !isSvgAssetPath(cachedAssetPath)) {
-            bool usedXbt = false;
-            const auto xbtCheck = getTextureCachePath(cachedAssetPath);
-            const auto altCheck = getLegacyXboxTextureCachePath(cachedAssetPath);
-            if ((!xbtCheck.empty() && FileSystem::fileExists(xbtCheck)) ||
-                (!altCheck.empty() && FileSystem::fileExists(altCheck))) {
-                const auto xres = refreshTextureWithMode(true, &usedXbt);
-                if (usedXbt) {
-                    return finishRestore(se::RestorePathKind::XbtCache, xres.has_value());
-                }
-            }
-        }
-        const auto td0 = std::chrono::steady_clock::now();
-        const bool decoded = Image::ensureColorData();
-        const auto decodeUs = static_cast<uint64_t>(
-            std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - td0).count());
-        const se::RestorePathKind decPath =
-            isSVGImage ? se::RestorePathKind::SvgReraster : se::RestorePathKind::SourceDecode;
-        if (!decoded) return finishRestore(decPath, false);
-        if (!cachedAssetPath.empty() && imgData.pixels) {
-            mgr.recordDecode(
-                cachedAssetPath,
-                static_cast<uint32_t>(imgData.width),
-                static_cast<uint32_t>(imgData.height),
-                imgData.scale,
-                static_cast<size_t>(imgData.height) * static_cast<size_t>(imgData.pitch),
-                decodeUs,
-                true);
-        }
-        bool usedXbt = false;
-        const auto res = refreshTextureWithMode(true, &usedXbt);
-        return finishRestore(usedXbt ? se::RestorePathKind::XbtCache : decPath, res.has_value());
-    }
-    bool usedXbt = false;
-    const auto res = refreshTextureWithMode(true, &usedXbt);
-    return finishRestore(usedXbt ? se::RestorePathKind::XbtCache : se::RestorePathKind::SourceDecode, res.has_value());
-#endif
-}
-
-bool Image_Xbox::compressAndReleaseCpuPixels() {
-#ifdef SE_SMART_TEXTURES
-    const auto &cfg = se::globalTextureManager().config();
-    if (!cfg.enableExperimentalXbox || !cfg.enableLosslessCompression || cachedAssetPath.empty() || !imgData.pixels) {
-        return false;
-    }
-    if (!se::globalTextureManager().compressAssetBacking(
-            cachedAssetPath, imgData.pixels, uint32_t(imgData.width), uint32_t(imgData.height), uint32_t(imgData.pitch))) {
-        return false;
-    }
-    discardColorData();
-    if (!imgData.pixels) {
-        se::globalTextureManager().recordCpuEviction(cachedAssetPath);
-        return true;
-    }
-#endif
-    return false;
+    const auto potentialError = setInitialTexture();
+    if (!potentialError.has_value()) error = potentialError.error();
 }
 
 Image_Xbox::~Image_Xbox() {
-#ifdef SE_SMART_TEXTURES
-    if (!cachedAssetPath.empty()) {
-        auto &mgr = se::globalTextureManager();
-        if (texture || !tiles.empty()) mgr.recordGpuEviction(cachedAssetPath);
-        if (imgData.pixels) mgr.recordCpuEviction(cachedAssetPath);
-        mgr.eraseCompressedBacking(cachedAssetPath);
-    }
-#endif
     releaseEffects();
     destroyTiles();
     if (texture && nv2aRenderer) {
