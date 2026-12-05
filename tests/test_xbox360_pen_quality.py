@@ -241,6 +241,8 @@ class Renderer {
     virtual int getWidth() = 0;
     virtual int getHeight() = 0;
     virtual float getPixelDensity() = 0;
+    virtual void setClip(int, int, int, int) = 0;
+    virtual void clearClip() = 0;
     virtual void renderSprites() = 0;
     virtual void renderPenLayer() = 0;
     virtual void drawBox(int, int, int, int, uint8_t = 0, uint8_t = 0, uint8_t = 0, uint8_t = 255) = 0;

@@ -18,6 +18,9 @@ class SE_EXPORT Renderer_Xbox360 final : public Renderer {
     uint32_t background_ = 0;
     int targetWidth_ = 0, targetHeight_ = 0;
     XsdkTexture *overrideTarget_ = nullptr;
+    bool clipEnabled_ = false;
+    int clipX_ = 0, clipY_ = 0, clipWidth_ = 0, clipHeight_ = 0;
+    void applyClip();
 
     struct PenVertex {
         float x, y, z, w;
@@ -90,6 +93,9 @@ class SE_EXPORT Renderer_Xbox360 final : public Renderer {
     int getWidth() override;
     int getHeight() override;
     float getPixelDensity() override;
+
+    void setClip(int x, int y, int w, int h) override;
+    void clearClip() override;
 
     void renderSprites() override;
     void renderPenLayer() override;

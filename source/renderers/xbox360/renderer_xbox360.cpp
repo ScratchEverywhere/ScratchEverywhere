@@ -1,3 +1,6 @@
+#ifdef ENABLE_MENU
+#include <menuManager.hpp>
+#endif
 #include "costume_shaders_xbox360.hpp"
 #include "gpu_state_cache_xbox360.hpp"
 #include "gpu_stats_xbox360.hpp"
@@ -176,6 +179,7 @@ void Renderer_Xbox360::beginFrame(int, int r, int g, int b) {
         Log::log("Renderer_Xbox360: first frame begun (" + std::to_string(getWidth()) + "x" +
                  std::to_string(getHeight()) + ")");
     }
+    clipEnabled_ = false;
     background_ = 0xFF000000u | (uint32_t(std::clamp(r, 0, 255)) << 16) |
                   (uint32_t(std::clamp(g, 0, 255)) << 8) | uint32_t(std::clamp(b, 0, 255));
     xsdk_gpu_set_target(getWidth(), getHeight());
@@ -232,9 +236,15 @@ void Renderer_Xbox360::endFrame(bool) {
 void Renderer_Xbox360::fillRect(int x, int y, int w, int h, uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
     if (!hasFrameBegan) throw std::logic_error("Xbox 360 drawBox requires beginFrame");
     if (w <= 0 || h <= 0 || a == 0) return;
-    const int left = std::max(0, x), top = std::max(0, y);
-    const int right = int(std::min<int64_t>(getWidth(), int64_t(x) + w));
-    const int bottom = int(std::min<int64_t>(getHeight(), int64_t(y) + h));
+    int left = std::max(0, x), top = std::max(0, y);
+    int right = int(std::min<int64_t>(getWidth(), int64_t(x) + w));
+    int bottom = int(std::min<int64_t>(getHeight(), int64_t(y) + h));
+    if (clipEnabled_) {
+        left = std::max(left, clipX_);
+        top = std::max(top, clipY_);
+        right = int(std::min<int64_t>(right, int64_t(clipX_) + std::max(0, clipWidth_)));
+        bottom = int(std::min<int64_t>(bottom, int64_t(clipY_) + std::max(0, clipHeight_)));
+    }
     if (left >= right || top >= bottom) return;
     const uint32_t argb = (uint32_t(a) << 24) | (uint32_t(r) << 16) | (uint32_t(g) << 8) | b;
     auto &cache = xbox360GpuStateCache();
@@ -248,7 +258,29 @@ void Renderer_Xbox360::fillRect(int x, int y, int w, int h, uint8_t r, uint8_t g
     for (int row = top; row < bottom; row += 160)
         xsdk_text_draw(left, row, 8, argb, blocks.c_str());
     cache.invalidateAfterTextDraw();
-    cache.bindScissor(0, 0, getWidth(), getHeight());
+    applyClip();
+}
+void Renderer_Xbox360::applyClip() {
+    int left = 0, top = 0, right = getWidth(), bottom = getHeight();
+    if (clipEnabled_) {
+        left = int(std::clamp<int64_t>(clipX_, 0, getWidth()));
+        top = int(std::clamp<int64_t>(clipY_, 0, getHeight()));
+        right = int(std::clamp<int64_t>(int64_t(clipX_) + std::max(0, clipWidth_), left, getWidth()));
+        bottom = int(std::clamp<int64_t>(int64_t(clipY_) + std::max(0, clipHeight_), top, getHeight()));
+    }
+    xbox360GpuStateCache().bindScissor(left, top, right - left, bottom - top);
+}
+void Renderer_Xbox360::setClip(int x, int y, int w, int h) {
+    clipEnabled_ = true;
+    clipX_ = x;
+    clipY_ = y;
+    clipWidth_ = w;
+    clipHeight_ = h;
+    applyClip();
+}
+void Renderer_Xbox360::clearClip() {
+    clipEnabled_ = false;
+    applyClip();
 }
 void Renderer_Xbox360::drawBox(int w, int h, int x, int y, uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
     fillRect(x - w / 2, y - h / 2, w, h, r, g, b, a);
@@ -416,6 +448,7 @@ void Renderer_Xbox360::setRenderTarget(void *renderTarget, int width, int height
     targetHeight_ = height;
     xsdk_gpu_set_target(uint32_t(width), uint32_t(height));
     xbox360GpuStateCache().invalidateTargetState();
+    if (clipEnabled_) applyClip();
 }
 void Renderer_Xbox360::clearRenderTarget() {
     if (overrideTarget_) {
@@ -428,6 +461,7 @@ void Renderer_Xbox360::clearRenderTarget() {
     targetHeight_ = 0;
     xsdk_gpu_set_target(uint32_t(surface_->getWidth()), uint32_t(surface_->getHeight()));
     xbox360GpuStateCache().invalidateTargetState();
+    if (clipEnabled_) applyClip();
 }
 bool Renderer_Xbox360::createSpeechManager() {
     if (!speechManager_) speechManager_ = new SpeechManagerXbox360();
@@ -526,7 +560,9 @@ void Renderer_Xbox360::renderSprites() {
     if (speechManager_) {
         speechManager_->render();
     }
-    Render::renderMonitors();
+#ifdef ENABLE_MENU
+    MenuManager::render();
+#endif
     Render::renderTouchControls();
     const uint64_t prepEndUs = monotonicUs();
     const uint64_t waitDeltaUs = xbox360GpuStats().gpuWaitUs - waitStartUs;

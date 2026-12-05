@@ -497,6 +497,8 @@ class Renderer {
     virtual int getWidth() = 0;
     virtual int getHeight() = 0;
     virtual float getPixelDensity() = 0;
+    virtual void setClip(int, int, int, int) = 0;
+    virtual void clearClip() = 0;
     virtual void renderSprites() = 0;
     virtual void renderPenLayer() = 0;
     virtual void drawBox(int, int, int, int, uint8_t = 0, uint8_t = 0, uint8_t = 0, uint8_t = 255) = 0;
@@ -694,6 +696,34 @@ int main() {
     assert(mockGpu().textureCalls == texBefore + 1);
     assert(std::abs(mockGpu().psConsts[0][0] - 1.0f) < 1e-6f);
     assert(mockGpu().texValid && mockGpu().tex.address != 0);
+
+    // UI clips must survive box fills, textured text/images, and target changes.
+    renderer.setClip(50, 60, 100, 80);
+    assert(mockGpu().scissor[0] == 50 && mockGpu().scissor[1] == 60);
+    assert(mockGpu().scissor[2] == 100 && mockGpu().scissor[3] == 80);
+    renderer.drawBox(200, 200, 100, 100, 255, 255, 255, 255);
+    assert(mockGpu().scissor[0] == 50 && mockGpu().scissor[1] == 60);
+    assert(mockGpu().scissor[2] == 100 && mockGpu().scissor[3] == 80);
+    quadA.render(fastParams, 32, 32, 1280, 720);
+    assert(mockGpu().scissor[0] == 50 && mockGpu().scissor[2] == 100);
+    renderer.setClip(-10, -20, 30, 40);
+    assert(mockGpu().scissor[0] == 0 && mockGpu().scissor[1] == 0);
+    assert(mockGpu().scissor[2] == 20 && mockGpu().scissor[3] == 20);
+    renderer.setClip(1270, 710, 100, 100);
+    assert(mockGpu().scissor[2] == 10 && mockGpu().scissor[3] == 10);
+    renderer.setClip(0, 0, -1, -1);
+    assert(mockGpu().scissor[2] == 0 && mockGpu().scissor[3] == 0);
+    renderer.setClip(2147483640, 2147483640, 100, 100);
+    assert(mockGpu().scissor[0] == 1280 && mockGpu().scissor[1] == 720);
+    assert(mockGpu().scissor[2] == 0 && mockGpu().scissor[3] == 0);
+    renderer.setClip(200, 200, 200, 200);
+    renderer.setRenderTarget(nullptr, 256, 256);
+    assert(mockGpu().scissor[0] == 200 && mockGpu().scissor[2] == 56);
+    renderer.clearRenderTarget();
+    assert(mockGpu().scissor[0] == 200 && mockGpu().scissor[2] == 200);
+    renderer.clearClip();
+    assert(mockGpu().scissor[0] == 0 && mockGpu().scissor[1] == 0);
+    assert(mockGpu().scissor[2] == 1280 && mockGpu().scissor[3] == 720);
 
     // -------------------------------------------------------------------------
     // Test 4: setRenderTarget / clearRenderTarget invalidates target fixed state
