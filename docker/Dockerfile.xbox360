@@ -77,7 +77,7 @@ RUN <<'SH'
 set -eu
 python3 - <<'PY'
 from pathlib import Path
-import hashlib, json, os, shutil, subprocess
+import hashlib, json, os, re, shutil, subprocess
 root = Path('/app')
 build = root / 'build-xbox360'
 out = build / 'dist'
@@ -124,13 +124,20 @@ for path in sorted((build / '.cache/catalog').rglob('*')):
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(path, dest)
 sdk = Path(os.environ['XSDK_ROOT'])
+compiler_files = list((build / 'CMakeFiles').glob('*/CMakeCXXCompiler.cmake'))
+if len(compiler_files) != 1:
+    raise RuntimeError('Expected one CMake C++ compiler record')
+compiler_match = re.search(r'set\(CMAKE_CXX_COMPILER "([^"]+)"\)', compiler_files[0].read_text())
+if compiler_match is None:
+    raise RuntimeError('Missing configured C++ compiler path')
+compiler = compiler_match.group(1)
 manifest = {
     'source_commit':os.environ['SE_BUILD_COMMIT'], 'variant':os.environ['SE_BUILD_VARIANT'],
     'channel':os.environ['SE_BUILD_CHANNEL'], 'hardware_validation':'pending',
     'sdk':{'commit':subprocess.check_output(['git','-C',str(sdk),'rev-parse','HEAD'],text=True).strip(),
            'submodules':subprocess.check_output(['git','-C',str(sdk),'submodule','status','--recursive'],text=True).splitlines(),
            'libxsdk_sha256':hashlib.sha256((sdk / 'build/libxsdk.a').read_bytes()).hexdigest(),
-           'compiler':subprocess.check_output([cache['CMAKE_CXX_COMPILER'],'--version'],text=True).splitlines()[0]},
+           'compiler':subprocess.check_output([compiler,'--version'],text=True).splitlines()[0]},
     'configuration':{k:v for k,v in cache.items() if k.startswith('SE_') or k.startswith('CMAKE_C_FLAGS') or k.startswith('CMAKE_CXX_FLAGS')},
     'catalog_commit':'536191f33084fb8d00c637185c430f73d8b81e90',
     'catalog_recipes_commit':'8f06cb499863cae277c4651915d7e4c2fbc90c74',
