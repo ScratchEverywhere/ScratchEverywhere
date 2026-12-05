@@ -307,6 +307,7 @@ void Renderer_SDL3::penMoveAccurate(double x1, double y1, double x2, double y2, 
         penVerts.push_back(cv5);
     }
     flushPenVertsIfLarge(Sdlrenderer);
+#endif
 }
 
 void Renderer_SDL3::penDotAccurate(Sprite *sprite) {
