@@ -82,11 +82,8 @@ for key, expected in required.items():
 for backend in ['SE_RENDERER', 'SE_WINDOWING']:
     if cache.get(backend) not in ['xbox360', 'all']:
         raise RuntimeError('Unexpected production backend: ' + backend)
-if {p.name for p in (build / 'romfs').iterdir()} != {'gfx', 'certificates', '.bundle_project_empty'}:
+if {p.name for p in (build / 'romfs').iterdir()} != {'gfx', '.bundle_project_empty'}:
     raise RuntimeError('Unexpected ROMFS inputs')
-for name in ['mozilla_ca_bundle.pem', 'MPL-2.0.txt', 'README.txt']:
-    if not (build / 'romfs/certificates' / name).is_file():
-        raise RuntimeError('Missing trust data or license: ' + name)
 out.mkdir()
 (out / 'symbols').mkdir()
 shutil.copy2(build / 'scratch-xbox360.xex', out / 'scratch-xbox360.xex')
@@ -132,6 +129,7 @@ source_revision = subprocess.run(['git','rev-parse','HEAD'], cwd=root, capture_o
 manifest = {
     'source_commit':source_revision.stdout.strip() if source_revision.returncode == 0 else None,
     'hardware_validation':'pending',
+    'tls_policy':'encrypted; peer identity is not authenticated (upstream mbedTLS policy)',
     'sdk':{'commit':subprocess.check_output(['git','-C',str(sdk),'rev-parse','HEAD'],text=True).strip(),
            'submodules':subprocess.check_output(['git','-C',str(sdk),'submodule','status','--recursive'],text=True).splitlines(),
            'libxsdk_sha256':hashlib.sha256((sdk / 'build/libxsdk.a').read_bytes()).hexdigest(),

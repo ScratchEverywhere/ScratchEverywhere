@@ -37,12 +37,6 @@ set(SE_HAS_KEYBOARD OFF)
 set(SE_HAS_CONTROLLER ON)
 set(SE_HAS_THREADS ON)
 
-# Trust data is a deployable asset; never silently disable peer verification.
-foreach(_cert_file mozilla_ca_bundle.pem MPL-2.0.txt README.txt)
-    configure_file("${CMAKE_CURRENT_SOURCE_DIR}/gfx/certificates/${_cert_file}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/romfs/certificates/${_cert_file}" COPYONLY)
-endforeach()
-
 set(SE_PLATFORM "xbox360")
 set(SE_PLATFORM_DEFINITIONS "__XBOX360__")
 add_compile_definitions(__XBOX360__)

@@ -6,12 +6,6 @@
 #include <net/tls.hpp>
 #include <timer.hpp>
 #if defined(__XBOX360__)
-#include <os.hpp>
-#include <mbedtls/x509_crt.h>
-#ifdef USE_BUNDLE
-#include <bundle_archives.hpp>
-#include <vector>
-#endif
 extern "C" int mbedtls_hardware_poll(void *, unsigned char *, size_t, size_t *);
 #endif
 #if defined(SE_MBEDTLS_USER_CONFIG)
@@ -50,18 +44,12 @@ struct TlsStream::Impl {
     mbedtls_ssl_config conf;
     mbedtls_entropy_context entropy;
     mbedtls_ctr_drbg_context drbg;
-#if defined(__XBOX360__)
-    mbedtls_x509_crt authorities;
-#endif
 
     explicit Impl(SE_Socket &s) : bio(s) {
         mbedtls_ssl_init(&ssl);
         mbedtls_ssl_config_init(&conf);
         mbedtls_entropy_init(&entropy);
         mbedtls_ctr_drbg_init(&drbg);
-#if defined(__XBOX360__)
-        mbedtls_x509_crt_init(&authorities);
-#endif
     }
 
     ~Impl() {
@@ -69,9 +57,6 @@ struct TlsStream::Impl {
         mbedtls_ssl_config_free(&conf);
         mbedtls_ctr_drbg_free(&drbg);
         mbedtls_entropy_free(&entropy);
-#if defined(__XBOX360__)
-        mbedtls_x509_crt_free(&authorities);
-#endif
     }
 };
 
@@ -141,25 +126,7 @@ bool TlsStream::handshake(const std::string &hostname, int timeoutMs) {
     if ((ret = mbedtls_ctr_drbg_seed(&impl->drbg, mbedtls_entropy_func, &impl->entropy, nullptr, 0)) != 0) return fail("drbg seed", ret);
 
     if ((ret = mbedtls_ssl_config_defaults(&impl->conf, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT)) != 0) return fail("ssl config", ret);
-#if defined(__XBOX360__)
-    const std::string caPath = OS::getRomFSLocation() + "certificates/mozilla_ca_bundle.pem";
-#ifdef USE_BUNDLE
-    const auto assets = Bundle::assets();
-    const auto entry = assets.find(caPath);
-    if (!entry) return fail("load certificate authorities", MBEDTLS_ERR_X509_FILE_IO_ERROR);
-    std::vector<unsigned char> pem(entry->size() + 1, '\0');
-    if (bundle_read_all(&entry->raw(), pem.data(), entry->size()) < 0)
-        return fail("load certificate authorities", MBEDTLS_ERR_X509_FILE_IO_ERROR);
-    ret = mbedtls_x509_crt_parse(&impl->authorities, pem.data(), pem.size());
-#else
-    ret = mbedtls_x509_crt_parse_file(&impl->authorities, caPath.c_str());
-#endif
-    if (ret != 0) return fail("load certificate authorities", ret);
-    mbedtls_ssl_conf_ca_chain(&impl->conf, &impl->authorities, nullptr);
-    mbedtls_ssl_conf_authmode(&impl->conf, MBEDTLS_SSL_VERIFY_REQUIRED);
-#else
     mbedtls_ssl_conf_authmode(&impl->conf, MBEDTLS_SSL_VERIFY_NONE);
-#endif
     mbedtls_ssl_conf_rng(&impl->conf, mbedtls_ctr_drbg_random, &impl->drbg);
 #if defined(MBEDTLS_SSL_PROTO_TLS1_3)
     mbedtls_ssl_conf_max_tls_version(&impl->conf, MBEDTLS_SSL_VERSION_TLS1_2);
