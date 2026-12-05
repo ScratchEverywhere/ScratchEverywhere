@@ -27,7 +27,8 @@ void Keyboard::letter(UI::Builder &b, const std::string &lowercase, const std::s
                   .flags = UI::Flag::Focusable,
                   .w = UI::Size::fixed(32),
                   .h = UI::Size::fixed(32),
-                  .align = UI::AlignMode::Center,
+                  .hAlign = UI::Align::Center,
+                  .vAlign = UI::Align::Center,
                   .style = UI::StyleId::KeyboardKey,
                   .onClick = [&b, letter] {
                       Input::inputText += letter;
@@ -50,7 +51,8 @@ void key(UI::Builder &b, const std::string &name, F &&onClick) {
                   .w = UI::Size::fit(),
                   .h = UI::Size::fixed(32),
                   .padding = UI::Padding::axis(5, 0),
-                  .align = UI::AlignMode::Center,
+                  .hAlign = UI::Align::Center,
+                  .vAlign = UI::Align::Center,
                   .style = UI::StyleId::KeyboardKey,
                   .onClick = onClick,
               },
@@ -69,7 +71,8 @@ void row(UI::Builder &b, F &&body) {
                   .w = UI::Size::fit(),
                   .h = UI::Size::fit(),
                   .childDirection = UI::ChildDir::LeftRight,
-                  .align = UI::AlignMode::Center,
+                  .hAlign = UI::Align::Center,
+                  .vAlign = UI::Align::Center,
                   .color = {0, 0, 0, 0},
               },
               [&] {

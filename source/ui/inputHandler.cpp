@@ -22,11 +22,15 @@ bool InputHandler::Keys::right() {
 }
 
 bool InputHandler::Keys::select() {
-    return Input::keyHeldDuration["a"] == 1 || Input::keyHeldDuration["a"] > 20;
+    for (const char *key : {"a", "space", "enter"}) {
+        const auto held = Input::keyHeldDuration[key];
+        if (held == 1 || held > 20) return true;
+    }
+    return false;
 }
 
 bool InputHandler::Keys::selectHeld() {
-    return Input::keyHeldDuration["a"] > 0;
+    return Input::keyHeldDuration["a"] > 0 || Input::keyHeldDuration["space"] > 0 || Input::keyHeldDuration["enter"] > 0;
 }
 
 std::optional<Direction> InputHandler::Keys::direction() {
@@ -69,7 +73,7 @@ const std::string InputHandler::Tooltip::r() {
     return "";
 }
 
-void InputHandler::update(Pool &pool, bool keyboardNav) {
+void InputHandler::update(Pool &pool, bool keyboardNav, float uiScale) {
     const double dt = std::clamp(frameTimer.getTimeMsDouble(), 1.0, 50.0);
     frameTimer.start();
 
@@ -103,7 +107,7 @@ void InputHandler::update(Pool &pool, bool keyboardNav) {
         activate = hovered;
 
     updateHighlight(pool, pointer, hovered);
-    handleWheel(pool, pointer);
+    handleWheel(pool, pointer, uiScale);
 
     if (activate != NONE && pool.elements[activate].onClickId != NONE) {
         const std::function<void()> callback = pool.callbacks[pool.elements[activate].onClickId];
@@ -218,8 +222,8 @@ void InputHandler::updateFling(Pool &pool, const Pointer &pointer, double dt) {
     if (!free || std::fabs(flingVel) < STOP_VELOCITY) flingVel = 0.0f;
 }
 
-void InputHandler::handleWheel(Pool &pool, const Pointer &pointer) {
-    if (Input::mouseScrollDelta == 0) return;
+void InputHandler::handleWheel(Pool &pool, const Pointer &pointer, float uiScale) {
+    if (Input::mouseScrollPrecise == 0.0f) return;
     flingVel = 0.0f;
 
     const uint16_t target = pool.scrollAncestor(pool.hitTest(pointer.x, pointer.y, false));
@@ -229,7 +233,11 @@ void InputHandler::handleWheel(Pool &pool, const Pointer &pointer) {
     ScrollState *state = pool.findOrCreateScroll(container.id);
     if (!state) return;
 
-    state->y = static_cast<int16_t>(state->y - Input::mouseScrollDelta * WHEEL_STEP_PX);
+    wheelRemainder -= Input::mouseScrollPrecise * WHEEL_NOTCH_PX * uiScale;
+    const int whole = static_cast<int>(wheelRemainder);
+    wheelRemainder -= static_cast<float>(whole);
+
+    state->y = static_cast<int16_t>(state->y + whole);
     Pool::clampScroll(container, *state);
     pool.resolveScroll();
 }

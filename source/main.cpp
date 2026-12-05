@@ -167,6 +167,10 @@ void mainLoop() {
 #endif
 
     Scratch::startScratchProject();
+#ifdef __EMSCRIPTEN__
+    // The project advances one step per frame; hand control back to the browser.
+    if (Scratch::projectStepping) return;
+#endif
 
     if (Scratch::nextProject) {
         Log::log(Unzip::filePath);

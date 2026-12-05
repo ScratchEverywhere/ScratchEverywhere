@@ -127,7 +127,7 @@ void Image_SDL3::renderNineslice(double xPos, double yPos, double width, double 
 
     SDL_ScaleMode originalScaleMode;
     SDL_GetTextureScaleMode(texture, &originalScaleMode);
-    SDL_SetTextureScaleMode(texture, SDL_SCALEMODE_NEAREST);
+    SDL_SetTextureScaleMode(texture, smoothScaling ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST);
 
     SDL_RenderTexture(sdlRenderer, texture, &srcTopLeft, &dstTopLeft);
     SDL_RenderTexture(sdlRenderer, texture, &srcTop, &dstTop);
@@ -145,6 +145,12 @@ void Image_SDL3::renderNineslice(double xPos, double yPos, double width, double 
 
 void *Image_SDL3::getNativeTexture() {
     return texture;
+}
+
+bool Image_SDL3::setSmooth(bool on) {
+    smoothScaling = on;
+    if (texture) SDL_SetTextureScaleMode(texture, on ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST);
+    return true;
 }
 
 nonstd::expected<void, std::string> Image_SDL3::setInitialTexture() {

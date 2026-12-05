@@ -29,12 +29,13 @@ void ControlsMenu::build(UI::Builder &b) {
     b.element({
                   .w = UI::Size::grow(),
                   .h = UI::Size::grow(),
-                  .childGap = 5,
-                  .padding = UI::Padding::axis(5, 0),
-                  .align = UI::AlignMode::Center,
+                  .childGap = 15,
+                  .padding = {5, 5, 15, 0},
+                  .hAlign = UI::Align::Center,
+                  .vAlign = UI::Align::Center,
               },
               [&] {
-                  b.text({.text = TranslationManager::getTranslation("ui.menu.controls"), .scale = 1.15, .color = {255, 255, 255, 255}, .align = UI::AlignMode::Center});
+                  b.text({.text = TranslationManager::getTranslation("ui.menu.controls"), .scale = 1.15, .color = {255, 255, 255, 255}, .hAlign = UI::Align::Center});
 
                   if (controls.empty()) buildNoControls(b);
                   else buildControls(b);
@@ -83,7 +84,7 @@ void ControlsMenu::buildControls(UI::Builder &b) {
                   .h = UI::Size::grow(),
                   .childDirection = UI::ChildDir::UpDown,
                   .childGap = 20,
-                  .align = UI::AlignMode::Left,
+                  .hAlign = UI::Align::Start,
               },
               [&] {
                   for (const std::string &control : controls) {

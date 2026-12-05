@@ -2,6 +2,7 @@
 #pragma once
 #include "types.hpp"
 #include <array>
+#include <renderer.hpp>
 #include <string>
 
 namespace UI {
@@ -33,7 +34,7 @@ enum StyleId : uint8_t {
 struct StateStyle {
     Color color;
     Color textColor;
-    uint8_t round = 0;
+    CornerRadii round;
     Color borderColor;
     uint8_t borderThickness = 0;
 };
@@ -42,6 +43,7 @@ struct Style {
     StateStyle normal, focused, pressed;
     uint8_t has = 0;
     bool tint = false;
+    uint8_t fadeMs = 40;
 
     const StateStyle &get(uint8_t state) const {
         if ((state & StateFlag::Pressed) && (has & StateFlag::Pressed)) return pressed;

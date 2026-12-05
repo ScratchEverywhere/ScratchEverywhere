@@ -1,4 +1,7 @@
 #include "painter.hpp"
+#include <algorithm>
+#include <chrono>
+#include <cmath>
 
 namespace UI {
 
@@ -41,24 +44,51 @@ bool Painter::isCulled(const Pool &pool, const Element &e, const Rect &bounds, c
     return !bounds.overlaps(clip);
 }
 
-void Painter::fillBox(Renderer *renderer, const Rect &bounds, int grow, const Color &color, uint8_t round) {
+Color Painter::fade(const Element &e, Color &shown, Color target, uint32_t nowMs, float fadeMs) {
+    if (!e.hasShown || fadeMs <= 0.0f) {
+        shown = target;
+        return shown;
+    }
+
+    const float t = 1.0f - std::exp(-static_cast<float>(nowMs - e.shownAtMs) / fadeMs);
+    auto step = [t](uint8_t from, uint8_t to) {
+        const float v = static_cast<float>(from) + (static_cast<float>(to) - static_cast<float>(from)) * t;
+        const int next = static_cast<int>(std::lround(v));
+        if (next == from && from != to) return static_cast<uint8_t>(from + (to > from ? 1 : -1)); // don't stall on rounding
+        return static_cast<uint8_t>(next);
+    };
+    if (shown.a == 0) shown = {target.r, target.g, target.b, 0};
+    const Color rgb = (target.a == 0) ? shown : target;
+    shown = {step(shown.r, rgb.r), step(shown.g, rgb.g), step(shown.b, rgb.b), step(shown.a, target.a)};
+    return shown;
+}
+
+void Painter::fillBox(Renderer *renderer, const Rect &bounds, int grow, const Color &color, const CornerRadii &round) {
     const int w = bounds.w + grow;
     const int h = bounds.h + grow;
     const int centerX = bounds.x + bounds.w / 2;
     const int centerY = bounds.y + bounds.h / 2;
 
-    if (round == 0) renderer->drawBox(w, h, centerX, centerY, color.r, color.g, color.b, color.a);
+    if (round.isZero()) renderer->drawBox(w, h, centerX, centerY, color.r, color.g, color.b, color.a);
     else renderer->drawRoundedBox(w, h, centerX, centerY, round, color.r, color.g, color.b, color.a);
 }
 
 void Painter::drawBox(Renderer *renderer, const Element &e, const Rect &bounds) {
     const Style &theme = Theme::get(e.style);
     const StateStyle &style = theme.get(e.state);
-    const Color color = (e.style == StyleId::None || theme.tint) ? e.color : style.color;
-    if (color.a == 0) return;
+    const Color target = (e.style == StyleId::None || theme.tint) ? e.color : style.color;
 
-    if (style.borderThickness > 0) fillBox(renderer, bounds, style.borderThickness, style.borderColor, style.round);
-    fillBox(renderer, bounds, 0, color, style.round);
+    const uint32_t nowMs = static_cast<uint32_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                                     std::chrono::steady_clock::now().time_since_epoch())
+                                                     .count());
+    const Color color = fade(e, e.shownColor, target, nowMs, theme.fadeMs);
+    const Color border = fade(e, e.shownBorder, style.borderColor, nowMs, theme.fadeMs);
+    e.shownAtMs = nowMs;
+    e.hasShown = true;
+    if (color.a == 0 && !(style.borderThickness > 0 && border.a > 0)) return;
+
+    if (style.borderThickness > 0) fillBox(renderer, bounds, style.borderThickness, border, style.round);
+    if (color.a > 0) fillBox(renderer, bounds, 0, color, style.round);
 }
 
 void Painter::drawText(const Pool &pool, const Element &e, const Rect &bounds) {

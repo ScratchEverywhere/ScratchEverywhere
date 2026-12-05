@@ -14,7 +14,7 @@ namespace UI {
 
 class InputHandler {
   public:
-    void update(Pool &pool, bool keyboardNav);
+    void update(Pool &pool, bool keyboardNav, float uiScale = 1.0f);
     void cancelGestures();
     void restoreFocus(const Pool &pool);
     void resetFocus() {
@@ -58,7 +58,7 @@ class InputHandler {
     static constexpr float MAX_VELOCITY = 4.0f;
     static constexpr float STOP_VELOCITY = 0.01f;
     static constexpr double FLING_WINDOW_MS = 100.0;
-    static constexpr int WHEEL_STEP_PX = 5;
+    static constexpr float WHEEL_NOTCH_PX = 48.0f;
 
     Pointer readPointer();
 
@@ -66,7 +66,7 @@ class InputHandler {
     void updateDrag(Pool &pool, const Pointer &pointer, double dt);
     bool endPress();
     void updateFling(Pool &pool, const Pointer &pointer, double dt);
-    void handleWheel(Pool &pool, const Pointer &pointer);
+    void handleWheel(Pool &pool, const Pointer &pointer, float uiScale);
 
     uint16_t handleKeys(Pool &pool, bool keyboardNav, uint16_t hovered);
     void updateHighlight(Pool &pool, const Pointer &pointer, uint16_t hovered);
@@ -96,6 +96,8 @@ class InputHandler {
     float scrollPos = 0.0f;
     float dragVel = 0.0f;
     double sinceMove = 0.0;
+
+    float wheelRemainder = 0.0f;
 
     float flingVel = 0.0f;
     uint16_t flingTarget = NONE;

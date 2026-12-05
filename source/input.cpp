@@ -21,6 +21,7 @@ std::unordered_set<Block *> Input::codePressedBlockOpcodes;
 Input::Mouse Input::mousePointer;
 Sprite *Input::draggingSprite = nullptr;
 int Input::mouseScrollDelta = 0;
+float Input::mouseScrollPrecise = 0.0f;
 
 std::string Input::inputText = "";
 

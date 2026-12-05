@@ -177,6 +177,7 @@ nonstd::expected<void, std::string> Image_SDL2::setInitialTexture() {
     }
 
     SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_BLEND);
+    if (smoothScaling) SDL_SetTextureScaleMode(texture, SDL_ScaleModeLinear);
 
 #ifndef __PS4__
     if (SDL_UpdateTexture(texture, nullptr, imgData.pixels, imgData.pitch) < 0) {
@@ -187,6 +188,12 @@ nonstd::expected<void, std::string> Image_SDL2::setInitialTexture() {
     discardColorData();
 
     return {};
+}
+
+bool Image_SDL2::setSmooth(bool on) {
+    smoothScaling = on;
+    if (texture) SDL_SetTextureScaleMode(texture, on ? SDL_ScaleModeLinear : SDL_ScaleModeNearest);
+    return true;
 }
 
 nonstd::expected<void, std::string> Image_SDL2::refreshTexture() {

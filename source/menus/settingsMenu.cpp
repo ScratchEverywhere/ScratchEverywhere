@@ -29,6 +29,7 @@ void SettingsMenu::toggle(UI::Builder &b, const std::string &jsonKey, const std:
                .childDirection = UI::ChildDir::LeftRight,
                .childGap = 5,
                .padding = UI::Padding::axis(5, 5),
+               .vAlign = UI::Align::Center,
                .style = UI::StyleId::TransparentButton,
                .onClick = [jsonKey, toggled, onChange, &b, this] {
                    bool newState = !toggled;
@@ -43,21 +44,23 @@ void SettingsMenu::toggle(UI::Builder &b, const std::string &jsonKey, const std:
                       .w = UI::Size::fixed(48),
                       .h = UI::Size::fixed(32),
                       .style = style,
+                      .id = static_cast<uint16_t>(0x8000 | (std::hash<std::string>{}(jsonKey) & 0x7FFF)),
                   });
                   b.text({.text = TranslationManager::getTranslation(name),
                           .color = {255, 255, 255, 255},
-                          .align = UI::AlignMode::Left});
+                          .hAlign = UI::Align::Start});
               });
 }
 
-void SettingsMenu::button(UI::Builder &b, const std::string &name, std::function<void()> onClick) {
+void SettingsMenu::button(UI::Builder &b, const std::string &name, std::function<void()> onClick, bool fullWidth) {
 
     b.element({.flags = UI::Flag::Focusable,
-               .w = UI::Size::fit(),
+               .w = fullWidth ? UI::Size::grow() : UI::Size::fit(),
                .h = UI::Size::fit(),
                .childDirection = UI::ChildDir::LeftRight,
                .childGap = 5,
                .padding = UI::Padding::all(8),
+               .vAlign = UI::Align::Center,
                .style = UI::StyleId::Button,
                .onClick = [&b, onClick] {
                    if (onClick) {
@@ -68,7 +71,7 @@ void SettingsMenu::button(UI::Builder &b, const std::string &name, std::function
               [&] {
                   b.text({.text = TranslationManager::getTranslation(name),
                           .color = {255, 255, 255, 255},
-                          .align = UI::AlignMode::Center});
+                          .hAlign = fullWidth ? UI::Align::Start : UI::Align::Center});
               });
 }
 
@@ -92,6 +95,7 @@ void SettingsMenu::dropdown(UI::Builder &b, const std::string &jsonKey, const st
                .childDirection = UI::ChildDir::LeftRight,
                .childGap = 10,
                .padding = UI::Padding::axis(5, 5),
+               .vAlign = UI::Align::Center,
                .style = UI::StyleId::TransparentButton,
                .onClick = [this, &b, jsonKey, next] {
                    json[jsonKey] = next;
@@ -99,8 +103,7 @@ void SettingsMenu::dropdown(UI::Builder &b, const std::string &jsonKey, const st
                }},
               [&] {
                   b.text({.text = TranslationManager::getTranslation(name),
-                          .color = {255, 255, 255, 255},
-                          .align = UI::AlignMode::Left});
+                          .color = {255, 255, 255, 255}});
                   b.element({
                                 .w = UI::Size::fit(),
                                 .h = UI::Size::fit(),
@@ -112,7 +115,7 @@ void SettingsMenu::dropdown(UI::Builder &b, const std::string &jsonKey, const st
                                     .text = current,
                                     .fontId = 1,
                                     .color = {255, 255, 255, 255},
-                                    .align = UI::AlignMode::Center,
+                                    .hAlign = UI::Align::Center,
                                 });
                             });
                   b.text({
@@ -198,12 +201,11 @@ void GlobalSettingsMenu::build(UI::Builder &b) {
     b.element({
                   .w = UI::Size::grow(),
                   .h = UI::Size::grow(),
-                  .childGap = 5,
-                  .padding = UI::Padding::axis(5, 0),
-                  .align = UI::AlignMode::Center,
+                  .childGap = 15,
+                  .padding = {5, 5, 15, 0},
               },
               [&] {
-                  b.text({.text = TranslationManager::getTranslation("ui.menu.settings"), .scale = 1.15, .color = {255, 255, 255, 255}, .align = UI::AlignMode::Center});
+                  b.text({.text = TranslationManager::getTranslation("ui.menu.settings"), .scale = 1.15, .color = {255, 255, 255, 255}, .hAlign = UI::Align::Center});
 
                   b.element({
                                 .flags = UI::Flag::ScrollY,
@@ -211,7 +213,7 @@ void GlobalSettingsMenu::build(UI::Builder &b) {
                                 .h = UI::Size::grow(),
                                 .childDirection = UI::ChildDir::UpDown,
                                 .childGap = 20,
-                                .align = UI::AlignMode::Left,
+                                .hAlign = UI::Align::Start,
                             },
                             [&] {
                                 section(b, "ui.menu.menu");
@@ -295,7 +297,11 @@ void GlobalSettingsMenu::build(UI::Builder &b) {
                                     });
                                 }
 #ifdef ENABLE_DECTALK
+#ifdef DECTALK_USE_SHARPVOX
+                                toggle(b, "UseDectalk", "ui.settings.sharpvox", false);
+#else
                                 toggle(b, "UseDectalk", "ui.settings.dectalk", false);
+#endif
 #endif
 
                                 if (rendererList.size() >= 2 || windowingList.size() >= 2 || audioEngineList.size() >= 2) {

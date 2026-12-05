@@ -571,34 +571,23 @@ void Renderer_GX2::drawBox(int w, int h, int x, int y,
                   proj);
 }
 
-void Renderer_GX2::drawRoundedBox(int w, int h, int x, int y, int radius,
+void Renderer_GX2::drawRoundedBox(int w, int h, int x, int y, const CornerRadii &radii,
                                   uint8_t colorR, uint8_t colorG, uint8_t colorB, uint8_t colorA) {
-    radius = std::clamp(radius, 0, std::min(w, h) / 2);
-    if (radius <= 0) {
+    if (w <= 0 || h <= 0) return;
+    if (radii.isZero()) {
         drawBox(w, h, x, y, colorR, colorG, colorB, colorA);
         return;
     }
 
-    const float left = x - w / 2.0f, right = x + w / 2.0f;
-    const float top = y - h / 2.0f, bottom = y + h / 2.0f;
-    const float r = static_cast<float>(radius);
+    const auto outline = Render::roundedBoxOutline(w, h, x, y, radii);
+    if (outline.size() < 3) return;
+
     const float cr = colorR / 255.0f, cg = colorG / 255.0f, cb = colorB / 255.0f, ca = colorA / 255.0f;
-
-    constexpr int cornerSegments = 4;
     std::vector<float> verts;
-    verts.reserve((cornerSegments + 1) * 4 * 6);
-
-    auto addArc = [&](float cx, float cy, float startAngle) {
-        for (int i = 0; i <= cornerSegments; ++i) {
-            const float a = startAngle + (static_cast<float>(M_PI) / 2.0f) * (i / static_cast<float>(cornerSegments));
-            verts.insert(verts.end(), {cx + std::cos(a) * r, cy + std::sin(a) * r, cr, cg, cb, ca});
-        }
-    };
-
-    addArc(right - r, top + r, -static_cast<float>(M_PI) / 2.0f);
-    addArc(right - r, bottom - r, 0.0f);
-    addArc(left + r, bottom - r, static_cast<float>(M_PI) / 2.0f);
-    addArc(left + r, top + r, static_cast<float>(M_PI));
+    verts.reserve(outline.size() * 6);
+    for (const auto &pt : outline) {
+        verts.insert(verts.end(), {pt.x, pt.y, cr, cg, cb, ca});
+    }
 
     float proj[16];
     GX2Gfx::buildOrtho(proj, 0.0f, static_cast<float>(getWidth()), static_cast<float>(getHeight()), 0.0f);

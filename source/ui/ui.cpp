@@ -71,7 +71,7 @@ void Builder::layout() {
 }
 
 void Builder::input() {
-    inputHandler.update(*pool, keyboardNav);
+    inputHandler.update(*pool, keyboardNav, scale);
 }
 
 void Builder::cleanup() {
@@ -114,7 +114,16 @@ uint16_t Builder::append(const Element &e) {
 
     const uint16_t id = pool->count++;
     Element &el = pool->elements[id];
+    const bool carryFade = el.hasShown && el.id == e.id && (e.id != 0 || el.style == e.style);
+    const Color prevColor = el.shownColor, prevBorder = el.shownBorder;
+    const uint32_t prevAt = el.shownAtMs;
     el = e;
+    if (carryFade) {
+        el.shownColor = prevColor;
+        el.shownBorder = prevBorder;
+        el.shownAtMs = prevAt;
+        el.hasShown = true;
+    }
     el.firstChild = NONE;
     el.next = NONE;
 
@@ -176,7 +185,7 @@ uint16_t Builder::text(const TextProps &props) {
         return NONE;
     }
 
-    Element e = ElementProps::toElement({.w = Size::fit(), .h = Size::fit(), .align = props.align, .color = props.color}, scale);
+    Element e = ElementProps::toElement({.w = Size::fit(), .h = Size::fit(), .hAlign = props.hAlign, .color = props.color}, scale);
     e.kind = ElementKind::Text;
 
     const size_t fontId = std::min<size_t>(props.fontId, Theme::fonts.size() - 1);
@@ -202,6 +211,7 @@ Image *Builder::loadImage(const std::string &path) {
     }
 
     Image *raw = loaded.value().get();
+    raw->setSmooth(true);
     pool->imageData.emplace(path, std::move(loaded.value()));
     return raw;
 }
@@ -218,13 +228,24 @@ uint16_t Builder::image(const ImageProps &props) {
     Element e = ElementProps::toElement({
         .w = Size::fixed(img ? img->getWidth() : 0),
         .h = Size::fixed(img ? img->getHeight() : 0),
-        .align = props.align,
+        .hAlign = props.hAlign,
         .color = {0, 0, 0, 255},
     });
     e.kind = ElementKind::Image;
 
     ImageProps payload = props;
     payload.scale *= scale;
+
+#if defined(__3DS__) || defined(__NDS__) || defined(VITA) || defined(__PSP__) || defined(__WII__) || defined(__GAMECUBE__) || defined(__XBOX__)
+    constexpr float OVERSCALE = 1.0f;
+#else
+    constexpr float OVERSCALE = 2.0f;
+#endif
+    const float raster = payload.scale * (img && img->smoothScaling ? OVERSCALE : 1.0f);
+    if (img && raster > img->getScale()) {
+        auto resized = img->resizeSVG(raster);
+        if (!resized.has_value()) Log::logWarning("UI: failed to resize SVG " + props.imagePath + ": " + resized.error());
+    }
 
     e.payloadId = pool->imageCount;
     pool->images[pool->imageCount++] = std::move(payload);
@@ -382,18 +403,20 @@ void Builder::arrangeLinear(Element &parent) {
 
     int cursor = mainStart;
     if (totalWeight == 0 && leftover > 0) {
-        if (parent.align == AlignMode::Center) cursor += leftover / 2;
-        else if (parent.align == AlignMode::Right) cursor += leftover;
+        const Align mainAlign = axis.horizontal ? parent.hAlign : parent.vAlign;
+        if (mainAlign == Align::Center) cursor += leftover / 2;
+        else if (mainAlign == Align::End) cursor += leftover;
     }
 
     for (uint16_t c = parent.firstChild; c != NONE; c = pool->elements[c].next) {
         Element &e = pool->elements[c];
         if (e.flags & Flag::Floating) continue;
 
-        const AlignMode crossAlign = (e.align != AlignMode::Left) ? e.align : parent.align;
+        const Align crossAlign = axis.horizontal ? (e.vAlign != Align::Start ? e.vAlign : parent.vAlign)
+                                                 : (e.hAlign != Align::Start ? e.hAlign : parent.hAlign);
         int crossPos = crossStart;
-        if (crossAlign == AlignMode::Center) crossPos += (contentCross - axis.crossSize(e)) / 2;
-        else if (crossAlign == AlignMode::Right) crossPos += contentCross - axis.crossSize(e);
+        if (crossAlign == Align::Center) crossPos += (contentCross - axis.crossSize(e)) / 2;
+        else if (crossAlign == Align::End) crossPos += contentCross - axis.crossSize(e);
 
         if (axis.horizontal) {
             e.rect.x = static_cast<int16_t>(parent.rect.x + cursor);
@@ -436,8 +459,8 @@ int Builder::flowChildren(Element &parent, bool place) {
             const bool equalHeight = parent.flags & Flag::EqualRowHeight;
             int x = parent.padding.left;
             const int free = std::max(0, contentWidth - rowWidth);
-            if (parent.align == AlignMode::Center) x += free / 2;
-            else if (parent.align == AlignMode::Right) x += free;
+            if (parent.hAlign == Align::Center) x += free / 2;
+            else if (parent.hAlign == Align::End) x += free;
 
             for (uint16_t c = rowStart; c != rowEnd; c = pool->elements[c].next) {
                 Element &e = pool->elements[c];

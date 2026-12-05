@@ -20,14 +20,15 @@ void PopupMenu::build(UI::Builder &b) {
                                 .w = UI::Size::grow(),
                                 .h = UI::Size::grow(),
                                 .padding = UI::Padding::all(20),
-                                .align = UI::AlignMode::Center,
+                                .hAlign = UI::Align::Center,
+                                .vAlign = UI::Align::Center,
                             },
                             [&] {
                                 b.text({
                                     .text = text,
                                     .fontId = 1,
                                     .color = {255, 255, 255, 255},
-                                    .align = UI::AlignMode::Center,
+                                    .hAlign = UI::Align::Center,
                                 });
                             });
 
@@ -37,7 +38,8 @@ void PopupMenu::build(UI::Builder &b) {
                                 .childDirection = UI::ChildDir::UpDown,
                                 .childGap = 8,
                                 .padding = UI::Padding::axis(10, 10),
-                                .align = UI::AlignMode::Center,
+                                .hAlign = UI::Align::Center,
+                                .vAlign = UI::Align::Center,
                             },
                             [&] {
                                 auto choice = [&](const std::string &label, int value) {

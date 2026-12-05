@@ -23,13 +23,13 @@ UI::Color toColor(const C &c) {
 }
 
 void labelBold(UI::Builder &b, const std::string &s, float fontScale, UI::Color color,
-               UI::AlignMode align = UI::AlignMode::Left) {
-    b.text({.text = s, .fontId = 0, .scale = fontScale, .color = color, .align = align});
+               UI::Align hAlign = UI::Align::Start) {
+    b.text({.text = s, .fontId = 0, .scale = fontScale, .color = color, .hAlign = hAlign});
 }
 
 void label(UI::Builder &b, const std::string &s, float fontScale, UI::Color color,
-           UI::AlignMode align = UI::AlignMode::Left) {
-    b.text({.text = s, .fontId = 1, .scale = fontScale, .color = color, .align = align});
+           UI::Align hAlign = UI::Align::Start) {
+    b.text({.text = s, .fontId = 1, .scale = fontScale, .color = color, .hAlign = hAlign});
 }
 
 void minWidth(UI::Builder &b, float w) {
@@ -39,7 +39,8 @@ void minWidth(UI::Builder &b, float w) {
 void valuePill(UI::Builder &b, float scale, UI::Color bg, const std::string &value, float fontScale, float padX, float minW) {
     b.element({
                   .padding = UI::Padding::axis(px(padX), 0),
-                  .align = UI::AlignMode::Center,
+                  .hAlign = UI::Align::Center,
+                  .vAlign = UI::Align::Center,
                   .color = bg,
                   .style = UI::StyleId::MonitorValue,
               },
@@ -53,9 +54,10 @@ struct Inner {
     UI::ChildDir dir = UI::ChildDir::UpDown;
     uint8_t gap = 0;
     UI::Padding pad = {};
-    UI::AlignMode align = UI::AlignMode::Left;
+    UI::Align hAlign = UI::Align::Start;
     UI::Color tint = {};
     uint8_t flags = 0;
+    UI::Align vAlign = UI::Align::Start;
 };
 
 template <class F>
@@ -70,7 +72,8 @@ void panel(UI::Builder &b, float scale, uint8_t style, float x, float y, UI::Siz
                   .childDirection = in.dir,
                   .childGap = in.gap,
                   .padding = in.pad,
-                  .align = in.align,
+                  .hAlign = in.hAlign,
+                  .vAlign = in.vAlign,
                   .color = in.tint,
                   .style = style,
               },
@@ -111,11 +114,12 @@ void pageButton(UI::Builder &b, float scale, const char *glyph, bool enabled, st
     b.element({.flags = UI::Flag::Focusable,
                .w = size,
                .h = size,
-               .align = UI::AlignMode::Center,
+               .hAlign = UI::Align::Center,
+               .vAlign = UI::Align::Center,
                .style = UI::StyleId::PageButton,
                .onClick = std::move(onClick)},
               [&] {
-                  labelBold(b, glyph, scale / 2.0f, kBlack, UI::AlignMode::Center);
+                  labelBold(b, glyph, scale / 2.0f, kBlack, UI::Align::Center);
               });
 }
 
@@ -135,7 +139,7 @@ void IngameMenu::variableNormal(UI::Builder &b, Monitor &var, float x, float y) 
     y += scale;
 
     panel(b, scale, UI::StyleId::MonitorPanel, x, y, UI::Size::fit(), UI::Size::fit(),
-          Inner{UI::ChildDir::LeftRight, px(4 * scale), UI::Padding::axis(px(4 * scale), px(2 * scale)), UI::AlignMode::Center},
+          Inner{UI::ChildDir::LeftRight, px(4 * scale), UI::Padding::axis(px(4 * scale), px(2 * scale)), UI::Align::Center, {}, 0, UI::Align::Center},
           [&] {
               labelBold(b, var.displayName, font, kBlack);
               valuePill(b, scale, valueColor, Render::getVariableValueString(var.value), font, 4 * scale, 32 * scale);
@@ -149,7 +153,7 @@ void IngameMenu::variableBig(UI::Builder &b, Monitor &var, float x, float y) {
     y += scale;
 
     panel(b, scale, UI::StyleId::MonitorLarge, x, y, UI::Size::fit(), UI::Size::fit(),
-          Inner{UI::ChildDir::UpDown, 0, UI::Padding::axis(px(2 * scale), 0), UI::AlignMode::Center, valueColor},
+          Inner{UI::ChildDir::UpDown, 0, UI::Padding::axis(px(2 * scale), 0), UI::Align::Center, valueColor, 0, UI::Align::Center},
           [&] {
               minWidth(b, 36 * scale);
               label(b, Render::getVariableValueString(var.value), 1.25f * font, kWhite);
@@ -168,9 +172,9 @@ void IngameMenu::variableSlider(UI::Builder &b, Monitor &var, float x, float y) 
     const int before = std::clamp(static_cast<int>(std::lround(n * 1000.0)), 1, 999);
 
     panel(b, scale, UI::StyleId::MonitorPanel, x, y, UI::Size::fit(), UI::Size::fit(),
-          Inner{UI::ChildDir::UpDown, px(4 * scale), UI::Padding::axis(px(4 * scale), px(2 * scale)), UI::AlignMode::Left},
+          Inner{UI::ChildDir::UpDown, px(4 * scale), UI::Padding::axis(px(4 * scale), px(2 * scale)), UI::Align::Start},
           [&] {
-              b.element({.childDirection = UI::ChildDir::LeftRight, .childGap = px(4 * scale), .align = UI::AlignMode::Center}, [&] {
+              b.element({.childDirection = UI::ChildDir::LeftRight, .childGap = px(4 * scale), .hAlign = UI::Align::Center, .vAlign = UI::Align::Center}, [&] {
                   labelBold(b, var.displayName, font, kBlack);
                   valuePill(b, scale, valueColor, Render::getVariableValueString(var.value), font, 4 * scale, 32 * scale);
               });
@@ -191,7 +195,8 @@ void IngameMenu::variableSlider(UI::Builder &b, Monitor &var, float x, float y) 
                                           .w = UI::Size::grow(),
                                           .h = fixedPx(7 * scale),
                                           .childDirection = UI::ChildDir::LeftRight,
-                                          .align = UI::AlignMode::Center,
+                                          .hAlign = UI::Align::Center,
+                                          .vAlign = UI::Align::Center,
                                           .style = UI::StyleId::MonitorSliderTrack,
                                       },
                                       [&] {
@@ -213,9 +218,10 @@ void IngameMenu::listVariable(UI::Builder &b, const Value &item, size_t index, f
 
     b.element({.w = UI::Size::grow(),
                .childDirection = UI::ChildDir::LeftRight,
-               .align = UI::AlignMode::Center},
+               .hAlign = UI::Align::Center,
+               .vAlign = UI::Align::Center},
               [&] {
-                  b.element({.w = fixedPx(gutterW), .align = UI::AlignMode::Center}, [&] {
+                  b.element({.w = fixedPx(gutterW), .hAlign = UI::Align::Center, .vAlign = UI::Align::Center}, [&] {
                       labelBold(b, std::to_string(index + 1), font, kBlack);
                   });
 
@@ -257,11 +263,12 @@ void IngameMenu::list(UI::Builder &b, Monitor &var, float x, float y) {
         b.element({
                       .w = UI::Size::grow(),
                       .padding = UI::Padding::axis(0, px(2 * scale)),
-                      .align = UI::AlignMode::Center,
+                      .hAlign = UI::Align::Center,
+                      .vAlign = UI::Align::Center,
                       .style = UI::StyleId::MonitorListBar,
                   },
                   [&] {
-                      labelBold(b, var.displayName, font, kBlack, UI::AlignMode::Center);
+                      labelBold(b, var.displayName, font, kBlack, UI::Align::Center);
                   });
 
         b.element({.flags = UI::Flag::ScrollY,
@@ -272,7 +279,7 @@ void IngameMenu::list(UI::Builder &b, Monitor &var, float x, float y) {
                    .id = scrollId(var.id)},
                   [&] {
                       if (var.list.empty()) {
-                          labelBold(b, "(empty)", font, kBlack, UI::AlignMode::Center);
+                          labelBold(b, "(empty)", font, kBlack, UI::Align::Center);
                           return;
                       }
                       for (size_t i = first; i < last; ++i)
@@ -284,7 +291,8 @@ void IngameMenu::list(UI::Builder &b, Monitor &var, float x, float y) {
                       .childDirection = UI::ChildDir::LeftRight,
                       .childGap = px(2 * scale),
                       .padding = UI::Padding::axis(px(2 * scale), px(2 * scale)),
-                      .align = UI::AlignMode::Center,
+                      .hAlign = UI::Align::Center,
+                      .vAlign = UI::Align::Center,
                       .style = UI::StyleId::MonitorListBar,
                   },
                   [&] {
@@ -292,8 +300,8 @@ void IngameMenu::list(UI::Builder &b, Monitor &var, float x, float y) {
 
                       std::string text = "length " + std::to_string(var.list.size());
                       if (pages > 1) text += " (" + std::to_string(page + 1) + " / " + std::to_string(pages) + ")";
-                      b.element({.w = UI::Size::grow(), .align = UI::AlignMode::Center}, [&] {
-                          labelBold(b, text, font, kBlack, UI::AlignMode::Center);
+                      b.element({.w = UI::Size::grow(), .hAlign = UI::Align::Center, .vAlign = UI::Align::Center}, [&] {
+                          labelBold(b, text, font, kBlack, UI::Align::Center);
                       });
 
                       if (pages > 1) pageButton(b, scale, ">", page + 1 < pages, [changePage] { changePage(1); });
@@ -314,7 +322,8 @@ void IngameMenu::askMenu(UI::Builder &b) {
                                 .childDirection = UI::ChildDir::LeftRight,
                                 .childGap = 5,
                                 .padding = UI::Padding::all(15),
-                                .align = UI::AlignMode::Center,
+                                .hAlign = UI::Align::Center,
+                                .vAlign = UI::Align::Center,
                                 .style = UI::StyleId::AskBox,
                             },
                             [&] {
@@ -334,7 +343,7 @@ void IngameMenu::askMenu(UI::Builder &b) {
                                                   .fontId = 1,
                                                   .scale = 0.75,
                                                   .color = {0, 0, 0, 255},
-                                                  .align = UI::AlignMode::Left,
+                                                  .hAlign = UI::Align::Start,
                                               });
                                           });
 
@@ -348,7 +357,7 @@ void IngameMenu::askMenu(UI::Builder &b) {
 
                                           },
                                           [&] {
-                                              b.text({.text = "=", .color = {255, 255, 255, 255}, .align = UI::AlignMode::Center});
+                                              b.text({.text = "=", .color = {255, 255, 255, 255}, .hAlign = UI::Align::Center});
                                           });
                             });
               });

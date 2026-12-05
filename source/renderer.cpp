@@ -3,6 +3,7 @@
 #endif
 #include "renderer.hpp"
 #include "settings.hpp"
+#include <algorithm>
 #include <cmath>
 #include <log.hpp>
 #include <memory>
@@ -392,8 +393,56 @@ void Render::drawBox(int w, int h, int x, int y, uint8_t colorR, uint8_t colorG,
 }
 
 void Render::drawRoundedBox(int w, int h, int x, int y, int radius, uint8_t colorR, uint8_t colorG, uint8_t colorB, uint8_t colorA) {
+    drawRoundedBox(w, h, x, y, CornerRadii::all(radius), colorR, colorG, colorB, colorA);
+}
+
+void Render::drawRoundedBox(int w, int h, int x, int y, const CornerRadii &radii, uint8_t colorR, uint8_t colorG, uint8_t colorB, uint8_t colorA) {
     if (globalRenderer)
-        globalRenderer->drawRoundedBox(w, h, x, y, radius, colorR, colorG, colorB, colorA);
+        globalRenderer->drawRoundedBox(w, h, x, y, radii, colorR, colorG, colorB, colorA);
+}
+
+std::vector<Render::Point2f> Render::roundedBoxOutline(int w, int h, int x, int y, const CornerRadii &radii, int cornerSegments) {
+    std::vector<Point2f> outline;
+    if (w <= 0 || h <= 0) return outline;
+
+    float rTL = static_cast<float>(std::max(0, radii.topLeft));
+    float rTR = static_cast<float>(std::max(0, radii.topRight));
+    float rBR = static_cast<float>(std::max(0, radii.bottomRight));
+    float rBL = static_cast<float>(std::max(0, radii.bottomLeft));
+
+    float scale = 1.0f;
+    if (rTL + rTR > w) scale = std::min(scale, static_cast<float>(w) / (rTL + rTR));
+    if (rBL + rBR > w) scale = std::min(scale, static_cast<float>(w) / (rBL + rBR));
+    if (rTL + rBL > h) scale = std::min(scale, static_cast<float>(h) / (rTL + rBL));
+    if (rTR + rBR > h) scale = std::min(scale, static_cast<float>(h) / (rTR + rBR));
+
+    rTL *= scale;
+    rTR *= scale;
+    rBR *= scale;
+    rBL *= scale;
+
+    const float left = static_cast<float>(x - w / 2), right = left + static_cast<float>(w);
+    const float top = static_cast<float>(y - h / 2), bottom = top + static_cast<float>(h);
+
+    outline.reserve((cornerSegments + 1) * 4);
+
+    auto addCorner = [&](float cornerX, float cornerY, float cx, float cy, float r, float startAngle) {
+        if (r <= 0.0f) {
+            outline.push_back({cornerX, cornerY});
+            return;
+        }
+        for (int i = 0; i <= cornerSegments; ++i) {
+            const float a = startAngle + (static_cast<float>(M_PI) / 2.0f) * (i / static_cast<float>(cornerSegments));
+            outline.push_back({cx + std::cos(a) * r, cy + std::sin(a) * r});
+        }
+    };
+
+    addCorner(right, top, right - rTR, top + rTR, rTR, -static_cast<float>(M_PI) / 2.0f);
+    addCorner(right, bottom, right - rBR, bottom - rBR, rBR, 0.0f);
+    addCorner(left, bottom, left + rBL, bottom - rBL, rBL, static_cast<float>(M_PI) / 2.0f);
+    addCorner(left, top, left + rTL, top + rTL, rTL, static_cast<float>(M_PI));
+
+    return outline;
 }
 
 void Render::setClip(int x, int y, int w, int h) {

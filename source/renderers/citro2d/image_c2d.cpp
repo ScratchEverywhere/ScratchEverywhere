@@ -177,7 +177,7 @@ nonstd::expected<void, std::string> Image_C2D::setInitialTexture() {
         return nonstd::make_unexpected("Texture initializing failed!");
     }
 
-    C3D_TexSetFilter(tex, GPU_NEAREST, GPU_LINEAR);
+    C3D_TexSetFilter(tex, smoothScaling ? GPU_LINEAR : GPU_NEAREST, GPU_LINEAR);
 
     if (!tex->data) {
         C3D_TexDelete(tex);
@@ -286,6 +286,12 @@ ImageData Image_C2D::getPixels(ImageSubrect rect) {
 
 void *Image_C2D::getNativeTexture() {
     return &texture;
+}
+
+bool Image_C2D::setSmooth(bool on) {
+    smoothScaling = on;
+    if (texture.tex) C3D_TexSetFilter(texture.tex, on ? GPU_LINEAR : GPU_NEAREST, GPU_LINEAR);
+    return true;
 }
 
 nonstd::expected<void, std::string> Image_C2D::refreshTexture() {

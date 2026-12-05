@@ -107,7 +107,7 @@ void Image_GX2::render(ImageRenderParams &params) {
     GX2Gfx::bindProgram(program);
     GX2Gfx::setBlend(params.blend ? GX2Gfx::Blend::Alpha : GX2Gfx::Blend::None);
     GX2Gfx::setSpriteUniforms(model, proj, sprite);
-    GX2Gfx::bindTexture(texture, program.samplerLocation, GX2Gfx::Filter::Nearest);
+    GX2Gfx::bindTexture(texture, program.samplerLocation, smoothScaling ? GX2Gfx::Filter::Linear : GX2Gfx::Filter::Nearest);
 
     if (params.subrect) {
         float *verts = static_cast<float *>(GX2Gfx::streamAllocate(16 * sizeof(float)));
@@ -161,7 +161,7 @@ void Image_GX2::renderNineslice(double xPos, double yPos,
     GX2Gfx::bindProgram(program);
     GX2Gfx::setBlend(GX2Gfx::Blend::Alpha);
     GX2Gfx::setSpriteUniforms(model, proj, sprite);
-    GX2Gfx::bindTexture(texture, program.samplerLocation, GX2Gfx::Filter::Nearest);
+    GX2Gfx::bindTexture(texture, program.samplerLocation, smoothScaling ? GX2Gfx::Filter::Linear : GX2Gfx::Filter::Nearest);
 
     constexpr int kSlices = 9;
     float *verts = static_cast<float *>(GX2Gfx::streamAllocate(kSlices * 16 * sizeof(float)));

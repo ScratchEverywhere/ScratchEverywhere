@@ -16,13 +16,13 @@ struct TextProps {
     uint8_t fontId = 0;
     float scale = 1.0f;
     Color color = {0, 0, 0, 255};
-    AlignMode align = AlignMode::Left;
+    Align hAlign = Align::Start;
 };
 
 struct ImageProps {
     std::string imagePath;
     float scale = 1.0f;
-    AlignMode align = AlignMode::Left;
+    Align hAlign = Align::Start;
 };
 
 struct ScrollState {
@@ -60,7 +60,8 @@ struct Element {
     Size w = Size::fit();
     Size h = Size::fit();
     ChildDir childDirection = ChildDir::UpDown;
-    AlignMode align = AlignMode::Left;
+    Align hAlign = Align::Start;
+    Align vAlign = Align::Start;
     uint8_t childGap = 0;
     Padding padding;
     Color color;
@@ -71,6 +72,11 @@ struct Element {
     int16_t ox = 0, oy = 0; // scroll offsets
     uint16_t clipOwner = NONE;
     Rect rect;
+
+    // for fading
+    mutable Color shownColor, shownBorder;
+    mutable uint32_t shownAtMs = 0;
+    mutable bool hasShown = false;
 
     // layout - clip
     Rect screenRect() const {
@@ -87,7 +93,8 @@ struct ElementProps {
     ChildDir childDirection = ChildDir::UpDown;
     uint8_t childGap = 0;
     Padding padding = {0, 0, 0, 0};
-    AlignMode align = AlignMode::Left;
+    Align hAlign = Align::Start;
+    Align vAlign = Align::Start;
     Color color;
     uint8_t style = StyleId::None;
     uint16_t id = 0;
@@ -101,7 +108,8 @@ struct ElementProps {
         e.padding = p.padding.scaled(k);
         e.childGap = Scaling::u8(p.childGap, k);
         e.childDirection = p.childDirection;
-        e.align = p.align;
+        e.hAlign = p.hAlign;
+        e.vAlign = p.vAlign;
         e.flags = p.flags;
         e.color = p.color;
         e.style = p.style;
@@ -157,3 +165,4 @@ struct Pool {
 };
 
 } // namespace UI
+

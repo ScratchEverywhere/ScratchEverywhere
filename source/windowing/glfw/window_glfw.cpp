@@ -32,7 +32,7 @@ static void drop_callback(GLFWwindow *window, int count, const char **paths) {
 #endif
 
 static void scroll_callback(GLFWwindow *window, double xoffset, double yoffset) {
-    Input::mouseScrollDelta = 0;
+    Input::mouseScrollPrecise += static_cast<float>(yoffset);
     static double accumulated = 0.0;
     accumulated += yoffset;
     const int ticks = static_cast<int>(accumulated);
@@ -151,6 +151,8 @@ bool WindowGLFW::shouldClose() {
 }
 
 void WindowGLFW::pollEvents() {
+    Input::mouseScrollDelta = 0;
+    Input::mouseScrollPrecise = 0.0f;
     glfwPollEvents();
 }
 

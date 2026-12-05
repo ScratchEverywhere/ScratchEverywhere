@@ -163,7 +163,8 @@ void MenuManager::render() {
     if (builder.shouldRebuild()) {
         builder.begin(elements.get());
 
-        if (currentMenu == MenuId::Ingame) {
+        if (currentMenu == MenuId::Ingame || currentMenu == MenuId::PauseMenu) {
+            builder.keyboardNav = currentMenu == MenuId::PauseMenu;
             builder.element({
                                 .w = UI::Size::grow(),
                                 .h = UI::Size::grow(),
@@ -240,8 +241,9 @@ void MenuManager::buildMenuBar(UI::Builder &b) {
                   .h = UI::Size::fixed(50),
                   .childDirection = UI::ChildDir::LeftRight,
                   .childGap = 30,
-                  .padding = UI::Padding::axis(50, 5),
-                  .align = UI::AlignMode::Center,
+                  .padding = {50, 50, 0, 5},
+                  .hAlign = UI::Align::Center,
+                  .vAlign = UI::Align::Center,
                   .color = {0, 0, 0, 0},
               },
               [&] {
@@ -253,7 +255,8 @@ void MenuManager::buildMenuBar(UI::Builder &b) {
                                     .flags = flags,
                                     .w = UI::Size::grow(),
                                     .h = UI::Size::grow(),
-                                    .align = UI::AlignMode::Center,
+                                    .hAlign = UI::Align::Center,
+                                    .vAlign = UI::Align::Center,
                                     .style = pressed ? UI::StyleId::TabPressed : UI::StyleId::Tab,
                                     .onClick = onClickFn,
                                 },
@@ -261,7 +264,7 @@ void MenuManager::buildMenuBar(UI::Builder &b) {
                                     b.image({
                                         .imagePath = imagePath,
                                         .scale = 0.5f,
-                                        .align = UI::AlignMode::Center,
+                                        .hAlign = UI::Align::Center,
                                     });
                                 });
                   };
@@ -275,7 +278,8 @@ void MenuManager::buildMenuBar(UI::Builder &b) {
                                     .w = UI::Size::fit(),
                                     .h = UI::Size::grow(),
                                     .padding = UI::Padding::axis(15, 0),
-                                    .align = UI::AlignMode::Center,
+                                    .hAlign = UI::Align::Center,
+                                    .vAlign = UI::Align::Center,
                                     .style = UI::StyleId::Button,
                                 },
                                 [&] {
@@ -283,7 +287,7 @@ void MenuManager::buildMenuBar(UI::Builder &b) {
                                         .text = tooltip,
                                         .fontId = 0,
                                         .color = {255, 255, 255, 255},
-                                        .align = UI::AlignMode::Center,
+                                        .hAlign = UI::Align::Center,
                                     });
                                 });
                   };

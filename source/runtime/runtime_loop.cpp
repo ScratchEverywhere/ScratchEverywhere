@@ -81,9 +81,7 @@ std::pair<bool, bool> Scratch::stepScratchProject(ScriptThread &monitorDisplayTh
     if (MenuManager::currentMenu == MenuId::PauseMenu) {
         PauseMenu *pauseMenu = reinterpret_cast<PauseMenu *>(MenuManager::loadedMenus[MenuId::PauseMenu].get());
         Input::getInput();
-        Render::beginFrame(1, 0, 0, 0);
-        MenuManager::render();
-        Render::endFrame();
+        Render::renderSprites();
         if (pauseMenu->shouldUnpause) {
             MenuManager::changeMenu(MenuId::Ingame);
             MenuManager::toUnload = MenuId::PauseMenu;

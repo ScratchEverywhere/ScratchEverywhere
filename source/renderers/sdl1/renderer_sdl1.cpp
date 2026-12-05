@@ -340,7 +340,7 @@ void Renderer_SDL1::drawBox(int w, int h, int x, int y, uint8_t colorR, uint8_t 
     SDL_FillRect(mainSurface, &rect, SDL_MapRGBA(mainSurface->format, colorR, colorG, colorB, colorA));
 }
 
-void Renderer_SDL1::drawRoundedBox(int w, int h, int x, int y, int radius, uint8_t colorR, uint8_t colorG, uint8_t colorB, uint8_t colorA) {
+void Renderer_SDL1::drawRoundedBox(int w, int h, int x, int y, const CornerRadii &radii, uint8_t colorR, uint8_t colorG, uint8_t colorB, uint8_t colorA) {
     drawBox(w, h, x, y, colorR, colorG, colorB, colorA);
 }
 

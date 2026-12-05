@@ -10,6 +10,7 @@
 #if defined(_WIN32) || defined(_WIN64) || defined(__APPLE__)
 #include <SDL_syswm.h>
 #include <libdlgmod/libdlgmod.h>
+#include "../win32_titlebar.hpp"
 #endif
 #include <input.hpp>
 #include <log.hpp>
@@ -145,6 +146,7 @@ WindowSDL2::WindowSDL2(int width, int height, const std::string &title) {
     SDL_GetWindowWMInfo(window, &system_info);
 #if defined(_WIN32) || defined(_WIN64)
     widget_set_owner(std::to_string((unsigned long long)(void *)system_info.info.win.window).c_str());
+    applyWindowsTitlebarColor(system_info.info.win.window);
 #elif defined(__APPLE__)
     widget_set_owner(std::to_string((unsigned long long)(void *)system_info.info.cocoa.window).c_str());
 #endif
@@ -172,6 +174,7 @@ bool WindowSDL2::shouldClose() {
 
 void WindowSDL2::pollEvents() {
     Input::mouseScrollDelta = 0;
+    Input::mouseScrollPrecise = 0.0f;
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
         switch (event.type) {
@@ -252,6 +255,11 @@ void WindowSDL2::pollEvents() {
 #if defined(__PC__)
         case SDL_MOUSEWHEEL:
             Input::mouseScrollDelta += event.wheel.y;
+#if SDL_VERSION_ATLEAST(2, 0, 18)
+            Input::mouseScrollPrecise += event.wheel.preciseY;
+#else
+            Input::mouseScrollPrecise += static_cast<float>(event.wheel.y);
+#endif
             break;
 #endif
 #ifndef SDL2_NO_TEXT_INPUT

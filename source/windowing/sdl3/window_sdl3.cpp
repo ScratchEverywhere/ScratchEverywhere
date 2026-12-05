@@ -10,6 +10,7 @@
 #include <SDL3/SDL_video.h>
 #if (defined(_WIN32) || defined(_WIN64) || defined(__APPLE__)) && !defined(__XBOX__)
 #include <libdlgmod/libdlgmod.h>
+#include "../win32_titlebar.hpp"
 #endif
 #include <algorithm>
 #include <cstdlib>
@@ -142,6 +143,7 @@ WindowSDL3::WindowSDL3(int width, int height, const std::string &title) {
 
 #if (defined(_WIN32) || defined(_WIN64)) && !defined(__XBOX__)
     widget_set_owner(std::to_string((unsigned long long)(void *)SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr)).c_str());
+    applyWindowsTitlebarColor((HWND)SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr));
 #elif defined(__APPLE__)
     widget_set_owner(std::to_string((unsigned long long)(void *)SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_COCOA_WINDOW_POINTER, nullptr)).c_str());
 #endif
@@ -171,6 +173,7 @@ bool WindowSDL3::shouldClose() {
 
 void WindowSDL3::pollEvents() {
     Input::mouseScrollDelta = 0;
+    Input::mouseScrollPrecise = 0.0f;
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
         switch (event.type) {
@@ -236,6 +239,7 @@ void WindowSDL3::pollEvents() {
 #if defined(__PC__)
         case SDL_EVENT_MOUSE_WHEEL:
             Input::mouseScrollDelta += static_cast<int>(event.wheel.y);
+            Input::mouseScrollPrecise += event.wheel.y;
             break;
 #endif
 #ifndef SDL3_NO_TEXT_INPUT
