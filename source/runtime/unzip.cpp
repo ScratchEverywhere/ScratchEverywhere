@@ -14,8 +14,10 @@
 #include <image.hpp>
 #include <istream>
 #include <log.hpp>
+#ifdef ENABLE_MENU
 #include <menus/loading.hpp>
 #include <popupMenu.hpp>
+#endif
 #include <random>
 #include <settings.hpp>
 #include <sys/stat.h>
