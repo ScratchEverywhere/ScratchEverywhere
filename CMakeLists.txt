@@ -796,8 +796,18 @@ if(WIN32 AND (SE_DOWNLOAD OR SE_CLOUDVARS))
 endif()
 
 if(SE_DECTALK)
+	set(SE_DECTALK_BACKEND_VALID_OPTIONS sharpvox dectalkmini)
+	set(SE_DECTALK_BACKEND_PRIORITY sharpvox dectalkmini)
+	set_preferred_cache_var(SE_DECTALK_BACKEND "${SE_DECTALK_BACKEND_PRIORITY}" "${SE_DECTALK_BACKEND_VALID_OPTIONS}" "Which DECTalk implementation to use for local TTS, SharpVox is an independent implementation free of the licensing issues of dectalkmini.")
+
     target_compile_definitions(se-interface INTERFACE ENABLE_DECTALK)
-    cl_add_dep(se-interface dtc)
+
+	if(SE_DECTALK_BACKEND STREQUAL "dectalkmini")
+		cl_add_dep(se-interface dtc)
+	else()
+		cl_add_dep(se-interface gh:dectalk/SharpVoxTTS)
+		target_compile_definitions(se-interface INTERFACE DECTALK_USE_SHARPVOX)
+	endif()
 endif()
 
 if(SE_DISCORD_RPC)

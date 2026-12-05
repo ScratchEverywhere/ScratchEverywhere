@@ -42,6 +42,7 @@
   "ui.settings.language": "Language",
   "ui.settings.safeArea": "Set Screen Safe Area",
   "ui.settings.dectalk": "Use DECtalk For Text-to-Speech",
+  "ui.settings.sharpvox": "Use SharpVox For Text-to-Speech",
   "ui.settings.discord": "Discord Presence",
   "ui.settings.renderer": "Renderer",
   "ui.settings.windowing": "Window Backend",

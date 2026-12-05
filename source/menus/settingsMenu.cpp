@@ -297,7 +297,11 @@ void GlobalSettingsMenu::build(UI::Builder &b) {
                                     });
                                 }
 #ifdef ENABLE_DECTALK
+#ifdef DECTALK_USE_SHARPVOX
+                                toggle(b, "UseDectalk", "ui.settings.sharpvox", false);
+#else
                                 toggle(b, "UseDectalk", "ui.settings.dectalk", false);
+#endif
 #endif
 
                                 if (rendererList.size() >= 2 || windowingList.size() >= 2 || audioEngineList.size() >= 2) {

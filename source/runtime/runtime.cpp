@@ -61,7 +61,11 @@ std::vector<std::unique_ptr<extensions::Extension>> Scratch::extensions;
 
 #if defined(ENABLE_DECTALK) && defined(ENABLE_AUDIO)
 #define DT_EXTERN
+#ifdef DECTALK_USE_SHARPVOX
+#include <DTCompat.h>
+#else
 #include <epsonapi.h>
+#endif
 #endif
 
 std::vector<Block *> Scratch::blocks;
