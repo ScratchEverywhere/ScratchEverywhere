@@ -61,7 +61,9 @@ RUN mkdir -p /dist/licenses && \
             dest="/dist/licenses/$(basename "$(dirname "$source")")/$(basename "$source")"; \
             mkdir -p "$dest" && cp "$notice" "$dest/" || exit 1; \
         done; \
-    done
+    done && \
+    cp build-xbox360/_deps_cache/lua-*/*/COPYRIGHT /dist/licenses/Lua-COPYRIGHT && \
+    cp build-xbox360/.cache/catalog/src_*/src/data/COPYING.naist-jdic /dist/licenses/
 
 FROM scratch AS exporter
 COPY --from=main_builder /dist/ /
