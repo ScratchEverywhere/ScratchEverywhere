@@ -4,7 +4,7 @@
 #include <audio.hpp>
 #include <input.hpp>
 #include <renderer.hpp>
-#if (defined(__XBOX__) || defined(__XBOX360__)) && defined(ENABLE_MENU)
+#ifdef ENABLE_MENU
 #include <menuManager.hpp>
 #endif
 #include <runtime.hpp>
@@ -25,6 +25,25 @@ void BlockExecutor::executeKeyHats() {
         }
     }
 
+#ifdef ENABLE_MENU
+    // Consume menu input until release, including keys held while resuming.
+    static std::unordered_set<std::string> menuKeys;
+    for (auto it = menuKeys.begin(); it != menuKeys.end();) {
+        if (std::find(Input::inputKeys.begin(), Input::inputKeys.end(), *it) == Input::inputKeys.end()) {
+            it = menuKeys.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    if (MenuManager::currentMenu == MenuId::PauseMenu) {
+        menuKeys.insert(Input::inputKeys.begin(), Input::inputKeys.end());
+        Input::inputBuffer.clear();
+        Input::codePressedBlockOpcodes.clear();
+    }
+    for (const auto &key : menuKeys) Input::keyHeldDuration[key] = 0;
+    if (MenuManager::currentMenu == MenuId::PauseMenu) return;
+#endif
+
     for (const auto &key : Input::inputKeys) {
         if (Input::keyHeldDuration.find(key) == Input::keyHeldDuration.end()) Input::keyHeldDuration[key] = 1;
 
@@ -36,10 +55,6 @@ void BlockExecutor::executeKeyHats() {
         Input::inputBuffer.push_back(addKey);
         if (Input::inputBuffer.size() == 101) Input::inputBuffer.erase(Input::inputBuffer.begin());
     }
-
-#if (defined(__XBOX__) || defined(__XBOX360__)) && defined(ENABLE_MENU)
-    if (MenuManager::currentMenu == MenuId::PauseMenu) return;
-#endif
 
     for (Sprite *currentSprite : Scratch::sprites) {
         if (!currentSprite->hats["event_whenkeypressed"].empty()) {
@@ -93,8 +108,11 @@ void BlockExecutor::executeWhenGreaterThanHats() {
 }
 
 void BlockExecutor::doSpriteClicking() {
-#if (defined(__XBOX__) || defined(__XBOX360__)) && defined(ENABLE_MENU)
-    if (MenuManager::currentMenu == MenuId::PauseMenu) {
+#ifdef ENABLE_MENU
+    static bool menuPointerHeld = false;
+    if (!Input::mousePointer.isPressed) menuPointerHeld = false;
+    if (MenuManager::currentMenu == MenuId::PauseMenu) menuPointerHeld = Input::mousePointer.isPressed;
+    if (MenuManager::currentMenu == MenuId::PauseMenu || menuPointerHeld) {
         Input::mousePointer.heldFrames = 0;
         Input::draggingSprite = nullptr;
         return;
