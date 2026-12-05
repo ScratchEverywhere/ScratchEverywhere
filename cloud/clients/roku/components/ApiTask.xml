@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<component name="ApiTask" extends="Task">
+    <interface>
+        <field id="url" type="string" value="" />
+        <field id="tag" type="string" value="" />
+        <field id="timeoutMs" type="integer" value="15000" />
+        <!-- { tag, ok, code, error, data } -->
+        <field id="result" type="assocarray" alwaysNotify="true" />
+    </interface>
+
+    <script type="text/brightscript" uri="pkg:/source/SeUtil.brs" />
+    <script type="text/brightscript" uri="ApiTask.brs" />
+</component>

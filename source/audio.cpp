@@ -40,6 +40,9 @@
 #ifdef AUDIO_HEADLESS
 #include "audio_headless.hpp"
 #endif
+#ifdef AUDIO_CLOUD
+#include "audio_cloud.hpp"
+#endif
 
 SoundDevice *globalSoundDevice = nullptr;
 
@@ -85,6 +88,9 @@ const std::vector<std::string> SoundPlayer::getAvailableAudioBackends() {
 #endif
 #ifdef AUDIO_HEADLESS
     add(AudioBackends::Headless);
+#endif
+#ifdef AUDIO_CLOUD
+    add(AudioBackends::Cloud);
 #endif
 #ifndef ENABLE_AUDIO
     add(AudioBackends::Disabled);
@@ -223,6 +229,15 @@ bool SoundPlayer::init() {
 #ifdef AUDIO_HEADLESS
             currentSoundBackend = AudioBackends::Headless;
             globalSoundDevice = new SoundDevice_Headless;
+            break;
+#else
+            continue;
+#endif
+        }
+        case AudioBackends::Cloud: {
+#ifdef AUDIO_CLOUD
+            currentSoundBackend = AudioBackends::Cloud;
+            globalSoundDevice = new SoundDevice_Cloud;
             break;
 #else
             continue;

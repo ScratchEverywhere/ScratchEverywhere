@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<component name="DetailView" extends="Group">
+    <interface>
+        <field id="apiBase" type="string" value="" />
+        <!-- { id, name, description } from the grid. setting it (re)loads the page. -->
+        <field id="project" type="assocarray" alwaysNotify="true" onChange="onProject" />
+        <field id="active" type="boolean" value="false" onChange="onActive" />
+        <field id="playRequested" type="assocarray" alwaysNotify="true" />
+        <field id="closeRequested" type="boolean" alwaysNotify="true" />
+    </interface>
+
+    <script type="text/brightscript" uri="pkg:/source/SeUtil.brs" />
+    <script type="text/brightscript" uri="DetailView.brs" />
+
+    <children>
+        <Rectangle id="thumbBg" translation="[64, 120]" width="400" height="300" color="0x00000080" />
+        <Poster id="thumb" translation="[64, 120]" width="400" height="300"
+                loadDisplayMode="scaleToZoom"
+                loadingBitmapUri="pkg:/images/placeholder_thumb.png"
+                failedBitmapUri="pkg:/images/placeholder_thumb.png" />
+        <ButtonGroup id="buttons" translation="[64, 444]" minWidth="400" maxWidth="400" buttonHeight="56" />
+        <Label id="controls" translation="[64, 530]" width="400" height="150"
+               font="font:SmallSystemFont" color="0x9A9A9AFF" wrap="true" lineSpacing="2" />
+
+        <Label id="title" translation="[520, 108]" width="696" height="92"
+               font="font:LargeBoldSystemFont" color="0xFFFFFFFF"
+               wrap="true" maxLines="2" vertAlign="center" />
+        <Label id="meta" translation="[520, 204]" width="696" height="30"
+               font="font:MediumSystemFont" color="0xDDDDDDFF" vertAlign="center" />
+        <Label id="tags" translation="[520, 236]" width="696" height="28"
+               font="font:SmallSystemFont" color="0xA8A8A8FF" vertAlign="center" />
+        <ScrollableText id="body" translation="[520, 276]" width="696" height="408"
+                        font="font:SmallSystemFont" color="0xEEEEEEFF" lineSpacing="2" />
+    </children>
+</component>

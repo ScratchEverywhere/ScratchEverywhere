@@ -50,6 +50,7 @@ enum class SE_EXPORT Renderers : uint8_t {
     GDI,
     Headless,
     Flatland,
+    Cloud,
     _count,
 };
 
@@ -66,7 +67,8 @@ constexpr std::array RendererNames = {
     "SDL1",
     "GDI",
     "Headless",
-    "Flatland"};
+    "Flatland",
+    "Cloud"};
 
 struct RendererInfo {
     uint8_t id;

@@ -1,0 +1,20 @@
+services:
+  se-cloud:
+    build:
+      context: ..
+      dockerfile: cloud/Dockerfile
+    ports:
+      - "${SE_CLOUD_PORT:-5300}:5300"
+    environment:
+      SE_CLOUD_HOST: 0.0.0.0
+      SE_CLOUD_PORT: 5300
+      SE_CLOUD_SANDBOX: ${SE_CLOUD_SANDBOX:-strict}
+      SE_CLOUD_MAX_SESSIONS: ${SE_CLOUD_MAX_SESSIONS:-16}
+      SE_CLOUD_TOKEN: ${SE_CLOUD_TOKEN:-}
+      SE_CLOUD_KEEP_SESSIONS: ${SE_CLOUD_KEEP_SESSIONS:-false}
+    volumes:
+      - se-cloud-sessions:/app/cloud/sessions
+    restart: unless-stopped
+
+volumes:
+  se-cloud-sessions:

@@ -49,6 +49,9 @@
 #ifdef RENDERER_FLATLAND
 #include <renderers/flatland/text_flatland.hpp>
 #endif
+#ifdef RENDERER_CLOUD
+#include <renderers/cloud/text_cloud.hpp>
+#endif
 
 TextObject::TextObject(std::string txt, double posX, double posY, std::string fontPath) {
     x = posX;
@@ -109,6 +112,10 @@ std::unique_ptr<TextObject> createTextObject(std::string txt, double posX, doubl
 #ifdef RENDERER_FLATLAND
     case Renderers::Flatland:
         return std::make_unique<TextObjectFlatland>(txt, posX, posY, fontPath);
+#endif
+#ifdef RENDERER_CLOUD
+    case Renderers::Cloud:
+        return std::make_unique<TextObjectCloud>(txt, posX, posY, fontPath);
 #endif
     default: {
         Log::logCritical("You forgot to add this renderer to createTextObject :grin: :grin:", true);

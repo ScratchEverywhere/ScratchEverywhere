@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<component name="AdvancedView" extends="Group">
+    <interface>
+        <field id="active" type="boolean" value="false" onChange="onActive" />
+        <!-- { gateway, token, project, title, restart } -->
+        <field id="runRequested" type="assocarray" alwaysNotify="true" />
+        <field id="settingsChanged" type="boolean" alwaysNotify="true" />
+        <field id="closeRequested" type="boolean" alwaysNotify="true" />
+    </interface>
+
+    <script type="text/brightscript" uri="pkg:/source/SeUtil.brs" />
+    <script type="text/brightscript" uri="AdvancedView.brs" />
+
+    <children>
+        <Label id="heading" translation="[64, 104]" width="1152" height="48"
+               text="Advanced" font="font:LargeBoldSystemFont" color="0xFFFFFFFF"
+               vertAlign="center" />
+        <LabelList id="menu" translation="[64, 170]" itemSize="[520, 54]" numRows="7"
+                   itemSpacing="[0, 6]" textHorizAlign="left" vertFocusAnimationStyle="floatingFocus" />
+        <Label id="detailText" translation="[640, 170]" width="576" height="300"
+               font="font:SmallSystemFont" color="0xCCCCCCFF" wrap="true" lineSpacing="4" />
+        <Label id="notice" translation="[64, 620]" width="1152" height="40"
+               font="font:MediumSystemFont" color="0xFDE68AFF" vertAlign="center" />
+        <TextPrompt id="prompt" />
+    </children>
+</component>

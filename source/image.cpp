@@ -78,6 +78,9 @@ static bool hasSVGExtension(const std::string &path) {
 #if defined(RENDERER_FLATLAND)
 #include <image_flatland.hpp>
 #endif
+#if defined(RENDERER_CLOUD)
+#include <image_cloud.hpp>
+#endif
 #if defined(RENDERER_D3D9)
 #include <image_d3d9.hpp>
 #endif
@@ -249,6 +252,11 @@ nonstd::expected<std::shared_ptr<Image>, std::string> createImageFromFile(std::s
         rawImg = new Image_Flatland(filePath, fromScratchProject, bitmapHalfQuality, scale);
         break;
 #endif
+#if defined(RENDERER_CLOUD)
+    case Renderers::Cloud:
+        rawImg = new Image_Cloud(filePath, fromScratchProject, bitmapHalfQuality, scale);
+        break;
+#endif
     default: {
         Log::logCritical("You forgot to add this renderer to createImageFromFile :grin: :grin:", true);
         break;
@@ -347,6 +355,11 @@ nonstd::expected<std::shared_ptr<Image>, std::string> createImageFromZip(std::st
 #if defined(RENDERER_FLATLAND)
     case Renderers::Flatland:
         rawImg = new Image_Flatland(filePath, zip, bitmapHalfQuality, scale);
+        break;
+#endif
+#if defined(RENDERER_CLOUD)
+    case Renderers::Cloud:
+        rawImg = new Image_Cloud(filePath, zip, bitmapHalfQuality, scale);
         break;
 #endif
     default: {

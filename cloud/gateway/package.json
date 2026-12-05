@@ -1,0 +1,28 @@
+{
+  "name": "secloud-gateway",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "SE! Cloud gateway: sessions, project downloads, asset serving and transport adaptation for scratch-cloud nodes.",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "start": "tsx src/index.ts",
+    "build": "tsc -p tsconfig.json",
+    "serve": "node dist/index.js",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "ws": "^8.23.0",
+    "yauzl": "^3.4.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "@types/ws": "^8.18.2",
+    "@types/yauzl": "^3.4.0",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3"
+  }
+}
