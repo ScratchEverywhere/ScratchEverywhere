@@ -2,6 +2,7 @@
 #ifndef COSTUME_SHADERS_XBOX360_HPP
 #define COSTUME_SHADERS_XBOX360_HPP
 
+#include <stddef.h>
 #include <stdint.h>
 
 #include "xsdk/gpu.h"
