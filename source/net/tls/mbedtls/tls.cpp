@@ -8,6 +8,10 @@
 #if defined(__XBOX360__)
 #include <os.hpp>
 #include <mbedtls/x509_crt.h>
+#ifdef USE_BUNDLE
+#include <bundle_archives.hpp>
+#include <vector>
+#endif
 extern "C" int mbedtls_hardware_poll(void *, unsigned char *, size_t, size_t *);
 #endif
 #if defined(SE_MBEDTLS_USER_CONFIG)
@@ -139,8 +143,18 @@ bool TlsStream::handshake(const std::string &hostname, int timeoutMs) {
     if ((ret = mbedtls_ssl_config_defaults(&impl->conf, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT)) != 0) return fail("ssl config", ret);
 #if defined(__XBOX360__)
     const std::string caPath = OS::getRomFSLocation() + "certificates/mozilla_ca_bundle.pem";
-    if ((ret = mbedtls_x509_crt_parse_file(&impl->authorities, caPath.c_str())) != 0)
-        return fail("load certificate authorities", ret);
+#ifdef USE_BUNDLE
+    const auto assets = Bundle::assets();
+    const auto entry = assets.find(caPath);
+    if (!entry) return fail("load certificate authorities", MBEDTLS_ERR_X509_FILE_IO_ERROR);
+    std::vector<unsigned char> pem(entry->size() + 1, '\0');
+    if (bundle_read_all(&entry->raw(), pem.data(), entry->size()) < 0)
+        return fail("load certificate authorities", MBEDTLS_ERR_X509_FILE_IO_ERROR);
+    ret = mbedtls_x509_crt_parse(&impl->authorities, pem.data(), pem.size());
+#else
+    ret = mbedtls_x509_crt_parse_file(&impl->authorities, caPath.c_str());
+#endif
+    if (ret != 0) return fail("load certificate authorities", ret);
     mbedtls_ssl_conf_ca_chain(&impl->conf, &impl->authorities, nullptr);
     mbedtls_ssl_conf_authmode(&impl->conf, MBEDTLS_SSL_VERIFY_REQUIRED);
 #else

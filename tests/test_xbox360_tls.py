@@ -13,6 +13,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import zipfile
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
@@ -23,6 +24,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--include", required=True)
 parser.add_argument("--lib", required=True)
+parser.add_argument("--bundle-source", help="Also test embedded ROMFS using this bundle.cmake source directory")
 args = parser.parse_args()
 
 DRIVER = r'''
@@ -38,9 +40,22 @@ DRIVER = r'''
 #include <cstdio>
 #include <cstdlib>
 #include <timer.hpp>
+#ifdef USE_BUNDLE
+#include <bundle_runtime.h>
+#include <vector>
+static std::vector<unsigned char> romfs;
+static bundle_archive assets;
+extern "C" bundle_archive bundle_se_assets_archive() { return assets; }
+#endif
 static std::string root;
 static bool blockSend = false;
-namespace OS { std::string getRomFSLocation() { return root + "/"; } }
+namespace OS { std::string getRomFSLocation() {
+#ifdef USE_BUNDLE
+    return "";
+#else
+    return root + "/";
+#endif
+} }
 extern "C" int mbedtls_hardware_poll(void *, unsigned char *out, size_t len, size_t *olen) {
     FILE *f = fopen("/dev/urandom", "rb");
     if (!f) return -1;
@@ -82,6 +97,17 @@ int SE_Socket::recv(void *data, size_t len, int ms) {
 int main(int argc, char **argv) {
     assert(argc == 6);
     root = argv[1];
+#ifdef USE_BUNDLE
+    FILE *f = fopen((root + "/assets.zip").c_str(), "rb");
+    assert(f);
+    fseek(f, 0, SEEK_END);
+    romfs.resize(ftell(f));
+    rewind(f);
+    assert(fread(romfs.data(), 1, romfs.size(), f) == romfs.size());
+    fclose(f);
+    assets = {romfs.data(), romfs.size()};
+    root.clear();
+#endif
     SE_Socket socket;
     assert(socket.connect("127.0.0.1", atoi(argv[2]), 1000));
     TlsStream tls(socket);
@@ -115,6 +141,22 @@ with tempfile.TemporaryDirectory(prefix="xbox360-tls-") as tmp:
                     "-I" + args.include, str(temp / "driver.cpp"),
                     str(ROOT / "source/net/tls/mbedtls/tls.cpp"), "-L" + args.lib,
                     "-lmbedtls", "-lmbedx509", "-lmbedcrypto", "-o", str(binary)], check=True)
+    binaries = [binary]
+    if args.bundle_source:
+        bundle_source = pathlib.Path(args.bundle_source)
+        for name in ["assets", "project"]:
+            (temp / ("bundle_se_" + name + ".h")).write_text(
+                '#include <bundle_runtime.h>\nextern "C" bundle_archive bundle_se_' + name + '_archive();\n')
+        runtime = temp / "bundle_runtime.o"
+        subprocess.run(["gcc", "-DBUNDLE_USE_ZLIB=1", "-I" + str(bundle_source / "src"),
+                        "-c", str(bundle_source / "src/bundle_runtime.c"), "-o", str(runtime)], check=True)
+        bundled = temp / "tls-bundle-test"
+        subprocess.run(["g++", "-std=c++17", "-D__XBOX360__", "-DUSE_BUNDLE", "-I" + str(temp),
+                        "-I" + str(bundle_source / "src"), "-I" + str(ROOT / "include"),
+                        "-I" + str(ROOT / "include/platforms"), "-I" + args.include,
+                        str(temp / "driver.cpp"), str(ROOT / "source/net/tls/mbedtls/tls.cpp"), str(runtime),
+                        "-L" + args.lib, "-lmbedtls", "-lmbedx509", "-lmbedcrypto", "-lz", "-o", str(bundled)], check=True)
+        binaries.append(bundled)
     now = datetime.datetime.now(datetime.timezone.utc)
     ca_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     ca_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Local regression CA")])
@@ -140,44 +182,49 @@ with tempfile.TemporaryDirectory(prefix="xbox360-tls-") as tmp:
                 .add_extension(x509.SubjectAlternativeName([x509.DNSName("localhost")]), critical=False)
                 .sign(signer, hashes.SHA256()).public_bytes(serialization.Encoding.PEM))
 
-    for mode, hostname, success in [
-        ("trusted", "localhost", True), ("wrong-host", "other.local", False),
-        ("untrusted", "localhost", False), ("expired", "localhost", False),
-        ("missing-ca", "localhost", False), ("recv-timeout", "localhost", False),
-        ("send-timeout", "localhost", False),
-    ]:
-        (temp / "server.pem").write_bytes(certificate(mode == "expired", mode == "untrusted"))
-        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        ctx.load_cert_chain(temp / "server.pem", temp / "key.pem")
-        listener = socket.socket()
-        listener.bind(("127.0.0.1", 0))
-        listener.listen()
-        port = listener.getsockname()[1]
+    for binary in binaries:
+        for mode, hostname, success in [
+            ("trusted", "localhost", True), ("wrong-host", "other.local", False),
+            ("untrusted", "localhost", False), ("expired", "localhost", False),
+            ("missing-ca", "localhost", False), ("recv-timeout", "localhost", False),
+            ("send-timeout", "localhost", False),
+        ]:
+            (temp / "server.pem").write_bytes(certificate(mode == "expired", mode == "untrusted"))
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            ctx.load_cert_chain(temp / "server.pem", temp / "key.pem")
+            listener = socket.socket()
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+            port = listener.getsockname()[1]
 
-        def server():
-            conn, _ = listener.accept()
+            def server():
+                conn, _ = listener.accept()
+                try:
+                    conn.settimeout(2)
+                    if mode in ("recv-timeout", "send-timeout", "missing-ca"):
+                        time.sleep(0.5)
+                    else:
+                        with ctx.wrap_socket(conn, server_side=True) as tls:
+                            tls.sendall(b"pong")
+                except (ssl.SSLError, OSError):
+                    pass  # Verification rejection is expected for negative cases.
+                finally:
+                    conn.close()
+                    listener.close()
+
+            if mode == "missing-ca":
+                ca_path.rename(temp / "ca-hidden.pem")
+            with zipfile.ZipFile(temp / "assets.zip", "w", compression=zipfile.ZIP_DEFLATED) as archive:
+                if ca_path.exists():
+                    archive.write(ca_path, "certificates/mozilla_ca_bundle.pem")
+            thread = threading.Thread(target=server)
+            thread.start()
             try:
-                conn.settimeout(2)
-                if mode in ("recv-timeout", "send-timeout", "missing-ca"):
-                    time.sleep(0.5)
-                else:
-                    with ctx.wrap_socket(conn, server_side=True) as tls:
-                        tls.sendall(b"pong")
-            except (ssl.SSLError, OSError):
-                pass  # Verification rejection is expected for negative cases.
+                subprocess.run([str(binary), str(temp), str(port), hostname,
+                                "yes" if success else "no", mode], check=True, timeout=4)
             finally:
-                conn.close()
-                listener.close()
+                thread.join(timeout=3)
+            if mode == "missing-ca":
+                (temp / "ca-hidden.pem").rename(ca_path)
 
-        if mode == "missing-ca":
-            ca_path.rename(temp / "ca-hidden.pem")
-        thread = threading.Thread(target=server)
-        thread.start()
-        try:
-            subprocess.run([str(binary), str(temp), str(port), hostname,
-                            "yes" if success else "no", mode], check=True, timeout=4)
-        finally:
-            thread.join(timeout=3)
-        if mode == "missing-ca":
-            (temp / "ca-hidden.pem").rename(ca_path)
 print("PASS: trusted TLS; hostname, chain, expiry and missing-CA rejection; bounded send/receive failures")
