@@ -9,6 +9,11 @@ endif()
 
 project(ScratchEverywhere VERSION 1.3.0 LANGUAGES CXX C)
 
+# The SDK toolchain may be selected directly as well as through our wrapper.
+if(XSDK)
+    set(XBOX360 TRUE)
+endif()
+
 if(APPLE)
     enable_language(OBJC)
 endif()
@@ -43,7 +48,11 @@ if(DEFINED SE_WINDOWING AND (CMAKE_SYSTEM_NAME MATCHES "^(Windows|Darwin|Linux|F
 endif()
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/cl-bootstrap.cmake")
-cl_repo()
+if(XBOX360)
+    cl_repo("catalog-cmake/repo@8f06cb499863cae277c4651915d7e4c2fbc90c74")
+else()
+    cl_repo()
+endif()
 cl_repo("${CMAKE_CURRENT_SOURCE_DIR}/cmake/recipes")
 
 if(APPLE AND NOT IOS)

@@ -24,11 +24,15 @@ endfunction()
 function(_recipe_sol2_source)
 	set(SOL2_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
 
+	set(_sol2_ref develop)
+	if(XBOX360)
+		set(_sol2_ref c1f95a773c6f8f4fde8ca3efe872e7286afe4444)
+	endif()
 	cl_import_source(
 		NAME sol2
 		DOWNLOAD_ONLY
 		REPO https://github.com/ThePhD/sol2.git
-		REF develop # Fixes sol::optional error
+		REF ${_sol2_ref} # Fixes sol::optional error
 	)
 
 	add_subdirectory("${CL_SOURCE_DIR}" "${CL_SOURCE_DIR}-build")

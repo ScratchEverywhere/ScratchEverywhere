@@ -10,7 +10,6 @@ on:
       - gfx/**
       - romfs/**
       - external-include/**
-      - scripts/ci/**
       - docker/Dockerfile.xbox360
       - docker/Dockerfile.xbox360.dockerignore
       - .dockerignore
