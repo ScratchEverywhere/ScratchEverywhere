@@ -8,7 +8,7 @@ on:
       - cmake/renderers/opengl.cmake
       - cmake/windowing/libretro.cmake
       - cmake/audio/libretro.cmake
-      - cmake/recipes/**
+      - cmake/deps/*
       - source/runtime/**
       - source/renderers/opengl/**
       - source/*

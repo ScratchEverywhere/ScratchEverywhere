@@ -9,7 +9,7 @@ on:
       - cmake/windowing/xbox.cmake
       - cmake/audio/sdl3.cmake
       - cmake/audio/xbox.cmake
-      - cmake/recipes/**
+      - cmake/deps/*
       - cmake/patches/*
       - source/runtime/**
       - source/renderers/xbox/**

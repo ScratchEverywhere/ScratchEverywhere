@@ -206,7 +206,6 @@ void projectLoaderThread(void *data) {
 }
 
 void loadInitialImages() {
-
 #ifdef __XBOX__
     Unzip::setLoadingState(TranslationManager::getTranslation("ui.loading.images"));
     const std::string missingName = "SE__Missingno";

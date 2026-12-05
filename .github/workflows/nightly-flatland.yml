@@ -8,7 +8,7 @@ on:
       - cmake/windowing/flatland.cmake
       - cmake/audio/flatland.cmake
       - cmake/platforms/pc.cmake
-      - cmake/recipes/**
+      - cmake/deps/*
       - source/runtime/**
       - source/renderers/flatland/**
       - source/windowing/flatland/**

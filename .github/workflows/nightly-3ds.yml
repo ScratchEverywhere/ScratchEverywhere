@@ -10,7 +10,7 @@ on:
       - cmake/audio/sdl3.cmake
       - source/platforms/
       - source/platforms/3ds/**
-      - cmake/recipes/**
+      - cmake/deps/*
       - source/runtime/**
       - source/renderers/citro2d/**
       - source/windowing/3ds/**
