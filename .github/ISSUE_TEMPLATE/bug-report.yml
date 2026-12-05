@@ -52,6 +52,7 @@ body:
               - Libretro
               - Original Xbox
               - Xbox 360
+              - Ubuntu Touch
     - type: textarea
       id: additional-context
       attributes:

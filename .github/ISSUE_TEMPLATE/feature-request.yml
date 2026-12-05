@@ -36,6 +36,7 @@ body:
               - Libretro
               - Original Xbox
               - Xbox 360
+              - Ubuntu Touch
       validations:
           required: false
     - type: textarea
