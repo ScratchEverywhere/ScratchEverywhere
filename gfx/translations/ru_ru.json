@@ -1,5 +1,5 @@
 {
-  "ui.controls.apply": "Применить (Y)",
+  "ui.action.apply": "Применить (Y)",
   "ui.headless.projectPrompt": "Пожалуйста, укажите проект, который желаете открыть.",
   "ui.projects.noProjects": "Проекты не найдены!",
   "ui.projects.path": "Поместите их в ",

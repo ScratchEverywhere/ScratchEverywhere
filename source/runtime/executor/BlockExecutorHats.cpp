@@ -4,6 +4,9 @@
 #include <audio.hpp>
 #include <input.hpp>
 #include <renderer.hpp>
+#if (defined(__XBOX__) || defined(__XBOX360__)) && defined(ENABLE_MENU)
+#include <menuManager.hpp>
+#endif
 #include <runtime.hpp>
 #include <string>
 #include <touch_controls.hpp>
@@ -14,11 +17,6 @@
 void BlockExecutor::executeKeyHats() {
     TouchControls::update();
 
-#if (defined(__XBOX__) || defined(__XBOX360__)) && defined(ENABLE_MENU)
-    const bool paused = Scratch::pauseMenu != nullptr;
-#else
-    constexpr bool paused = false;
-#endif
     for (const auto &key : Input::keyHeldDuration) {
         if (std::find(Input::inputKeys.begin(), Input::inputKeys.end(), key.first) == Input::inputKeys.end()) {
             Input::keyHeldDuration[key.first] = 0;
@@ -30,7 +28,7 @@ void BlockExecutor::executeKeyHats() {
     for (const auto &key : Input::inputKeys) {
         if (Input::keyHeldDuration.find(key) == Input::keyHeldDuration.end()) Input::keyHeldDuration[key] = 1;
 
-        if (paused || key == "any" || Input::keyHeldDuration[key] != 1) continue;
+        if (key == "any" || Input::keyHeldDuration[key] != 1) continue;
 
         Input::codePressedBlockOpcodes.clear();
         std::string addKey = (key.find(' ') == std::string::npos) ? key : key.substr(0, key.find(' '));
@@ -39,9 +37,9 @@ void BlockExecutor::executeKeyHats() {
         if (Input::inputBuffer.size() == 101) Input::inputBuffer.erase(Input::inputBuffer.begin());
     }
 
-    // Menu navigation still needs the held counters above, but must not queue
-    // game scripts (including Makey Makey sequences) for the next game frame.
-    if (paused) return;
+#if (defined(__XBOX__) || defined(__XBOX360__)) && defined(ENABLE_MENU)
+    if (MenuManager::currentMenu == MenuId::PauseMenu) return;
+#endif
 
     for (Sprite *currentSprite : Scratch::sprites) {
         if (!currentSprite->hats["event_whenkeypressed"].empty()) {
@@ -96,7 +94,7 @@ void BlockExecutor::executeWhenGreaterThanHats() {
 
 void BlockExecutor::doSpriteClicking() {
 #if (defined(__XBOX__) || defined(__XBOX360__)) && defined(ENABLE_MENU)
-    if (Scratch::pauseMenu != nullptr) {
+    if (MenuManager::currentMenu == MenuId::PauseMenu) {
         Input::mousePointer.heldFrames = 0;
         Input::draggingSprite = nullptr;
         return;
@@ -109,7 +107,7 @@ void BlockExecutor::doSpriteClicking() {
 #if !defined(__NDS__) && !defined(__3DS__) && !defined(__OGC__) && !defined(__PSP__)
         if (Input::draggingSprite == nullptr) {
             std::array<int, 2> touchPos = Input::getTouchPosition();
-            blockedByMonitor = Render::isPointOverMonitor(touchPos[0], touchPos[1]);
+            // blockedByMonitor = Render::isPointOverMonitor(touchPos[0], touchPos[1]);
         }
 #endif
 

@@ -4,6 +4,7 @@
 #include "audiostack.hpp"
 #include "blockExecutor.hpp"
 #include "bytecode_executor.hpp"
+#include "menuManager.hpp"
 #include "parser/parser.hpp"
 #include "replay.hpp"
 #include "runtime.hpp"
@@ -14,6 +15,7 @@
 #include <cstdio>
 #include <input.hpp>
 #include <iostream>
+#include <log.hpp>
 #include <os.hpp>
 #include <renderer.hpp>
 #include <speech_manager.hpp>
@@ -42,13 +44,10 @@ void Scratch::initializeScratchProject() {
     if (cloudProject) Parser::initCloud();
 #endif
     Scratch::nextProject = false;
-
-#ifdef ENABLE_MENU
-    Scratch::pauseMenu = nullptr;
 #ifdef __XBOX360__
     WindowXbox360::clearPauseRequest();
 #endif
-#endif
+
 #ifdef ENABLE_CACHING
     for (auto &sprite : sprites) {
         BlockExecutor::linkPointers(sprite);
@@ -73,27 +72,22 @@ void Scratch::initializeScratchProject() {
 
 std::pair<bool, bool> Scratch::stepScratchProject(ScriptThread &monitorDisplayThread) {
     if (!Render::appShouldRun()) {
-        // appShouldRun() only ever returns false when the platform wants the app
-        // to quit (OS::toExit, or the window/ProcUI saying so) -- never because
-        // the project merely ended. Mark it explicitly so mainLoop() goes straight
-        // to exitApp() instead of reconstructing the main menu just to discard it.
         OS::toExit = true;
-#ifdef ENABLE_MENU
-        if (pauseMenu != nullptr) {
-            MenuManager::cleanup();
-            pauseMenu = nullptr;
-        }
-#endif
         return std::make_pair(false, false);
     }
     if (Replay::replaying()) return Replay::stepFrame();
 #ifdef ENABLE_MENU
     const bool browserProject = projectType == ProjectType::UNEMBEDDED || (projectType == ProjectType::UNZIPPED && Unzip::UnpackedInSD);
-    if (pauseMenu != nullptr) {
+    if (MenuManager::currentMenu == MenuId::PauseMenu) {
+        PauseMenu *pauseMenu = reinterpret_cast<PauseMenu *>(MenuManager::loadedMenus[MenuId::PauseMenu].get());
+        Input::getInput();
+        Render::beginFrame(1, 0, 0, 0);
         MenuManager::render();
+        Render::endFrame();
         if (pauseMenu->shouldUnpause) {
-            MenuManager::cleanup();
-            pauseMenu = nullptr;
+            MenuManager::changeMenu(MenuId::Ingame);
+            MenuManager::toUnload = MenuId::PauseMenu;
+            UI::Theme::loadIngameFonts();
 #ifdef __XBOX360__
             WindowXbox360::clearPauseRequest();
 #endif
@@ -102,8 +96,8 @@ std::pair<bool, bool> Scratch::stepScratchProject(ScriptThread &monitorDisplayTh
     }
 #ifdef __XBOX360__
     if (WindowXbox360::consumePauseRequest() && browserProject) {
-        pauseMenu = new PauseMenu();
-        MenuManager::changeMenu(pauseMenu);
+        MenuManager::changeMenu(MenuId::PauseMenu);
+        UI::Theme::loadMenuFonts();
         return std::make_pair(true, false);
     }
 #endif
@@ -251,6 +245,7 @@ std::pair<bool, bool> Scratch::stepScratchProject(ScriptThread &monitorDisplayTh
 #endif
 
             Render::renderSprites();
+            MenuManager::builder.dirty = true; // TODO: way of not having to do this every frame
             Scratch::flushCostumeImages();
 
             if (debugVars) stageSprite->variables["SE!__FPS"].value = Value(std::to_string(std::clamp(static_cast<int>(currentFPS), 0, FPS)));
@@ -261,33 +256,28 @@ std::pair<bool, bool> Scratch::stepScratchProject(ScriptThread &monitorDisplayTh
         }
 #ifdef ENABLE_MENU
 
-#if defined(__XBOX__)
-        // Count wall time, not game frames: slow projects must remain escapable.
+#ifdef __XBOX360__
+        bool pauseRequested = false;
+#else
         static Timer pauseHoldTimer(false);
         static bool holdingPauseStart = false;
         bool pauseRequested = false;
-        const bool startHeld = std::find(Input::inputButtons.begin(), Input::inputButtons.end(), "start") != Input::inputButtons.end();
+        const bool startHeld = browserProject && Input::keyHeldDuration["1"] > 0;
         if (browserProject && startHeld) {
             if (!holdingPauseStart) {
                 pauseHoldTimer.start();
                 holdingPauseStart = true;
             }
-            if (pauseHoldTimer.hasElapsed(3000)) {
-                pauseRequested = true;
-                holdingPauseStart = false;
-            }
+            pauseRequested = pauseHoldTimer.hasElapsed(3000);
         } else {
             holdingPauseStart = false;
         }
-#elif defined(__XBOX360__)
-        bool pauseRequested = false;
-#else
-        bool pauseRequested = browserProject && Input::keyHeldDuration["1"] > 90 * (FPS / 30.0f);
+        if (pauseRequested) holdingPauseStart = false;
 #endif
         pauseRequested = pauseRequested || TouchControls::consumePauseRequest();
         if (pauseRequested) {
-            pauseMenu = new PauseMenu();
-            MenuManager::changeMenu(pauseMenu);
+            MenuManager::changeMenu(MenuId::PauseMenu);
+            UI::Theme::loadMenuFonts();
             return std::make_pair(true, false);
         }
 

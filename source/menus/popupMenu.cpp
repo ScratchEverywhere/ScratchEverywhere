@@ -1,112 +1,63 @@
 #include "popupMenu.hpp"
-#include "mainMenu.hpp"
-#include "menuObjects.hpp"
-#include "text.hpp"
+#include "menuManager.hpp"
+#include "types.hpp"
 
-PopupMenu::PopupMenu(PopupType type, const std::string &text) {
-    this->type = type;
-    this->text = text;
-    init();
+PopupMenu::PopupMenu(PopupType type, const std::string &text) : text(text), type(type) {
+    MenuManager::canChangeTabs = false;
 }
 
 PopupMenu::~PopupMenu() {
-    cleanup();
 }
 
-void PopupMenu::init() {
-    textObj = new MenuText(text, 0, 0);
-    textObj->scale = 0.75f;
+void PopupMenu::build(UI::Builder &b) {
+    b.element({
+                  .w = UI::Size::grow(),
+                  .h = UI::Size::grow(),
+                  .childDirection = UI::ChildDir::UpDown,
+              },
+              [&] {
+                  b.element({
+                                .w = UI::Size::grow(),
+                                .h = UI::Size::grow(),
+                                .padding = UI::Padding::all(20),
+                                .align = UI::AlignMode::Center,
+                            },
+                            [&] {
+                                b.text({
+                                    .text = text,
+                                    .fontId = 1,
+                                    .color = {255, 255, 255, 255},
+                                    .align = UI::AlignMode::Center,
+                                });
+                            });
 
-    if (type == PopupType::ACCEPT_OR_CANCEL) {
-        ButtonObject *acceptButton = new ButtonObject("Accept", "gfx/menu/genericButton.svg", 200, 120, "gfx/menu/Ubuntu-Bold");
-        ButtonObject *cancelButton = new ButtonObject("Cancel", "gfx/menu/genericButton.svg", 200, 160, "gfx/menu/Ubuntu-Bold");
+                  b.element({
+                                .w = UI::Size::grow(),
+                                .h = UI::Size::fit(),
+                                .childDirection = UI::ChildDir::UpDown,
+                                .childGap = 8,
+                                .padding = UI::Padding::axis(10, 10),
+                                .align = UI::AlignMode::Center,
+                            },
+                            [&] {
+                                auto choice = [&](const std::string &label, int value) {
+                                    button(b, label, [this, value] { accepted = value; });
+                                };
 
-        buttons.push_back(acceptButton);
-        buttons.push_back(cancelButton);
-    } else if (type == PopupType::ACKNOWLEDGE) {
-        ButtonObject *okButton = new ButtonObject("OK", "gfx/menu/genericButton.svg", 200, 160, "gfx/menu/Ubuntu-Bold");
-        buttons.push_back(okButton);
-    } else if (type == PopupType::ALLOW_DENY_REMEMBER) {
-        buttons.push_back(new ButtonObject("Allow All", "gfx/menu/genericButton.svg", 200, 100, "gfx/menu/Ubuntu-Bold"));
-        buttons.push_back(new ButtonObject("Deny", "gfx/menu/genericButton.svg", 200, 140, "gfx/menu/Ubuntu-Bold"));
-        buttons.push_back(new ButtonObject("Always Allow All", "gfx/menu/genericButton.svg", 200, 180, "gfx/menu/Ubuntu-Bold"));
-    }
-
-    control = new ControlObject();
-
-    for (int i = 0; i < buttons.size(); i++) {
-        ButtonObject *button = buttons[i];
-        button->text->setColor(Math::color(255, 255, 255, 255));
-        control->buttonObjects.push_back(button);
-
-        if (i + 1 < buttons.size()) button->buttonDown = buttons[i + 1];
-        else button->buttonDown = buttons[0];
-        if (i - 1 >= 0) button->buttonUp = buttons[i - 1];
-        else button->buttonUp = buttons[buttons.size() - 1];
-    }
-    control->selectedObject = buttons[0];
-    buttons[0]->isSelected = true;
-}
-
-void PopupMenu::render() {
-    Input::getInput();
-    control->input();
-
-    if (type == PopupType::ACCEPT_OR_CANCEL) {
-        // accept
-        if (buttons[0]->isPressed()) {
-            accepted = 1;
-            return;
-        }
-        // cancel
-        if (buttons[1]->isPressed()) {
-            accepted = 0;
-            return;
-        }
-    } else if (type == PopupType::ACKNOWLEDGE) {
-        if (buttons[0]->isPressed()) {
-            accepted = 1;
-            return;
-        }
-    } else if (type == PopupType::ALLOW_DENY_REMEMBER) {
-        if (buttons[0]->isPressed()) {
-            accepted = 1;
-            return;
-        }
-        if (buttons[1]->isPressed()) {
-            accepted = 0;
-            return;
-        }
-        if (buttons[2]->isPressed()) {
-            accepted = 2;
-            return;
-        }
-    }
-
-    Render::beginFrame(0, 88, 58, 88);
-    Render::beginFrame(1, 88, 58, 88);
-
-    textObj->render(0, 0);
-
-    control->render();
-
-    Render::endFrame(false);
-}
-
-void PopupMenu::cleanup() {
-    for (ButtonObject *button : buttons) {
-        if (button != nullptr) {
-            delete button;
-            button = nullptr;
-        }
-    }
-    buttons.clear();
-    if (control != nullptr) {
-        delete control;
-        control = nullptr;
-    }
-    if (textObj != nullptr) {
-        delete textObj;
-        textObj = nullptr;
-    }
+                                switch (type) {
+                                case PopupType::AcceptOrCancel:
+                                    choice("ui.popup.accept", 1);
+                                    choice("ui.popup.cancel", 0);
+                                    break;
+                                case PopupType::Acknowledgement:
+                                    choice("ui.popup.ok", 1);
+                                    break;
+                                case PopupType::AllowDenyRemember:
+                                    choice("ui.popup.allowAll", 1);
+                                    choice("ui.popup.deny", 0);
+                                    choice("ui.popup.alwaysAllowAll", 2);
+                                    break;
+                                }
+                            });
+              });
 }
