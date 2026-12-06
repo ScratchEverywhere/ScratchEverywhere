@@ -8,8 +8,10 @@
 #include "text.hpp"
 #include "window.hpp"
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <log.hpp>
+#include <thread>
 #include <vector>
 #include <windowing/cocoa/window_cocoa.hpp>
 
@@ -64,16 +66,16 @@ Renderer_Metal::Renderer_Metal() {
     pool->release();
 }
 
-bool Renderer_Metal::createPipelines() {
+static MTL::RenderPipelineState *makePipeline(MTL::Device *device, const char *source, const char *vertexName, const char *fragmentName, bool blend, std::string &errorOut) {
     NS::Error *compileError = nullptr;
-    MTL::Library *library = device->newLibrary(NS::String::string(kMetalSolidShader, NS::UTF8StringEncoding), nullptr, &compileError);
+    MTL::Library *library = device->newLibrary(NS::String::string(source, NS::UTF8StringEncoding), nullptr, &compileError);
     if (!library) {
-        error = std::string("Failed to compile Metal shaders: ") + (compileError ? compileError->localizedDescription()->utf8String() : "unknown error");
-        return false;
+        errorOut = std::string("Failed to compile Metal shaders: ") + (compileError ? compileError->localizedDescription()->utf8String() : "unknown error");
+        return nullptr;
     }
 
-    MTL::Function *vertexFunction = library->newFunction(NS::String::string("solid_vertex", NS::UTF8StringEncoding));
-    MTL::Function *fragmentFunction = library->newFunction(NS::String::string("solid_fragment", NS::UTF8StringEncoding));
+    MTL::Function *vertexFunction = library->newFunction(NS::String::string(vertexName, NS::UTF8StringEncoding));
+    MTL::Function *fragmentFunction = library->newFunction(NS::String::string(fragmentName, NS::UTF8StringEncoding));
 
     MTL::RenderPipelineDescriptor *descriptor = MTL::RenderPipelineDescriptor::alloc()->init();
     descriptor->setVertexFunction(vertexFunction);
@@ -81,24 +83,56 @@ bool Renderer_Metal::createPipelines() {
 
     MTL::RenderPipelineColorAttachmentDescriptor *color = descriptor->colorAttachments()->object(0);
     color->setPixelFormat(kDrawablePixelFormat);
-    color->setBlendingEnabled(true);
-    color->setRgbBlendOperation(MTL::BlendOperationAdd);
-    color->setAlphaBlendOperation(MTL::BlendOperationAdd);
-    color->setSourceRGBBlendFactor(MTL::BlendFactorSourceAlpha);
-    color->setSourceAlphaBlendFactor(MTL::BlendFactorSourceAlpha);
-    color->setDestinationRGBBlendFactor(MTL::BlendFactorOneMinusSourceAlpha);
-    color->setDestinationAlphaBlendFactor(MTL::BlendFactorOneMinusSourceAlpha);
+    color->setBlendingEnabled(blend);
+    if (blend) {
+        color->setRgbBlendOperation(MTL::BlendOperationAdd);
+        color->setAlphaBlendOperation(MTL::BlendOperationAdd);
+        color->setSourceRGBBlendFactor(MTL::BlendFactorSourceAlpha);
+        color->setSourceAlphaBlendFactor(MTL::BlendFactorSourceAlpha);
+        color->setDestinationRGBBlendFactor(MTL::BlendFactorOneMinusSourceAlpha);
+        color->setDestinationAlphaBlendFactor(MTL::BlendFactorOneMinusSourceAlpha);
+    }
 
     NS::Error *pipelineError = nullptr;
-    solidPipeline = device->newRenderPipelineState(descriptor, &pipelineError);
+    MTL::RenderPipelineState *pipeline = device->newRenderPipelineState(descriptor, &pipelineError);
 
     descriptor->release();
     vertexFunction->release();
     fragmentFunction->release();
     library->release();
 
-    if (!solidPipeline) {
-        error = std::string("Failed to create Metal pipeline: ") + (pipelineError ? pipelineError->localizedDescription()->utf8String() : "unknown error");
+    if (!pipeline) {
+        errorOut = std::string("Failed to create Metal pipeline: ") + (pipelineError ? pipelineError->localizedDescription()->utf8String() : "unknown error");
+    }
+    return pipeline;
+}
+
+static MTL::SamplerState *makeSampler(MTL::Device *device, bool linear) {
+    MTL::SamplerDescriptor *descriptor = MTL::SamplerDescriptor::alloc()->init();
+    const MTL::SamplerMinMagFilter filter = linear ? MTL::SamplerMinMagFilterLinear : MTL::SamplerMinMagFilterNearest;
+    descriptor->setMinFilter(filter);
+    descriptor->setMagFilter(filter);
+    descriptor->setSAddressMode(MTL::SamplerAddressModeClampToEdge);
+    descriptor->setTAddressMode(MTL::SamplerAddressModeClampToEdge);
+    MTL::SamplerState *sampler = device->newSamplerState(descriptor);
+    descriptor->release();
+    return sampler;
+}
+
+bool Renderer_Metal::createPipelines() {
+    std::string failure;
+    solidPipeline = makePipeline(device, kMetalSolidShader, "solid_vertex", "solid_fragment", true, failure);
+    if (solidPipeline) spriteBlendPipeline = makePipeline(device, kMetalSpriteShader, "sprite_vertex", "sprite_fragment", true, failure);
+    if (spriteBlendPipeline) spriteOpaquePipeline = makePipeline(device, kMetalSpriteShader, "sprite_vertex", "sprite_fragment", false, failure);
+    if (!spriteOpaquePipeline) {
+        error = failure;
+        return false;
+    }
+
+    nearestSampler = makeSampler(device, false);
+    linearSampler = makeSampler(device, true);
+    if (!nearestSampler || !linearSampler) {
+        error = "Failed to create Metal samplers.";
         return false;
     }
     return true;
@@ -114,9 +148,17 @@ Renderer_Metal::~Renderer_Metal() {
 
     TextObject::cleanupText();
 
-    if (solidPipeline) {
-        solidPipeline->release();
-        solidPipeline = nullptr;
+    for (auto *pipeline : {&solidPipeline, &spriteBlendPipeline, &spriteOpaquePipeline}) {
+        if (*pipeline) {
+            (*pipeline)->release();
+            *pipeline = nullptr;
+        }
+    }
+    for (auto *sampler : {&nearestSampler, &linearSampler}) {
+        if (*sampler) {
+            (*sampler)->release();
+            *sampler = nullptr;
+        }
     }
     if (queue) {
         queue->release();
@@ -166,6 +208,10 @@ void Renderer_Metal::beginFrame(int screen, int colorR, int colorG, int colorB) 
     framePool = NS::AutoreleasePool::alloc()->init();
 
     if (window->getWidth() <= 0 || window->getHeight() <= 0) return;
+    if (!static_cast<WindowCocoa *>(window)->isVisible()) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(16));
+        return;
+    }
 
     drawable = layer->nextDrawable();
     if (!drawable) return;
@@ -290,6 +336,23 @@ void Renderer_Metal::drawSolidFan(const SolidVertex *vertices, size_t count) {
         triangles.push_back(vertices[i + 1]);
     }
     drawSolidTriangles(triangles.data(), triangles.size());
+}
+
+void Renderer_Metal::drawTexturedQuad(MTL::Texture *texture, bool smooth, bool blend, const TexturedVertex (&quad)[4], const SpriteParams &params) {
+    if (!encoder || clipEmpty || !texture) return;
+
+    encoder->setRenderPipelineState(blend ? spriteBlendPipeline : spriteOpaquePipeline);
+
+    const TexturedVertex triangles[6] = {quad[0], quad[1], quad[2], quad[0], quad[2], quad[3]};
+    encoder->setVertexBytes(triangles, sizeof(triangles), 0);
+
+    const float viewSize[2] = {static_cast<float>(frameWidth), static_cast<float>(frameHeight)};
+    encoder->setVertexBytes(viewSize, sizeof(viewSize), 1);
+
+    encoder->setFragmentBytes(&params, sizeof(params), 0);
+    encoder->setFragmentTexture(texture, 0);
+    encoder->setFragmentSamplerState(smooth ? linearSampler : nearestSampler, 0);
+    encoder->drawPrimitives(MTL::PrimitiveTypeTriangle, NS::UInteger(0), NS::UInteger(6));
 }
 
 void Renderer_Metal::drawBox(int w, int h, int x, int y, uint8_t colorR, uint8_t colorG, uint8_t colorB, uint8_t colorA) {

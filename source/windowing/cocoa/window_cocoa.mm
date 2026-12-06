@@ -267,6 +267,11 @@ void *WindowCocoa::getMetalLayer() {
     return impl && impl->view ? (__bridge void *)impl->view.layer : nullptr;
 }
 
+bool WindowCocoa::isVisible() const {
+    if (!impl || !impl->window) return false;
+    return !impl->window.miniaturized;
+}
+
 void WindowCocoa::requestClose() {
     closeRequested = true;
 }

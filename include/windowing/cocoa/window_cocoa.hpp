@@ -21,6 +21,8 @@ class SE_EXPORT WindowCocoa : public WindowSE {
 
     void *getMetalLayer();
 
+    bool isVisible() const;
+
     void requestClose();
     void markResized();
 

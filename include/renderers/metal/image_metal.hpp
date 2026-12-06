@@ -4,7 +4,16 @@
 #include <se_export.hpp>
 #include <string>
 
+namespace MTL {
+class Texture;
+}
+
 class SE_EXPORT Image_Metal : public Image {
+  private:
+    MTL::Texture *texture = nullptr;
+
+    bool setInitialTexture();
+
   public:
     Image_Metal(std::string filePath, bool fromScratchProject = true, bool bitmapHalfQuality = false, float scale = 1);
     Image_Metal(std::string filePath, ZipArchive *zip, bool bitmapHalfQuality = false, float scale = 1);
@@ -16,4 +25,5 @@ class SE_EXPORT Image_Metal : public Image {
     void *getNativeTexture() override;
 
     nonstd::expected<void, std::string> refreshTexture() override;
+    bool setSmooth(bool on) override;
 };

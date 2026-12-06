@@ -12,6 +12,8 @@ class CommandQueue;
 class CommandBuffer;
 class RenderCommandEncoder;
 class RenderPipelineState;
+class SamplerState;
+class Texture;
 } // namespace MTL
 namespace CA {
 class MetalLayer;
@@ -24,12 +26,36 @@ struct SolidVertex {
 };
 static_assert(sizeof(SolidVertex) == 24, "SolidVertex has to match the packed layout in the Metal shader");
 
+struct TexturedVertex {
+    float x, y;
+    float u, v;
+};
+static_assert(sizeof(TexturedVertex) == 16, "TexturedVertex has to match SpriteVertex in the Metal shader");
+
+struct SpriteParams {
+    float opacity = 1.0f;
+    float brightness = 0.0f;
+    float color = 0.0f;
+    float fisheye = 0.0f;
+    float whirl = 0.0f;
+    float pixelate = 0.0f;
+    float mosaic = 0.0f;
+    float padding = 0.0f;
+    float texWidth = 0.0f;
+    float texHeight = 0.0f;
+};
+static_assert(sizeof(SpriteParams) == 40, "SpriteParams has to match the Metal shader's layout");
+
 class SE_EXPORT Renderer_Metal : public Renderer {
   private:
     MTL::Device *device = nullptr;
     MTL::CommandQueue *queue = nullptr;
     CA::MetalLayer *layer = nullptr;
     MTL::RenderPipelineState *solidPipeline = nullptr;
+    MTL::RenderPipelineState *spriteBlendPipeline = nullptr;
+    MTL::RenderPipelineState *spriteOpaquePipeline = nullptr;
+    MTL::SamplerState *nearestSampler = nullptr;
+    MTL::SamplerState *linearSampler = nullptr;
 
     NS::AutoreleasePool *framePool = nullptr;
     CA::MetalDrawable *drawable = nullptr;
@@ -50,6 +76,10 @@ class SE_EXPORT Renderer_Metal : public Renderer {
     void drawSolidFan(const SolidVertex *vertices, size_t count);
 
   public:
+    MTL::Device *getDevice() const { return device; }
+
+    void drawTexturedQuad(MTL::Texture *texture, bool smooth, bool blend, const TexturedVertex (&quad)[4], const SpriteParams &params);
+
     Renderer_Metal();
     ~Renderer_Metal() override;
 
