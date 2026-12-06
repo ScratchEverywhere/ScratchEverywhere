@@ -131,6 +131,9 @@ Renderer_SDL2::Renderer_SDL2() {
 #elif defined(__PSP__)
     int windowWidth = 480;
     int windowHeight = 272;
+#elif defined(__PS2__)
+    int windowWidth = 640;
+    int windowHeight = 448;
 #elif defined(__PS4__)
     int windowWidth = 1280;
     int windowHeight = 720;
@@ -166,6 +169,9 @@ Renderer_SDL2::Renderer_SDL2() {
         window = nullptr;
         return;
     }
+#ifdef __PS2__
+    SDL_SetHint(SDL_HINT_PS2_DYNAMIC_VSYNC, "1");
+#endif
 #if defined(WEBOS) || defined(__PSP__)
     uint32_t sdlFlags = SDL_RENDERER_ACCELERATED;
 #else
@@ -244,6 +250,12 @@ float Renderer_SDL2::getPixelDensity() {
 }
 
 bool Renderer_SDL2::initPen() {
+#ifdef __PS2__
+    Log::logWarning("Pen is not currently supported on PS2");
+    return false;
+#endif
+
+#ifndef __PS2__
     if (penTexture != nullptr) return true;
 
     if (Scratch::hqpen) {
@@ -260,10 +272,12 @@ bool Renderer_SDL2::initPen() {
     SDL_RenderClear(Sdlrenderer);
     SDL_SetRenderTarget(Sdlrenderer, mainRenderTarget);
     return true;
+#endif
 }
 
 #if SDL_HAS_GEOMETRY
 void Renderer_SDL2::penMoveFast(double x1, double y1, double x2, double y2, Sprite *sprite) {
+#ifndef __PS2__
     const ColorRGBA rgbColor = CSBT2RGBA(sprite->penData.color);
     const uint8_t alpha = (100.0 - sprite->penData.color.transparency) / 100.0 * 255.0;
 
@@ -311,9 +325,12 @@ void Renderer_SDL2::penMoveFast(double x1, double y1, double x2, double y2, Spri
 #if SDL_HAS_GEOMETRY
     flushPenVertsIfLarge(Sdlrenderer);
 #endif
+
+#endif
 }
 
 void Renderer_SDL2::penDotFast(Sprite *sprite) {
+#ifndef __PS2__
     const ColorRGBA rgbColor = CSBT2RGBA(sprite->penData.color);
     const uint8_t alpha = (100.0 - sprite->penData.color.transparency) / 100.0 * 255.0;
 
@@ -350,9 +367,12 @@ void Renderer_SDL2::penDotFast(Sprite *sprite) {
 #if SDL_HAS_GEOMETRY
     flushPenVertsIfLarge(Sdlrenderer);
 #endif
+
+#endif
 }
 
 void Renderer_SDL2::penMoveAccurate(double x1, double y1, double x2, double y2, Sprite *sprite) {
+#ifndef __PS2__
     const ColorRGBA rgbColor = CSBT2RGBA(sprite->penData.color);
     const uint8_t alpha = (100.0 - sprite->penData.color.transparency) / 100.0 * 255.0;
 
@@ -430,9 +450,12 @@ void Renderer_SDL2::penMoveAccurate(double x1, double y1, double x2, double y2, 
 #if SDL_HAS_GEOMETRY
     flushPenVertsIfLarge(Sdlrenderer);
 #endif
+
+#endif
 }
 
 void Renderer_SDL2::penDotAccurate(Sprite *sprite) {
+#ifndef __PS2__
     const ColorRGBA rgbColor = CSBT2RGBA(sprite->penData.color);
     const uint8_t alpha = static_cast<Uint8>((100.0 - sprite->penData.color.transparency) / 100.0 * 255.0);
 
@@ -473,9 +496,12 @@ void Renderer_SDL2::penDotAccurate(Sprite *sprite) {
 #if SDL_HAS_GEOMETRY
     flushPenVertsIfLarge(Sdlrenderer);
 #endif
+
+#endif
 }
 
 void Renderer_SDL2::penStamp(Sprite *sprite) {
+#ifndef __PS2__
     auto imgFind = Scratch::costumeImages.find(sprite->costumes[sprite->currentCostume].fullName);
     if (imgFind == Scratch::costumeImages.end()) {
         Log::logWarning("Invalid Image for Stamp");
@@ -534,15 +560,18 @@ void Renderer_SDL2::penStamp(Sprite *sprite) {
     image->render(params);
 
     SDL_SetRenderTarget(Sdlrenderer, mainRenderTarget);
+#endif
 }
 
 void Renderer_SDL2::penClear() {
+#ifndef __PS2__
     if (!penTexture || penTexture == nullptr) return;
     SDL_SetRenderTarget(Sdlrenderer, penTexture);
     SDL_SetRenderDrawColor(Sdlrenderer, 0, 0, 0, 0);
     SDL_RenderClear(Sdlrenderer);
     SDL_SetRenderTarget(Sdlrenderer, mainRenderTarget);
     if (!penVerts.empty()) penVerts.clear();
+#endif
 }
 #else
 void Render::penMoveFast(double, double, double, double, Sprite *) {} // stub pen for SDL2 versions that don't support the geometry API
@@ -554,15 +583,18 @@ void Render::penClear() {}
 #endif
 
 void Renderer_SDL2::cleanupPen() {
+#ifndef __PS2__
     if (penTexture != nullptr) {
         SDL_DestroyTexture(penTexture);
         penTexture = nullptr;
     }
     penVerts.clear();
     penVerts.shrink_to_fit();
+#endif
 }
 
 void Renderer_SDL2::preparePenColorQuery(float minX, float minY, float maxX, float maxY) {
+    #ifndef __PS2__
     penColorPixels.clear();
     penColorRect = {0, 0, 0, 0};
     if (penTexture == nullptr) return;
@@ -593,9 +625,11 @@ void Renderer_SDL2::preparePenColorQuery(float minX, float minY, float maxX, flo
     if (SDL_RenderReadPixels(Sdlrenderer, &rect, SDL_PIXELFORMAT_RGBA32, penColorPixels.data(), rect.w * 4) == 0) penColorRect = rect;
     else penColorPixels.clear();
     SDL_SetRenderTarget(Sdlrenderer, previous);
+    #endif
 }
 
 bool Renderer_SDL2::samplePenColor(float x, float y, uint8_t &r, uint8_t &g, uint8_t &b, uint8_t &a) {
+    #ifndef __PS2__
     if (penColorPixels.empty()) return false;
     const int px = static_cast<int>(std::floor(x * penColorScale + penColorTexW / 2.0)) - penColorRect.x;
     const int py = static_cast<int>(std::floor(-y * penColorScale + penColorTexH / 2.0)) - penColorRect.y;
@@ -606,6 +640,7 @@ bool Renderer_SDL2::samplePenColor(float x, float y, uint8_t &r, uint8_t &g, uin
     b = pixel[2];
     a = pixel[3];
     return a != 0;
+    #endif
 }
 
 void Renderer_SDL2::beginFrame(int screen, int colorR, int colorG, int colorB) {
@@ -754,6 +789,7 @@ void Renderer_SDL2::renderSprites() {
 }
 
 void Renderer_SDL2::renderPenLayer() {
+#ifndef __PS2__
 #if SDL_HAS_GEOMETRY
     if (!penVerts.empty()) {
         SDL_SetRenderTarget(Sdlrenderer, penTexture);
@@ -782,7 +818,8 @@ void Renderer_SDL2::renderPenLayer() {
     }
 
     SDL_RenderCopy(Sdlrenderer, penTexture, nullptr, &renderRect);
-#endif
+#endif // SDL_HAS_GEOMETRY
+#endif // __PS2__
 }
 
 bool Renderer_SDL2::appShouldRun() {
