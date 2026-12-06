@@ -69,6 +69,8 @@ struct SE_EXPORT ScriptThread {
     int finished = true;
     bool withoutScreenRefresh = false;
 
+    std::string waitingSoundName;
+
     SmallStringMap<Value> MyBlocksVariablen;
     Value returnValue;
 
@@ -119,6 +121,7 @@ struct SE_EXPORT ScriptThread {
             curr->returnValue = Value();
             curr->MyBlocksVariablen.clear();
             curr->callStack.clear();
+            curr->waitingSoundName.clear();
 
             for (auto &pair : curr->states) {
                 BlockState *state = pair.second;
