@@ -486,50 +486,33 @@ struct Node {
     }
 
   private:
-    static void writeString(std::string &out, const std::string &in) {
+    static void writeString(std::string &out, const std::string &raw) {
+        const std::string in = sejson::sanitizeUtf8(raw);
         out += '"';
-        const size_t n = in.size();
-        for (size_t i = 0; i < n;) {
-            const unsigned char c = static_cast<unsigned char>(in[i]);
-            if (c < 0x80) {
-                switch (c) {
-                case '"':
-                    out += "\\\"";
-                    break;
-                case '\\':
-                    out += "\\\\";
-                    break;
-                case '\n':
-                    out += "\\n";
-                    break;
-                case '\r':
-                    out += "\\r";
-                    break;
-                case '\t':
-                    out += "\\t";
-                    break;
-                default:
-                    if (c < 0x20) {
-                        char buf[8];
-                        std::snprintf(buf, sizeof(buf), "\\u%04x", c);
-                        out += buf;
-                    } else out += static_cast<char>(c);
-                }
-                i++;
-                continue;
-            }
-            const size_t len = c >= 0xF0 ? 4 : c >= 0xE0 ? 3
-                                           : c >= 0xC2   ? 2
-                                                         : 0;
-            bool ok = len != 0 && i + len <= n;
-            for (size_t k = 1; ok && k < len; k++)
-                ok = (static_cast<unsigned char>(in[i + k]) & 0xC0) == 0x80;
-            if (ok) {
-                out.append(in, i, len);
-                i += len;
-            } else {
-                out += '?';
-                i++;
+        for (const char ch : in) {
+            const unsigned char c = static_cast<unsigned char>(ch);
+            switch (c) {
+            case '"':
+                out += "\\\"";
+                break;
+            case '\\':
+                out += "\\\\";
+                break;
+            case '\n':
+                out += "\\n";
+                break;
+            case '\r':
+                out += "\\r";
+                break;
+            case '\t':
+                out += "\\t";
+                break;
+            default:
+                if (c < 0x20) {
+                    char buf[8];
+                    std::snprintf(buf, sizeof(buf), "\\u%04x", c);
+                    out += buf;
+                } else out += ch;
             }
         }
         out += '"';

@@ -17,7 +17,47 @@ class Value;
 namespace detail {
 template <typename T>
 struct always_false : std::false_type {};
+
+inline size_t utf8SequenceLength(std::string_view in, size_t i) {
+    const size_t n = in.size();
+    const unsigned char c = static_cast<unsigned char>(in[i]);
+    size_t len = 0;
+    unsigned char lo = 0x80, hi = 0xBF;
+    if (c < 0x80) return 1;
+    if (c >= 0xC2 && c <= 0xDF) len = 2;
+    else if (c >= 0xE0 && c <= 0xEF) {
+        len = 3;
+        if (c == 0xE0) lo = 0xA0;
+        if (c == 0xED) hi = 0x9F;
+    } else if (c >= 0xF0 && c <= 0xF4) {
+        len = 4;
+        if (c == 0xF0) lo = 0x90;
+        if (c == 0xF4) hi = 0x8F;
+    } else return 0;
+    if (i + len > n) return 0;
+    for (size_t k = 1; k < len; k++) {
+        const unsigned char cc = static_cast<unsigned char>(in[i + k]);
+        if (k == 1 ? (cc < lo || cc > hi) : (cc & 0xC0) != 0x80) return 0;
+    }
+    return len;
+}
 } // namespace detail
+
+inline std::string sanitizeUtf8(std::string_view in) {
+    std::string out;
+    out.reserve(in.size());
+    for (size_t i = 0; i < in.size();) {
+        const size_t len = detail::utf8SequenceLength(in, i);
+        if (len) {
+            out.append(in.data() + i, len);
+            i += len;
+        } else {
+            out += "\xEF\xBF\xBD";
+            i++;
+        }
+    }
+    return out;
+}
 
 class Value {
   public:
@@ -252,7 +292,7 @@ class Mut {
     }
     static Mut fromString(std::string_view s) {
         Mut m(newDoc());
-        m.v_ = yyjson_mut_strncpy(m.doc_.get(), s.data(), s.size());
+        m.v_ = newString(m.doc_.get(), s);
         yyjson_mut_doc_set_root(m.doc_.get(), m.v_);
         return m;
     }
@@ -310,7 +350,7 @@ class Mut {
         if (!is_object()) return Mut(doc_, yyjson_mut_null(doc_.get()));
         yyjson_mut_val *found = yyjson_mut_obj_getn(v_, key.data(), key.size());
         if (!found) {
-            yyjson_mut_val *k = yyjson_mut_strncpy(doc_.get(), key.data(), key.size());
+            yyjson_mut_val *k = newString(doc_.get(), key);
             found = yyjson_mut_null(doc_.get());
             yyjson_mut_obj_add(v_, k, found);
         }
@@ -328,9 +368,9 @@ class Mut {
     Mut operator[](const std::string &key) const { return find(key); }
 
     Mut &operator=(bool b) { return assign(yyjson_mut_bool(doc_.get(), b)); }
-    Mut &operator=(const char *s) { return assign(yyjson_mut_strcpy(doc_.get(), s)); }
-    Mut &operator=(const std::string &s) { return assign(yyjson_mut_strncpy(doc_.get(), s.data(), s.size())); }
-    Mut &operator=(std::string_view s) { return assign(yyjson_mut_strncpy(doc_.get(), s.data(), s.size())); }
+    Mut &operator=(const char *s) { return assign(newString(doc_.get(), s)); }
+    Mut &operator=(const std::string &s) { return assign(newString(doc_.get(), s)); }
+    Mut &operator=(std::string_view s) { return assign(newString(doc_.get(), s)); }
     template <typename T, std::enable_if_t<std::is_arithmetic_v<T> && !std::is_same_v<T, bool>, int> = 0>
     Mut &operator=(T n) {
         if constexpr (std::is_floating_point_v<T>) return assign(yyjson_mut_real(doc_.get(), static_cast<double>(n)));
@@ -404,6 +444,17 @@ class Mut {
   private:
     Mut(std::shared_ptr<yyjson_mut_doc> d) : doc_(std::move(d)) {}
     Mut(std::shared_ptr<yyjson_mut_doc> d, yyjson_mut_val *v) : doc_(std::move(d)), v_(v) {}
+    static yyjson_mut_val *newString(yyjson_mut_doc *doc, std::string_view s) {
+        for (size_t i = 0; i < s.size();) {
+            const size_t len = detail::utf8SequenceLength(s, i);
+            if (!len) {
+                const std::string clean = sanitizeUtf8(s);
+                return yyjson_mut_strncpy(doc, clean.data(), clean.size());
+            }
+            i += len;
+        }
+        return yyjson_mut_strncpy(doc, s.data(), s.size());
+    }
     static std::shared_ptr<yyjson_mut_doc> newDoc() { return std::shared_ptr<yyjson_mut_doc>(yyjson_mut_doc_new(nullptr), yyjson_mut_doc_free); }
 
     Mut &assign(yyjson_mut_val *fresh) {
