@@ -162,3 +162,38 @@ fragment float4 sprite_fragment(SpriteOut in [[stage_in]],
     return color;
 }
 )msl";
+
+inline constexpr const char *kMetalTextShader = R"msl(
+#include <metal_stdlib>
+using namespace metal;
+
+struct TextVertex {
+    packed_float2 position;
+    packed_float2 uv;
+};
+
+struct TextOut {
+    float4 position [[position]];
+    float2 uv;
+};
+
+vertex TextOut text_vertex(uint vid [[vertex_id]],
+                           constant TextVertex *vertices [[buffer(0)]],
+                           constant float2 &viewSize [[buffer(1)]]) {
+    TextVertex v = vertices[vid];
+    TextOut out;
+    out.position = float4(v.position.x / viewSize.x * 2.0 - 1.0,
+                          1.0 - v.position.y / viewSize.y * 2.0,
+                          0.0, 1.0);
+    out.uv = float2(v.uv);
+    return out;
+}
+
+fragment float4 text_fragment(TextOut in [[stage_in]],
+                              texture2d<float> atlas [[texture(0)]],
+                              sampler smp [[sampler(0)]],
+                              constant float4 &color [[buffer(0)]]) {
+    float alpha = atlas.sample(smp, in.uv).r;
+    return float4(color.rgb, color.a * alpha);
+}
+)msl";

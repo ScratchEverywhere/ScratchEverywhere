@@ -54,6 +54,7 @@ class SE_EXPORT Renderer_Metal : public Renderer {
     MTL::RenderPipelineState *solidPipeline = nullptr;
     MTL::RenderPipelineState *spriteBlendPipeline = nullptr;
     MTL::RenderPipelineState *spriteOpaquePipeline = nullptr;
+    MTL::RenderPipelineState *textPipeline = nullptr;
     MTL::SamplerState *nearestSampler = nullptr;
     MTL::SamplerState *linearSampler = nullptr;
 
@@ -79,6 +80,8 @@ class SE_EXPORT Renderer_Metal : public Renderer {
     MTL::Device *getDevice() const { return device; }
 
     void drawTexturedQuad(MTL::Texture *texture, bool smooth, bool blend, const TexturedVertex (&quad)[4], const SpriteParams &params);
+
+    void drawGlyphs(MTL::Texture *atlas, const TexturedVertex *triangles, size_t count, const float (&color)[4]);
 
     Renderer_Metal();
     ~Renderer_Metal() override;

@@ -124,7 +124,8 @@ bool Renderer_Metal::createPipelines() {
     solidPipeline = makePipeline(device, kMetalSolidShader, "solid_vertex", "solid_fragment", true, failure);
     if (solidPipeline) spriteBlendPipeline = makePipeline(device, kMetalSpriteShader, "sprite_vertex", "sprite_fragment", true, failure);
     if (spriteBlendPipeline) spriteOpaquePipeline = makePipeline(device, kMetalSpriteShader, "sprite_vertex", "sprite_fragment", false, failure);
-    if (!spriteOpaquePipeline) {
+    if (spriteOpaquePipeline) textPipeline = makePipeline(device, kMetalTextShader, "text_vertex", "text_fragment", true, failure);
+    if (!textPipeline) {
         error = failure;
         return false;
     }
@@ -148,7 +149,7 @@ Renderer_Metal::~Renderer_Metal() {
 
     TextObject::cleanupText();
 
-    for (auto *pipeline : {&solidPipeline, &spriteBlendPipeline, &spriteOpaquePipeline}) {
+    for (auto *pipeline : {&solidPipeline, &spriteBlendPipeline, &spriteOpaquePipeline, &textPipeline}) {
         if (*pipeline) {
             (*pipeline)->release();
             *pipeline = nullptr;
@@ -353,6 +354,28 @@ void Renderer_Metal::drawTexturedQuad(MTL::Texture *texture, bool smooth, bool b
     encoder->setFragmentTexture(texture, 0);
     encoder->setFragmentSamplerState(smooth ? linearSampler : nearestSampler, 0);
     encoder->drawPrimitives(MTL::PrimitiveTypeTriangle, NS::UInteger(0), NS::UInteger(6));
+}
+
+void Renderer_Metal::drawGlyphs(MTL::Texture *atlas, const TexturedVertex *triangles, size_t count, const float (&color)[4]) {
+    if (!encoder || clipEmpty || !atlas || count == 0) return;
+
+    encoder->setRenderPipelineState(textPipeline);
+
+    const size_t bytes = count * sizeof(TexturedVertex);
+    if (bytes <= kMaxInlineVertexBytes) {
+        encoder->setVertexBytes(triangles, bytes, 0);
+    } else {
+        MTL::Buffer *buffer = device->newBuffer(triangles, bytes, MTL::ResourceStorageModeShared);
+        encoder->setVertexBuffer(buffer, 0, 0);
+        buffer->release();
+    }
+
+    const float viewSize[2] = {static_cast<float>(frameWidth), static_cast<float>(frameHeight)};
+    encoder->setVertexBytes(viewSize, sizeof(viewSize), 1);
+    encoder->setFragmentBytes(color, sizeof(color), 0);
+    encoder->setFragmentTexture(atlas, 0);
+    encoder->setFragmentSamplerState(linearSampler, 0);
+    encoder->drawPrimitives(MTL::PrimitiveTypeTriangle, NS::UInteger(0), NS::UInteger(count));
 }
 
 void Renderer_Metal::drawBox(int w, int h, int x, int y, uint8_t colorR, uint8_t colorG, uint8_t colorB, uint8_t colorA) {
