@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cmath>
 #include <cstdint>
 #include <initializer_list>
 #include <memory>
@@ -400,7 +401,7 @@ class Mut {
     Mut &operator=(std::string_view s) { return assign(newString(doc_.get(), s)); }
     template <typename T, std::enable_if_t<std::is_arithmetic_v<T> && !std::is_same_v<T, bool>, int> = 0>
     Mut &operator=(T n) {
-        if constexpr (std::is_floating_point_v<T>) return assign(yyjson_mut_real(doc_.get(), static_cast<double>(n)));
+        if constexpr (std::is_floating_point_v<T>) return assign(std::isfinite(n) ? yyjson_mut_real(doc_.get(), static_cast<double>(n)) : yyjson_mut_null(doc_.get()));
         else if constexpr (std::is_signed_v<T>) return assign(yyjson_mut_sint(doc_.get(), static_cast<int64_t>(n)));
         else return assign(yyjson_mut_uint(doc_.get(), static_cast<uint64_t>(n)));
     }
@@ -509,10 +510,15 @@ class Mut {
     bool discarded_ = false;
 };
 
+inline yyjson_write_flag writeFlags(int indent) {
+    if (indent <= 0) return YYJSON_WRITE_ALLOW_INF_AND_NAN;
+    return (indent == 2 ? YYJSON_WRITE_PRETTY_TWO_SPACES : YYJSON_WRITE_PRETTY) | YYJSON_WRITE_ALLOW_INF_AND_NAN;
+}
+
 inline std::string Value::dump(int indent) const {
     if (!v_) return "null";
     size_t len = 0;
-    char *s = yyjson_val_write(v_, indent > 0 ? YYJSON_WRITE_PRETTY | YYJSON_WRITE_ALLOW_INF_AND_NAN : YYJSON_WRITE_ALLOW_INF_AND_NAN, &len);
+    char *s = yyjson_val_write(v_, writeFlags(indent), &len);
     if (!s) return "null";
     std::string out(s, len);
     free(s);
@@ -521,7 +527,7 @@ inline std::string Value::dump(int indent) const {
 
 inline std::string Mut::dump(int indent) const {
     size_t len = 0;
-    char *s = yyjson_mut_val_write(v_, indent > 0 ? YYJSON_WRITE_PRETTY | YYJSON_WRITE_ALLOW_INF_AND_NAN : YYJSON_WRITE_ALLOW_INF_AND_NAN, &len);
+    char *s = yyjson_mut_val_write(v_, writeFlags(indent), &len);
     if (!s) return "null";
     std::string out(s, len);
     free(s);
