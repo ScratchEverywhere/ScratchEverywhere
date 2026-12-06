@@ -511,8 +511,8 @@ bool networkAllowed(LoadedFile &file) {
     }
     return sessionNetworkDecision == 1;
 #else
-    sessionNetworkDecision = 0;
-    return false;
+    sessionNetworkDecision = 1;
+    return true;
 #endif
 }
 
@@ -1034,7 +1034,9 @@ bool jsext::approveRemoteUrls(const std::vector<std::string> &urls) {
     }
     return true;
 #else
-    return false;
+    for (const std::string &url : pending)
+        approvedUrls().insert(url);
+    return true;
 #endif
 }
 

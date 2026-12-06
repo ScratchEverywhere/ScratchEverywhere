@@ -1012,8 +1012,12 @@ void Renderer_GLCore::drawBox(int w, int h, int x, int y,
 }
 
 void Renderer_GLCore::setEdgeSmoothing(bool enabled) {
+#ifdef GL_MULTISAMPLE
     if (enabled) glEnable(GL_MULTISAMPLE);
     else glDisable(GL_MULTISAMPLE);
+#else
+    (void)enabled;
+#endif
 }
 
 void Renderer_GLCore::drawRotatedBox(int w, int h, int x, int y, float angleDeg,

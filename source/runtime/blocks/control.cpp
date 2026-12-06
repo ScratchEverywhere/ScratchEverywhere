@@ -149,10 +149,19 @@ SCRATCH_BLOCK(control, stop) {
         for (ScriptThread *t : BlockExecutor::threads) {
             if (thread == t || thread->parentThread == t || t->sprite != sprite) continue;
             t->finished = true;
+            if (!t->waitingSoundName.empty()) {
+                Mixer::stopSound(t->waitingSoundName);
+                t->waitingSoundName.clear();
+            }
         }
         for (BytecodeThread *t : BytecodeExecutor::threads) {
             if (t->sprite != sprite || t->id == thread->id || t->legacyThreadId == thread->id) continue;
             t->finished = true;
+            if (t->isWaitingForSound && !t->soundName.empty()) {
+                Mixer::stopSound(t->soundName);
+                t->soundName.clear();
+                t->isWaitingForSound = false;
+            }
         }
         for (Sound sound : sprite->sounds)
             Mixer::setAutoClean(sound.fullName, true);

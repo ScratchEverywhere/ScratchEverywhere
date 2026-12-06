@@ -132,13 +132,24 @@ class MinizipZipArchive : public ZipArchive {
         free(ptr);
     }
 
-    bool extractAll(const std::function<std::string(const std::string &)> &decide) override {
+    bool extractAll(const std::function<std::string(const std::string &)> &decide,
+                    const std::function<void(size_t, size_t)> &progress = nullptr) override {
         if (!opened) return false;
 
         int32_t err = mz_zip_reader_goto_first_entry(handle);
         if (err == MZ_END_OF_LIST) return true;
 
+        size_t total = 0;
+        if (progress) {
+            for (int32_t e = err; e == MZ_OK; e = mz_zip_reader_goto_next_entry(handle))
+                total++;
+            err = mz_zip_reader_goto_first_entry(handle);
+            progress(0, total);
+        }
+        size_t done = 0;
+
         while (err == MZ_OK) {
+            if (progress) progress(done++, total);
             mz_zip_file *info = nullptr;
             if (mz_zip_reader_entry_get_info(handle, &info) != MZ_OK || !info) return false;
 
@@ -149,6 +160,7 @@ class MinizipZipArchive : public ZipArchive {
 
             err = mz_zip_reader_goto_next_entry(handle);
         }
+        if (progress && err == MZ_END_OF_LIST) progress(total, total);
         return err == MZ_END_OF_LIST;
     }
 

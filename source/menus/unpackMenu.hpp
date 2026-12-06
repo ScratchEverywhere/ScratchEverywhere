@@ -10,6 +10,8 @@ struct UnpackTask {
     bool done = false;
     bool success = false;
     bool alreadyUnpacked = false;
+    size_t doneFiles = 0;
+    size_t totalFiles = 0;
 };
 
 class SE_EXPORT UnpackMenu : public Menu {
