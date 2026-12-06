@@ -178,6 +178,9 @@ std::pair<bool, bool> Scratch::stepScratchProject(ScriptThread &monitorDisplayTh
                 BlockExecutor::runThreads();
                 BytecodeExecutor::runThreads();
                 Replay::recordPass();
+#ifdef ENABLE_INSPECTOR
+                Inspector::processPending(); // don't make commands wait out the whole pass budget
+#endif
             }
         }
         BytecodeExecutor::fastPassTimer = nullptr;
@@ -213,7 +216,8 @@ std::pair<bool, bool> Scratch::stepScratchProject(ScriptThread &monitorDisplayTh
         Mixer::drainRetiredStreams();
 
 #ifdef ENABLE_INSPECTOR
-        if (forcedStep && Inspector::stepsRemaining <= 0) std::cout << "STEP_DONE\n";
+        if (forcedStep) Inspector::pollWatches(); // before STEP_DONE, so a step's changes arrive with it
+        if (forcedStep && Inspector::stepsRemaining <= 0) Inspector::print("STEP_DONE\n");
 #endif
 
 #ifdef ENABLE_CUSTOM_EXTENSIONS
