@@ -453,8 +453,12 @@ void Renderer_GL::drawBox(int w, int h, int x, int y, uint8_t colorR, uint8_t co
 }
 
 void Renderer_GL::setEdgeSmoothing(bool enabled) {
+#ifdef GL_MULTISAMPLE
     if (enabled) glEnable(GL_MULTISAMPLE);
     else glDisable(GL_MULTISAMPLE);
+#else
+    (void)enabled;
+#endif
 }
 
 void Renderer_GL::drawRotatedBox(int w, int h, int x, int y, float angleDeg, uint8_t colorR, uint8_t colorG, uint8_t colorB, uint8_t colorA) {
@@ -471,7 +475,8 @@ void Renderer_GL::drawRotatedBox(int w, int h, int x, int y, float angleDeg, uin
     glDisable(GL_TEXTURE_2D);
     glColor4ub(colorR, colorG, colorB, colorA);
     glBegin(GL_QUADS);
-    for (int i = 0; i < 4; ++i) glVertex2f(px[i], py[i]);
+    for (int i = 0; i < 4; ++i)
+        glVertex2f(px[i], py[i]);
     glEnd();
     glEnable(GL_TEXTURE_2D);
 }
