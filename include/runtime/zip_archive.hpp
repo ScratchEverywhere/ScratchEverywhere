@@ -20,7 +20,7 @@ class SE_EXPORT ZipArchive {
     virtual void freeHeap(void *ptr) = 0;
 
     virtual bool extractAll(const std::function<std::string(const std::string &name)> &decide,
-                            const std::function<void(size_t done, size_t total)> &progress = nullptr) = 0;
+                            const std::function<bool(size_t done, size_t total)> &progress = nullptr) = 0;
 };
 
 SE_EXPORT std::unique_ptr<ZipArchive> createZipArchive();

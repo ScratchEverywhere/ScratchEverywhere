@@ -70,6 +70,8 @@ void InputDevice_Win32::getInput() {
         else if (sc == VK_LCONTROL || sc == VK_RCONTROL) keyName = "control";
         else if (sc == VK_SPACE) keyName = "space";
         else if (sc == VK_RETURN) keyName = "enter";
+        else if (sc == VK_TAB) keyName = "tab";
+        else if (sc == VK_ESCAPE) keyName = "escape";
 
         Input::inputKeys.push_back(keyName);
     }

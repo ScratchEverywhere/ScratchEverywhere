@@ -82,6 +82,7 @@ std::pair<bool, bool> Scratch::stepScratchProject(ScriptThread &monitorDisplayTh
         PauseMenu *pauseMenu = reinterpret_cast<PauseMenu *>(MenuManager::loadedMenus[MenuId::PauseMenu].get());
         Input::getInput();
         Render::renderSprites();
+        if (Input::keyHeldDuration["escape"] == 1) pauseMenu->shouldUnpause = true;
         if (pauseMenu->shouldUnpause) {
             MenuManager::changeMenu(MenuId::Ingame);
             MenuManager::toUnload = MenuId::PauseMenu;
@@ -272,6 +273,7 @@ std::pair<bool, bool> Scratch::stepScratchProject(ScriptThread &monitorDisplayTh
         }
         if (pauseRequested) holdingPauseStart = false;
 #endif
+        pauseRequested = pauseRequested || (browserProject && Input::keyHeldDuration["escape"] == 1);
         pauseRequested = pauseRequested || TouchControls::consumePauseRequest();
         if (pauseRequested) {
             MenuManager::changeMenu(MenuId::PauseMenu);

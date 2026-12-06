@@ -52,6 +52,11 @@ void ProjectSettingsMenu::build(UI::Builder &b) {
 #else
     constexpr bool collisionDefault = true;
 #endif
+#if defined(__PC__) || defined(__SWITCH__) || defined(__WIIU__) || defined(__PS4__) // TODO: maybe add more platforms?
+    const bool unpackDefault = projectPath.size() >= 4 && projectPath.compare(projectPath.size() - 4, 4, ".sb3") == 0;
+#else
+    const bool unpackDefault = false;
+#endif
 #if defined(__NDS__) || defined(GAMECUBE) || defined(__PSP__) || defined(__XBOX__)
     constexpr bool ramDefault = false;
 #else
@@ -96,9 +101,9 @@ void ProjectSettingsMenu::build(UI::Builder &b) {
                                               .hAlign = UI::Align::Center,
                                               .vAlign = UI::Align::Center,
                                               .style = UI::StyleId::Button,
-                                              .onClick = [&] {
+                                              .onClick = [&, unpackDefault] {
                                                   SettingsManager::addRecentProject(projectPath);
-                                                  if (isToggled("unpack")) {
+                                                  if (isToggled("unpack", unpackDefault)) {
                                                       MenuManager::unloadMenu(MenuId::UnpackMenu);
                                                       MenuManager::loadedMenus[MenuId::UnpackMenu] = std::make_unique<UnpackMenu>(projectPath);
                                                       MenuManager::changeMenu(MenuId::UnpackMenu);
@@ -144,7 +149,7 @@ void ProjectSettingsMenu::build(UI::Builder &b) {
                                 toggle(b, "bottomScreen", "ui.settings.bottom", false);
 #endif
 
-                                toggle(b, "unpack", "ui.settings.unpack", false);
+                                toggle(b, "unpack", "ui.settings.unpack", unpackDefault);
 
                                 dropdown(b, "runtime", "ui.settings.runtime", getRuntimeBackends(), runtimeDefault);
 
@@ -154,7 +159,7 @@ void ProjectSettingsMenu::build(UI::Builder &b) {
 
                                 toggle(b, "warpTimer", "ui.settings.warp", true);
 
-                                if (!isToggled("unpack"))
+                                if (!isToggled("unpack", unpackDefault))
                                     toggle(b, "sb3InRam", "ui.settings.keepProjectInRam", ramDefault);
                             });
               });

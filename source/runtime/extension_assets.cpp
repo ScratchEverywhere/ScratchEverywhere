@@ -39,7 +39,7 @@ class OverlayZipArchive : public ZipArchive {
     }
 
     bool extractAll(const std::function<std::string(const std::string &name)> &decide,
-                    const std::function<void(size_t done, size_t total)> &progress = nullptr) override { return inner_->extractAll(decide, progress); }
+                    const std::function<bool(size_t done, size_t total)> &progress = nullptr) override { return inner_->extractAll(decide, progress); }
 
   private:
     std::unique_ptr<ZipArchive> inner_;

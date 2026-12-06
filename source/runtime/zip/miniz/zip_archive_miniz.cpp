@@ -90,12 +90,12 @@ class MinizZipArchive : public ZipArchive {
     }
 
     bool extractAll(const std::function<std::string(const std::string &)> &decide,
-                    const std::function<void(size_t, size_t)> &progress = nullptr) override {
+                    const std::function<bool(size_t, size_t)> &progress = nullptr) override {
         if (!opened) return false;
         mz_uint numFiles = mz_zip_reader_get_num_files(&archive);
-        if (progress) progress(0, numFiles);
+        if (progress && !progress(0, numFiles)) return false;
         for (mz_uint i = 0; i < numFiles; i++) {
-            if (progress) progress(i, numFiles);
+            if (progress && !progress(i, numFiles)) return false;
             mz_zip_archive_file_stat st;
             if (!mz_zip_reader_file_stat(&archive, i, &st)) continue;
 
