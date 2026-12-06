@@ -528,9 +528,11 @@ sejson::Mut Unzip::getSetting(const std::string &settingName) {
         std::string folder = filePath;
         while (!folder.empty() && folder.back() == '/')
             folder.pop_back();
+        const std::string name = folder.substr(folder.find_last_of('/') + 1);
         std::ifstream file(folder + ".sb3.json");
+        if (!file.is_open()) file.open(OS::getScratchFolderLocation() + name + ".sb3.json");
         if (!file.is_open()) {
-            Log::logWarning("Project settings file not found: " + folder + ".sb3.json");
+            Log::logWarning("Project settings file not found for unpacked project: " + folder);
             return sejson::Mut();
         }
         content.assign((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
