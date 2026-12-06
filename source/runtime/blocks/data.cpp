@@ -112,7 +112,8 @@ SCRATCH_BYTECODE_BLOCK(data, setvariableto) {
         }
     }
 
-    compiler.compileInput(block, "VALUE", varKind);
+    if (varKind == BytecodeStackKind::Number) compiler.compileInputKeepNaN(block, "VALUE", varKind);
+    else compiler.compileInput(block, "VALUE", varKind);
 
     BytecodeIndex slot = compiler.variableSlot(varId);
     switch (varKind) {

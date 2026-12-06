@@ -15,7 +15,7 @@
 using BytecodeIndex = uint32_t;
 inline constexpr BytecodeIndex invalidBytecodeIndex = std::numeric_limits<BytecodeIndex>::max();
 
-inline constexpr uint16_t bytecodeCacheVersion = 10;
+inline constexpr uint16_t bytecodeCacheVersion = 11;
 
 inline constexpr std::size_t MAX_CALL_DEPTH = 10000;
 inline constexpr unsigned int BYTECODE_MAX_LIST_ITEMS = 200000;
@@ -308,6 +308,7 @@ enum class BytecodeMathOp : uint8_t {
     Log,
     Exp,
     Pow10,
+    NanToZero,
 };
 
 enum class BytecodeCompareKind : uint8_t {
