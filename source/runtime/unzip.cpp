@@ -491,6 +491,13 @@ bool Unzip::extractProject(const std::string &zipPath, const std::string &destFo
     return true;
 }
 
+std::string Unzip::unpackedFolderFor(const std::string &projectPath) {
+    std::string name = projectPath.size() >= 4 ? projectPath.substr(0, projectPath.size() - 4) : projectPath;
+    while (!name.empty() && (name.back() == ' ' || name.back() == '.'))
+        name.pop_back();
+    return OS::getScratchFolderLocation() + "cache/" + name;
+}
+
 bool Unzip::deleteProjectFolder(const std::string &directory) {
 #if !defined(__XBOX__)
     struct stat st;

@@ -12,7 +12,7 @@ ProjectSettingsMenu::ProjectSettingsMenu(const std::string &projectPath) {
     this->projectPath = projectPath;
     fileSize = FileSystem::formatFilesize(FileSystem::getFileSize(OS::getScratchFolderLocation() + projectPath));
 
-    const std::string unpackedPath = OS::getScratchFolderLocation() + "cache/" + projectPath.substr(0, projectPath.size() - 4);
+    const std::string unpackedPath = Unzip::unpackedFolderFor(projectPath);
     hasUnpackedCopy = FileSystem::fileExists(unpackedPath) &&
                       !FileSystem::fileExists(unpackedPath + "/.unpacking") &&
                       FileSystem::fileModifiedTime(OS::getScratchFolderLocation() + projectPath) <= FileSystem::fileModifiedTime(unpackedPath);

@@ -1,7 +1,7 @@
 #pragma once
-#include <se_json.hpp>
 #include <functional>
 #include <se_export.hpp>
+#include <se_json.hpp>
 
 #include <iosfwd>
 #include <memory>
@@ -100,6 +100,7 @@ class SE_EXPORT Unzip {
     static bool extractProject(const std::string &zipPath, const std::string &destFolder,
                                const std::function<bool(size_t done, size_t total)> &progress = nullptr);
     static bool deleteProjectFolder(const std::string &directory);
+    static std::string unpackedFolderFor(const std::string &projectPath);
     static sejson::Mut getSetting(const std::string &settingName);
 
     static ProjectFormat detectFormat(const std::string &path);

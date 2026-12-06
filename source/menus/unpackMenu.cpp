@@ -65,8 +65,7 @@ UnpackMenu::UnpackMenu(const std::string &projectPath) {
     MenuManager::canChangeTabs = false;
     this->projectPath = projectPath;
 
-    const std::string projectName = projectPath.substr(0, projectPath.size() - 4);
-    unpackedPath = OS::getScratchFolderLocation() + "cache/" + projectName;
+    unpackedPath = Unzip::unpackedFolderFor(projectPath);
 
     task.sb3Path = OS::getScratchFolderLocation() + projectPath;
     task.unpackedPath = unpackedPath;
