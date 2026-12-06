@@ -391,8 +391,8 @@ bool ZipProjectLoader::load(std::istream *file) {
     const auto runtimeSetting = Unzip::getSetting("runtime");
     const auto useBytecodeSetting = Unzip::getSetting("useBytecode");
     Scratch::useJit = false;
-    if (runtimeSetting.is_string()) {
-        const std::string runtime = runtimeSetting.get<std::string>();
+    if (!Scratch::runtimeOverride.empty() || runtimeSetting.is_string()) {
+        const std::string runtime = !Scratch::runtimeOverride.empty() ? Scratch::runtimeOverride : runtimeSetting.get<std::string>();
         Scratch::useBytecode = runtime != "interpreter";
         Scratch::useJit = runtime == "jit";
     } else if (useBytecodeSetting.is_null()) {

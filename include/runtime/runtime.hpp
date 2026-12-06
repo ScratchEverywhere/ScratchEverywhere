@@ -144,6 +144,7 @@ class SE_EXPORT Scratch {
     static bool sb3InRam;
     static bool useBytecode;
     static bool useJit;
+    static std::string runtimeOverride;
     static bool bytecodeCacheTooNew;
 
     static double counter;

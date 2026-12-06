@@ -342,6 +342,13 @@ int main(int argc, char **argv) {
             enableInspector = true;
         } else if (arg == "--unpack-to" && i + 1 < argc) {
             unpackToDest = argv[++i];
+        } else if (arg == "--runtime" && i + 1 < argc) {
+            const std::string runtime = argv[++i];
+            if (runtime == "jit" || runtime == "bytecode" || runtime == "interpreter") {
+                Scratch::runtimeOverride = runtime;
+            } else {
+                Log::logCritical("--runtime must be one of: jit, bytecode, interpreter", true);
+            }
         } else if (arg == "--replay" && i + 1 < argc) {
             replayFile = argv[++i];
         } else if (arg == "--replay-id" && i + 1 < argc) {
