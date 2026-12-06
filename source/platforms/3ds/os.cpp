@@ -1,4 +1,5 @@
 #include <3ds.h>
+#include <array>
 #include <iomanip>
 #include <iostream>
 #include <log.hpp>
