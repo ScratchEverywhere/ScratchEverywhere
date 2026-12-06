@@ -850,6 +850,7 @@ endif()
 
 if(SE_INSPECTOR)
     target_compile_definitions(se-interface INTERFACE ENABLE_INSPECTOR)
+    cl_add_dep(se-interface replxx)
 endif()
 
 if(SE_HAS_TOUCH)
