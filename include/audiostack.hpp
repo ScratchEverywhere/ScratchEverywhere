@@ -127,7 +127,7 @@ class SE_EXPORT SoundStream {
   private:
     bool seekToSeconds(double seconds);
     double pendingStartSeconds = 0.0;
-#ifndef __NDS__
+#if defined(__GCC_ATOMIC_LLONG_LOCK_FREE) && __GCC_ATOMIC_LLONG_LOCK_FREE == 2 && !defined(__NDS__)
     std::atomic<uint64_t> framesDecoded{0};
 #else
     volatile uint64_t framesDecoded = 0;
