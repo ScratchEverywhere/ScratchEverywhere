@@ -1,31 +1,60 @@
 name: Wii Nightly Build
 
 on:
-  push:
+  pull_request:
     paths:
       - CMakeLists.txt
-      - cmake/platforms/wii.cmake
-      - cmake/renderers/sdl2.cmake
-      - cmake/windowing/sdl2.cmake
-      - cmake/audio/sdl2.cmake
-      - cmake/deps/*
-      - source/runtime/**
-      - source/renderers/sdl2/**
-      - source/windowing/sdl2/**
+      - cmake/*
+      - cmake/recipes/**
+      - cmake/jit/**
+      - cmake/tls/**
+      - cmake/mbedtls/**
+      - cmake/modules/**
+      - cmake/cpack/**
+      - cmake/patches/mbedtls.patch
+      - cmake/patches/plutovg.patch
+      - cmake/patches/sljit.patch
+      - cmake/sljit/sljitConfigPre.h
+      - cmake/sljit/se_exec_arena.h
+      - include/**
+      - external-include/**
       - source/*
+      - source/runtime/**
       - source/menus/**
-      - source/platforms/
+      - source/net/**
+      - source/ui/**
+      - gfx/icon.png
+      - gfx/logo_se.png
+      - gfx/menu/**
+      - gfx/ingame/**
+      - gfx/translations/**
+      - gfx/js/**
+      - romfs/**
+      - .dockerignore
+      - cmake/platforms/wii.cmake
       - source/platforms/wii/**
+      - cmake/renderers/sdl1.cmake
+      - source/renderers/sdl1/**
+      - cmake/renderers/sdl2.cmake
+      - source/renderers/sdl2/**
+      - cmake/windowing/sdl1.cmake
+      - source/windowing/sdl1/**
+      - cmake/windowing/sdl2.cmake
+      - source/windowing/sdl2/**
+      - cmake/audio/sdl1.cmake
+      - source/audio/sdl1/**
+      - cmake/audio/sdl2.cmake
       - source/audio/sdl2/**
       - gfx/wii/**
-      - gfx/menu/**
-      - include/**
-      - .github/workflows/nightly-wii.yml
+      - cmake/sljit/se_exec_ogc.c
       - docker/Dockerfile.wii
-    branches:
-      - main
-  pull_request:
+      - .github/workflows/nightly-wii.yml
+  workflow_call:
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('pr-{0}-wii', github.event.pull_request.number) || format('run-{0}-wii', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   nightly:

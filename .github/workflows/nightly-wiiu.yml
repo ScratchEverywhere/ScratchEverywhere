@@ -1,32 +1,60 @@
 name: Wii U Nightly Build
 
 on:
-  push:
+  pull_request:
     paths:
       - CMakeLists.txt
-      - cmake/platforms/wiiu.cmake
-      - cmake/renderers/sdl2.cmake
-      - cmake/windowing/sdl2.cmake
-      - cmake/audio/sdl2.cmake
-      - cmake/deps/*
-      - source/runtime/**
-      - source/renderers/sdl2/**
-      - source/windowing/sdl2/**
-      - source/*
-      - source/menus/**
-      - source/platforms/
-      - source/platforms/wiiu/**
-      - source/audio/sdl2/**
-      - gfx/wiiu/**
-      - gfx/menu/**
+      - cmake/*
+      - cmake/recipes/**
+      - cmake/jit/**
+      - cmake/tls/**
+      - cmake/mbedtls/**
+      - cmake/modules/**
+      - cmake/cpack/**
+      - cmake/patches/mbedtls.patch
+      - cmake/patches/plutovg.patch
+      - cmake/patches/sljit.patch
+      - cmake/sljit/sljitConfigPre.h
+      - cmake/sljit/se_exec_arena.h
       - include/**
-      - .github/workflows/nightly-wiiu.yml
+      - external-include/**
+      - source/*
+      - source/runtime/**
+      - source/menus/**
+      - source/net/**
+      - source/ui/**
+      - gfx/icon.png
+      - gfx/logo_se.png
+      - gfx/menu/**
+      - gfx/ingame/**
+      - gfx/translations/**
+      - gfx/js/**
+      - romfs/**
+      - .dockerignore
+      - cmake/platforms/wiiu.cmake
+      - source/platforms/wiiu/**
+      - cmake/renderers/sdl2.cmake
+      - source/renderers/sdl2/**
+      - cmake/renderers/gx2.cmake
+      - source/renderers/gx2/**
+      - cmake/windowing/sdl2.cmake
+      - source/windowing/sdl2/**
+      - cmake/windowing/wiiu.cmake
+      - source/windowing/wiiu/**
+      - cmake/audio/sdl2.cmake
+      - source/audio/sdl2/**
+      - cmake/audio/wiiu.cmake
+      - source/audio/wiiu/**
+      - gfx/wiiu/**
+      - cmake/sljit/se_exec_wiiu.c
       - docker/Dockerfile.wiiu
-      - source/main.cpp
-    branches:
-      - main
-  pull_request:
+      - .github/workflows/nightly-wiiu.yml
+  workflow_call:
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('pr-{0}-wiiu', github.event.pull_request.number) || format('run-{0}-wiiu', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   nightly:

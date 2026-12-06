@@ -8,6 +8,7 @@
 #define SE_VERSION_STRING "@SE_APP_VERSION@"
 
 #define SE_GIT_COMMIT_HASH "@SE_GIT_COMMIT_HASH@"
+#define SE_GIT_COMMIT_DATE "@SE_GIT_COMMIT_DATE@"
 #define SE_GIT_DIRTY @SE_GIT_DIRTY@
 
 #define SE_VERSION_TYPE_RELEASE 0
@@ -19,5 +20,5 @@
 
 #define SE_VERSION_TYPE @SE_VERSION_TYPE@
 
-// The display string (version number for releases, commit hash for nightly, empty for dev)
+// The display string (version number for releases, commit hash and date for nightly, empty for dev)
 #define SE_VERSION_DISPLAY "@SE_VERSION_DISPLAY@"

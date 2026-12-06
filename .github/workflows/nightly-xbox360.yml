@@ -1,20 +1,54 @@
 name: Xbox 360 Nightly Build
 on:
-  push:
-    branches: [main]
+  pull_request:
     paths:
       - CMakeLists.txt
-      - cmake/**
-      - source/**
+      - cmake/*
+      - cmake/recipes/**
+      - cmake/jit/**
+      - cmake/tls/**
+      - cmake/mbedtls/**
+      - cmake/modules/**
+      - cmake/cpack/**
+      - cmake/patches/mbedtls.patch
+      - cmake/patches/plutovg.patch
+      - cmake/patches/sljit.patch
+      - cmake/sljit/sljitConfigPre.h
+      - cmake/sljit/se_exec_arena.h
       - include/**
-      - gfx/**
-      - romfs/**
       - external-include/**
-      - docker/Dockerfile.xbox360
+      - source/*
+      - source/runtime/**
+      - source/menus/**
+      - source/net/**
+      - source/ui/**
+      - gfx/icon.png
+      - gfx/logo_se.png
+      - gfx/menu/**
+      - gfx/ingame/**
+      - gfx/translations/**
+      - gfx/js/**
+      - romfs/**
       - .dockerignore
+      - cmake/platforms/xbox360.cmake
+      - source/platforms/xbox360/**
+      - cmake/renderers/xbox360.cmake
+      - source/renderers/xbox360/**
+      - cmake/windowing/xbox360.cmake
+      - source/windowing/xbox360/**
+      - cmake/audio/xbox360.cmake
+      - source/audio/xbox360/**
+      - cmake/sljit/se_exec_xbox360.c
+      - cmake/sljit/se_jit_pool_xbox360.S
+      - docker/Dockerfile.xbox360
       - .github/workflows/nightly-xbox360.yml
-  pull_request:
+  workflow_call:
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('pr-{0}-xbox360', github.event.pull_request.number) || format('run-{0}-xbox360', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 jobs:

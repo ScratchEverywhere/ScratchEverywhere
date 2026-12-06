@@ -1,61 +1,96 @@
 name: PC Nightly Build
 
 on:
-  push:
+  pull_request:
     paths:
       - CMakeLists.txt
-      - cmake/platforms/pc.cmake
-      - cmake/renderers/sdl2.cmake
-      - cmake/windowing/sdl2.cmake
-      - cmake/audio/sdl2.cmake
-      - cmake/renderers/sdl1.cmake
-      - cmake/windowing/sdl1.cmake
-      - cmake/audio/sdl1.cmake
-      - cmake/renderers/opengl.cmake
-      - cmake/windowing/glfw.cmake
-      - cmake/rendering/gdi.cmake
-      - cmake/rendering/d3d9.cmake
-      - cmake/windowing/win32.cmake
-      - cmake/audio/winmm.cmake
-      - cmake/audio/libpulse.cmake
-      - cmake/deps/*
-      - source/runtime/**
-      - source/platforms/
-      - source/platforms/pc/**
-      - source/renderers/gdi/**
-      - source/windowing/win32/**
-      - source/audio/winmm/**
-      - source/renderers/sdl1/**
-      - source/windowing/sdl1/**
-      - source/audio/sdl1/**
-      - source/renderers/sdl2/**
-      - source/windowing/sdl2/**
-      - source/renderers/sdl3/**
-      - source/windowing/sdl3/**
-      - source/audio/sdl2/**
-      - source/audio/sdl3/**
-      - source/renderers/opengl/**
-      - source/renderers/opengl_core/**
-      - source/renderers/d3d9/**
-      - source/windowing/glfw/**
-      - source/renderers/headless/**
-      - source/audio/headless/**
-      - source/windowing/headless/**
-      - source/*
-      - source/menus/**
-      - gfx/menu/**
-      - gfx/linux/**
-      - gfx/macOS/**
-      - scripts/macos/**
+      - cmake/*
+      - cmake/recipes/**
+      - cmake/jit/**
+      - cmake/tls/**
+      - cmake/mbedtls/**
+      - cmake/modules/**
+      - cmake/cpack/**
+      - cmake/patches/mbedtls.patch
+      - cmake/patches/plutovg.patch
+      - cmake/patches/sljit.patch
+      - cmake/sljit/sljitConfigPre.h
+      - cmake/sljit/se_exec_arena.h
       - include/**
-      - .github/workflows/nightly-pc.yml
+      - external-include/**
+      - source/*
+      - source/runtime/**
+      - source/menus/**
+      - source/net/**
+      - source/ui/**
+      - gfx/icon.png
+      - gfx/logo_se.png
+      - gfx/menu/**
+      - gfx/ingame/**
+      - gfx/translations/**
+      - gfx/js/**
+      - romfs/**
+      - .dockerignore
+      - cmake/platforms/pc.cmake
+      - source/platforms/pc/**
+      - cmake/renderers/d3d9.cmake
+      - source/renderers/d3d9/**
+      - cmake/renderers/gdi.cmake
+      - source/renderers/gdi/**
+      - cmake/renderers/headless.cmake
+      - source/renderers/headless/**
+      - cmake/renderers/opengl.cmake
+      - source/renderers/opengl/**
+      - cmake/renderers/opengl_core.cmake
+      - source/renderers/opengl_core/**
+      - cmake/renderers/sdl1.cmake
+      - source/renderers/sdl1/**
+      - cmake/renderers/sdl2.cmake
+      - source/renderers/sdl2/**
+      - cmake/renderers/sdl3.cmake
+      - source/renderers/sdl3/**
+      - cmake/windowing/glfw.cmake
+      - source/windowing/glfw/**
+      - cmake/windowing/headless.cmake
+      - source/windowing/headless/**
+      - cmake/windowing/sdl1.cmake
+      - source/windowing/sdl1/**
+      - cmake/windowing/sdl2.cmake
+      - source/windowing/sdl2/**
+      - cmake/windowing/sdl3.cmake
+      - source/windowing/sdl3/**
+      - cmake/windowing/win32.cmake
+      - source/windowing/win32/**
+      - cmake/audio/headless.cmake
+      - source/audio/headless/**
+      - cmake/audio/libpulse.cmake
+      - source/audio/libpulse/**
+      - cmake/audio/sdl1.cmake
+      - source/audio/sdl1/**
+      - cmake/audio/sdl2.cmake
+      - source/audio/sdl2/**
+      - cmake/audio/sdl3.cmake
+      - source/audio/sdl3/**
+      - cmake/audio/winmm.cmake
+      - source/audio/winmm/**
+      - gfx/linux/**
+      - gfx/windows/**
+      - gfx/macOS/**
+      - source/windowing/*
+      - scripts/macos/**
+      - cmake/patches/sdl2-macos-gpu.patch
+      - docker/macos-build.sh
+      - docker/windows-llvm.sh
       - docker/Dockerfile.linux
       - docker/Dockerfile.windows
       - docker/Dockerfile.macos
-    branches:
-      - main
-  pull_request:
+      - .github/workflows/nightly-pc.yml
+  workflow_call:
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('pr-{0}-pc', github.event.pull_request.number) || format('run-{0}-pc', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   linux:
