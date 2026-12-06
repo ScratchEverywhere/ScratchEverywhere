@@ -16,6 +16,7 @@ endif()
 
 if(APPLE)
     enable_language(OBJC)
+    enable_language(OBJCXX)
 endif()
 
 # error C7555: use of designated initializers requires at least '/std:c++20'
@@ -27,6 +28,9 @@ else()
 endif()
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS ON)
+set(CMAKE_OBJCXX_STANDARD ${CMAKE_CXX_STANDARD})
+set(CMAKE_OBJCXX_STANDARD_REQUIRED ON)
+set(CMAKE_OBJCXX_EXTENSIONS ON)
 
 set(CMAKE_POLICY_VERSION_MINIMUM 3.5) # Fixes a few dependencies using old cmake_minimum_required() versions
 
@@ -279,7 +283,7 @@ if(SE_FLATLAND OR SE_RENDERER STREQUAL "flatland")
 	set(SE_AUDIO_ENGINE flatland)
 endif()
 if(NOT DEFINED SE_RENDERER_PRIORITY)
-    set(SE_RENDERER_PRIORITY "all" "d3d9" "opengl_core" "xbox" "gx2" "sdl2" "sdl3" "opengl" "gdi" "sdl1" "citro2d" "gl2d" "headless")
+    set(SE_RENDERER_PRIORITY "all" "metal" "d3d9" "opengl_core" "xbox" "gx2" "sdl2" "sdl3" "opengl" "gdi" "sdl1" "citro2d" "gl2d" "headless")
 endif()
 set_preferred_cache_var(SE_RENDERER "${SE_RENDERER_PRIORITY}" "${SE_RENDERER_VALID_OPTIONS}" "Select the desired renderer backend.")
 
@@ -542,9 +546,18 @@ foreach(DIR IN LISTS ABSOLUTE_SOURCES)
         ${DIR}/*.cpp
         ${DIR}/*.c
         ${DIR}/*.cc
+        ${DIR}/*.mm
     )
     list(APPEND SOURCE_FILES ${DIR_SOURCES})
 endforeach()
+
+if(APPLE)
+    set(SE_OBJCXX_FILES ${SOURCE_FILES})
+    list(FILTER SE_OBJCXX_FILES INCLUDE REGEX ".*\\.mm$")
+    if(SE_OBJCXX_FILES)
+        set_source_files_properties(${SE_OBJCXX_FILES} PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    endif()
+endif()
 
 if(NOT SE_PLATFORM MATCHES "^(xbox|xbox360)$")
     list(FILTER SOURCE_FILES EXCLUDE REGEX ".*/source/runtime/udp_trace\\.cpp$")

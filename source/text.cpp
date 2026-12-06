@@ -47,6 +47,9 @@
 #if defined(RENDERER_D3D9)
 #include <renderers/d3d9/text_d3d9.hpp>
 #endif
+#ifdef RENDERER_METAL
+#include <renderers/metal/text_metal.hpp>
+#endif
 #ifdef RENDERER_HEADLESS
 #include <renderers/headless/text_headless.hpp>
 #endif
@@ -109,6 +112,10 @@ std::unique_ptr<TextObject> createTextObject(std::string txt, double posX, doubl
 #ifdef RENDERER_D3D9
     case Renderers::D3D9:
         return std::make_unique<TextObjectD3D9>(txt, posX, posY, fontPath);
+#endif
+#ifdef RENDERER_METAL
+    case Renderers::Metal:
+        return std::make_unique<TextObjectMetal>(txt, posX, posY, fontPath);
 #endif
 #ifdef RENDERER_HEADLESS
     case Renderers::Headless:

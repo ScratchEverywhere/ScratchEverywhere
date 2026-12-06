@@ -1,9 +1,9 @@
 #pragma once
-#include <optional>
 #include "nonstd/expected.hpp"
 #include <cmath>
 #include <input.hpp>
 #include <math.hpp>
+#include <optional>
 #include <runtime.hpp>
 #include <se_export.hpp>
 #include <speech_manager.hpp>
@@ -38,6 +38,7 @@ inline const std::vector<std::pair<double, double>> &penCircleUnitTable(unsigned
 // note: this is in priority order, so keep that in mind.
 // also make sure the order is the same between Renderers and RendererNames
 enum class SE_EXPORT Renderers : uint8_t {
+    Metal,
     D3D9,
     OpenGLCore,
     OpenGL,
@@ -56,6 +57,7 @@ enum class SE_EXPORT Renderers : uint8_t {
 };
 
 constexpr std::array RendererNames = {
+    "Metal",
     "Direct3D 9",
     "OpenGL Core",
     "OpenGL Legacy",
