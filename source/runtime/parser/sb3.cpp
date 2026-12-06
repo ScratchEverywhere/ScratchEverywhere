@@ -442,7 +442,10 @@ Sprite *Parser::loadSpriteSb3(const nlohmann::json &target, bool useBytecodeCach
             if (useBytecodeCache) BytecodeCache::processSprite(newSprite, static_cast<uint32_t>(blockOrdinalBase), static_cast<uint32_t>(Scratch::blocks.size()));
             else compileBytecode(newSprite);
         }
+        if (useBytecodeCache) BytecodeCache::captureSprite(newSprite, static_cast<uint32_t>(blockOrdinalBase), static_cast<uint32_t>(Scratch::blocks.size()));
         clearSpriteBlockOpcodes(newSprite);
+    } else if (useBytecodeCache) {
+        BytecodeCache::captureSprite(newSprite, static_cast<uint32_t>(blockOrdinalBase), static_cast<uint32_t>(Scratch::blocks.size()));
     }
 
     return newSprite;
@@ -455,15 +458,16 @@ void Parser::loadSpritesSb3(const nlohmann::json &json) {
     int spriteAmount = spritesData.size();
     Scratch::sprites.reserve(spriteAmount);
 
+    BytecodeCache::beginLoadSession();
+
     Image::clearProjectFonts();
     if (json.contains("customFonts") && json["customFonts"].is_array()) {
         for (const auto &font : json["customFonts"]) {
             if (font.value("system", false) || !font.contains("md5ext") || !font.contains("family")) continue;
             Image::registerProjectFont(font["family"].get<std::string>(), font["md5ext"].get<std::string>());
+            BytecodeCache::noteProjectFont(font["family"].get<std::string>(), font["md5ext"].get<std::string>());
         }
     }
-
-    BytecodeCache::beginLoadSession();
 
     if (Scratch::useBytecode) {
         std::unordered_set<std::string> assetNames;
@@ -485,7 +489,6 @@ void Parser::loadSpritesSb3(const nlohmann::json &json) {
     }
 
     BytecodeCompiler::clearReservedLiterals();
-    BytecodeCache::endLoadSession();
 
 #ifdef SE_BYTECODE_STATS
     logBytecodeAnalysis();
@@ -563,6 +566,8 @@ void Parser::loadSpritesSb3(const nlohmann::json &json) {
         Input::applyControls(Unzip::filePath + ".json");
         Parser::log("Loaded " + std::to_string(Scratch::sprites.size()) + " sprites.");
     }
+
+    BytecodeCache::endLoadSession();
 }
 
 void Parser::loadAdvancedProjectSettingsSb3(const nlohmann::json &json) {
@@ -613,7 +618,10 @@ void Parser::loadAdvancedProjectSettingsSb3(const nlohmann::json &json) {
         }
 
         config = nlohmann::json::parse(cleaned_json, nullptr, false);
-        if (!config.is_discarded()) break;
+        if (!config.is_discarded()) {
+            BytecodeCache::noteStageConfig(text);
+            break;
+        }
     }
     // set advanced project settings properties
     bool infClones = false;
