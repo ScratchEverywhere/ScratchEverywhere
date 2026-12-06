@@ -30,6 +30,9 @@ struct SE_EXPORT Parser {
     static void loadSprites(const nlohmann::json &json, ProjectFormat format = ProjectFormat::SB3);
     static bool loadExtensions(const nlohmann::json &json);
 
+    static void loadAdvancedProjectSettingsSb3(const nlohmann::json &json);
+    static void clearSpriteBlockOpcodes(Sprite *sprite);
+
     static void compileBytecode(Sprite *sprite);
     static bool relinkBytecode(Sprite *sprite, BytecodeChunk &&chunk, uint32_t blockOrdinalBase, uint32_t blockOrdinalEnd);
 
@@ -47,9 +50,7 @@ struct SE_EXPORT Parser {
     static void loadInputsSb3(Block &block, Sprite *newSprite, const std::string &blockKey, const nlohmann::json &blockDatas, int indent);
     static void setSubstackSb3(Block *startBlock, Block *stopBlock = nullptr);
 
-    static void loadAdvancedProjectSettingsSb3(const nlohmann::json &json);
     static void resolveVariableTypes(Sprite *sprite);
-    static void clearSpriteBlockOpcodes(Sprite *sprite);
 
     static void loadSpritesSb2(const nlohmann::json &json);
     static void parseSb2Scripts(Sprite *sprite, const nlohmann::json &object);
