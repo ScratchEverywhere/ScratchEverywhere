@@ -28,6 +28,7 @@
   "ui.settings.penMode": "Accurate Pen",
   "ui.settings.collisionMode": "Accurate Collision",
   "ui.settings.accurate": "Accurate",
+  "ui.settings.svg": "High Quality SVGs",
   "ui.settings.fast": "Fast",
   "ui.settings.on": "ON",
   "ui.settings.off": "OFF",

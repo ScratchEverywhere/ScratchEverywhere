@@ -29,6 +29,7 @@
   "ui.settings.collisionMode": "Accurate Collision",
   "ui.settings.accurate": "Accurate",
   "ui.settings.fast": "Fast",
+  "ui.settings.svg": "High Quality SVGs",
   "ui.settings.on": "ON",
   "ui.settings.off": "OFF",
   "ui.settings.fps": "Show FPS",

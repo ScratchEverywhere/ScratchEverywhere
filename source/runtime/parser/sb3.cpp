@@ -681,6 +681,11 @@ void Parser::loadAdvancedProjectSettingsSb3(const sejson::Value &json) {
         } else Scratch::accurateCollision = true;
     } else Scratch::accurateCollision = accurateCollision.get<bool>();
 
+    auto highQualitySvgs = Unzip::getSetting("highQualitySvgs");
+    if (highQualitySvgs.is_null()) {
+        Scratch::highQualitySvgs = true;
+    } else Scratch::highQualitySvgs = highQualitySvgs.get<bool>();
+
     auto debugVars = Unzip::getSetting("debugVars");
     if (!debugVars.is_null() && debugVars.get<bool>())
         Scratch::debugVars = true;

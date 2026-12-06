@@ -67,6 +67,11 @@ void ProjectSettingsMenu::build(UI::Builder &b) {
 #else
     constexpr bool ramDefault = true;
 #endif
+#if defined(__NDS__) || defined(__OGC__) || defined(__3DS__) || defined(__PSP__)
+    constexpr bool svgDefault = false;
+#else
+    constexpr bool svgDefault = true;
+#endif
 
 #if defined(__NDS__) || defined(GAMECUBE) || defined(__PSP__)
     const std::string runtimeDefault = "interpreter";
@@ -157,6 +162,8 @@ void ProjectSettingsMenu::build(UI::Builder &b) {
                                 toggle(b, "unpack", hasUnpackedCopy ? "ui.settings.useUnpacked" : "ui.settings.unpack", unpackDefault);
 
                                 dropdown(b, "runtime", "ui.settings.runtime", getRuntimeBackends(), runtimeDefault);
+
+                                toggle(b, "highQualitySvgs", "ui.settings.svg", unpackDefault);
 
                                 toggle(b, "accuratePen", "ui.settings.penMode", true);
 

@@ -106,6 +106,7 @@ bool Scratch::useBytecode = true;
 bool Scratch::useJit = false;
 std::string Scratch::runtimeOverride;
 bool Scratch::bytecodeCacheTooNew = false;
+bool Scratch::highQualitySvgs = true;
 
 Timer Scratch::fpsTimer(false);
 

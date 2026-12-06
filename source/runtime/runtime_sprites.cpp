@@ -171,7 +171,8 @@ void Scratch::setStageSize(int width, int height) {
     Render::cleanupPen();
     Render::initPen();
     Render::setRenderScale();
-    for (Sprite *sprite : sprites) sprite->renderInfo.forceUpdate = true;
+    for (Sprite *sprite : sprites)
+        sprite->renderInfo.forceUpdate = true;
     forceRedraw = true;
 }
 
@@ -187,7 +188,8 @@ void Scratch::setHighQualityPen(bool enabled) {
     Render::cleanupPen();
     Render::initPen();
     Render::setRenderScale();
-    for (Sprite *sprite : sprites) sprite->renderInfo.forceUpdate = true;
+    for (Sprite *sprite : sprites)
+        sprite->renderInfo.forceUpdate = true;
     forceRedraw = true;
 }
 
@@ -196,7 +198,8 @@ void Scratch::setSize(Sprite *sprite, double requestedPercent) {
 
     if (!Scratch::fencing) {
         sprite->size = requestedPercent;
-        Render::resizeSVGs(sprite);
+        if (Scratch::highQualitySvgs)
+            Render::resizeSVGs(sprite);
         return;
     }
 
@@ -222,7 +225,8 @@ void Scratch::setSize(Sprite *sprite, double requestedPercent) {
     }
 
     sprite->size = std::clamp(requestedPercent / 100.0, minScale, maxScale) * 100.0;
-    Render::resizeSVGs(sprite);
+    if (Scratch::highQualitySvgs)
+        Render::resizeSVGs(sprite);
     if (sprite->visible) Scratch::forceRedraw = true;
 }
 

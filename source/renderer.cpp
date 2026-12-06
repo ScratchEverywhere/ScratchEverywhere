@@ -629,9 +629,10 @@ void Render::setRenderScale() {
 }
 
 void Render::resizeSVGs() {
-    for (auto &sprite : Scratch::sprites) {
-        resizeSVGs(sprite);
-    }
+    if (Scratch::highQualitySvgs)
+        for (auto &sprite : Scratch::sprites) {
+            resizeSVGs(sprite);
+        }
 }
 
 void Render::resizeSVGs(Sprite *sprite) {
