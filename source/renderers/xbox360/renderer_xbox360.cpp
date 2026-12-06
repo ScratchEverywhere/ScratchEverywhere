@@ -14,6 +14,7 @@
 #include <cstring>
 #include <input.hpp>
 #include <log.hpp>
+#include <new>
 #include <os.hpp>
 #include <renderer_xbox360.hpp>
 #include <runtime/color.hpp>
@@ -82,6 +83,7 @@ Renderer_Xbox360::~Renderer_Xbox360() {
     }
     destroySpeechManager();
     releasePen();
+    releaseUi();
     xbox360GpuStateCache().reset();
     if (frameClocks_) {
         if (NT_SUCCESS(timedGpuWait(xsdk_gpu_fence(), 5000))) {
@@ -180,6 +182,7 @@ void Renderer_Xbox360::beginFrame(int, int r, int g, int b) {
                  std::to_string(getHeight()) + ")");
     }
     clipEnabled_ = false;
+    edgeSmoothing_ = false;
     background_ = 0xFF000000u | (uint32_t(std::clamp(r, 0, 255)) << 16) |
                   (uint32_t(std::clamp(g, 0, 255)) << 8) | uint32_t(std::clamp(b, 0, 255));
     xsdk_gpu_set_target(getWidth(), getHeight());
@@ -282,7 +285,98 @@ void Renderer_Xbox360::clearClip() {
     clipEnabled_ = false;
     applyClip();
 }
+void Renderer_Xbox360::initUi() {
+    if (uiVertices_) return;
+    try {
+        if (!NT_SUCCESS(xsdk_shader_load(&uiVert_, pen_vert.container, pen_vert.container_bytes)) ||
+            !NT_SUCCESS(xsdk_shader_load(&uiFrag_, pen_frag.container, pen_frag.container_bytes)))
+            throw std::runtime_error("Xbox 360 UI shader load failed");
+        XsdkVertexElement layout[2]{};
+        layout[0].usage = XSDK_USAGE_POSITION;
+        layout[0].format = XSDK_VERTEX_FLOAT4;
+        layout[1].usage = XSDK_USAGE_COLOR;
+        layout[1].format = XSDK_VERTEX_FLOAT4;
+        layout[1].offset_bytes = 16;
+        const uint32_t stride = sizeof(xbox360_ui::Vertex);
+        if (!NT_SUCCESS(xsdk_shader_set_vertex_layout(&uiVert_, layout, 2, &stride)))
+            throw std::runtime_error("Xbox 360 UI vertex layout failed");
+        XsdkBlend blend{};
+        blend.color_source = XSDK_BLEND_SRC_ALPHA;
+        blend.color_dest = XSDK_BLEND_ONE_MINUS_SRC_ALPHA;
+        blend.alpha_source = XSDK_BLEND_ONE;
+        blend.alpha_dest = XSDK_BLEND_ONE_MINUS_SRC_ALPHA;
+        blend.color_op = blend.alpha_op = XSDK_BLEND_OP_ADD;
+        blend.write_mask = XSDK_WRITE_ALL;
+        xsdk_gpu_blend_state(&uiBlend_, &blend);
+        XsdkDepthStencil depth{};
+        xsdk_gpu_depth_stencil_state(&uiDepth_, &depth);
+        XsdkRaster raster{};
+        raster.cull = XSDK_CULL_NONE;
+        xsdk_gpu_raster_state(&uiRaster_, &raster);
+        uiVertices_ = xsdk_gpu_alloc(kUiSlots * kUiMaxVertices * stride);
+        if (!uiVertices_) throw std::bad_alloc();
+    } catch (...) {
+        xsdk_gpu_free(uiVertices_);
+        uiVertices_ = nullptr;
+        xsdk_shader_free(&uiFrag_);
+        xsdk_shader_free(&uiVert_);
+        throw;
+    }
+}
+void Renderer_Xbox360::releaseUi() {
+    if (!uiVertices_) return;
+    if (!NT_SUCCESS(timedGpuWait(xsdk_gpu_fence(), 5000))) {
+        Log::logError("UI GPU wait failed; retaining resources until title termination");
+        return;
+    }
+    xbox360GpuStateCache().invalidateShaders();
+    xsdk_gpu_free(uiVertices_);
+    uiVertices_ = nullptr;
+    xsdk_shader_free(&uiFrag_);
+    xsdk_shader_free(&uiVert_);
+}
+void Renderer_Xbox360::drawUiMesh(const std::vector<xbox360_ui::Vertex> &vertices) {
+    if (!hasFrameBegan) throw std::logic_error("Xbox 360 UI drawing requires beginFrame");
+    if (vertices.empty()) return;
+    if (vertices.size() > kUiMaxVertices) throw std::length_error("Xbox 360 UI mesh exceeds vertex capacity");
+    initUi();
+    if (uiUsed_[uiSlot_] && !xsdk_gpu_fence_done(uiFences_[uiSlot_]) && !NT_SUCCESS(timedGpuWait(uiFences_[uiSlot_], 5000)))
+        throw std::runtime_error("Xbox 360 UI vertex ring fence timed out");
+    const size_t bytes = vertices.size() * sizeof(xbox360_ui::Vertex);
+    volatile uint32_t *slot = uiVertices_ + uiSlot_ * kUiMaxVertices * (sizeof(xbox360_ui::Vertex) / 4);
+    for (size_t i = 0; i < bytes / 4; ++i) {
+        uint32_t word;
+        memcpy(&word, reinterpret_cast<const uint8_t *>(vertices.data()) + i * 4, 4);
+        slot[i] = word;
+    }
+    __asm__ volatile("sync" ::: "memory");
+    xsdk_gpu_invalidate(xsdk_gpu_address(slot), bytes);
+    auto &cache = xbox360GpuStateCache();
+    cache.bindShaders(&uiVert_, &uiFrag_);
+    cache.bindBlend(&uiBlend_);
+    cache.bindDepthStencil(&uiDepth_);
+    cache.bindRaster(&uiRaster_);
+    applyClip();
+    xsdk_gpu_set_vertices(0, xsdk_gpu_address(slot), uint32_t(bytes));
+    xsdk_gpu_draw(XSDK_PRIMITIVE_TRIANGLE_LIST, uint32_t(vertices.size()));
+    ++xbox360GpuStats().drawCalls;
+    uiFences_[uiSlot_] = xsdk_gpu_fence();
+    uiUsed_[uiSlot_] = true;
+    uiSlot_ = (uiSlot_ + 1) % kUiSlots;
+}
+void Renderer_Xbox360::setEdgeSmoothing(bool enabled) {
+    edgeSmoothing_ = enabled;
+}
+void Renderer_Xbox360::drawRotatedBox(int w, int h, int x, int y, float angleDeg, uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
+    if (w <= 0 || h <= 0 || a == 0) return;
+    drawUiMesh(xbox360_ui::mesh(xbox360_ui::outline(w, h, x, y, {}, angleDeg), getWidth(), getHeight(), r, g, b, a, edgeSmoothing_));
+}
 void Renderer_Xbox360::drawBox(int w, int h, int x, int y, uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
+    if (edgeSmoothing_ && w > 0 && h > 0) {
+        // Preserve the integer-centered bounds of the existing box API.
+        drawUiMesh(xbox360_ui::mesh(xbox360_ui::outline(w, h, x + (w % 2) * 0.5f, y + (h % 2) * 0.5f, {}), getWidth(), getHeight(), r, g, b, a, true));
+        return;
+    }
     fillRect(x - w / 2, y - h / 2, w, h, r, g, b, a);
 }
 int Renderer_Xbox360::getWidth() { return targetWidth_ > 0 ? targetWidth_ : surface_->getWidth(); }
@@ -477,6 +571,11 @@ void Renderer_Xbox360::destroySpeechManager() {
 }
 void Renderer_Xbox360::drawRoundedBox(int w, int h, int x, int y, const CornerRadii &radii, uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
     if (w <= 0 || h <= 0) return;
+    if (edgeSmoothing_) {
+        const std::array<float, 4> corners = {float(radii.topLeft), float(radii.topRight), float(radii.bottomRight), float(radii.bottomLeft)};
+        drawUiMesh(xbox360_ui::mesh(xbox360_ui::outline(w, h, x + (w % 2) * 0.5f, y + (h % 2) * 0.5f, corners), getWidth(), getHeight(), r, g, b, a, true));
+        return;
+    }
     const int boxLeft = x - w / 2;
     const int boxTop = y - h / 2;
     if (radii.isZero()) {

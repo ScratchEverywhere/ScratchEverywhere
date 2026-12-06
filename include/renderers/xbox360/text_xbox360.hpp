@@ -99,7 +99,7 @@ class TextObjectXbox360 final : public TextObjectBase {
         return TextObjectBase::getSize();
     }
     void render(int xPos, int yPos) override {
-        if (!std::isfinite(scale) || scale <= 0 || text.empty()) return;
+        if (!std::isfinite(scale) || !std::isfinite(rotation) || scale <= 0 || text.empty()) return;
         if (!Render::getGlobalRenderer() || !Render::getGlobalRenderer()->hasFrameBegan || !fontAtlas || !fontAtlas->isValid()) return;
         syncLayout();
         FontGeneration &gen = touchGeneration();
@@ -109,6 +109,18 @@ class TextObjectXbox360 final : public TextObjectBase {
         p.scale = glyphScale;
         p.x = xPos - (centerAligned ? layoutWidth / 2 : 0) + originX_ * glyphScale;
         p.y = yPos - (centerAligned ? layoutHeight / 2 : 0) + originY_ * glyphScale;
+        if (rotation != 0) {
+            // The cached texture includes padding; rotate around the logical text
+            // block, rather than that texture's (potentially asymmetric) center.
+            const float drawX = xPos - (centerAligned ? layoutWidth / 2 : 0);
+            const float drawY = yPos - (centerAligned ? layoutHeight / 2 : 0);
+            const BlockRotation rot = blockRotation(drawX, drawY);
+            p.x += width_ * glyphScale * 0.5f;
+            p.y += height_ * glyphScale * 0.5f;
+            rot.apply(p.x, p.y);
+            p.centered = true;
+            p.rotation = rotation * (3.14159265358979323846f / 180.0f);
+        }
         texture_->render(p, width_, height_, Render::getWidth(), Render::getHeight());
     }
 };

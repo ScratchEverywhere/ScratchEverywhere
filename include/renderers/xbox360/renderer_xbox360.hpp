@@ -1,5 +1,6 @@
 #pragma once
 #include "nonstd/expected.hpp"
+#include "ui_geometry_xbox360.hpp"
 #include <renderer.hpp>
 #include <se_export.hpp>
 
@@ -21,6 +22,20 @@ class SE_EXPORT Renderer_Xbox360 final : public Renderer {
     bool clipEnabled_ = false;
     int clipX_ = 0, clipY_ = 0, clipWidth_ = 0, clipHeight_ = 0;
     void applyClip();
+    bool edgeSmoothing_ = false;
+    XsdkShader uiVert_{}, uiFrag_{};
+    XsdkBlendState uiBlend_{};
+    XsdkDepthStencilState uiDepth_{};
+    XsdkRasterState uiRaster_{};
+    static constexpr size_t kUiSlots = 8;
+    static constexpr size_t kUiMaxVertices = 1024;
+    volatile uint32_t *uiVertices_ = nullptr;
+    uint32_t uiFences_[kUiSlots]{};
+    bool uiUsed_[kUiSlots]{};
+    size_t uiSlot_ = 0;
+    void initUi();
+    void releaseUi();
+    void drawUiMesh(const std::vector<xbox360_ui::Vertex> &vertices);
 
     struct PenVertex {
         float x, y, z, w;
@@ -101,6 +116,8 @@ class SE_EXPORT Renderer_Xbox360 final : public Renderer {
     void renderPenLayer() override;
 
     void drawBox(int w, int h, int x, int y, uint8_t colorR = 0, uint8_t colorG = 0, uint8_t colorB = 0, uint8_t colorA = 255) override;
+    void setEdgeSmoothing(bool enabled) override;
+    void drawRotatedBox(int w, int h, int x, int y, float angleDeg, uint8_t colorR = 0, uint8_t colorG = 0, uint8_t colorB = 0, uint8_t colorA = 255) override;
     void drawRoundedBox(int w, int h, int x, int y, const CornerRadii &radii, uint8_t colorR = 0, uint8_t colorG = 0, uint8_t colorB = 0, uint8_t colorA = 255) override;
 
     bool appShouldRun() override;
