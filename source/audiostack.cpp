@@ -161,8 +161,40 @@ void SoundStream::commonInit() {
 #endif
 }
 
+bool SoundStream::seekToSeconds(double seconds) {
+#ifdef ENABLE_AUDIO
+    if (seconds <= 0.0 || rate <= 0) return false;
+    const uint64_t frame = static_cast<uint64_t>(seconds * rate);
+    bool ok = false;
+    if (this->type == SoundStreamWAV) {
+        ok = drwav_seek_to_pcm_frame(&this->wav, frame) != 0;
+#if !defined(NO_MP3)
+    } else if (this->type == SoundStreamMP3) {
+        ok = drmp3_seek_to_pcm_frame(&this->mp3, frame) != 0;
+#endif
+#if !defined(NO_VORBIS)
+    } else if (this->type == SoundStreamVorbis) {
+        ok = stb_vorbis_seek(this->vorbis, static_cast<unsigned int>(frame)) != 0;
+#endif
+    }
+    if (ok) framesDecoded = frame;
+    return ok;
+#else
+    (void)seconds;
+    return false;
+#endif
+}
+
+double SoundStream::positionSeconds() const {
+    return rate > 0 ? static_cast<double>(framesDecoded) / rate : 0.0;
+}
+
 void SoundStream::prepareResampler() {
 #ifdef ENABLE_AUDIO
+    if (pendingStartSeconds > 0.0) {
+        seekToSeconds(pendingStartSeconds);
+        pendingStartSeconds = 0.0;
+    }
     if (channels <= 0 || rate <= 0) return;
     // Scratch pitch spans roughly -360..+360, i.e. 1/8x..8x. Pre-size for one audio
     // chunk at the upper bound so vector growth never happens in requestSound().
@@ -362,8 +394,9 @@ nonstd::expected<void, std::string> SoundStream::init(std::string path, bool cac
     return nonstd::make_unexpected("Audio not enabled.");
 }
 
-SoundStream::SoundStream(std::string path, bool cached, bool on_disk) {
+SoundStream::SoundStream(std::string path, bool cached, bool on_disk, double startSeconds) {
     this->buffer = nullptr;
+    this->pendingStartSeconds = startSeconds;
     auto potentialError = init(path, cached, on_disk);
     if (!potentialError.has_value()) error = potentialError.error();
 }
@@ -474,19 +507,22 @@ SoundStream::~SoundStream() {
 
 int SoundStream::read(float *output, int frames) {
 #ifdef ENABLE_AUDIO
+    int got = 0;
     if (this->type == SoundStreamStream) {
         return this->callback(this, output, frames);
     } else if (this->type == SoundStreamWAV) {
-        return drwav_read_pcm_frames_f32(&this->wav, frames, output);
+        got = static_cast<int>(drwav_read_pcm_frames_f32(&this->wav, frames, output));
 #if !defined(NO_MP3)
     } else if (this->type == SoundStreamMP3) {
-        return drmp3_read_pcm_frames_f32(&this->mp3, frames, output);
+        got = static_cast<int>(drmp3_read_pcm_frames_f32(&this->mp3, frames, output));
 #endif
 #if !defined(NO_VORBIS)
     } else if (this->type == SoundStreamVorbis) {
-        return stb_vorbis_get_samples_float_interleaved(this->vorbis, this->channels, output, frames * this->channels);
+        got = stb_vorbis_get_samples_float_interleaved(this->vorbis, this->channels, output, frames * this->channels);
 #endif
     }
+    if (got > 0) framesDecoded = framesDecoded + static_cast<uint64_t>(got);
+    return got;
 #endif
     return 0;
 }
@@ -589,7 +625,8 @@ void convertSf2ChunksBigEndian(uint8_t *buf, size_t pos, size_t end) {
         if (id == "RIFF" || id == "LIST") {
             if (sz >= 4) convertSf2ChunksBigEndian(buf, dataPos + 4, dataEnd);
         } else if (id == "smpl") {
-            for (size_t off = dataPos; off + 2 <= dataEnd; off += 2) sf2Swap16(buf + off);
+            for (size_t off = dataPos; off + 2 <= dataEnd; off += 2)
+                sf2Swap16(buf + off);
         } else if (id == "phdr") {
             for (size_t off = dataPos; off + 38 <= dataEnd; off += 38) {
                 sf2Swap16(buf + off + 20);
@@ -606,7 +643,8 @@ void convertSf2ChunksBigEndian(uint8_t *buf, size_t pos, size_t end) {
             }
         } else if (id == "pmod" || id == "imod") {
             for (size_t off = dataPos; off + 10 <= dataEnd; off += 10) {
-                for (size_t fld = 0; fld < 10; fld += 2) sf2Swap16(buf + off + fld);
+                for (size_t fld = 0; fld < 10; fld += 2)
+                    sf2Swap16(buf + off + fld);
             }
         } else if (id == "pgen" || id == "igen") {
             for (size_t off = dataPos; off + 4 <= dataEnd; off += 4) {
@@ -616,7 +654,8 @@ void convertSf2ChunksBigEndian(uint8_t *buf, size_t pos, size_t end) {
                 if (oper != 43 && oper != 44) sf2Swap16(buf + off + 2);
             }
         } else if (id == "inst") {
-            for (size_t off = dataPos; off + 22 <= dataEnd; off += 22) sf2Swap16(buf + off + 20);
+            for (size_t off = dataPos; off + 22 <= dataEnd; off += 22)
+                sf2Swap16(buf + off + 20);
         } else if (id == "shdr") {
             for (size_t off = dataPos; off + 46 <= dataEnd; off += 46) {
                 sf2Swap32(buf + off + 20);
@@ -986,6 +1025,17 @@ void Mixer::setSoundVolume(std::string name, float volume) {
     e->second->config.volume = volume;
     END;
 #endif
+}
+
+double Mixer::getSoundPosition(std::string name) {
+#ifdef ENABLE_AUDIO
+    double seconds = 0.0;
+    FIND({});
+    seconds = e->second->positionSeconds();
+    END;
+    return seconds;
+#endif
+    return 0.0;
 }
 
 float Mixer::getSoundVolume(std::string name) {

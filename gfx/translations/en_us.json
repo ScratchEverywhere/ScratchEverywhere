@@ -1,4 +1,5 @@
 {
+  "splash.christmas": "Merry Swizzmas!",
   "ui.menu.controls": "Controls",
   "ui.menu.paused": "Project Paused",
   "ui.menu.settings": "Global Settings",
@@ -40,6 +41,7 @@
   "ui.settings.path": "Custom Project Path",
   "ui.settings.changePath": "Change Project Path",
   "ui.settings.music": "Menu Music",
+  "ui.settings.seasonal": "Seasonal Features",
   "ui.settings.cache": "Clear Cache",
   "ui.settings.language": "Language",
   "ui.settings.safeArea": "Set Screen Safe Area",

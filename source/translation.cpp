@@ -6,6 +6,7 @@
 #include <map>
 #include <nlohmann/json.hpp>
 #include <random>
+#include <seasonal.hpp>
 #include <sstream>
 
 #ifdef USE_BUNDLE
@@ -135,6 +136,10 @@ const std::string TranslationManager::getSplashText() {
     std::uniform_int_distribution<size_t> dist(0, splashTexts.size() - 1);
 
     std::string splash = splashTexts[dist(rng)];
+
+    if (Seasonal::isChristmas() && std::uniform_int_distribution<int>(0, 9)(rng) == 0) {
+        splash = getTranslation("splash.christmas");
+    }
 
     // Replace {PlatformName} and {UserName} placeholders with actual values
     const std::string platformPlaceholder = "{PlatformName}";

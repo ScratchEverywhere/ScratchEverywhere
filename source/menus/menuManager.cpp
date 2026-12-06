@@ -16,8 +16,13 @@
 #include "types.hpp"
 #include <audio.hpp>
 #include <audiostack.hpp>
+#include <cstdio>
+#include <downloader.hpp>
+#include <filesystem.hpp>
 #include <log.hpp>
 #include <memory>
+#include <os.hpp>
+#include <seasonal.hpp>
 #include <unzip.hpp>
 
 bool MenuManager::isProjectLoaded = false;
@@ -32,17 +37,60 @@ UI::Builder MenuManager::builder = {};
 std::unique_ptr<UI::Pool> MenuManager::elements;
 
 #ifdef __NDS__
-static const std::string musicPath = "gfx/nds/mm_ds.wav";
+static const std::string defaultMusicPath = "gfx/nds/mm_ds.wav";
 #else
-static const std::string musicPath = "gfx/menu/mm_splash.ogg";
+static const std::string defaultMusicPath = "gfx/menu/mm_splash.ogg";
 #endif
+
+#if defined(ENABLE_AUDIO) && defined(ENABLE_DOWNLOAD) && !defined(NO_VORBIS) && !defined(__NDS__)
+#define SE_SEASONAL_MUSIC
+static const std::string seasonalMusicUrl = "https://odysea.us.to/assets/audio/se_mm_seasonal.ogg";
+#endif
+
+static std::string musicPath = defaultMusicPath;
+static bool musicOnDisk = false;
+static double seasonalStartSeconds = 0.0; // where the stream started next should begin (only set right after switching tracks)
+
+#ifdef SE_SEASONAL_MUSIC
+static std::string seasonalMusicFile() { return OS::getScratchFolderLocation() + "assets/mm_seasonal.ogg"; }
+static bool seasonalDownloadStarted = false;
+#endif
+
+static void useDefaultMusic() {
+    musicPath = defaultMusicPath;
+    musicOnDisk = false;
+}
 
 void MenuManager::initMenuMusic() {
 #ifdef ENABLE_AUDIO
     menuMusicFailed = false;
+    useDefaultMusic();
+
+#ifdef SE_SEASONAL_MUSIC
+    if (Seasonal::isChristmas()) {
+        const std::string file = seasonalMusicFile();
+        if (FileSystem::fileExists(file)) {
+            musicPath = file;
+            musicOnDisk = true;
+        } else if (!seasonalDownloadStarted && DownloadManager::init()) {
+            seasonalDownloadStarted = true;
+            DownloadManager::addDownload(seasonalMusicUrl, file + ".part");
+        }
+    }
+#endif
+
     auto settings = SettingsManager::getConfigSettings();
     if (!(settings != nullptr && settings.contains("MenuMusic") && settings["MenuMusic"].is_boolean() && !settings["MenuMusic"].get<bool>())) {
-        SoundStream *strm = new SoundStream(musicPath);
+        SoundStream *strm = new SoundStream(musicPath, false, musicOnDisk);
+        if (strm->error.has_value() && musicOnDisk) {
+            Log::log(strm->error.value());
+            delete strm;
+#ifdef SE_SEASONAL_MUSIC
+            std::remove(seasonalMusicFile().c_str());
+#endif
+            useDefaultMusic();
+            strm = new SoundStream(musicPath);
+        }
         if (strm->error.has_value()) {
             Log::log(strm->error.value());
             delete strm;
@@ -60,12 +108,42 @@ void MenuManager::deinitMenuMusic() {
 
 void MenuManager::tickMenuMusic() {
 #ifdef ENABLE_AUDIO
+#ifdef SE_SEASONAL_MUSIC
+    if (seasonalDownloadStarted && !menuMusicFailed) {
+        const std::string file = seasonalMusicFile();
+        if (const auto item = DownloadManager::getDownloaded(seasonalMusicUrl)) {
+            seasonalDownloadStarted = false;
+            DownloadManager::removeFromMemory(seasonalMusicUrl);
+            if (item->success) {
+                FileSystem::renameFile(file + ".part", file);
+                if (FileSystem::fileExists(file)) {
+                    seasonalStartSeconds = Mixer::getSoundPosition(musicPath);
+                    Mixer::stopSound(musicPath);
+                    musicPath = file;
+                    musicOnDisk = true;
+                }
+            } else {
+                Log::log("Seasonal menu music unavailable: " + item->error);
+                std::remove((file + ".part").c_str());
+            }
+        }
+    }
+#endif
     if (!menuMusicFailed && !Mixer::isSoundPlaying(musicPath)) {
-        SoundStream *strm = new SoundStream(musicPath);
+        const double startSeconds = seasonalStartSeconds;
+        seasonalStartSeconds = 0.0;
+        SoundStream *strm = new SoundStream(musicPath, false, musicOnDisk, startSeconds);
         if (strm->error.has_value()) {
             Log::log(strm->error.value());
             delete strm;
-            menuMusicFailed = true;
+            if (musicOnDisk) {
+#ifdef SE_SEASONAL_MUSIC
+                std::remove(seasonalMusicFile().c_str());
+#endif
+                useDefaultMusic();
+            } else {
+                menuMusicFailed = true;
+            }
         } else
             Mixer::setAutoClean(musicPath, true);
     }

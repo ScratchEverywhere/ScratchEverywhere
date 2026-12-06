@@ -249,6 +249,8 @@ void GlobalSettingsMenu::build(UI::Builder &b) {
                                     else MenuManager::deinitMenuMusic();
                                 });
 
+                                toggle(b, "SeasonalFeatures", "ui.settings.seasonal", true);
+
                                 if (OS::getScratchFolderLocation() != OS::getConfigFolderLocation()) {
                                     toggle(b, "UseProjectsPath", "ui.settings.path", false);
                                     if (isToggled("UseProjectsPath")) {
