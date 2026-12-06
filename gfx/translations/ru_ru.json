@@ -48,7 +48,7 @@
   "version.prefix.releaseCanidate": "Кандидат на релиз",
   "version.prefix.nightly": "Ночная",
   "version.prefix.dev": "Dev. сборка",
-  "ui.loading.caching": "Кеширую картики...",
+  "ui.loading.caching": "Кеширую картинки...",
   "ui.settings.discord": "Статус в Discord",
   "ui.settings.onScreenControls": "Экранное управление",
   "ui.settings.auto": "Авто",
@@ -76,5 +76,12 @@
   "ui.popup.jsRemote": "Этот проект хочет скачать и использовать следующее кол-во JavaScript расширений из {hosts}: {count}. Разрешайте это, только если доверяете этим адресам.",
   "ui.popup.ok": "Ок",
   "ui.safeArea.directions": "Настрой безопасную зону так, чтобы все фигуры были полностью видны.",
-  "ui.settings.safeArea": "Настроить безопасную зону экрана"
+  "ui.settings.safeArea": "Настроить безопасную зону экрана",
+  "splash.christmas": "С наступающим!",
+  "ui.action.cancel": "Отмена",
+  "ui.settings.useUnpacked": "Исп. распак. проект",
+  "ui.menu.recentlyPlayed": "Недавние",
+  "ui.settings.svg": "SVG в высоком качестве",
+  "ui.settings.sharpvox": "Использовать SharpVox для TTS",
+  "ui.settings.seasonal": "Сезонные функции"
 }
