@@ -1,1 +1,1 @@
-source/renderers/sdl2/stdout-wiiu.cpp
+source/platforms/wiiu/stdout-wiiu.cpp
