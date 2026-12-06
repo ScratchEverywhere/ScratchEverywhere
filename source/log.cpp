@@ -28,6 +28,7 @@
 #ifdef SE_XBOX_TRACE_LOG_HOST
 #include <lwip/inet.h>
 #include <lwip/sockets.h>
+#include <runtime/udp_trace.hpp>
 #endif
 #include <xboxkrnl/xboxkrnl.h>
 #endif
@@ -143,6 +144,9 @@ void Log::closeNetworkTrace() {
     LeaveCriticalSection(&log_cs);
 #endif
 }
+
+void Log::pollNetworkTrace() {
+}
 static inline void com1_puts(const char *str) {
     while (*str) {
         if (*str == '\n') {
@@ -192,11 +196,10 @@ static void xbox_append_log(const char *prefix, const std::string &msg) {
 #ifdef SE_XBOX_TRACE_LOG_HOST
     if (trace_socket >= 0) {
         // Keep datagrams small and never make logging wait for a receiver.
-        char packet[1024];
-        const int size = snprintf(packet, sizeof(packet), "<SE-UDP seq=%u tick=%lu> %s %s",
-                                  trace_sequence++, GetTickCount(), prefix ? prefix : "", msg.c_str());
-        if (size > 0) {
-            const size_t length = static_cast<size_t>(size) < sizeof(packet) ? static_cast<size_t>(size) : sizeof(packet) - 1;
+        char packet[se::telemetry::kUdpTraceMaxPacketBuffer];
+        size_t length = 0;
+        if (se::telemetry::formatUdpTracePacket(
+                packet, sizeof(packet), trace_sequence++, GetTickCount(), prefix ? prefix : "", msg.c_str(), &length)) {
             (void)lwip_sendto(trace_socket, packet, length, MSG_DONTWAIT,
                               reinterpret_cast<const sockaddr *>(&trace_destination), sizeof(trace_destination));
         }

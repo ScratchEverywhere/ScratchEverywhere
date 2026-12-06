@@ -478,7 +478,13 @@ bool Unzip::deleteProjectFolder(const std::string &directory) {
 #if !defined(__XBOX__)
     struct stat st;
     if (stat(directory.c_str(), &st) != 0) {
-        Log::logWarning("Directory does not exist: " + directory);
+        const int error = errno;
+        if (error == ENOENT) {
+            // Let the UI remove stale UnpackedGames.json entries as well.
+            Log::log("Unpacked project folder already absent: " + directory);
+            return true;
+        }
+        Log::logWarning("Failed to inspect project folder: " + directory + ", " + std::to_string(error));
         return false;
     }
 

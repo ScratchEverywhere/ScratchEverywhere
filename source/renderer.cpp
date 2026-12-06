@@ -10,6 +10,10 @@
 #include <pixel_snap.hpp>
 #include <touch_controls.hpp>
 
+#ifdef RENDERER_XBOX360
+#include <renderer_xbox360.hpp>
+#endif
+
 #ifdef RENDERER_OPENGL_CORE
 #include "renderer_gl_core.hpp"
 #endif
@@ -107,6 +111,9 @@ const std::vector<std::string> Render::getAvailableRenderers() {
 #ifdef RENDERER_GL2D
     add(Renderers::GL2D);
 #endif
+#ifdef RENDERER_XBOX360
+    add(Renderers::Xbox360);
+#endif
 #ifdef RENDERER_HEADLESS
     add(Renderers::Headless);
 #endif
@@ -176,6 +183,15 @@ bool Render::init() {
 #ifdef RENDERER_D3D9
             Render::currentRenderer = Renderers::D3D9;
             globalRenderer = new Renderer_D3D9;
+            break;
+#else
+            continue;
+#endif
+        }
+        case Renderers::Xbox360: {
+#ifdef RENDERER_XBOX360
+            Render::currentRenderer = Renderers::Xbox360;
+            globalRenderer = new Renderer_Xbox360;
             break;
 #else
             continue;

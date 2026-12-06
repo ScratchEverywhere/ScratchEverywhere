@@ -25,6 +25,9 @@
 #ifdef ENABLE_MENU
 #include <pauseMenu.hpp>
 #endif
+#ifdef __XBOX360__
+#include <windowing/xbox360/window_xbox360.hpp>
+#endif
 
 #ifdef ENABLE_INSPECTOR
 #include <inspector.hpp>
@@ -41,6 +44,9 @@ void Scratch::initializeScratchProject() {
     if (cloudProject) Parser::initCloud();
 #endif
     Scratch::nextProject = false;
+#ifdef __XBOX360__
+    WindowXbox360::clearPauseRequest();
+#endif
 
 #ifdef ENABLE_CACHING
     for (auto &sprite : sprites) {
@@ -71,6 +77,7 @@ std::pair<bool, bool> Scratch::stepScratchProject(ScriptThread &monitorDisplayTh
     }
     if (Replay::replaying()) return Replay::stepFrame();
 #ifdef ENABLE_MENU
+    const bool browserProject = projectType == ProjectType::UNEMBEDDED || (projectType == ProjectType::UNZIPPED && Unzip::UnpackedInSD);
     if (MenuManager::currentMenu == MenuId::PauseMenu) {
         PauseMenu *pauseMenu = reinterpret_cast<PauseMenu *>(MenuManager::loadedMenus[MenuId::PauseMenu].get());
         Input::getInput();
@@ -79,9 +86,19 @@ std::pair<bool, bool> Scratch::stepScratchProject(ScriptThread &monitorDisplayTh
             MenuManager::changeMenu(MenuId::Ingame);
             MenuManager::toUnload = MenuId::PauseMenu;
             UI::Theme::loadIngameFonts();
+#ifdef __XBOX360__
+            WindowXbox360::clearPauseRequest();
+#endif
         }
         return std::make_pair(Render::appShouldRun(), false);
     }
+#ifdef __XBOX360__
+    if (WindowXbox360::consumePauseRequest() && browserProject) {
+        MenuManager::changeMenu(MenuId::PauseMenu);
+        UI::Theme::loadMenuFonts();
+        return std::make_pair(true, false);
+    }
+#endif
 #endif
 
     bool forcedStep = false;
@@ -237,7 +254,9 @@ std::pair<bool, bool> Scratch::stepScratchProject(ScriptThread &monitorDisplayTh
         }
 #ifdef ENABLE_MENU
 
-        const bool browserProject = projectType == ProjectType::UNEMBEDDED || (projectType == ProjectType::UNZIPPED && Unzip::UnpackedInSD);
+#ifdef __XBOX360__
+        bool pauseRequested = false;
+#else
         static Timer pauseHoldTimer(false);
         static bool holdingPauseStart = false;
         bool pauseRequested = false;
@@ -252,6 +271,7 @@ std::pair<bool, bool> Scratch::stepScratchProject(ScriptThread &monitorDisplayTh
             holdingPauseStart = false;
         }
         if (pauseRequested) holdingPauseStart = false;
+#endif
         pauseRequested = pauseRequested || TouchControls::consumePauseRequest();
         if (pauseRequested) {
             MenuManager::changeMenu(MenuId::PauseMenu);

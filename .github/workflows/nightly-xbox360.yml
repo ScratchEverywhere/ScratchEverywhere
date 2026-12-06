@@ -1,0 +1,43 @@
+name: Xbox 360 Nightly Build
+on:
+  push:
+    branches: [main]
+    paths:
+      - CMakeLists.txt
+      - cmake/**
+      - source/**
+      - include/**
+      - gfx/**
+      - romfs/**
+      - external-include/**
+      - docker/Dockerfile.xbox360
+      - .dockerignore
+      - .github/workflows/nightly-xbox360.yml
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  nightly:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      - name: Build and Export
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          file: docker/Dockerfile.xbox360
+          target: exporter
+          cache-from: type=gha,scope=xbox360-xsdk-9e6de98-gcc15.3.0
+          cache-to: type=gha,mode=max,scope=xbox360-xsdk-9e6de98-gcc15.3.0
+          outputs: type=local,dest=dist-xbox360
+      - name: Upload Artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: github.event_name != 'pull_request'
+        with:
+          name: Scratch Everywhere! Xbox 360 Nightly
+          path: dist-xbox360/
+          if-no-files-found: error

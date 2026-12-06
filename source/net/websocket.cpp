@@ -6,6 +6,7 @@
 #include <net/stream.hpp>
 #include <socket.hpp>
 #include <thread.hpp>
+#include <timer.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -173,14 +174,26 @@ bool WebSocket::connect(const std::string &urlStr, const std::vector<std::string
     }
 
     std::string response;
+    Timer handshakeTimer;
     while (response.size() < 8192 && (response.size() < 4 || response.compare(response.size() - 4, 4, "\r\n\r\n") != 0)) {
         char c;
-        if (state->stream.read(&c, 1, timeoutMs) != 1) {
+        const uint64_t elapsed = handshakeTimer.getTimeMs();
+        if (timeoutMs <= 0 || elapsed >= (uint64_t)timeoutMs) {
+            state->error = "WebSocket handshake timed out";
+            close();
+            return false;
+        }
+        if (state->stream.read(&c, 1, timeoutMs - (int)elapsed) != 1) {
             state->error = "Connection closed during handshake";
             close();
             return false;
         }
         response += c;
+    }
+    if (response.size() < 4 || response.compare(response.size() - 4, 4, "\r\n\r\n") != 0) {
+        state->error = "WebSocket handshake headers too large";
+        close();
+        return false;
     }
 
     std::string statusLine = response.substr(0, response.find("\r\n"));

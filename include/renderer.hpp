@@ -48,6 +48,7 @@ enum class SE_EXPORT Renderers : uint8_t {
     GL2D,
     SDL1,
     GDI,
+    Xbox360,
     Headless,
     Flatland,
     _count,
@@ -65,6 +66,7 @@ constexpr std::array RendererNames = {
     "GL2D",
     "SDL1",
     "GDI",
+    "Xbox 360",
     "Headless",
     "Flatland"};
 
