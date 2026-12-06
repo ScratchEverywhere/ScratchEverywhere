@@ -2,6 +2,7 @@
 #include "os.hpp"
 #include "settings.hpp"
 #include <algorithm>
+#include <ctime>
 #include <fstream>
 #include <map>
 #include <nlohmann/json.hpp>
