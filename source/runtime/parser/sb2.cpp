@@ -78,12 +78,13 @@ void addLiteralField(Block &block, const std::string &name, const std::string &v
     block.fieldMap[name] = &block.fields.back().second;
 }
 
-Block *parseSb2Block(const nlohmann::json &sb2block, Sprite *sprite);
+Block *parseSb2Block(const sejson::Value &sb2block, Sprite *sprite);
 
-Block *buildSb2BlockChain(const nlohmann::json &blockList, Sprite *sprite, Block *parentBlock) {
+Block *buildSb2BlockChain(const sejson::Value &blockList, Sprite *sprite, Block *parentBlock, size_t startIndex = 0) {
     Block *first = nullptr;
     Block *prev = nullptr;
-    for (const auto &sb2block : blockList) {
+    for (size_t i = startIndex; i < blockList.size(); i++) {
+        const sejson::Value sb2block = blockList[i];
         Block *block = parseSb2Block(sb2block, sprite);
         if (!block) continue;
         if (!first) first = block;
@@ -97,7 +98,7 @@ Block *buildSb2BlockChain(const nlohmann::json &blockList, Sprite *sprite, Block
     return first;
 }
 
-void applySb2Field(Block &block, const Sb2ArgSpec &arg, const nlohmann::json &providedArg) {
+void applySb2Field(Block &block, const Sb2ArgSpec &arg, const sejson::Value &providedArg) {
     ParsedField field;
     if (providedArg.is_string()) field.value = providedArg.get<std::string>();
     else if (providedArg.is_number()) field.value = Value::fromJson(providedArg).asString();
@@ -114,7 +115,7 @@ void applySb2Field(Block &block, const Sb2ArgSpec &arg, const nlohmann::json &pr
     block.fieldMap[arg.name] = &block.fields.back().second;
 }
 
-void applySb2Input(Block &block, const Sb2ArgSpec &arg, const nlohmann::json &providedArg, Sprite *sprite) {
+void applySb2Input(Block &block, const Sb2ArgSpec &arg, const sejson::Value &providedArg, Sprite *sprite) {
     ParsedInput input;
 
     if (providedArg.is_array()) {
@@ -160,13 +161,13 @@ void applySb2Input(Block &block, const Sb2ArgSpec &arg, const nlohmann::json &pr
     block.inputMap[arg.name] = &block.inputs.back().second;
 }
 
-void applySb2Args(Block &block, const nlohmann::json &sb2block, const std::vector<Sb2ArgSpec> &argMap, Sprite *sprite, size_t startIndex) {
+void applySb2Args(Block &block, const sejson::Value &sb2block, const std::vector<Sb2ArgSpec> &argMap, Sprite *sprite, size_t startIndex) {
     block.inputs.reserve(block.inputs.size() + argMap.size());
     block.fields.reserve(block.fields.size() + argMap.size());
     for (size_t i = 0; i < argMap.size(); i++) {
         const Sb2ArgSpec &arg = argMap[i];
         size_t argIndex = startIndex + i;
-        nlohmann::json providedArg = argIndex < sb2block.size() ? sb2block[argIndex] : nlohmann::json();
+        const sejson::Value providedArg = sb2block[argIndex]; // a missing view behaves like null
         // Scratch 2 projects can use reporter expressions in list selectors.
         // Preserve those as inputs instead of silently creating an empty field.
         if (arg.kind == Sb2ArgSpec::Kind::Field && arg.name == "LIST" && providedArg.is_array()) {
@@ -176,7 +177,7 @@ void applySb2Args(Block &block, const nlohmann::json &sb2block, const std::vecto
     }
 }
 
-Block *parseSb2Block(const nlohmann::json &sb2block, Sprite *sprite) {
+Block *parseSb2Block(const sejson::Value &sb2block, Sprite *sprite) {
     if (!sb2block.is_array() || sb2block.empty() || !sb2block[0].is_string()) return nullptr;
     const std::string oldOpcode = sb2block[0].get<std::string>();
 
@@ -272,7 +273,7 @@ Block *parseSb2Block(const nlohmann::json &sb2block, Sprite *sprite) {
     return newBlock;
 }
 
-void parseSb2Costumes(Sprite *sprite, const nlohmann::json &object, bool isStage) {
+void parseSb2Costumes(Sprite *sprite, const sejson::Value &object, bool isStage) {
     if (!object.contains("costumes") || !object["costumes"].is_array()) return;
     for (const auto &c : object["costumes"]) {
         Costume costume;
@@ -323,7 +324,7 @@ void parseSb2Costumes(Sprite *sprite, const nlohmann::json &object, bool isStage
     }
 }
 
-void parseSb2Sounds(Sprite *sprite, const nlohmann::json &object) {
+void parseSb2Sounds(Sprite *sprite, const sejson::Value &object) {
     if (!object.contains("sounds") || !object["sounds"].is_array()) return;
     for (const auto &s : object["sounds"]) {
         Sound sound;
@@ -340,7 +341,7 @@ void parseSb2Sounds(Sprite *sprite, const nlohmann::json &object) {
     }
 }
 
-void parseSb2VariablesAndLists(Sprite *sprite, const nlohmann::json &object) {
+void parseSb2VariablesAndLists(Sprite *sprite, const sejson::Value &object) {
     if (object.contains("variables") && object["variables"].is_array()) {
         for (const auto &v : object["variables"]) {
             Variable variable;
@@ -371,7 +372,7 @@ void parseSb2VariablesAndLists(Sprite *sprite, const nlohmann::json &object) {
     }
 }
 
-Sprite *parseSb2Object(const nlohmann::json &object, bool isStage) {
+Sprite *parseSb2Object(const sejson::Value &object, bool isStage) {
     Sprite *sprite = new Sprite();
     sprite->isStage = isStage;
     sprite->isClone = false;
@@ -454,7 +455,7 @@ void loadAdvancedProjectSettingsSb2() {
     Scratch::warpTimer = warpTimer.is_null() || !warpTimer.is_boolean() || warpTimer.get<bool>();
 }
 
-void parseSb2Monitor(const nlohmann::json &watcher, const std::string &stageName) {
+void parseSb2Monitor(const sejson::Value &watcher, const std::string &stageName) {
     std::string cmd;
     std::string param;
 
@@ -475,11 +476,12 @@ void parseSb2Monitor(const nlohmann::json &watcher, const std::string &stageName
     }
     if (spec->opcode.rfind("videoSensing_", 0) == 0) return;
 
-    nlohmann::json fakeBlock = nlohmann::json::array();
-    fakeBlock.push_back(cmd);
-    if (!spec->argMap.empty()) fakeBlock.push_back(param);
+    sejson::Mut fakeBlockJson = sejson::Mut::array();
+    fakeBlockJson.push_back(cmd);
+    if (!spec->argMap.empty()) fakeBlockJson.push_back(param);
+    const sejson::Doc fakeBlock = sejson::Doc::parse(fakeBlockJson.dump());
 
-    Block *block = parseSb2Block(fakeBlock, Scratch::stageSprite);
+    Block *block = parseSb2Block(fakeBlock.root(), Scratch::stageSprite);
     if (!block) return;
 
     Monitor monitor;
@@ -521,20 +523,16 @@ void parseSb2Monitor(const nlohmann::json &watcher, const std::string &stageName
 
 } // namespace
 
-void Parser::parseSb2Scripts(Sprite *sprite, const nlohmann::json &object) {
+void Parser::parseSb2Scripts(Sprite *sprite, const sejson::Value &object) {
     if (!object.contains("scripts") || !object["scripts"].is_array()) return;
 
     size_t blockOrdinalBase = Scratch::blocks.size();
 
     for (const auto &script : object["scripts"]) {
         if (!script.is_array() || script.size() < 3 || !script[2].is_array() || script[2].empty()) continue;
-        const nlohmann::json &blockList = script[2];
-        const nlohmann::json &firstBlock = blockList[0];
+        const sejson::Value blockList = script[2];
+        const sejson::Value firstBlock = blockList[0];
         if (!firstBlock.is_array() || firstBlock.empty() || !firstBlock[0].is_string()) continue;
-
-        nlohmann::json restOfScript = nlohmann::json::array();
-        for (size_t i = 1; i < blockList.size(); i++)
-            restOfScript.push_back(blockList[i]);
 
         if (firstBlock[0].get<std::string>() == "procDef") {
             std::string procCode = (firstBlock.size() > 1 && firstBlock[1].is_string()) ? firstBlock[1].get<std::string>() : "";
@@ -554,7 +552,7 @@ void Parser::parseSb2Scripts(Sprite *sprite, const nlohmann::json &object) {
             }
             definitionBlock->MyBlockWithoutScreenRefresh = firstBlock.size() > 4 && firstBlock[4].is_boolean() && firstBlock[4].get<bool>();
 
-            definitionBlock->nextBlock = buildSb2BlockChain(restOfScript, sprite, nullptr);
+            definitionBlock->nextBlock = buildSb2BlockChain(blockList, sprite, nullptr, 1);
             Parser::setSubstackSb3(definitionBlock);
             continue;
         }
@@ -563,7 +561,7 @@ void Parser::parseSb2Scripts(Sprite *sprite, const nlohmann::json &object) {
         if (!headBlock) continue;
 
         sprite->hats[headBlock->opcode].push_back(headBlock);
-        headBlock->nextBlock = buildSb2BlockChain(restOfScript, sprite, nullptr);
+        headBlock->nextBlock = buildSb2BlockChain(blockList, sprite, nullptr, 1);
         Parser::setSubstackSb3(headBlock);
     }
 
@@ -580,7 +578,7 @@ void Parser::parseSb2Scripts(Sprite *sprite, const nlohmann::json &object) {
     Parser::clearSpriteBlockOpcodes(sprite);
 }
 
-void Parser::loadSpritesSb2(const nlohmann::json &json) {
+void Parser::loadSpritesSb2(const sejson::Value &json) {
     Parser::log("Loading sprites (SB2):");
 
     BytecodeCache::beginLoadSession();
@@ -591,7 +589,7 @@ void Parser::loadSpritesSb2(const nlohmann::json &json) {
     loadAdvancedProjectSettingsSb2();
     Parser::parseSb2Scripts(stageSprite, json);
 
-    std::vector<nlohmann::json> watcherObjects;
+    std::vector<sejson::Value> watcherObjects;
     int spriteIndex = 0;
     if (json.contains("children") && json["children"].is_array()) {
         for (const auto &child : json["children"]) {

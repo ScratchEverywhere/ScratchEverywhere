@@ -1,3 +1,4 @@
+#include <utility>
 #include <extension_assets.hpp>
 #include <jsext/manager.hpp>
 #include <jsext/vm_host.hpp>
@@ -17,7 +18,7 @@
 #include <log.hpp>
 #include <map>
 #include <memory>
-#include <nlohmann/json.hpp>
+#include <se_json.hpp>
 #include <optional>
 #include <os.hpp>
 #include <parser/parser.hpp>
@@ -419,9 +420,10 @@ std::string upperAscii(std::string text) {
     return text;
 }
 
-bool hatFieldsMatch(Block *hat, const nlohmann::json &wanted) {
+bool hatFieldsMatch(Block *hat, const sejson::Value &wanted) {
     if (!wanted.is_object()) return true;
-    for (const auto &[name, value] : wanted.items()) {
+    for (const auto &[nameView, value] : wanted.items()) {
+        const std::string name(nameView);
         const ParsedField *field = Scratch::getField(*hat, name);
         if (!field || upperAscii(field->value) != upperAscii(value.is_string() ? value.get<std::string>() : value.dump())) return false;
     }
@@ -487,9 +489,9 @@ bool networkAllowed(LoadedFile &file) {
     if (const char *forced = std::getenv("SE_JS_NETWORK")) return std::string(forced) == "allow";
     if (sessionNetworkDecision != -1) return sessionNetworkDecision == 1;
 
-    nlohmann::json settings = SettingsManager::getConfigSettings();
+    sejson::Mut settings = SettingsManager::getConfigSettings();
     if (settings.contains("JsExtensionPermissions") && settings["JsExtensionPermissions"].is_object()) {
-        const auto &entry = settings["JsExtensionPermissions"].value(projectKey(), nlohmann::json::object());
+        const sejson::Mut entry = settings.find("JsExtensionPermissions").find(projectKey());
         if (entry.is_object() && entry.value("network", false)) {
             sessionNetworkDecision = 1;
             return true;
@@ -542,7 +544,7 @@ void fetchThreadMain(void *arg) {
 }
 #endif
 
-void startFetch(LoadedFile &file, uint64_t id, const std::string &method, const std::string &url, const nlohmann::json &headers, const std::string &body) {
+void startFetch(LoadedFile &file, uint64_t id, const std::string &method, const std::string &url, const sejson::Value &headers, const std::string &body) {
     auto job = std::make_shared<FetchJob>();
     job->id = id;
     job->method = method;
@@ -603,7 +605,7 @@ void webSocketThreadMain(void *arg) {
     job->finished = true;
 }
 
-void startWebSocket(LoadedFile &file, uint64_t id, const std::string &url, const nlohmann::json &protocols) {
+void startWebSocket(LoadedFile &file, uint64_t id, const std::string &url, const sejson::Value &protocols) {
     auto job = std::make_shared<WebSocketJob>();
     job->id = id;
     job->url = url;
@@ -709,7 +711,8 @@ bool jsext::loadSource(const std::string &source, const std::string &filename) {
             if (const auto *bytes = std::get_if<js::Bytes>(&args[4])) body.assign(bytes->data.begin(), bytes->data.end());
         }
         const double id = std::holds_alternative<double>(args[0]) ? std::get<double>(args[0]) : 0;
-        startFetch(*rawFile, static_cast<uint64_t>(id), str(1), str(2), nlohmann::json::parse(str(3), nullptr, false), body);
+        const sejson::Doc headers = sejson::Doc::parse(str(3));
+        startFetch(*rawFile, static_cast<uint64_t>(id), str(1), str(2), headers.root(), body);
         return std::monostate{};
     });
     file->context.defineNative("__se.fetchAbort", [rawFile](const std::vector<js::Scalar> &args) -> js::Scalar {
@@ -724,7 +727,8 @@ bool jsext::loadSource(const std::string &source, const std::string &filename) {
         if (args.size() < 3 || !std::holds_alternative<double>(args[0])) return std::monostate{};
         const auto *url = std::get_if<std::string>(&args[1]);
         const auto *protocols = std::get_if<std::string>(&args[2]);
-        startWebSocket(*rawFile, static_cast<uint64_t>(std::get<double>(args[0])), url ? *url : std::string(), nlohmann::json::parse(protocols ? *protocols : "[]", nullptr, false));
+        const sejson::Doc protocolList = sejson::Doc::parse(protocols ? *protocols : std::string("[]"));
+        startWebSocket(*rawFile, static_cast<uint64_t>(std::get<double>(args[0])), url ? *url : std::string(), protocolList.root());
         return std::monostate{};
     });
     file->context.defineNative("__se.wsSend", [rawFile](const std::vector<js::Scalar> &args) -> js::Scalar {
@@ -811,7 +815,8 @@ bool jsext::loadSource(const std::string &source, const std::string &filename) {
         return false;
     }
 
-    nlohmann::json info = nlohmann::json::parse(std::get<std::string>(*infoJson), nullptr, false);
+    const sejson::Doc infoDoc = sejson::Doc::parse(std::get<std::string>(*infoJson));
+    const sejson::Value info = infoDoc.root();
     if (!info.is_array() || info.empty()) {
         Log::logError("JS extension '" + filename + "' did not register an extension.");
         return false;
@@ -986,13 +991,16 @@ bool jsext::existsLocally(const std::string &extensionId) {
 bool jsext::approveRemoteUrls(const std::vector<std::string> &urls) {
     if (const char *forced = std::getenv("SE_JS_REMOTE")) return std::string(forced) == "allow";
 
-    nlohmann::json settings = SettingsManager::getConfigSettings();
+    sejson::Mut settings = SettingsManager::getConfigSettings();
     std::unordered_set<std::string> remembered;
     if (settings.contains("JsExtensionPermissions") && settings["JsExtensionPermissions"].is_object()) {
-        const auto &entry = settings["JsExtensionPermissions"].value(projectKey(), nlohmann::json::object());
-        if (entry.is_object() && entry.contains("remote") && entry["remote"].is_array())
-            for (const auto &url : entry["remote"])
+        const sejson::Mut entry = settings.find("JsExtensionPermissions").find(projectKey());
+        sejson::Mut remote = entry.find("remote");
+        if (entry.is_object() && remote.is_array())
+            for (size_t i = 0; i < remote.size(); i++) {
+                const sejson::Mut url = remote[i];
                 if (url.is_string()) remembered.insert(url.get<std::string>());
+            }
     }
 
     std::vector<std::string> pending;
@@ -1029,7 +1037,8 @@ bool jsext::approveRemoteUrls(const std::vector<std::string> &urls) {
     if (answer == 2) {
         for (const std::string &url : pending)
             remembered.insert(url);
-        settings["JsExtensionPermissions"][projectKey()]["remote"] = std::vector<std::string>(remembered.begin(), remembered.end());
+        sejson::Mut remote = settings["JsExtensionPermissions"][projectKey()]["remote"].set_array();
+        for (const std::string &url : remembered) remote.push_back(url);
         SettingsManager::saveConfigSettings(settings);
     }
     return true;
@@ -1060,7 +1069,7 @@ static void pumpFile(const std::shared_ptr<LoadedFile> &file) {
 #endif
         file->fetches.erase(file->fetches.begin() + i);
 
-        nlohmann::json headers = nlohmann::json::object();
+        sejson::Mut headers = sejson::Mut::object();
         for (const auto &[name, value] : job->responseHeaders)
             headers[name] = value;
         js::Bytes body;
@@ -1107,7 +1116,7 @@ static void pumpFile(const std::shared_ptr<LoadedFile> &file) {
 void jsext::update() {
     static unsigned frameCounter = 0;
     if (!loadedFiles().empty() && ++frameCounter % 30 == 0) {
-        nlohmann::json live = nlohmann::json::array();
+        sejson::Mut live = sejson::Mut::array();
         for (ScriptThread *t : BlockExecutor::threads)
             if (!t->finished) live.push_back(t->originId ? t->originId : t->id);
         for (BytecodeThread *t : BytecodeExecutor::threads)
@@ -1145,7 +1154,8 @@ std::string jsext::startHats(const std::string &opcode, const std::string &field
         if (!core) return "null";
     }
     const bool restart = jsHat != hatInfos().end() ? jsHat->second.restart : core->restart;
-    const nlohmann::json wanted = nlohmann::json::parse(fieldsJson.empty() ? "{}" : fieldsJson, nullptr, false);
+    const sejson::Doc wantedDoc = sejson::Doc::parse(fieldsJson.empty() ? std::string("{}") : fieldsJson);
+    const sejson::Value wanted = wantedDoc.root();
     Sprite *only = targetId >= 0 ? jsext::vm::spriteFor(targetId) : nullptr;
 
     std::vector<std::pair<Sprite *, Block *>> toStart;
@@ -1160,7 +1170,7 @@ std::string jsext::startHats(const std::string &opcode, const std::string &field
         }
     }
 
-    nlohmann::json started = nlohmann::json::array();
+    sejson::Mut started = sejson::Mut::array();
     for (auto &[sprite, hat] : toStart) {
         if (const uint64_t id = BlockExecutor::startHat(sprite, hat, restart)) started.push_back(id);
     }

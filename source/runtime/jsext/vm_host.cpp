@@ -12,7 +12,7 @@
 #include <input.hpp>
 #include <limits>
 #include <math.hpp>
-#include <nlohmann/json.hpp>
+#include <se_json.hpp>
 #include <parser/parser.hpp>
 #include <renderer.hpp>
 #include <runtime.hpp>
@@ -124,7 +124,7 @@ const js::Bytes *bytesArg(const std::vector<Scalar> &args, size_t index) {
 }
 
 std::string errorJson(const std::string &message) {
-    return nlohmann::json({{"error", message}}).dump();
+    return sejson::Mut::object({{"error", message}}).dump();
 }
 
 double numberArg(const std::vector<Scalar> &args, size_t index, double fallback = 0) {
@@ -183,10 +183,10 @@ void jsext::vm::reset() {
 
 void jsext::vm::registerNatives(js::Context &context) {
     context.defineNative("__se.vm.targets", [](const std::vector<Scalar> &) -> Scalar {
-        nlohmann::json list = nlohmann::json::array();
+        sejson::Mut list = sejson::Mut::array();
         auto describe = [&list](Sprite *sprite) {
             Sprite *original = sprite->isClone && sprite->cloneOriginal ? sprite->cloneOriginal : sprite;
-            list.push_back({{"id", jsext::vm::idFor(sprite)}, {"name", sprite->name}, {"isStage", sprite->isStage}, {"isClone", sprite->isClone}, {"original", jsext::vm::idFor(original)}, {"spawn", sprite->spawnOrder}});
+            list.push_object({{"id", jsext::vm::idFor(sprite)}, {"name", sprite->name}, {"isStage", sprite->isStage}, {"isClone", sprite->isClone}, {"original", jsext::vm::idFor(original)}, {"spawn", sprite->spawnOrder}});
         };
         if (Scratch::stageSprite) describe(Scratch::stageSprite);
         for (Sprite *sprite : Scratch::sprites)
@@ -214,31 +214,31 @@ void jsext::vm::registerNatives(js::Context &context) {
     });
 
     context.defineNative("__se.vm.costumes", [](const std::vector<Scalar> &args) -> Scalar {
-        nlohmann::json list = nlohmann::json::array();
+        sejson::Mut list = sejson::Mut::array();
         if (Sprite *sprite = spriteArg(args)) {
             for (const Costume &costume : sprite->costumes)
-                list.push_back({{"name", costume.name}, {"dataFormat", costume.dataFormat}});
+                list.push_object({{"name", costume.name}, {"dataFormat", costume.dataFormat}});
         }
         return list.dump();
     });
 
     context.defineNative("__se.vm.sounds", [](const std::vector<Scalar> &args) -> Scalar {
-        nlohmann::json list = nlohmann::json::array();
+        sejson::Mut list = sejson::Mut::array();
         if (Sprite *sprite = spriteArg(args)) {
             for (const Sound &sound : sprite->sounds)
-                list.push_back({{"name", sound.name}, {"dataFormat", sound.dataFormat}, {"assetId", sound.id}});
+                list.push_object({{"name", sound.name}, {"dataFormat", sound.dataFormat}, {"assetId", sound.id}});
         }
         return list.dump();
     });
     context.defineNative("__se.vm.variables", [](const std::vector<Scalar> &args) -> Scalar {
-        nlohmann::json list = nlohmann::json::array();
+        sejson::Mut list = sejson::Mut::array();
         if (Sprite *sprite = spriteArg(args)) {
             for (const auto &[id, variable] : sprite->variables)
-                list.push_back({{"id", id}, {"name", variable.name}, {"type", ""}});
+                list.push_object({{"id", id}, {"name", variable.name}, {"type", ""}});
             for (const auto &[id, listVariable] : sprite->lists)
-                list.push_back({{"id", id}, {"name", listVariable.name}, {"type", "list"}});
+                list.push_object({{"id", id}, {"name", listVariable.name}, {"type", "list"}});
             for (const auto &[id, broadcast] : sprite->broadcasts)
-                list.push_back({{"id", id}, {"name", broadcast.name}, {"type", "broadcast_msg"}});
+                list.push_object({{"id", id}, {"name", broadcast.name}, {"type", "broadcast_msg"}});
         }
         return list.dump();
     });
@@ -247,7 +247,7 @@ void jsext::vm::registerNatives(js::Context &context) {
         if (!sprite) return std::monostate{};
         const std::string id = stringArg(args, 1);
         if (stringArg(args, 2) == "list") {
-            nlohmann::json items = nlohmann::json::array();
+            sejson::Mut items = sejson::Mut::array();
             if (List *found = findList(sprite, id)) {
                 for (const Value &item : found->items) {
                     Scalar s = toScalar(item);
@@ -268,10 +268,10 @@ void jsext::vm::registerNatives(js::Context &context) {
             List *found = findList(sprite, id);
             if (!found) return false;
             std::vector<Value> *values = &found->items;
-            nlohmann::json items = nlohmann::json::parse(text(args[3]), nullptr, false);
-            if (!items.is_array()) return false;
+            const sejson::Doc itemsDoc = sejson::Doc::parse(text(args[3]));
+            if (!itemsDoc.root().is_array()) return false;
             values->clear();
-            for (const auto &item : items) {
+            for (const auto &item : itemsDoc.root()) {
                 if (item.is_number()) values->push_back(Value(item.get<double>()));
                 else if (item.is_boolean()) values->push_back(Value(item.get<bool>()));
                 else values->push_back(Value(item.is_string() ? item.get<std::string>() : item.dump()));
@@ -313,7 +313,7 @@ void jsext::vm::registerNatives(js::Context &context) {
         return true;
     });
     context.defineNative("__se.vm.cloneCounter", [](const std::vector<Scalar> &) -> Scalar {
-        return nlohmann::json({{"count", Scratch::cloneCount}, {"max", Scratch::maxClones}}).dump();
+        return sejson::Mut::object({{"count", Scratch::cloneCount}, {"max", Scratch::maxClones}}).dump();
     });
     context.defineNative("__se.vm.rename", [](const std::vector<Scalar> &args) -> Scalar {
         Sprite *sprite = spriteArg(args);
@@ -377,15 +377,17 @@ void jsext::vm::registerNatives(js::Context &context) {
         return sound.name;
     });
     context.defineNative("__se.vm.addSprite", [](const std::vector<Scalar> &args) -> Scalar {
-        nlohmann::json target;
+        sejson::Doc targetDoc;
+        sejson::Value target;
         if (const js::Bytes *bytes = bytesArg(args, 0)) {
             auto zip = createZipArchive();
             if (!zip->openMemory(bytes->data.data(), bytes->data.size())) return errorJson("Not a valid sprite3 file.");
             size_t size = 0;
             void *jsonData = zip->extractToHeap("sprite.json", &size);
             if (!jsonData) return errorJson("The sprite3 file has no sprite.json.");
-            target = nlohmann::json::parse(std::string(static_cast<const char *>(jsonData), size), nullptr, false);
+            targetDoc = sejson::Doc::parse(static_cast<const char *>(jsonData), size);
             zip->freeHeap(jsonData);
+            target = targetDoc.root();
             if (!target.is_object()) return errorJson("sprite.json is not valid.");
 
             for (const char *kind : {"costumes", "sounds"}) {
@@ -402,7 +404,8 @@ void jsext::vm::registerNatives(js::Context &context) {
                 }
             }
         } else {
-            target = nlohmann::json::parse(stringArg(args, 0), nullptr, false);
+            targetDoc = sejson::Doc::parse(stringArg(args, 0));
+            target = targetDoc.root();
             if (!target.is_object()) return errorJson("The sprite is not valid JSON.");
         }
         if (target.value("isStage", false)) return errorJson("The stage cannot be added as a sprite.");
@@ -433,14 +436,14 @@ void jsext::vm::registerNatives(js::Context &context) {
         BlockExecutor::sortSprites = true;
         Scratch::forceRedraw = true;
         jsext::emitTargetCreated(sprite, nullptr);
-        return nlohmann::json({{"id", jsext::vm::idFor(sprite)}, {"name", sprite->name}}).dump();
+        return sejson::Mut::object({{"id", jsext::vm::idFor(sprite)}, {"name", sprite->name}}).dump();
     });
 
     context.defineNative("__se.vm.stage", [](const std::vector<Scalar> &) -> Scalar {
-        return nlohmann::json({{"width", Scratch::projectWidth}, {"height", Scratch::projectHeight}, {"fps", Scratch::FPS}}).dump();
+        return sejson::Mut::object({{"width", Scratch::projectWidth}, {"height", Scratch::projectHeight}, {"fps", Scratch::FPS}}).dump();
     });
     context.defineNative("__se.vm.options", [](const std::vector<Scalar> &) -> Scalar {
-        return nlohmann::json({{"fencing", Scratch::fencing},
+        return sejson::Mut::object({{"fencing", Scratch::fencing},
                                {"miscLimits", Scratch::miscellaneousLimits},
                                {"maxClones", Scratch::maxClones >= 1000000000 ? -1 : Scratch::maxClones},
                                {"turbo", Scratch::turbo},
@@ -477,7 +480,7 @@ void jsext::vm::registerNatives(js::Context &context) {
         const Costume &costume = sprite->costumes[sprite->currentCostume];
         const double width = sprite->spriteWidthExact > 0.0f ? sprite->spriteWidthExact : sprite->spriteWidth;
         const double height = sprite->spriteHeightExact > 0.0f ? sprite->spriteHeightExact : sprite->spriteHeight;
-        return nlohmann::json({{"w", width}, {"h", height}, {"rcx", costume.rotationCenterX}, {"rcy", costume.rotationCenterY}, {"mw", mask->width}, {"mh", mask->height}}).dump();
+        return sejson::Mut::object({{"w", width}, {"h", height}, {"rcx", costume.rotationCenterX}, {"rcy", costume.rotationCenterY}, {"mw", mask->width}, {"mh", mask->height}}).dump();
     });
     context.defineNative("__se.vm.costumeMask", [](const std::vector<Scalar> &args) -> Scalar {
         js::Bytes bytes;
@@ -491,7 +494,7 @@ void jsext::vm::registerNatives(js::Context &context) {
         return bytes;
     });
     context.defineNative("__se.screen", [](const std::vector<Scalar> &) -> Scalar {
-        return nlohmann::json({{"width", Render::getWidth()}, {"height", Render::getHeight()}}).dump();
+        return sejson::Mut::object({{"width", Render::getWidth()}, {"height", Render::getHeight()}}).dump();
     });
     context.defineNative("__se.vm.requestRedraw", [](const std::vector<Scalar> &) -> Scalar {
         Scratch::forceRedraw = true;
@@ -507,6 +510,6 @@ void jsext::vm::registerNatives(js::Context &context) {
         return std::find(Input::inputKeys.begin(), Input::inputKeys.end(), key) != Input::inputKeys.end();
     });
     context.defineNative("__se.vm.mouse", [](const std::vector<Scalar> &) -> Scalar {
-        return nlohmann::json({{"x", Input::mousePointer.x}, {"y", Input::mousePointer.y}, {"down", Input::mousePointer.isPressed}}).dump();
+        return sejson::Mut::object({{"x", Input::mousePointer.x}, {"y", Input::mousePointer.y}, {"down", Input::mousePointer.isPressed}}).dump();
     });
 }

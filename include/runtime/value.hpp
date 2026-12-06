@@ -11,7 +11,7 @@
 #include <deque>
 #include <memory>
 #include <new>
-#include <nlohmann/json.hpp>
+#include <se_json.hpp>
 #include <se_export.hpp>
 #include <string>
 #include <string_view>
@@ -464,7 +464,7 @@ class SE_EXPORT Value {
     // Used exclusively by the random block
     bool isScratchInt() const;
 
-    static Value fromJson(const nlohmann::json &jsonVal);
+    static Value fromJson(const sejson::Value &jsonVal);
 };
 
 inline void insertValueAt(std::vector<Value> &values, size_t pos, Value &&value) {

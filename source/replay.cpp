@@ -15,13 +15,12 @@
 #include <input.hpp>
 #include <log.hpp>
 #include <mutex>
-#include <nlohmann/json.hpp>
 #include <os.hpp>
+#include <se_json.hpp>
 #include <set>
 #include <thread>
 #include <vector>
 
-using nlohmann::json;
 using Clock = std::chrono::steady_clock;
 
 namespace {
@@ -67,9 +66,10 @@ double budgetMs = 10000;
 double framerate = 30;
 int totalFrames = 0;
 std::vector<int> passesPerFrame;
+sejson::Doc replayDoc;
 struct Event {
     int frame;
-    json data;
+    sejson::Value data;
 };
 std::vector<Event> events;
 size_t nextEvent = 0;
@@ -304,7 +304,7 @@ class ReplayInput : public InputDevice {
     }
 };
 
-void applyEvent(const json &e) {
+void applyEvent(const sejson::Value &e) {
     const std::string type = e.value("type", "");
     if (type == "greenFlag") {
         Scratch::greenFlagClicked();
@@ -344,7 +344,7 @@ void applyEvent(const json &e) {
         if (target) {
             auto it = target->variables.find(e.value("id", ""));
             if (it != target->variables.end()) {
-                const json &v = e["value"];
+                const sejson::Value v = e["value"];
                 if (v.is_number()) it->second.value = Value(v.get<double>());
                 else if (v.is_boolean()) it->second.value = Value(v.get<bool>());
                 else if (v.is_string()) it->second.value = Value(v.get<std::string>());
@@ -353,7 +353,7 @@ void applyEvent(const json &e) {
     }
 }
 
-json recEvents = json::array();
+sejson::Mut recEvents = sejson::Mut::array();
 std::vector<int> recPasses;
 int recFrame = 0;
 int recPassCount = 0;
@@ -362,12 +362,23 @@ int recMouseX = 0, recMouseY = 0;
 bool recMouseDown = false, recMouseInit = false;
 bool recWritten = false;
 
+void recordKey(const std::string &key, int code, bool down) {
+    sejson::Mut e = recEvents.push_object();
+    e["type"] = "key";
+    e["frame"] = recFrame;
+    e["key"] = key;
+    e["keyCode"] = code;
+    e["down"] = down;
+}
+
 void writeRecording() {
     if (recordFile.empty()) return;
-    json out;
+    sejson::Mut out = sejson::Mut::object();
     out["framerate"] = Scratch::FPS;
     out["frames"] = recPasses.size();
-    out["passes"] = recPasses;
+    sejson::Mut passes = out["passes"].set_array();
+    for (const int pass : recPasses)
+        passes.push_back(pass);
     out["inputs"] = recEvents;
     std::ofstream file(recordFile);
     file << out.dump();
@@ -407,7 +418,11 @@ void configure(const std::string &file, const std::string &id, double budget, co
 
 bool begin() {
     if (recordActive) {
-        recEvents.push_back({{"type", "greenFlag"}, {"frame", 0}});
+        {
+            sejson::Mut e = recEvents.push_object();
+            e["type"] = "greenFlag";
+            e["frame"] = 0;
+        }
         std::atexit([] { finishRecording(); });
         return true;
     }
@@ -418,19 +433,20 @@ bool begin() {
         fail("cannot open " + replayFile);
         return false;
     }
-    json rec;
-    try {
-        file >> rec;
-        framerate = rec.value("framerate", 30.0);
-        totalFrames = rec.value("frames", 0);
-        passesPerFrame = rec.at("passes").get<std::vector<int>>();
-        for (const json &input : rec.at("inputs")) {
-            events.push_back({input.value("frame", 0), input});
-            if (input.value("type", "") == "answer") answers.push_back(input.value("text", ""));
-        }
-    } catch (const std::exception &e) {
-        fail(std::string("bad recording: ") + e.what());
+    const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    replayDoc = sejson::Doc::parse(text);
+    const sejson::Value rec = replayDoc.root();
+    if (!rec.is_object() || !rec["passes"].is_array() || !rec["inputs"].is_array()) {
+        fail("bad recording: expected an object with \"passes\" and \"inputs\" arrays");
         return false;
+    }
+    framerate = rec.value("framerate", 30.0);
+    totalFrames = rec.value("frames", 0);
+    for (const sejson::Value pass : rec["passes"])
+        passesPerFrame.push_back(pass.get<int>());
+    for (const sejson::Value input : rec["inputs"]) {
+        events.push_back({input.value("frame", 0), input});
+        if (input.value("type", "") == "answer") answers.push_back(input.value("text", ""));
     }
     std::stable_sort(events.begin(), events.end(), [](const Event &a, const Event &b) { return a.frame < b.frame; });
 
@@ -536,21 +552,25 @@ void recordFrameInputs() {
         std::string key;
         int code;
         scratchToBrowserKey(k, key, code);
-        recEvents.push_back({{"type", "key"}, {"frame", recFrame}, {"key", key}, {"keyCode", code}, {"down", true}});
+        recordKey(key, code, true);
     }
     for (const auto &k : recKeys) {
         if (now.count(k)) continue;
         std::string key;
         int code;
         scratchToBrowserKey(k, key, code);
-        recEvents.push_back({{"type", "key"}, {"frame", recFrame}, {"key", key}, {"keyCode", code}, {"down", false}});
+        recordKey(key, code, false);
     }
     recKeys = now;
 
     const int x = Input::mousePointer.x, y = Input::mousePointer.y;
     const bool down = Input::mousePointer.isPressed;
     if (!recMouseInit || x != recMouseX || y != recMouseY || down != recMouseDown) {
-        json e = {{"type", "mouse"}, {"frame", recFrame}, {"x", x}, {"y", y}};
+        sejson::Mut e = sejson::Mut::object();
+        e["type"] = "mouse";
+        e["frame"] = recFrame;
+        e["x"] = x;
+        e["y"] = y;
         if (down != recMouseDown) {
             e["down"] = down;
             e["button"] = Input::mousePointer.mouseButton == Input::Mouse::RIGHT ? 2 : Input::mousePointer.mouseButton == Input::Mouse::MIDDLE ? 1
@@ -562,7 +582,13 @@ void recordFrameInputs() {
         recMouseDown = down;
         recMouseInit = true;
     }
-    if (Input::mouseScrollDelta != 0) recEvents.push_back({{"type", "wheel"}, {"frame", recFrame}, {"dx", 0}, {"dy", -100 * Input::mouseScrollDelta}});
+    if (Input::mouseScrollDelta != 0) {
+        sejson::Mut e = recEvents.push_object();
+        e["type"] = "wheel";
+        e["frame"] = recFrame;
+        e["dx"] = 0;
+        e["dy"] = -100 * Input::mouseScrollDelta;
+    }
     recPassCount = 0;
 }
 

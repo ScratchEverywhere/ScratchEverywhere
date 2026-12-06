@@ -520,7 +520,7 @@ bool Unzip::deleteProjectFolder(const std::string &directory) {
     return true;
 }
 
-nlohmann::json Unzip::getSetting(const std::string &settingName) {
+sejson::Mut Unzip::getSetting(const std::string &settingName) {
     std::string folderPath = filePath + ".json";
     std::string content;
 
@@ -531,7 +531,7 @@ nlohmann::json Unzip::getSetting(const std::string &settingName) {
         std::ifstream file(folder + ".sb3.json");
         if (!file.is_open()) {
             Log::logWarning("Project settings file not found: " + folder + ".sb3.json");
-            return nlohmann::json();
+            return sejson::Mut();
         }
         content.assign((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
     } else if (Scratch::projectType != ProjectType::UNEMBEDDED) {
@@ -540,7 +540,7 @@ nlohmann::json Unzip::getSetting(const std::string &settingName) {
         auto entry = project.find(folderPath);
         if (!entry) {
             Log::logWarning("Project settings file not found: romfs:/" + folderPath);
-            return nlohmann::json();
+            return sejson::Mut();
         }
 
         content = project.load_text(*entry);
@@ -548,7 +548,7 @@ nlohmann::json Unzip::getSetting(const std::string &settingName) {
         std::ifstream file(OS::getRomFSLocation() + "project.sb3.json");
         if (!file.is_open()) {
             Log::logWarning("Project settings file not found in RomFS.");
-            return nlohmann::json();
+            return sejson::Mut();
         }
         content.assign((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
         file.close();
@@ -557,22 +557,22 @@ nlohmann::json Unzip::getSetting(const std::string &settingName) {
         std::ifstream file(folderPath);
         if (!file.is_open()) {
             Log::logWarning("Project settings file not found: " + folderPath);
-            return nlohmann::json();
+            return sejson::Mut();
         }
         content.assign((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
         file.close();
     }
 
-    nlohmann::json json = nlohmann::json::parse(content, nullptr, false);
+    const sejson::Doc doc = sejson::Doc::parse(content);
 
-    if (json.is_discarded()) {
+    if (!doc) {
         Log::logCritical("Failed to parse JSON file: Syntax error.", false);
-        return nlohmann::json();
+        return sejson::Mut();
     }
 
-    if (json.contains(settingName)) {
-        return json[settingName];
+    if (doc.root().contains(settingName)) {
+        return sejson::Mut::from(doc.root()[settingName]);
     }
 
-    return nlohmann::json();
+    return sejson::Mut();
 }

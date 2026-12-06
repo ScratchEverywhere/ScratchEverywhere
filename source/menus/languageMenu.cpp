@@ -32,7 +32,7 @@ void LanguageMenu::build(UI::Builder &b) {
                             [&] {
                                 for (auto &lang : languages) {
                                     button(b, lang.name, [&] {
-                                        nlohmann::json &json = reinterpret_cast<GlobalSettingsMenu *>(MenuManager::loadedMenus[MenuId::GlobalSettingsMenu].get())->json;
+                                        sejson::Mut &json = reinterpret_cast<GlobalSettingsMenu *>(MenuManager::loadedMenus[MenuId::GlobalSettingsMenu].get())->json;
 
 #if !defined(__PC__) && !defined(__3DS__) && !defined(__NDS__) && !defined(VITA) && !defined(__PSP__)
                                         const bool safeareaMenuEnabled = true;

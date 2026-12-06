@@ -2,6 +2,7 @@
 #include "menuManager.hpp"
 #include <algorithm>
 #include <cstdlib>
+#include <iterator>
 #include <keyboard.hpp>
 #include <log.hpp>
 #include <renderer.hpp>
@@ -196,26 +197,26 @@ void Input::applyControls(std::string controlsFilePath) {
         std::ifstream file(controlsFilePath);
         if (file.is_open()) {
             Log::log("Loading controls from file: " + controlsFilePath);
-            nlohmann::json controlsJson;
-            file >> controlsJson;
+            const std::string controlsText((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+            const sejson::Doc controlsDoc = sejson::Doc::parse(controlsText);
+            const sejson::Value controlsJson = controlsDoc.root();
 
             // Access the "controls" object specifically
             if (controlsJson.contains("controls")) {
-                const auto &controls = controlsJson["controls"];
+                const sejson::Value controls = controlsJson["controls"];
 
-                for (auto it = controls.begin(); it != controls.end(); ++it) {
-                    const std::string key = it.key();
-                    const auto &value = it.value();
+                for (const auto &[keyView, value] : controls.items()) {
+                    const std::string key(keyView);
 
                     if (key.empty() || value.empty())
                         continue;
 
                     // A key can be bound to several physical inputs.
-                    auto bind = [&key](const nlohmann::json &button) {
+                    auto bind = [&key](const sejson::Value &button) {
                         if (!button.is_string())
                             return;
 
-                        const auto name = button.get<std::string>();
+                        const std::string name = button.get<std::string>();
                         if (name.empty())
                             return;
 

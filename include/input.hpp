@@ -3,7 +3,7 @@
 #include <array>
 #include <fstream>
 #include <map>
-#include <nlohmann/json.hpp>
+#include <se_json.hpp>
 #include <os.hpp>
 #include <runtime.hpp>
 #include <se_export.hpp>

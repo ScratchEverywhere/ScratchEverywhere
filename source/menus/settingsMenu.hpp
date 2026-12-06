@@ -2,11 +2,11 @@
 #include "audio.hpp"
 #include "menuManager.hpp"
 #include "renderer.hpp"
-#include <nlohmann/json.hpp>
+#include <se_json.hpp>
 
 class SE_EXPORT SettingsMenu : public Menu {
   public:
-    nlohmann::json json;
+    sejson::Mut json;
 
     SettingsMenu() = default;
     virtual ~SettingsMenu() override {};

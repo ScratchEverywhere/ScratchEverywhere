@@ -122,10 +122,9 @@ void logBytecodeAnalysis() {
 } // namespace
 #endif
 
-static const nlohmann::json &sb3InputPrimitive(const nlohmann::json &inputValue) {
-    static const nlohmann::json empty;
+static sejson::Value sb3InputPrimitive(const sejson::Value &inputValue) {
     if (!inputValue.is_array()) return inputValue;
-    return inputValue.size() > 1 ? inputValue[1] : empty;
+    return inputValue[1];
 }
 
 static std::string shadowFieldValue(Block &shadow, const std::string &fieldName) {
@@ -133,7 +132,7 @@ static std::string shadowFieldValue(Block &shadow, const std::string &fieldName)
     return Scratch::getFieldValue(shadow, fieldName);
 }
 
-Sprite *Parser::loadSpriteSb3(const nlohmann::json &target, bool useBytecodeCache) {
+Sprite *Parser::loadSpriteSb3(const sejson::Value &target, bool useBytecodeCache) {
     Sprite *newSprite = new Sprite();
 
     // Basic properties
@@ -228,7 +227,7 @@ Sprite *Parser::loadSpriteSb3(const nlohmann::json &target, bool useBytecodeCach
     if (target.contains("lists") && !target["lists"].empty()) {
         Parser::log("\tLists:");
         for (const auto &[id, data] : target["lists"].items()) {
-            auto result = newSprite->lists.try_emplace(id).first;
+            auto result = newSprite->lists.try_emplace(std::string(id)).first;
             List &newList = result->second;
             newList.id = id;
             newList.name = data[0];
@@ -266,7 +265,7 @@ Sprite *Parser::loadSpriteSb3(const nlohmann::json &target, bool useBytecodeCach
                 newCostume.name = data["name"];
             }
             if (data.contains("bitmapResolution")) {
-                newCostume.bitmapResolution = data["bitmapResolution"];
+                newCostume.bitmapResolution = data["bitmapResolution"].get<int>();
             } else newCostume.bitmapResolution = 1;
             if (data.contains("dataFormat")) {
                 newCostume.dataFormat = data["dataFormat"];
@@ -278,11 +277,11 @@ Sprite *Parser::loadSpriteSb3(const nlohmann::json &target, bool useBytecodeCach
                 newCostume.fullName = newCostume.id + "." + data["dataFormat"].get<std::string>();
             }
             if (data.contains("rotationCenterX")) {
-                newCostume.rotationCenterX = data["rotationCenterX"];
+                newCostume.rotationCenterX = data["rotationCenterX"].get<double>();
                 if (Scratch::bitmapHalfQuality && !newCostume.isSVG && newCostume.bitmapResolution == 2) newCostume.rotationCenterX /= 2;
             } else newCostume.rotationCenterX = -6767.6767; // will get changed once costume image is loaded
             if (data.contains("rotationCenterY")) {
-                newCostume.rotationCenterY = data["rotationCenterY"];
+                newCostume.rotationCenterY = data["rotationCenterY"].get<double>();
                 if (Scratch::bitmapHalfQuality && !newCostume.isSVG && newCostume.bitmapResolution == 2) newCostume.rotationCenterY /= 2;
             } else newCostume.rotationCenterY = -6767.6767; // will get changed once costume image is loaded
             newSprite->costumeNameIndex.emplace(newCostume.name, newSprite->costumes.size());
@@ -307,18 +306,15 @@ Sprite *Parser::loadSpriteSb3(const nlohmann::json &target, bool useBytecodeCach
     size_t blockOrdinalBase = Scratch::blocks.size();
     if (target.contains("blocks") && !target["blocks"].empty()) {
         Parser::log("\tBlocks:");
+        const sejson::Index blockIndex(target["blocks"]);
 
         std::vector<std::string> blockIds;
-        if (target.contains("_blockOrder") && target["_blockOrder"].is_array() && target["_blockOrder"].size() == target["blocks"].size()) {
-            for (const auto &key : target["_blockOrder"])
-                blockIds.push_back(key.get<std::string>());
-        } else {
-            for (const auto &[key, value] : target["blocks"].items())
-                blockIds.push_back(key);
-        }
+        blockIds.reserve(blockIndex.size());
+        for (const auto &[key, value] : target["blocks"].items())
+            blockIds.emplace_back(key);
         for (const std::string &id : blockIds) {
-            if (!target["blocks"].contains(id)) continue;
-            const auto &data = target["blocks"][id];
+            if (!blockIndex.contains(id)) continue;
+            const auto data = blockIndex[id];
             if (data.contains("opcode") && data["opcode"].get<std::string>() == "procedures_definition") {
                 procedureCallBlocks.push_back(id);
                 continue;
@@ -343,8 +339,8 @@ Sprite *Parser::loadSpriteSb3(const nlohmann::json &target, bool useBytecodeCach
             }
 
             Parser::log("\t\t" + opcode);
-            loadInputsSb3(*newBlock, newSprite, id, target["blocks"], 2);
-            loadFieldsSb3(*newBlock, id, target["blocks"], 2);
+            loadInputsSb3(*newBlock, newSprite, id, blockIndex, 2);
+            loadFieldsSb3(*newBlock, id, blockIndex, 2);
 
             newBlock->bytecodeOrdinal = static_cast<uint32_t>(Scratch::blocks.size());
             Scratch::blocks.push_back(newBlock);
@@ -354,13 +350,13 @@ Sprite *Parser::loadSpriteSb3(const nlohmann::json &target, bool useBytecodeCach
                 Parser::log("\t\t\t! No next block");
             } else {
                 std::string nextBlockKey = data["next"].get<std::string>();
-                newBlock->nextBlock = loadBlockSb3(newSprite, nextBlockKey, target["blocks"], nullptr, 2);
+                newBlock->nextBlock = loadBlockSb3(newSprite, nextBlockKey, blockIndex, nullptr, 2);
             }
             setSubstackSb3(newBlock);
         }
 
         for (const std::string &id : procedureCallBlocks) {
-            const auto &data = target["blocks"][id];
+            const auto data = blockIndex[id];
 
             if (!data.contains("inputs") || !data["inputs"].contains("custom_block") ||
                 !data["inputs"]["custom_block"].is_array() || data["inputs"]["custom_block"].size() < 2) {
@@ -376,12 +372,12 @@ Sprite *Parser::loadSpriteSb3(const nlohmann::json &target, bool useBytecodeCach
                 continue;
             }
 
-            if (!target["blocks"].contains(prototypeId)) {
+            if (!blockIndex.contains(prototypeId)) {
                 Parser::log("\t\t! procedures_call prototype block not found");
                 continue;
             }
 
-            const auto &prototype = target["blocks"][prototypeId];
+            const auto prototype = blockIndex[prototypeId];
             if (!prototype.contains("mutation")) {
                 Parser::log("\t\t! procedures_call without mutation");
                 continue;
@@ -399,20 +395,17 @@ Sprite *Parser::loadSpriteSb3(const nlohmann::json &target, bool useBytecodeCach
             if (prototype["mutation"].contains("argumentnames") &&
                 prototype["mutation"].contains("argumentids")) {
 
-                std::string rawArgumentIds = prototype["mutation"]["argumentids"];
-                nlohmann::json parsedArgIds = nlohmann::json::parse(rawArgumentIds);
-                definitionBlock->argumentIDs = parsedArgIds.get<std::vector<std::string>>();
+                const sejson::Doc parsedArgIds = sejson::Doc::parse(prototype["mutation"]["argumentids"].str());
+                definitionBlock->argumentIDs = parsedArgIds.root().strings();
 
-                std::string rawArgumentNames = prototype["mutation"]["argumentnames"];
-                nlohmann::json parsedNames = nlohmann::json::parse(rawArgumentNames);
-                definitionBlock->argumentNames = parsedNames.get<std::vector<std::string>>();
+                const sejson::Doc parsedNames = sejson::Doc::parse(prototype["mutation"]["argumentnames"].str());
+                definitionBlock->argumentNames = parsedNames.root().strings();
             }
 
             if (prototype["mutation"].contains("argumentdefaults")) {
-                std::string rawArgumentDefaults = prototype["mutation"]["argumentdefaults"];
-                nlohmann::json parsedAD = nlohmann::json::parse(rawArgumentDefaults);
+                const sejson::Doc parsedAD = sejson::Doc::parse(prototype["mutation"]["argumentdefaults"].str());
                 definitionBlock->argumentDefaults.clear();
-                for (const auto &item : parsedAD)
+                for (const auto &item : parsedAD.root())
                     definitionBlock->argumentDefaults.push_back(Value::fromJson(item));
             }
             if (prototype["mutation"].contains("warp")) {
@@ -424,7 +417,7 @@ Sprite *Parser::loadSpriteSb3(const nlohmann::json &target, bool useBytecodeCach
 
             if (data.contains("next") && !data["next"].is_null()) {
                 std::string nextKey = data["next"].get<std::string>();
-                definitionBlock->nextBlock = loadBlockSb3(newSprite, nextKey, target["blocks"], nullptr, 2);
+                definitionBlock->nextBlock = loadBlockSb3(newSprite, nextKey, blockIndex, nullptr, 2);
                 Parser::log("\t\t! Procedure body loaded from: " + nextKey);
             }
             setSubstackSb3(definitionBlock);
@@ -451,10 +444,10 @@ Sprite *Parser::loadSpriteSb3(const nlohmann::json &target, bool useBytecodeCach
     return newSprite;
 }
 
-void Parser::loadSpritesSb3(const nlohmann::json &json) {
+void Parser::loadSpritesSb3(const sejson::Value &json) {
     Parser::logParsing = false; // ToDo: Activate it via Settings (Only if Logs in general are enabled)
     Parser::log("Loading sprites:");
-    const nlohmann::json &spritesData = json["targets"];
+    const sejson::Value &spritesData = json["targets"];
     int spriteAmount = spritesData.size();
     Scratch::sprites.reserve(spriteAmount);
 
@@ -511,9 +504,9 @@ void Parser::loadSpritesSb3(const nlohmann::json &json) {
                 newMonitor.opcode = monitor.at("opcode").get<std::string>();
 
             if (monitor.contains("params") && monitor["params"].is_object()) {
-                for (const auto &param : monitor["params"].items()) {
-                    std::string key = param.key();
-                    std::string value = param.value().dump();
+                for (const auto &[paramKey, paramValue] : monitor["params"].items()) {
+                    std::string key(paramKey);
+                    std::string value = paramValue.dump();
                     newMonitor.parameters[key] = value;
                 }
             }
@@ -570,10 +563,10 @@ void Parser::loadSpritesSb3(const nlohmann::json &json) {
     BytecodeCache::endLoadSession();
 }
 
-void Parser::loadAdvancedProjectSettingsSb3(const nlohmann::json &json) {
+void Parser::loadAdvancedProjectSettingsSb3(const sejson::Value &json) {
     if (!json.contains("comments")) return;
 
-    nlohmann::json config;
+    sejson::Doc configDoc;
 
     for (const auto &[id, data] : json["comments"].items()) {
         std::size_t settingsFind = data["text"].get<std::string>().find("_twconfig_");
@@ -617,12 +610,14 @@ void Parser::loadAdvancedProjectSettingsSb3(const nlohmann::json &json) {
             cleaned_json.replace(inf_pos, 8, "1e9");
         }
 
-        config = nlohmann::json::parse(cleaned_json, nullptr, false);
-        if (!config.is_discarded()) {
+        sejson::Doc parsed = sejson::Doc::parse(cleaned_json);
+        if (parsed) {
+            configDoc = std::move(parsed);
             BytecodeCache::noteStageConfig(text);
             break;
         }
     }
+    const sejson::Value config = configDoc.root();
     // set advanced project settings properties
     bool infClones = false;
     if (!config.is_null()) {
@@ -641,7 +636,7 @@ void Parser::loadAdvancedProjectSettingsSb3(const nlohmann::json &json) {
         Scratch::projectWidth = config.value("width", 480);
         Scratch::projectHeight = config.value("height", 360);
 
-        auto &runtimeOptions = config["runtimeOptions"];
+        const sejson::Value runtimeOptions = config["runtimeOptions"];
         if (runtimeOptions.is_object()) {
             Scratch::fencing = runtimeOptions.value("fencing", true);
             Scratch::miscellaneousLimits = runtimeOptions.value("miscLimits", true);
@@ -700,8 +695,8 @@ void Parser::loadAdvancedProjectSettingsSb3(const nlohmann::json &json) {
     else Scratch::maxClones = 300;
 }
 
-void Parser::loadInputsSb3(Block &block, Sprite *newSprite, const std::string &blockKey, const nlohmann::json &blockDatas, int indent) {
-    auto &blockData = blockDatas[blockKey];
+void Parser::loadInputsSb3(Block &block, Sprite *newSprite, const std::string &blockKey, const sejson::Index &blockDatas, int indent) {
+    const auto blockData = blockDatas[blockKey];
     if (!blockData.contains("inputs") || blockData["inputs"].empty()) return;
 
     std::string indentStr(indent, '\t');
@@ -714,9 +709,10 @@ void Parser::loadInputsSb3(Block &block, Sprite *newSprite, const std::string &b
 
     block.inputs.reserve(blockData["inputs"].size());
     block.inputMap.reserve(blockData["inputs"].size());
-    for (const auto &[inputName, data] : blockData["inputs"].items()) {
-        int type = data[0];
-        auto &inputValue = data[1];
+    for (const auto &[inputNameView, data] : blockData["inputs"].items()) {
+        const std::string inputName(inputNameView);
+        const int type = data[0].get<int>();
+        const auto inputValue = data[1];
 
         if (type == 1) {
             if (inputValue.is_array() || block.opcode == "procedures_definition") {
@@ -800,15 +796,16 @@ void Parser::loadInputsSb3(Block &block, Sprite *newSprite, const std::string &b
     }
 }
 
-void Parser::loadFieldsSb3(Block &block, const std::string &blockKey, const nlohmann::json &blockDatas, int indent) {
-    auto &blockData = blockDatas[blockKey];
+void Parser::loadFieldsSb3(Block &block, const std::string &blockKey, const sejson::Index &blockDatas, int indent) {
+    const auto blockData = blockDatas[blockKey];
     if (!blockData.contains("fields") || blockData["fields"].empty()) return;
 
     std::string indentStr(indent, '\t');
 
     block.fields.reserve(blockData["fields"].size());
     block.fieldMap.reserve(blockData["fields"].size());
-    for (const auto &[name, field] : blockData["fields"].items()) {
+    for (const auto &[nameView, field] : blockData["fields"].items()) {
+        const std::string name(nameView);
         ParsedField parsedField;
         if (field.is_array() && !field.empty()) {
             parsedField.value = field[0].get<std::string>();
@@ -914,7 +911,7 @@ void Parser::resolveVariableTypes(Sprite *sprite) {
     }
 }
 
-Block *Parser::loadBlockSb3(Sprite *newSprite, const std::string &id, const nlohmann::json &blockDatas, Block *parentBlock, int indent) {
+Block *Parser::loadBlockSb3(Sprite *newSprite, const std::string &id, const sejson::Index &blockDatas, Block *parentBlock, int indent) {
     if (!blockDatas.contains(id)) return parentBlock;
     if (!blockDatas[id].contains("opcode")) return parentBlock;
 
@@ -933,7 +930,7 @@ Block *Parser::loadBlockSb3(Sprite *newSprite, const std::string &id, const nloh
         Block *newBlock = new Block();
         if (!firstBlock) firstBlock = newBlock;
 
-        const nlohmann::json &blockData = blockDatas[currentId];
+        const sejson::Value &blockData = blockDatas[currentId];
         newBlock->opcode = blockData["opcode"].get<std::string>();
 
         std::string indentStr(indent, '\t');
@@ -958,9 +955,8 @@ Block *Parser::loadBlockSb3(Sprite *newSprite, const std::string &id, const nloh
                 blockData["mutation"].contains("tagName") &&
                 blockData["mutation"]["tagName"].get<std::string>() == "mutation") {
 
-                std::string rawArgumentIds = blockData["mutation"]["argumentids"];
-                nlohmann::json parsedArgIds = nlohmann::json::parse(rawArgumentIds);
-                newBlock->argumentIDs = parsedArgIds.get<std::vector<std::string>>();
+                const sejson::Doc parsedArgIds = sejson::Doc::parse(blockData["mutation"]["argumentids"].str());
+                newBlock->argumentIDs = parsedArgIds.root().strings();
 
                 if (blockData["mutation"].contains("proccode")) {
                     Parser::log(indentStr + "\tproccode: " + blockData["mutation"]["proccode"].get<std::string>());

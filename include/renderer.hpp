@@ -1,4 +1,5 @@
 #pragma once
+#include <optional>
 #include "nonstd/expected.hpp"
 #include <cmath>
 #include <input.hpp>

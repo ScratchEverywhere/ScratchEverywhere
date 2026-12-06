@@ -1,7 +1,7 @@
 #pragma once
 #include "menuManager.hpp"
 #include "settingsMenu.hpp"
-#include <nlohmann/json.hpp>
+#include <se_json.hpp>
 #include <translation.hpp>
 
 class SE_EXPORT ProjectSettingsMenu : public SettingsMenu {

@@ -887,12 +887,13 @@ Sprite *loadSnapshot(const std::string &snapshot, BytecodeChunk &&chunk) {
     if (sprite->isStage) {
         Scratch::stageSprite = sprite.get();
         if (!stageConfig.empty()) {
-            nlohmann::json comments = nlohmann::json::object();
-            comments["c"] = {{"text", stageConfig}};
-            nlohmann::json wrapper = {{"comments", comments}};
-            Parser::loadAdvancedProjectSettingsSb3(wrapper);
+            sejson::Mut wrapper = sejson::Mut::object();
+            wrapper["comments"]["c"]["text"] = stageConfig;
+            const sejson::Doc wrapperDoc = sejson::Doc::parse(wrapper.dump());
+            Parser::loadAdvancedProjectSettingsSb3(wrapperDoc.root());
         } else {
-            Parser::loadAdvancedProjectSettingsSb3(nlohmann::json::object());
+            const sejson::Doc emptyDoc = sejson::Doc::parse("{}");
+            Parser::loadAdvancedProjectSettingsSb3(emptyDoc.root());
         }
     }
 
@@ -1191,8 +1192,8 @@ bool Parser::relinkBytecode(Sprite *sprite, BytecodeChunk &&chunkIn, uint32_t bl
     return true;
 }
 
-void BytecodeCache::noteExtensions(const nlohmann::json &projectJson) {
-    nlohmann::json meta = nlohmann::json::object();
+void BytecodeCache::noteExtensions(const sejson::Value &projectJson) {
+    sejson::Mut meta = sejson::Mut::object();
     if (projectJson.contains("extensions")) meta["extensions"] = projectJson["extensions"];
     if (projectJson.contains("extensionURLs")) meta["extensionURLs"] = projectJson["extensionURLs"];
     extensionsJson_ = meta.dump();
@@ -1352,9 +1353,9 @@ bool BytecodeCache::loadComplete(std::istream &in, bool &hasNativeExtensions) {
         return false;
     }
 
-    nlohmann::json extensions = nlohmann::json::parse(meta.extensionsJson, nullptr, false);
-    if (extensions.is_discarded()) extensions = nlohmann::json::object();
-    hasNativeExtensions = Parser::loadExtensions(extensions);
+    const sejson::Doc extensionsDoc = sejson::Doc::parse(meta.extensionsJson);
+    const sejson::Doc emptyExtensions = sejson::Doc::parse("{}");
+    hasNativeExtensions = Parser::loadExtensions(extensionsDoc ? extensionsDoc.root() : emptyExtensions.root());
 
     Image::clearProjectFonts();
     for (const auto &[family, md5ext] : meta.fonts)

@@ -5,11 +5,11 @@
 class SE_EXPORT ControlsMenu : public SettingsMenu {
   private:
     std::vector<std::string> controls;
-    nlohmann::json &json;
+    sejson::Mut &json;
     std::string listeningControl;
 
   public:
-    ControlsMenu(const std::string &projectPath, nlohmann::json &json);
+    ControlsMenu(const std::string &projectPath, sejson::Mut &json);
     ~ControlsMenu() override;
 
     void buildNoControls(UI::Builder &b);
