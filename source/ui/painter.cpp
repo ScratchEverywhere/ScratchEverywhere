@@ -5,9 +5,19 @@
 
 namespace UI {
 
+static float animSeconds() {
+    using namespace std::chrono;
+    return static_cast<float>(duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count() % 3600000) / 1000.0f;
+}
+
+static float wave(float hz) {
+    return std::sin(2.0f * static_cast<float>(M_PI) * hz * animSeconds());
+}
+
 void Painter::render(const Pool *pool) {
     Renderer *renderer = Render::getGlobalRenderer();
     Rect activeClip = {-1, -1, -1, -1};
+    renderer->setEdgeSmoothing(true);
 
     for (uint16_t i = 0; i < pool->count; i++) {
         const Element &e = pool->elements[i];
@@ -36,6 +46,7 @@ void Painter::render(const Pool *pool) {
 
     drawScrollbars(renderer, *pool);
     renderer->clearClip();
+    renderer->setEdgeSmoothing(false);
 }
 
 bool Painter::isCulled(const Pool &pool, const Element &e, const Rect &bounds, const Rect &clip) {
@@ -92,7 +103,26 @@ void Painter::drawBox(Renderer *renderer, const Element &e, const Rect &bounds) 
 }
 
 void Painter::drawText(const Pool &pool, const Element &e, const Rect &bounds) {
-    pool.texts[e.payloadId]->render(bounds.x, bounds.y);
+    const auto &text = pool.texts[e.payloadId];
+    const Anim &anim = pool.textAnims[e.payloadId];
+    if (!anim.active()) {
+        text->render(bounds.x, bounds.y);
+        return;
+    }
+
+    text->setScale(pool.textBaseScale[e.payloadId] * (1.0f + anim.pulse * wave(anim.pulseHz)));
+    text->rotation = anim.tiltDeg + anim.swingDeg * wave(anim.swingHz);
+    text->setCenterAligned(true);
+    const int cx = bounds.x + bounds.w / 2;
+    const int cy = bounds.y + bounds.h / 2 + static_cast<int>(std::lround(anim.bobPx * wave(anim.bobHz)));
+
+    if (anim.label.a > 0) {
+        const auto size = text->getSize();
+        const int labelW = static_cast<int>(size[0] + size[1] * 1.0f);
+        const int labelH = static_cast<int>(size[1] * 1.45f);
+        Render::getGlobalRenderer()->drawRotatedBox(labelW, labelH, cx, cy, text->rotation, anim.label.r, anim.label.g, anim.label.b, anim.label.a);
+    }
+    text->render(cx, cy);
 }
 
 void Painter::drawImage(const Pool &pool, const Element &e, const Rect &bounds) {
@@ -103,10 +133,11 @@ void Painter::drawImage(const Pool &pool, const Element &e, const Rect &bounds) 
 
     ImageRenderParams params = {
         .x = static_cast<float>(bounds.x) + static_cast<float>(bounds.w) / 2.0f,
-        .y = static_cast<float>(bounds.y) + static_cast<float>(bounds.h) / 2.0f,
-        .scale = props.scale,
+        .y = static_cast<float>(bounds.y) + static_cast<float>(bounds.h) / 2.0f + props.anim.bobPx * wave(props.anim.bobHz),
+        .scale = props.scale * (1.0f + props.anim.pulse * wave(props.anim.pulseHz)),
         .centered = true,
     };
+    if (props.anim.active()) params.rotation = 0.001f;
     it->second->render(params);
 }
 

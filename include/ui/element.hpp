@@ -11,18 +11,29 @@
 
 namespace UI {
 
+struct Anim {
+    float bobPx = 0.0f, bobHz = 0.0f;      // vertical bobbing
+    float pulse = 0.0f, pulseHz = 0.0f;    // scale oscillates by +-pulse (0.05 = +-5%)
+    float tiltDeg = 0.0f;                  // fixed rotation, text only
+    float swingDeg = 0.0f, swingHz = 0.0f; // rotation oscillates by +-swingDeg around tiltDeg, text only
+    Color label = {0, 0, 0, 0};            // text only: if alpha > 0, a tilted label of this color is drawn behind the text
+    bool active() const { return bobPx != 0.0f || pulse != 0.0f || tiltDeg != 0.0f || swingDeg != 0.0f; }
+};
+
 struct TextProps {
     std::string text;
     uint8_t fontId = 0;
     float scale = 1.0f;
     Color color = {0, 0, 0, 255};
     Align hAlign = Align::Start;
+    Anim anim = {};
 };
 
 struct ImageProps {
     std::string imagePath;
     float scale = 1.0f;
     Align hAlign = Align::Start;
+    Anim anim = {};
 };
 
 struct ScrollState {
@@ -129,6 +140,9 @@ struct Pool {
     std::array<std::shared_ptr<TextObject>, MAX_TEXT_ELEMENTS> texts;
     uint16_t textCount = 0;
 
+    std::array<Anim, MAX_TEXT_ELEMENTS> textAnims;
+    std::array<float, MAX_TEXT_ELEMENTS> textBaseScale;
+
     std::array<ImageProps, MAX_IMAGE_ELEMENTS> images;
     uint16_t imageCount = 0;
     std::unordered_map<std::string, std::shared_ptr<Image>> imageData;
@@ -165,4 +179,3 @@ struct Pool {
 };
 
 } // namespace UI
-

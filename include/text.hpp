@@ -1,5 +1,6 @@
 #pragma once
 #include "font_atlas.hpp"
+#include <cmath>
 #include <memory>
 #include <se_export.hpp>
 #include <string>
@@ -114,6 +115,21 @@ class SE_EXPORT TextObjectBase : public TextObject {
     FontGeneration &touchGeneration();
 
     virtual void uploadAtlas(FontGeneration &gen) = 0;
+
+    struct BlockRotation {
+        bool enabled;
+        float c, s, px, py;
+        void apply(float &x, float &y) const {
+            if (!enabled) return;
+            const float dx = x - px, dy = y - py;
+            x = px + dx * c - dy * s;
+            y = py + dx * s + dy * c;
+        }
+    };
+    BlockRotation blockRotation(float drawX, float drawY) const {
+        const float rad = rotation * 3.14159265358979f / 180.0f;
+        return {rotation != 0.0f, std::cos(rad), std::sin(rad), drawX + layoutWidth / 2.0f, drawY + layoutHeight / 2.0f};
+    }
 
   public:
     void setText(std::string txt) override;

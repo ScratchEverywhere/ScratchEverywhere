@@ -97,6 +97,7 @@ void ProjectSettingsMenu::build(UI::Builder &b) {
                                               .vAlign = UI::Align::Center,
                                               .style = UI::StyleId::Button,
                                               .onClick = [&] {
+                                                  SettingsManager::addRecentProject(projectPath);
                                                   if (isToggled("unpack")) {
                                                       MenuManager::unloadMenu(MenuId::UnpackMenu);
                                                       MenuManager::loadedMenus[MenuId::UnpackMenu] = std::make_unique<UnpackMenu>(projectPath);

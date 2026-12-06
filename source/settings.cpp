@@ -70,3 +70,22 @@ void SettingsManager::saveProjectSettings(const nlohmann::json &json, const std:
     outFile << json.dump(4);
     outFile.close();
 }
+
+std::vector<std::string> SettingsManager::getRecentProjects() {
+    std::vector<std::string> out;
+    std::ifstream file(OS::getConfigFolderLocation() + "Recent.json");
+    if (!file.is_open()) return out;
+    nlohmann::json json = nlohmann::json::parse(file, nullptr, false);
+    if (!json.is_array()) return out;
+    for (const auto &r : json)
+        if (r.is_string()) out.push_back(r.get<std::string>());
+    return out;
+}
+
+void SettingsManager::addRecentProject(const std::string &projectFile) {
+    std::vector<std::string> recent = {projectFile};
+    for (const auto &r : getRecentProjects())
+        if (r != projectFile && recent.size() < 10) recent.push_back(r);
+    std::ofstream outFile(OS::getConfigFolderLocation() + "Recent.json");
+    outFile << nlohmann::json(recent).dump(4);
+}

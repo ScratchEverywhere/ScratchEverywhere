@@ -195,6 +195,8 @@ uint16_t Builder::text(const TextProps &props) {
     textObject->setScale(props.scale * scale);
 
     e.payloadId = pool->textCount;
+    pool->textAnims[pool->textCount] = props.anim;
+    pool->textBaseScale[pool->textCount] = props.scale * scale;
     pool->texts[pool->textCount++] = std::move(textObject);
 
     return leaf(e);

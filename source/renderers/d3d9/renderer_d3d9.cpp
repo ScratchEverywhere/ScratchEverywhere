@@ -754,6 +754,33 @@ void Renderer_D3D9::drawBox(int w, int h, int x, int y, uint8_t colorR, uint8_t 
     IDirect3DDevice9_DrawPrimitiveUP(pDev, D3DPT_TRIANGLEFAN, 2, v, sizeof(NOTEXVERTEX));
 }
 
+void Renderer_D3D9::setEdgeSmoothing(bool enabled) {
+    IDirect3DDevice9_SetRenderState(pDev, D3DRS_MULTISAMPLEANTIALIAS, enabled ? TRUE : FALSE);
+}
+
+void Renderer_D3D9::drawRotatedBox(int w, int h, int x, int y, float angleDeg, uint8_t colorR, uint8_t colorG, uint8_t colorB, uint8_t colorA) {
+    if (w <= 0 || h <= 0) return;
+    const float rad = angleDeg * 3.14159265358979f / 180.0f;
+    const float c = std::cos(rad), s = std::sin(rad);
+    const float hw = w / 2.0f, hh = h / 2.0f;
+    const float corners[4][2] = {{-hw, -hh}, {hw, -hh}, {hw, hh}, {-hw, hh}};
+    float px[4], py[4];
+    for (int i = 0; i < 4; ++i) {
+        px[i] = (float)x + corners[i][0] * c - corners[i][1] * s;
+        py[i] = (float)y + corners[i][0] * s + corners[i][1] * c;
+    }
+    NOTEXVERTEX v[4];
+    for (int i = 0; i < 4; ++i) {
+        v[i].x = px[i];
+        v[i].y = py[i];
+        v[i].z = 0;
+        v[i].rhw = 1;
+        v[i].color = D3DCOLOR_ARGB(colorA, colorR, colorG, colorB);
+    }
+    IDirect3DDevice9_SetFVF(pDev, FVF_NOTEXVERTEX);
+    IDirect3DDevice9_DrawPrimitiveUP(pDev, D3DPT_TRIANGLEFAN, 2, v, sizeof(NOTEXVERTEX));
+}
+
 /* TODO */
 void Renderer_D3D9::drawRoundedBox(int w, int h, int x, int y, const CornerRadii &radii, uint8_t colorR, uint8_t colorG, uint8_t colorB, uint8_t colorA) {
     this->drawBox(w, h, x, y, colorR, colorG, colorB, colorA);

@@ -51,6 +51,7 @@ void TextObjectGL::render(int xPos, int yPos) {
     }
 
     const float lineHeight = (gen.ascent - gen.descent + gen.lineGap) * glyphScale;
+    const BlockRotation rot = blockRotation(drawX, drawY);
 
     for (size_t i = 0; i < layoutLines.size(); ++i) {
         const auto &glyphs = layoutLines[i];
@@ -66,14 +67,20 @@ void TextObjectGL::render(int xPos, int yPos) {
             float qx1 = lineX + q.x1 * glyphScale;
             float qy1 = lineY + q.y1 * glyphScale;
 
+            float ax = qx0, ay = qy0, bx = qx1, by = qy0, cx = qx1, cy = qy1, dx = qx0, dy = qy1;
+            rot.apply(ax, ay);
+            rot.apply(bx, by);
+            rot.apply(cx, cy);
+            rot.apply(dx, dy);
+
             glTexCoord2f(q.s0, q.t0);
-            glVertex2f(qx0, qy0);
+            glVertex2f(ax, ay);
             glTexCoord2f(q.s1, q.t0);
-            glVertex2f(qx1, qy0);
+            glVertex2f(bx, by);
             glTexCoord2f(q.s1, q.t1);
-            glVertex2f(qx1, qy1);
+            glVertex2f(cx, cy);
             glTexCoord2f(q.s0, q.t1);
-            glVertex2f(qx0, qy1);
+            glVertex2f(dx, dy);
         }
         glEnd();
     }

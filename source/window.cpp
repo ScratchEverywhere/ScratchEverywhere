@@ -1,9 +1,9 @@
 #ifdef __XBOX__
 #include <platforms/xbox/backend_names.hpp>
 #endif
-#include "window.hpp"
 #include "log.hpp"
 #include "renderer.hpp"
+#include "window.hpp"
 #ifdef WINDOWING_XBOX360
 #include <window_xbox360.hpp>
 #endif
@@ -45,7 +45,7 @@
 #endif
 
 WindowingBackends WindowSE::currentWindowingBackend = WindowingBackends::Headless;
-int WindowSE::msaaSamples = 0;
+int WindowSE::msaaSamples = 4;
 
 WindowSE *createWindow(int width, int height, const std::string &title, WindowingBackends backend) {
     WindowingBackends b;

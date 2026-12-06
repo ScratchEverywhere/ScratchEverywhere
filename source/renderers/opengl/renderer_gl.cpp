@@ -452,6 +452,30 @@ void Renderer_GL::drawBox(int w, int h, int x, int y, uint8_t colorR, uint8_t co
     glEnable(GL_TEXTURE_2D);
 }
 
+void Renderer_GL::setEdgeSmoothing(bool enabled) {
+    if (enabled) glEnable(GL_MULTISAMPLE);
+    else glDisable(GL_MULTISAMPLE);
+}
+
+void Renderer_GL::drawRotatedBox(int w, int h, int x, int y, float angleDeg, uint8_t colorR, uint8_t colorG, uint8_t colorB, uint8_t colorA) {
+    if (w <= 0 || h <= 0) return;
+    const float rad = angleDeg * 3.14159265358979f / 180.0f;
+    const float c = std::cos(rad), s = std::sin(rad);
+    const float hw = w / 2.0f, hh = h / 2.0f;
+    const float corners[4][2] = {{-hw, -hh}, {hw, -hh}, {hw, hh}, {-hw, hh}};
+    float px[4], py[4];
+    for (int i = 0; i < 4; ++i) {
+        px[i] = (float)x + corners[i][0] * c - corners[i][1] * s;
+        py[i] = (float)y + corners[i][0] * s + corners[i][1] * c;
+    }
+    glDisable(GL_TEXTURE_2D);
+    glColor4ub(colorR, colorG, colorB, colorA);
+    glBegin(GL_QUADS);
+    for (int i = 0; i < 4; ++i) glVertex2f(px[i], py[i]);
+    glEnd();
+    glEnable(GL_TEXTURE_2D);
+}
+
 void Renderer_GL::drawRoundedBox(int w, int h, int x, int y, const CornerRadii &radii, uint8_t colorR, uint8_t colorG, uint8_t colorB, uint8_t colorA) {
     if (w <= 0 || h <= 0) return;
     if (radii.isZero()) {

@@ -9,8 +9,8 @@
 #include "window_sdl3.hpp"
 #include <SDL3/SDL_video.h>
 #if (defined(_WIN32) || defined(_WIN64) || defined(__APPLE__)) && !defined(__XBOX__)
-#include <libdlgmod/libdlgmod.h>
 #include "../win32_titlebar.hpp"
+#include <libdlgmod/libdlgmod.h>
 #endif
 #include <algorithm>
 #include <cstdlib>
@@ -79,8 +79,15 @@ WindowSDL3::WindowSDL3(int width, int height, const std::string &title) {
     SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
 #endif
 
-    if (Render::currentRenderer == Renderers::OpenGL || Render::currentRenderer == Renderers::OpenGLCore) {
+    const bool glRenderer = Render::currentRenderer == Renderers::OpenGL || Render::currentRenderer == Renderers::OpenGLCore;
+    if (glRenderer) {
         flags |= SDL_WINDOW_OPENGL;
+    }
+
+    const bool wantMsaa = glRenderer && WindowSE::msaaSamples > 1;
+    if (wantMsaa) {
+        SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, 1);
+        SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, WindowSE::msaaSamples);
     }
 
 #if defined(__XBOX__)
@@ -90,6 +97,11 @@ WindowSDL3::WindowSDL3(int width, int height, const std::string &title) {
     }
 #else
     window = SDL_CreateWindow(title.c_str(), width, height, flags);
+    if (!window && wantMsaa) {
+        SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, 0);
+        SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, 0);
+        window = SDL_CreateWindow(title.c_str(), width, height, flags);
+    }
     if (!window) {
         error = "Failed to create SDL3 window: " + std::string(SDL_GetError());
         return;
