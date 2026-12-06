@@ -1,12 +1,14 @@
 #pragma once
 
 #include <cstdint>
+#include <initializer_list>
 #include <memory>
 #include <string>
 #include <string_view>
 #include <type_traits>
 #include <unordered_map>
 #include <utility>
+#include <variant>
 #include <vector>
 #include <yyjson.h>
 
@@ -274,10 +276,35 @@ class Doc {
     yyjson_doc *doc_ = nullptr;
 };
 
+class Init {
+  public:
+    template <typename T, std::enable_if_t<std::is_arithmetic_v<T>, int> = 0>
+    Init(T n) {
+        if constexpr (std::is_same_v<T, bool>) v_ = n;
+        else if constexpr (std::is_floating_point_v<T>) v_ = static_cast<double>(n);
+        else if constexpr (std::is_signed_v<T>) v_ = static_cast<int64_t>(n);
+        else v_ = static_cast<uint64_t>(n);
+    }
+    Init(const char *s) : v_(std::string(s)) {}
+    Init(const std::string &s) : v_(s) {}
+    Init(std::string_view s) : v_(std::string(s)) {}
+    const std::variant<bool, int64_t, uint64_t, double, std::string> &value() const { return v_; }
+
+  private:
+    std::variant<bool, int64_t, uint64_t, double, std::string> v_;
+};
+
+using InitList = std::initializer_list<std::pair<std::string_view, Init>>;
+
 class Mut {
   public:
     Mut() : doc_(newDoc()), v_(yyjson_mut_null(doc_.get())) { yyjson_mut_doc_set_root(doc_.get(), v_); }
 
+    static Mut object(InitList members) {
+        Mut m = object();
+        m.set(members);
+        return m;
+    }
     static Mut object() {
         Mut m(newDoc());
         m.v_ = yyjson_mut_obj(m.doc_.get());
@@ -398,6 +425,17 @@ class Mut {
         Mut tmp(doc_, yyjson_mut_null(doc_.get()));
         tmp = item;
         yyjson_mut_arr_append(v_, tmp.v_);
+    }
+    void set(InitList members) {
+        for (const auto &[key, init] : members) {
+            Mut slot = (*this)[key];
+            std::visit([&slot](const auto &v) { slot = v; }, init.value());
+        }
+    }
+    Mut push_object(InitList members) {
+        Mut o = push_object();
+        o.set(members);
+        return o;
     }
     Mut push_object() {
         if (is_null()) become(yyjson_mut_arr(doc_.get()));
