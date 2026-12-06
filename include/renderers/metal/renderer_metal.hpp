@@ -11,22 +11,43 @@ class Device;
 class CommandQueue;
 class CommandBuffer;
 class RenderCommandEncoder;
+class RenderPipelineState;
 } // namespace MTL
 namespace CA {
 class MetalLayer;
 class MetalDrawable;
 } // namespace CA
 
+struct SolidVertex {
+    float x, y;
+    float r, g, b, a;
+};
+static_assert(sizeof(SolidVertex) == 24, "SolidVertex has to match the packed layout in the Metal shader");
+
 class SE_EXPORT Renderer_Metal : public Renderer {
   private:
     MTL::Device *device = nullptr;
     MTL::CommandQueue *queue = nullptr;
     CA::MetalLayer *layer = nullptr;
+    MTL::RenderPipelineState *solidPipeline = nullptr;
 
     NS::AutoreleasePool *framePool = nullptr;
     CA::MetalDrawable *drawable = nullptr;
     MTL::CommandBuffer *commandBuffer = nullptr;
     MTL::RenderCommandEncoder *encoder = nullptr;
+    int frameWidth = 0;
+    int frameHeight = 0;
+
+    bool clipEnabled = false;
+    int clipX = 0, clipY = 0, clipW = 0, clipH = 0;
+    bool clipEmpty = false;
+
+    bool edgeSmoothing = false;
+
+    bool createPipelines();
+    void applyClip();
+    void drawSolidTriangles(const SolidVertex *vertices, size_t count);
+    void drawSolidFan(const SolidVertex *vertices, size_t count);
 
   public:
     Renderer_Metal();
@@ -56,6 +77,8 @@ class SE_EXPORT Renderer_Metal : public Renderer {
 
     void drawBox(int w, int h, int x, int y, uint8_t colorR = 0, uint8_t colorG = 0, uint8_t colorB = 0, uint8_t colorA = 255) override;
     void drawRoundedBox(int w, int h, int x, int y, const CornerRadii &radii, uint8_t colorR = 0, uint8_t colorG = 0, uint8_t colorB = 0, uint8_t colorA = 255) override;
+    void setEdgeSmoothing(bool enabled) override;
+    void drawRotatedBox(int w, int h, int x, int y, float angleDeg, uint8_t colorR = 0, uint8_t colorG = 0, uint8_t colorB = 0, uint8_t colorA = 255) override;
 
     bool appShouldRun() override;
 
