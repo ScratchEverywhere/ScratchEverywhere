@@ -6,6 +6,7 @@
 #ifdef SE_JIT
 #include <bytecode_jit.hpp>
 #endif
+#include "bytecode_cache.hpp"
 #include <parser.hpp>
 #include <runtime.hpp>
 #include <settings.hpp>
@@ -230,7 +231,10 @@ ZipProjectLoader::ZipProjectLoader(ProjectFormat format) : format(format) {}
 bool ZipProjectLoader::load(std::istream *file) {
     nlohmann::json project_json;
 
-    if (Scratch::projectType != ProjectType::UNZIPPED) {
+    const bool completeCache = Scratch::projectType == ProjectType::UNZIPPED && BytecodeCache::isCompleteCache(*file);
+
+    if (completeCache) {
+    } else if (Scratch::projectType != ProjectType::UNZIPPED) {
         auto setting = Unzip::getSetting("sb3InRam");
         bool keepInRam;
         if (setting.is_null()) {
@@ -435,7 +439,7 @@ bool ZipProjectLoader::load(std::istream *file) {
         project_json = parseProjectJson(json_content);
     }
 
-    if (project_json.empty()) {
+    if (!completeCache && project_json.empty()) {
         Log::logCritical("Project.json is empty.", false);
         return false;
     }
@@ -492,7 +496,21 @@ bool ZipProjectLoader::load(std::istream *file) {
 #endif
     }
 
+    if (completeCache) {
+        if (!Scratch::useBytecode) {
+            Log::logCritical("This project only has a bytecode cache, but the bytecode runtime is turned off for it.", false);
+            return false;
+        }
+        Log::log("Loading project from its bytecode cache...");
+        bool hasNative = false;
+        if (!BytecodeCache::loadComplete(*file, hasNative)) return false;
+        Scratch::hasNativeExtensions = hasNative;
+        Log::log("Project sprites loaded.");
+        return true;
+    }
+
     Log::log("Loading project extensions and sprites...");
+    BytecodeCache::noteExtensions(project_json);
     Scratch::hasNativeExtensions = Parser::loadExtensions(project_json);
     Parser::loadSprites(project_json, format);
     Log::log("Project sprites loaded.");

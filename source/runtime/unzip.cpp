@@ -126,12 +126,19 @@ int Unzip::openFile(std::istream *&file, ProjectFormat format) {
 #endif
 
     // Unzipped Project in romfs:/
+    const std::string cachePath = OS::getRomFSLocation() + "project/bytecode.cache";
 #ifdef USE_BUNDLE
     if (auto entry = project.find(unzippedPath)) {
         file = new std::istringstream(project.load_text(*entry));
+    } else if (auto cacheEntry = project.find(cachePath)) {
+        file = new std::istringstream(project.load_text(*cacheEntry), std::ios::in | std::ios::binary);
     }
 #else
     file = new std::ifstream(unzippedPath, std::ios::binary | std::ios::ate);
+    if (!*file) {
+        delete file;
+        file = new std::ifstream(cachePath, std::ios::binary | std::ios::ate);
+    }
 #endif
     Scratch::projectType = ProjectType::UNZIPPED;
     if (file != nullptr) {
@@ -191,6 +198,10 @@ int Unzip::openFile(std::istream *&file, ProjectFormat format) {
     Log::log("Unpacked project in SD card");
     // check if Unpacked Project
     file = new std::ifstream(filePath + "/project.json", std::ios::binary | std::ios::ate);
+    if (file == nullptr || !(*file)) {
+        delete file;
+        file = new std::ifstream(filePath + "/bytecode.cache", std::ios::binary | std::ios::ate);
+    }
     if (file == nullptr || !(*file)) {
         Log::logCritical("Couldnt open unpacked Scratch project: " + filePath, true);
         return 0;

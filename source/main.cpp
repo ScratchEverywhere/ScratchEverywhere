@@ -1,8 +1,10 @@
 #include "menuManager.hpp"
 #ifndef LIBRETRO
+#include "bytecode_cache.hpp"
 #include "image.hpp"
 #include "replay.hpp"
 #include "translation.hpp"
+#include <filesystem>
 
 #if (defined(__linux__) && !defined(__ANDROID__) && !defined(WEBOS) && !defined(LIBRETRO)) || (defined(__FreeBSD__) && !defined(__PS4__)) || defined(__NetBSD__) || defined(__OpenBSD__) || defined(__DragonFly__) || (defined(__sun) && defined(__SVR4))
 #include "hasdeps.hpp"
@@ -437,7 +439,17 @@ int main(int argc, char **argv) {
             return 1;
         }
 
-        Log::log("Unpacked '" + sourcePath + "' to '" + unpackToDest + "' (with a baked bytecode cache).");
+        std::string folder = unpackToDest;
+        if (!folder.empty() && folder.back() != '/' && folder.back() != '\\') folder += '/';
+        if (BytecodeCache::isCompleteCacheFile(folder + "bytecode.cache")) {
+            std::error_code removeError;
+            if (std::filesystem::remove(folder + "project.json", removeError)) Log::log("Removed project.json (the bytecode cache replaces it).");
+            else if (removeError) Log::logWarning("Could not remove project.json: " + removeError.message());
+            Log::log("Unpacked '" + sourcePath + "' to '" + unpackToDest + "' (project.json replaced by a complete bytecode cache).");
+        } else {
+            Log::logWarning("The bytecode cache is not complete (no bytecode runtime, or an .sb2 project); keeping project.json.");
+            Log::log("Unpacked '" + sourcePath + "' to '" + unpackToDest + "' (with a baked bytecode cache).");
+        }
         exitApp();
         return 0;
     }
