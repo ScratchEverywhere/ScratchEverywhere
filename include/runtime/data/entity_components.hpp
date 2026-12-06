@@ -33,5 +33,6 @@ struct SE_EXPORT RenderInfo {
     float oldSize, oldRotation;
 #endif
     int oldCostumeID = -1;
+    int oldRotationStyle = -1;
     bool forceUpdate = false;
 };

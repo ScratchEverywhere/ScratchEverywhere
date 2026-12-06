@@ -542,8 +542,9 @@ void Render::calculateRenderPosition(Sprite *sprite, const bool isSVG) {
         }
         sprite->renderInfo.renderScaleY = sprite->renderInfo.renderScaleX;
     }
-    if (sprite->rotation != sprite->renderInfo.oldRotation) {
+    if (sprite->rotation != sprite->renderInfo.oldRotation || static_cast<int>(sprite->rotationStyle) != sprite->renderInfo.oldRotationStyle) {
         sprite->renderInfo.oldRotation = sprite->rotation;
+        sprite->renderInfo.oldRotationStyle = static_cast<int>(sprite->rotationStyle);
         sprite->renderInfo.oldSize = -999999.0f;
         sprite->renderInfo.oldX = -999999.0f;
         sprite->renderInfo.oldY = -999999.0f;
