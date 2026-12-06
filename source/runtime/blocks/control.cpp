@@ -145,7 +145,7 @@ SCRATCH_BLOCK(control, stop) {
         thread->finished = true;
         return BlockResult::RETURN;
     };
-    if (stopType == "other scripts in sprite") {
+    if (stopType == "other scripts in sprite" || stopType == "other scripts in stage") {
         for (ScriptThread *t : BlockExecutor::threads) {
             if (thread == t || thread->parentThread == t || t->sprite != sprite) continue;
             t->finished = true;
