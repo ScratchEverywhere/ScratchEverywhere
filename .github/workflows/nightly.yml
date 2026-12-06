@@ -30,7 +30,7 @@ jobs:
             echo "No commits in the last 24 hours, skipping nightly."
           fi
 
-  3ds:
+  nintendo-3ds:
     needs: changes
     if: needs.changes.outputs.build == 'true'
     uses: ./.github/workflows/nightly-3ds.yml
