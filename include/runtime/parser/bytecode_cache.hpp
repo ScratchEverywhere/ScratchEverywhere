@@ -1,7 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <iosfwd>
-#include <nlohmann/json.hpp>
+#include <se_json.hpp>
 #include <se_export.hpp>
 #include <string>
 
@@ -15,7 +15,7 @@ SE_EXPORT void processSprite(Sprite *sprite, uint32_t blockOrdinalBase, uint32_t
 
 SE_EXPORT void endLoadSession();
 
-SE_EXPORT void noteExtensions(const nlohmann::json &projectJson);
+SE_EXPORT void noteExtensions(const sejson::Value &projectJson);
 SE_EXPORT void noteProjectFont(const std::string &family, const std::string &md5ext);
 SE_EXPORT void noteStageConfig(const std::string &twconfigCommentText);
 

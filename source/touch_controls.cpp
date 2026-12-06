@@ -8,7 +8,7 @@
 #include <log.hpp>
 #include <memory>
 #include <menuManager.hpp>
-#include <nlohmann/json.hpp>
+#include <se_json.hpp>
 #include <renderer.hpp>
 #include <runtime.hpp>
 #include <set>
@@ -196,7 +196,7 @@ void readProjectControls() {
 
 void readMode() {
     mode = TouchControls::Mode::Auto;
-    const nlohmann::json setting = Unzip::getSetting("onScreenControls");
+    const sejson::Mut setting = Unzip::getSetting("onScreenControls");
     if (setting.is_string()) {
         mode = TouchControls::modeFromString(setting.get<std::string>());
     }

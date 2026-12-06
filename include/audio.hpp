@@ -1,4 +1,5 @@
 #pragma once
+#include <optional>
 #include <se_export.hpp>
 #include <types.hpp>
 

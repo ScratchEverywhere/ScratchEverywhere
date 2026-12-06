@@ -422,7 +422,9 @@ void jsext::vm::registerNatives(js::Context &context) {
                     if (asset.contains("name") && asset["name"].is_string()) assetNames.insert(asset["name"].get<std::string>());
 
         if (Scratch::useBytecode) BytecodeCompiler::setReservedLiterals(std::move(assetNames));
-        Sprite *sprite = Parser::loadSpriteSb3(target, false);
+        // TODO: use yyjson
+        const sejson::Doc targetDoc = sejson::Doc::parse(target.dump());
+        Sprite *sprite = Parser::loadSpriteSb3(targetDoc.root(), false);
         BytecodeCompiler::clearReservedLiterals();
 
         sprite->name = unusedName(target.value("name", "Sprite"), takenSprites);

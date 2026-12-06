@@ -524,7 +524,7 @@ bool Value::isScratchInt() const {
     return false;
 }
 
-Value Value::fromJson(const nlohmann::json &jsonVal) {
+Value Value::fromJson(const sejson::Value &jsonVal) {
     if (jsonVal.is_number()) return Value(jsonVal.get<double>());
     if (jsonVal.is_string()) return Value(jsonVal.get<std::string_view>());
     if (jsonVal.is_boolean()) return Value(jsonVal.get<bool>());

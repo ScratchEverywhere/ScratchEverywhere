@@ -490,7 +490,7 @@ bool networkAllowed(LoadedFile &file) {
 
     sejson::Mut settings = SettingsManager::getConfigSettings();
     if (settings.contains("JsExtensionPermissions") && settings["JsExtensionPermissions"].is_object()) {
-        const sejson::Value entry = std::as_const(settings)["JsExtensionPermissions"][projectKey()];
+        const sejson::Mut entry = settings.find("JsExtensionPermissions").find(projectKey());
         if (entry.is_object() && entry.value("network", false)) {
             sessionNetworkDecision = 1;
             return true;
@@ -990,10 +990,13 @@ bool jsext::approveRemoteUrls(const std::vector<std::string> &urls) {
     sejson::Mut settings = SettingsManager::getConfigSettings();
     std::unordered_set<std::string> remembered;
     if (settings.contains("JsExtensionPermissions") && settings["JsExtensionPermissions"].is_object()) {
-        const sejson::Value entry = std::as_const(settings)["JsExtensionPermissions"][projectKey()];
-        if (entry.is_object() && entry.contains("remote") && entry["remote"].is_array())
-            for (const auto &url : entry["remote"])
+        const sejson::Mut entry = settings.find("JsExtensionPermissions").find(projectKey());
+        sejson::Mut remote = entry.find("remote");
+        if (entry.is_object() && remote.is_array())
+            for (size_t i = 0; i < remote.size(); i++) {
+                const sejson::Mut url = remote[i];
                 if (url.is_string()) remembered.insert(url.get<std::string>());
+            }
     }
 
     std::vector<std::string> pending;

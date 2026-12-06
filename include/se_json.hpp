@@ -5,7 +5,9 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <unordered_map>
 #include <utility>
+#include <vector>
 #include <yyjson.h>
 
 namespace sejson {
@@ -45,10 +47,10 @@ class Value {
     class ItemIterator {
       public:
         ItemIterator() = default;
-        ItemIterator(yyjson_val *k, size_t idx, size_t max) : k_(k), idx_(idx), max_(max) {}
+        ItemIterator(yyjson_val *k, size_t idx, size_t max, bool array = false) : k_(k), idx_(idx), max_(max), arr_(array) {}
         std::pair<std::string_view, Value> operator*() const;
         ItemIterator &operator++() {
-            if (++idx_ < max_) k_ = unsafe_yyjson_get_next(unsafe_yyjson_get_next(k_));
+            if (++idx_ < max_) k_ = arr_ ? unsafe_yyjson_get_next(k_) : unsafe_yyjson_get_next(unsafe_yyjson_get_next(k_));
             return *this;
         }
         bool operator!=(const ItemIterator &o) const { return idx_ != o.idx_; }
@@ -56,6 +58,7 @@ class Value {
       private:
         yyjson_val *k_ = nullptr;
         size_t idx_ = 0, max_ = 0;
+        bool arr_ = false;
     };
 
     struct ItemRange {
@@ -101,6 +104,8 @@ class Value {
     Value at(std::string_view key) const { return (*this)[key]; }
     Value at(size_t idx) const { return (*this)[idx]; }
 
+    operator std::string() const { return std::string(str()); }
+
     std::string_view str() const { return yyjson_is_str(v_) ? std::string_view(yyjson_get_str(v_), yyjson_get_len(v_)) : std::string_view(); }
 
     double number(double fallback = 0.0) const { return yyjson_is_num(v_) ? yyjson_get_num(v_) : fallback; }
@@ -139,8 +144,18 @@ class Value {
     }
 
     ItemRange items() const {
-        const size_t n = yyjson_is_obj(v_) ? yyjson_obj_size(v_) : 0;
-        return {ItemIterator(n ? unsafe_yyjson_get_first(v_) : nullptr, 0, n), ItemIterator(nullptr, n, n)};
+        const bool arr = yyjson_is_arr(v_);
+        const size_t n = arr ? yyjson_arr_size(v_) : yyjson_is_obj(v_) ? yyjson_obj_size(v_)
+                                                                       : 0;
+        return {ItemIterator(n ? unsafe_yyjson_get_first(v_) : nullptr, 0, n, arr), ItemIterator(nullptr, n, n, arr)};
+    }
+
+    std::vector<std::string> strings() const {
+        std::vector<std::string> out;
+        out.reserve(size());
+        for (const Value e : *this)
+            if (e.is_string()) out.emplace_back(e.str());
+        return out;
     }
 
     std::string dump(int indent = 0) const;
@@ -151,8 +166,33 @@ class Value {
 
 inline Value Value::Iterator::operator*() const { return Value(cur_); }
 inline std::pair<std::string_view, Value> Value::ItemIterator::operator*() const {
+    if (arr_) return {std::string_view(), Value(k_)};
     return {std::string_view(yyjson_get_str(k_), yyjson_get_len(k_)), Value(unsafe_yyjson_get_next(k_))};
 }
+
+class Index {
+  public:
+    Index() = default;
+    explicit Index(const Value &object) : object_(object) {
+        map_.reserve(object.size());
+        for (const auto &[key, value] : object.items())
+            map_.emplace(key, value);
+    }
+    bool contains(std::string_view key) const { return map_.find(key) != map_.end(); }
+    Value operator[](std::string_view key) const {
+        const auto it = map_.find(key);
+        return it == map_.end() ? Value() : it->second;
+    }
+    Value operator[](const std::string &key) const { return (*this)[std::string_view(key)]; }
+    Value operator[](const char *key) const { return (*this)[std::string_view(key)]; }
+    size_t size() const { return map_.size(); }
+    bool empty() const { return map_.empty(); }
+    const Value &object() const { return object_; }
+
+  private:
+    Value object_;
+    std::unordered_map<std::string_view, Value> map_;
+};
 
 class Doc {
   public:
@@ -262,7 +302,8 @@ class Mut {
 
     bool contains(std::string_view key) const { return is_object() && yyjson_mut_obj_getn(v_, key.data(), key.size()) != nullptr; }
 
-    Value find(std::string_view key) const;
+    Mut find(std::string_view key) const { return Mut(doc_, is_object() ? yyjson_mut_obj_getn(v_, key.data(), key.size()) : nullptr); }
+    bool missing() const { return v_ == nullptr; }
 
     Mut operator[](std::string_view key) {
         if (is_null()) become(yyjson_mut_obj(doc_.get()));
@@ -282,9 +323,9 @@ class Mut {
         yyjson_mut_val *e = yyjson_mut_arr_get(v_, idx);
         return Mut(doc_, e ? e : yyjson_mut_null(doc_.get()));
     }
-    Value operator[](std::string_view key) const { return find(key); }
-    Value operator[](const char *key) const { return find(key); }
-    Value operator[](const std::string &key) const { return find(key); }
+    Mut operator[](std::string_view key) const { return find(key); }
+    Mut operator[](const char *key) const { return find(key); }
+    Mut operator[](const std::string &key) const { return find(key); }
 
     Mut &operator=(bool b) { return assign(yyjson_mut_bool(doc_.get(), b)); }
     Mut &operator=(const char *s) { return assign(yyjson_mut_strcpy(doc_.get(), s)); }
@@ -338,13 +379,25 @@ class Mut {
 
     std::string_view str() const { return is_string() ? std::string_view(yyjson_mut_get_str(v_), yyjson_mut_get_len(v_)) : std::string_view(); }
     template <typename T>
-    T get() const { return view().template get<T>(); }
+    T get() const {
+        if constexpr (std::is_same_v<T, std::string>) return std::string(str());
+        else if constexpr (std::is_same_v<T, std::string_view>) return str();
+        else if constexpr (std::is_same_v<T, bool>) return yyjson_mut_is_bool(v_) ? yyjson_mut_get_bool(v_) : false;
+        else if constexpr (std::is_integral_v<T>) return static_cast<T>(yyjson_mut_is_real(v_) ? static_cast<int64_t>(yyjson_mut_get_real(v_)) : yyjson_mut_is_uint(v_) ? static_cast<int64_t>(yyjson_mut_get_uint(v_))
+                                                                                                                                             : yyjson_mut_is_sint(v_)   ? yyjson_mut_get_sint(v_)
+                                                                                                                                                                        : 0);
+        else if constexpr (std::is_floating_point_v<T>) return static_cast<T>(yyjson_mut_is_num(v_) ? yyjson_mut_get_num(v_) : 0.0);
+        else static_assert(detail::always_false<T>::value, "sejson::Mut::get<T>: unsupported type");
+    }
     template <typename T>
-    T value(std::string_view key, const T &fallback) const { return view().value(key, fallback); }
-    std::string value(std::string_view key, const char *fallback) const { return view().value(key, fallback); }
-
-    Value view() const { return Value(reinterpret_cast<yyjson_val *>(v_)); }
-    Value::ItemRange items() const { return view().items(); }
+    T value(std::string_view key, const T &fallback) const {
+        const Mut v = find(key);
+        if (v.missing()) return fallback;
+        if constexpr (std::is_same_v<T, std::string>) return v.is_string() ? v.get<std::string>() : fallback;
+        else if constexpr (std::is_same_v<T, bool>) return v.is_boolean() ? v.get<bool>() : fallback;
+        else return v.is_number() ? v.get<T>() : fallback;
+    }
+    std::string value(std::string_view key, const char *fallback) const { return value<std::string>(key, std::string(fallback)); }
 
     std::string dump(int indent = 0) const;
 
@@ -354,6 +407,7 @@ class Mut {
     static std::shared_ptr<yyjson_mut_doc> newDoc() { return std::shared_ptr<yyjson_mut_doc>(yyjson_mut_doc_new(nullptr), yyjson_mut_doc_free); }
 
     Mut &assign(yyjson_mut_val *fresh) {
+        if (!v_) return *this;
         yyjson_mut_val *next = v_->next;
         *v_ = *fresh;
         v_->next = next;
@@ -365,10 +419,6 @@ class Mut {
     yyjson_mut_val *v_ = nullptr;
     bool discarded_ = false;
 };
-
-inline Value Mut::find(std::string_view key) const {
-    return Value(reinterpret_cast<yyjson_val *>(is_object() ? yyjson_mut_obj_getn(v_, key.data(), key.size()) : nullptr));
-}
 
 inline std::string Value::dump(int indent) const {
     if (!v_) return "null";

@@ -7,7 +7,6 @@
 #include "discord.hpp"
 #include "math.hpp"
 #include "menuManager.hpp"
-#include "nlohmann/json.hpp"
 #include "settings.hpp"
 #include "translation.hpp"
 #include "types.hpp"
