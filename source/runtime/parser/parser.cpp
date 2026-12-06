@@ -4,6 +4,7 @@
 #include <array>
 #include <filesystem.hpp>
 #include <fstream>
+#include <iomanip>
 #include <log.hpp>
 #include <memory>
 #include <os.hpp>
