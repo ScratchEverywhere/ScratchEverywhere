@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <filesystem.hpp>
 #include <os.hpp>
 

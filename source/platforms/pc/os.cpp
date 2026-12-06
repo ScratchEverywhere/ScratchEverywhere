@@ -1,3 +1,5 @@
+#include <algorithm>
+#include <filesystem>
 #include <log.hpp>
 #include <os.hpp>
 

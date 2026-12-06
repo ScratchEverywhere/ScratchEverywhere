@@ -1,3 +1,4 @@
+#include <utility>
 #include <extension_assets.hpp>
 #include <jsext/manager.hpp>
 #include <jsext/vm_host.hpp>
@@ -487,9 +488,9 @@ bool networkAllowed(LoadedFile &file) {
     if (const char *forced = std::getenv("SE_JS_NETWORK")) return std::string(forced) == "allow";
     if (sessionNetworkDecision != -1) return sessionNetworkDecision == 1;
 
-    nlohmann::json settings = SettingsManager::getConfigSettings();
+    sejson::Mut settings = SettingsManager::getConfigSettings();
     if (settings.contains("JsExtensionPermissions") && settings["JsExtensionPermissions"].is_object()) {
-        const auto &entry = settings["JsExtensionPermissions"].value(projectKey(), nlohmann::json::object());
+        const sejson::Value entry = std::as_const(settings)["JsExtensionPermissions"][projectKey()];
         if (entry.is_object() && entry.value("network", false)) {
             sessionNetworkDecision = 1;
             return true;
@@ -986,10 +987,10 @@ bool jsext::existsLocally(const std::string &extensionId) {
 bool jsext::approveRemoteUrls(const std::vector<std::string> &urls) {
     if (const char *forced = std::getenv("SE_JS_REMOTE")) return std::string(forced) == "allow";
 
-    nlohmann::json settings = SettingsManager::getConfigSettings();
+    sejson::Mut settings = SettingsManager::getConfigSettings();
     std::unordered_set<std::string> remembered;
     if (settings.contains("JsExtensionPermissions") && settings["JsExtensionPermissions"].is_object()) {
-        const auto &entry = settings["JsExtensionPermissions"].value(projectKey(), nlohmann::json::object());
+        const sejson::Value entry = std::as_const(settings)["JsExtensionPermissions"][projectKey()];
         if (entry.is_object() && entry.contains("remote") && entry["remote"].is_array())
             for (const auto &url : entry["remote"])
                 if (url.is_string()) remembered.insert(url.get<std::string>());
@@ -1029,7 +1030,8 @@ bool jsext::approveRemoteUrls(const std::vector<std::string> &urls) {
     if (answer == 2) {
         for (const std::string &url : pending)
             remembered.insert(url);
-        settings["JsExtensionPermissions"][projectKey()]["remote"] = std::vector<std::string>(remembered.begin(), remembered.end());
+        sejson::Mut remote = settings["JsExtensionPermissions"][projectKey()]["remote"].set_array();
+        for (const std::string &url : remembered) remote.push_back(url);
         SettingsManager::saveConfigSettings(settings);
     }
     return true;

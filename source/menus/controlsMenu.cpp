@@ -5,7 +5,7 @@
 #include <log.hpp>
 #include <unzip.hpp>
 
-ControlsMenu::ControlsMenu(const std::string &projectPath, nlohmann::json &json) : json(json) {
+ControlsMenu::ControlsMenu(const std::string &projectPath, sejson::Mut &json) : json(json) {
     MenuManager::canChangeTabs = false;
     ProjectFormat format;
     Unzip::filePath = OS::getScratchFolderLocation() + projectPath;

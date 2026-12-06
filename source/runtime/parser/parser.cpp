@@ -138,7 +138,7 @@ void Parser::loadUsernameFromSettings() {
     Scratch::customUsername = "Player";
     Scratch::useCustomUsername = false;
 
-    nlohmann::json j = SettingsManager::getConfigSettings();
+    sejson::Mut j = SettingsManager::getConfigSettings();
 
     if (j.contains("EnableUsername") && j["EnableUsername"].is_boolean()) {
         Scratch::useCustomUsername = j["EnableUsername"].get<bool>();

@@ -7,7 +7,7 @@
 bool Seasonal::isChristmas() {
     if (const char *forced = std::getenv("SE_SEASON")) return std::string(forced) == "christmas";
 
-    const nlohmann::json settings = SettingsManager::getConfigSettings();
+    const sejson::Mut settings = SettingsManager::getConfigSettings();
     if (settings.contains("SeasonalFeatures") && settings["SeasonalFeatures"].is_boolean() && !settings["SeasonalFeatures"].get<bool>()) return false;
 
     static int cachedMonth = -1;

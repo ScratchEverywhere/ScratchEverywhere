@@ -80,7 +80,7 @@ void MenuManager::initMenuMusic() {
 #endif
 
     auto settings = SettingsManager::getConfigSettings();
-    if (!(settings != nullptr && settings.contains("MenuMusic") && settings["MenuMusic"].is_boolean() && !settings["MenuMusic"].get<bool>())) {
+    if (!(settings.contains("MenuMusic") && settings["MenuMusic"].is_boolean() && !settings["MenuMusic"].get<bool>())) {
         SoundStream *strm = new SoundStream(musicPath, false, musicOnDisk);
         if (strm->error.has_value() && musicOnDisk) {
             Log::log(strm->error.value());
@@ -159,7 +159,7 @@ bool MenuManager::initMainMenu() {
     Input::endTextInput();
 
 #if !defined(__3DS__) && !defined(__NDS__) && !defined(VITA) && !defined(__PSP__)
-    nlohmann::json config = SettingsManager::getConfigSettings();
+    sejson::Mut config = SettingsManager::getConfigSettings();
     if (config.contains("SafeArea") && config["SafeArea"].is_number_float()) {
         builder.setSafeArea(config["SafeArea"].get<float>(), Render::getWidth(), Render::getHeight());
     }

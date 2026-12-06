@@ -886,7 +886,8 @@ if(SE_JIT)
     endif()
 endif()
 
-cl_add_dep(se-interface nlohmann_json)
+cl_add_dep(se-interface nlohmann_json) # TODO: remove once yyjson migration is complete
+cl_add_dep(se-interface yyjson)
 if(SE_ZIP_BACKEND STREQUAL "minizip")
     set(CL_DISABLE_system_minizip TRUE)
     set(CL_DISABLE_package_minizip TRUE)
