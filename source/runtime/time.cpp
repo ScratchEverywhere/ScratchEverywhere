@@ -96,6 +96,11 @@ double TimeSE::getDaysSince2000() {
 #endif
 }
 
+int64_t TimeSE::getUnixSeconds() {
+    if (virtualUnixMs >= 0) return virtualUnixMs / 1000;
+    return static_cast<int64_t>(time(nullptr));
+}
+
 void TimeSE::setVirtualUnixMs(int64_t unixMs) {
     virtualUnixMs = unixMs;
 }

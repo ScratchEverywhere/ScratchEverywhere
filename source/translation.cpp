@@ -1,8 +1,8 @@
 #include "translation.hpp"
 #include "os.hpp"
 #include "settings.hpp"
+#include <time.hpp>
 #include <algorithm>
-#include <ctime>
 #include <fstream>
 #include <map>
 #include <nlohmann/json.hpp>
@@ -133,7 +133,7 @@ const std::string TranslationManager::getSplashText() {
         return fallback;
     }
 
-    static std::mt19937 rng(static_cast<unsigned int>(std::time(nullptr)));
+    static std::mt19937 rng(static_cast<unsigned int>(TimeSE::getUnixSeconds()));
     std::uniform_int_distribution<size_t> dist(0, splashTexts.size() - 1);
 
     std::string splash = splashTexts[dist(rng)];
