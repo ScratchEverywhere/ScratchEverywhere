@@ -455,7 +455,7 @@ void *Unzip::getFileInSB3(const std::string &fileName, size_t *outSize) {
 }
 
 bool Unzip::extractProject(const std::string &zipPath, const std::string &destFolder,
-                           const std::function<void(size_t done, size_t total)> &progress) {
+                           const std::function<bool(size_t done, size_t total)> &progress) {
     auto zip = createZipArchive();
     if (!zip->openFile(zipPath)) {
         Log::logCritical("Failed to open zip: " + zipPath, true);
@@ -469,16 +469,22 @@ bool Unzip::extractProject(const std::string &zipPath, const std::string &destFo
     }
 
     bool hadError = false;
+    bool aborted = false;
     bool walked = zip->extractAll([&](const std::string &filename) -> std::string {
         if (filename.find('/') != std::string::npos || filename.find('\\') != std::string::npos)
             return "";
 
-        return destFolder + "/" + filename;
-    },
-                                  progress);
+        return destFolder + "/" + filename; },
+                                  [&](size_t done, size_t total) {
+                                      if (progress && !progress(done, total)) {
+                                          aborted = true;
+                                          return false;
+                                      }
+                                      return true;
+                                  });
 
     if (!walked || hadError) {
-        Log::logCritical("Failed to extract zip: " + zipPath, false);
+        if (!aborted) Log::logCritical("Failed to extract zip: " + zipPath, false);
         return false;
     }
 
