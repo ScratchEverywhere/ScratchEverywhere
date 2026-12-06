@@ -64,6 +64,7 @@ concurrency:
 
 jobs:
   nightly:
+    if: ${{ !startsWith(github.head_ref, 'weblate-') }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout

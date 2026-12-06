@@ -53,6 +53,7 @@ permissions:
   contents: read
 jobs:
   nightly:
+    if: ${{ !startsWith(github.head_ref, 'weblate-') }}
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout

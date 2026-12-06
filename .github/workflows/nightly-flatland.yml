@@ -50,6 +50,7 @@ concurrency:
 
 jobs:
   flatland:
+    if: ${{ !startsWith(github.head_ref, 'weblate-') }}
     name: Flatland Linux x86_64
     runs-on: ubuntu-latest
     steps:

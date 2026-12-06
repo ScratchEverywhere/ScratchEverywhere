@@ -61,6 +61,7 @@ concurrency:
 
 jobs:
   build:
+    if: ${{ !startsWith(github.head_ref, 'weblate-') }}
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest
     strategy:
