@@ -135,6 +135,8 @@ class SE_EXPORT Image {
 
     // Color sensing needs CPU pixels even when a renderer keeps only GPU data.
     virtual bool ensureColorData();
+    bool canReloadColorData() const { return reloadInfo.valid; }
+    void releaseCpuPixelsPreserveAlpha() { discardColorData(); }
 
     virtual ImageData getPixels(ImageSubrect rect);
     inline ImageData getPixels() {
@@ -202,6 +204,12 @@ class SE_EXPORT Image {
     bool smoothScaling = false;
 
     virtual void *getNativeTexture() = 0;
+
+    // Optional resource hooks for experimental project-aware texture management.
+    virtual size_t getGpuResidentBytes() const { return 0; }
+    virtual bool releaseGpuResource() { return false; }
+    virtual bool restoreGpuResource() { return false; }
+    virtual bool compressAndReleaseCpuPixels() { return false; }
 
     virtual void render(ImageRenderParams &params) = 0;
     virtual void renderNineslice(double xPos, double yPos, double width, double height, double padding, bool centered = false) = 0;
