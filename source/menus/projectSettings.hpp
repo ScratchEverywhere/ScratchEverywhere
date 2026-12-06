@@ -8,6 +8,7 @@ class SE_EXPORT ProjectSettingsMenu : public SettingsMenu {
   private:
     std::string projectPath;
     std::string fileSize;
+    bool hasUnpackedCopy = false;
 
   public:
     ProjectSettingsMenu(const std::string &projectPath);

@@ -11,6 +11,11 @@ ProjectSettingsMenu::ProjectSettingsMenu(const std::string &projectPath) {
     json = SettingsManager::getProjectSettings(projectPath.substr(0, projectPath.size() - 4));
     this->projectPath = projectPath;
     fileSize = FileSystem::formatFilesize(FileSystem::getFileSize(OS::getScratchFolderLocation() + projectPath));
+
+    const std::string unpackedPath = OS::getScratchFolderLocation() + "cache/" + projectPath.substr(0, projectPath.size() - 4);
+    hasUnpackedCopy = FileSystem::fileExists(unpackedPath) &&
+                      !FileSystem::fileExists(unpackedPath + "/.unpacking") &&
+                      FileSystem::fileModifiedTime(OS::getScratchFolderLocation() + projectPath) <= FileSystem::fileModifiedTime(unpackedPath);
 }
 
 ProjectSettingsMenu::~ProjectSettingsMenu() {
@@ -149,7 +154,7 @@ void ProjectSettingsMenu::build(UI::Builder &b) {
                                 toggle(b, "bottomScreen", "ui.settings.bottom", false);
 #endif
 
-                                toggle(b, "unpack", "ui.settings.unpack", unpackDefault);
+                                toggle(b, "unpack", hasUnpackedCopy ? "ui.settings.useUnpacked" : "ui.settings.unpack", unpackDefault);
 
                                 dropdown(b, "runtime", "ui.settings.runtime", getRuntimeBackends(), runtimeDefault);
 
