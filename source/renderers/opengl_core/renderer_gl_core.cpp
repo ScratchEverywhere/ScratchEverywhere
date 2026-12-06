@@ -991,6 +991,7 @@ void Renderer_GLCore::beginFrame(int /*screen*/, int colorR, int colorG, int col
         glViewport(0, 0, getWidth(), getHeight());
         glClearColor(colorR / 255.0f, colorG / 255.0f, colorB / 255.0f, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT);
+        setEdgeSmoothing(false);
         hasFrameBegan = true;
     }
 }
@@ -1008,6 +1009,31 @@ void Renderer_GLCore::drawBox(int w, int h, int x, int y,
     drawSolidRect((float)(x - w / 2), (float)(y - h / 2), (float)w, (float)h,
                   colorR / 255.0f, colorG / 255.0f, colorB / 255.0f, colorA / 255.0f,
                   proj);
+}
+
+void Renderer_GLCore::setEdgeSmoothing(bool enabled) {
+    if (enabled) glEnable(GL_MULTISAMPLE);
+    else glDisable(GL_MULTISAMPLE);
+}
+
+void Renderer_GLCore::drawRotatedBox(int w, int h, int x, int y, float angleDeg,
+                                     uint8_t colorR, uint8_t colorG, uint8_t colorB, uint8_t colorA) {
+    if (w <= 0 || h <= 0) return;
+    const float rad = angleDeg * 3.14159265358979f / 180.0f;
+    const float c = std::cos(rad), s = std::sin(rad);
+    const float hw = w / 2.0f, hh = h / 2.0f;
+    const float cr = colorR / 255.0f, cg = colorG / 255.0f, cb = colorB / 255.0f, ca = colorA / 255.0f;
+
+    std::vector<float> verts;
+    verts.reserve(4 * 6);
+    const float corners[4][2] = {{-hw, -hh}, {hw, -hh}, {hw, hh}, {-hw, hh}};
+    for (const auto &pt : corners) {
+        verts.insert(verts.end(), {(float)x + pt[0] * c - pt[1] * s, (float)y + pt[0] * s + pt[1] * c, cr, cg, cb, ca});
+    }
+
+    float proj[16];
+    buildOrtho(proj, 0.0f, (float)getWidth(), (float)getHeight(), 0.0f);
+    drawSolidFan(verts, proj);
 }
 
 void Renderer_GLCore::drawRoundedBox(int w, int h, int x, int y, const CornerRadii &radii,

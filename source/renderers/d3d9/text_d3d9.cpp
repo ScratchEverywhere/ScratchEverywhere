@@ -52,6 +52,7 @@ void TextObjectD3D9::render(int xPos, int yPos) {
     }
 
     lineHeight = (gen.ascent - gen.descent + gen.lineGap) * glyphScale;
+    const BlockRotation rot = blockRotation(drawX, drawY);
 
     v[0].z = v[1].z = v[2].z = v[3].z = 0;
     v[0].rhw = v[1].rhw = v[2].rhw = v[3].rhw = 1;
@@ -73,23 +74,29 @@ void TextObjectD3D9::render(int xPos, int yPos) {
             float qx1 = lineX + q.x1 * this->glyphScale;
             float qy1 = lineY + q.y1 * this->glyphScale;
 
-            v[0].x = qx0 - 0.5;
-            v[0].y = qy0 - 0.5;
+            float ax = qx0, ay = qy0, bx = qx1, by = qy0, cx = qx1, cy = qy1, dx = qx0, dy = qy1;
+            rot.apply(ax, ay);
+            rot.apply(bx, by);
+            rot.apply(cx, cy);
+            rot.apply(dx, dy);
+
+            v[0].x = ax - 0.5;
+            v[0].y = ay - 0.5;
             v[0].tu = q.s0;
             v[0].tv = q.t0;
 
-            v[1].x = qx1 - 0.5;
-            v[1].y = qy0 - 0.5;
+            v[1].x = bx - 0.5;
+            v[1].y = by - 0.5;
             v[1].tu = q.s1;
             v[1].tv = q.t0;
 
-            v[2].x = qx1 - 0.5;
-            v[2].y = qy1 - 0.5;
+            v[2].x = cx - 0.5;
+            v[2].y = cy - 0.5;
             v[2].tu = q.s1;
             v[2].tv = q.t1;
 
-            v[3].x = qx0 - 0.5;
-            v[3].y = qy1 - 0.5;
+            v[3].x = dx - 0.5;
+            v[3].y = dy - 0.5;
             v[3].tu = q.s0;
             v[3].tv = q.t1;
 

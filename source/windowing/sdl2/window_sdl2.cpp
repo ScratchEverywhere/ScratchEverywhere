@@ -8,9 +8,9 @@
 #include "input_sdl2.hpp"
 #include "window_sdl2.hpp"
 #if defined(_WIN32) || defined(_WIN64) || defined(__APPLE__)
+#include "../win32_titlebar.hpp"
 #include <SDL_syswm.h>
 #include <libdlgmod/libdlgmod.h>
-#include "../win32_titlebar.hpp"
 #endif
 #include <input.hpp>
 #include <log.hpp>
@@ -88,10 +88,22 @@ WindowSDL2::WindowSDL2(int width, int height, const std::string &title) {
     Uint32 flags = SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI;
 #endif
 
-    if (Render::currentRenderer == Renderers::OpenGL || Render::currentRenderer == Renderers::OpenGLCore)
+    const bool glRenderer = Render::currentRenderer == Renderers::OpenGL || Render::currentRenderer == Renderers::OpenGLCore;
+    if (glRenderer)
         flags |= SDL_WINDOW_OPENGL;
 
+    const bool wantMsaa = glRenderer && WindowSE::msaaSamples > 1;
+    if (wantMsaa) {
+        SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, 1);
+        SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, WindowSE::msaaSamples);
+    }
+
     window = SDL_CreateWindow(title.c_str(), SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, width, height, flags);
+    if (!window && wantMsaa) {
+        SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, 0);
+        SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, 0);
+        window = SDL_CreateWindow(title.c_str(), SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, width, height, flags);
+    }
     if (!window) {
         error = "Failed to create SDL2 window: " + std::string(SDL_GetError());
         return;

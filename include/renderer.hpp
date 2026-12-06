@@ -146,6 +146,10 @@ class SE_EXPORT Renderer {
 
     virtual void drawBox(int w, int h, int x, int y, uint8_t colorR = 0, uint8_t colorG = 0, uint8_t colorB = 0, uint8_t colorA = 255) = 0;
     virtual void drawRoundedBox(int w, int h, int x, int y, const CornerRadii &radii, uint8_t colorR = 0, uint8_t colorG = 0, uint8_t colorB = 0, uint8_t colorA = 255) = 0;
+    virtual void setEdgeSmoothing(bool enabled) {}
+    virtual void drawRotatedBox(int w, int h, int x, int y, float angleDeg, uint8_t colorR = 0, uint8_t colorG = 0, uint8_t colorB = 0, uint8_t colorA = 255) {
+        drawBox(w, h, x, y, colorR, colorG, colorB, colorA);
+    }
     void drawRoundedBox(int w, int h, int x, int y, int radius, uint8_t colorR = 0, uint8_t colorG = 0, uint8_t colorB = 0, uint8_t colorA = 255) {
         drawRoundedBox(w, h, x, y, CornerRadii::all(radius), colorR, colorG, colorB, colorA);
     }

@@ -1776,6 +1776,26 @@ void Renderer_Xbox::drawBox(int w, int h, int x, int y, uint8_t colorR, uint8_t 
     drawColorTriangles(verts, 6);
 }
 
+void Renderer_Xbox::drawRotatedBox(int w, int h, int x, int y, float angleDeg, uint8_t colorR, uint8_t colorG, uint8_t colorB, uint8_t colorA) {
+    if (w <= 0 || h <= 0) return;
+    ensureMainTarget();
+
+    const float rad = angleDeg * 3.14159265358979f / 180.0f;
+    const float c = std::cos(rad), s = std::sin(rad);
+    const float hw = w / 2.0f, hh = h / 2.0f;
+    const float corners[4][2] = {{-hw, -hh}, {hw, -hh}, {hw, hh}, {-hw, hh}};
+    NV2AVertex p[4];
+    for (int i = 0; i < 4; ++i) {
+        p[i] = {{static_cast<float>(x) + corners[i][0] * c - corners[i][1] * s, static_cast<float>(y) + corners[i][0] * s + corners[i][1] * c},
+                {colorR, colorG, colorB, colorA},
+                {0.0f, 0.0f}};
+    }
+    NV2AVertex verts[6] = {p[0], p[1], p[2], p[0], p[2], p[3]};
+
+    setBlendMode(colorA < 255 ? NV2ABlendMode::Blend : NV2ABlendMode::None);
+    drawColorTriangles(verts, 6);
+}
+
 void Renderer_Xbox::drawRoundedBox(int w, int h, int x, int y, const CornerRadii &radii, uint8_t colorR, uint8_t colorG, uint8_t colorB, uint8_t colorA) {
     if (w <= 0 || h <= 0) return;
     if (radii.isZero()) {

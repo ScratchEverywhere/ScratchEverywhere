@@ -11,6 +11,7 @@
   "ui.menu.exit": "Exit App",
   "ui.menu.other": "Other",
   "ui.menu.play": "Play!",
+  "ui.menu.recentlyPlayed": "Recently Played",
   "ui.action.apply": "Apply",
   "ui.action.back": "Back",
   "ui.controls.none": "No controls found in Project!",

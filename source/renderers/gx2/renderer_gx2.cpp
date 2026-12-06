@@ -571,6 +571,28 @@ void Renderer_GX2::drawBox(int w, int h, int x, int y,
                   proj);
 }
 
+void Renderer_GX2::drawRotatedBox(int w, int h, int x, int y, float angleDeg,
+                                  uint8_t colorR, uint8_t colorG, uint8_t colorB, uint8_t colorA) {
+    if (w <= 0 || h <= 0) return;
+    const float rad = angleDeg * 3.14159265358979f / 180.0f;
+    const float c = std::cos(rad), s = std::sin(rad);
+    const float hw = w / 2.0f, hh = h / 2.0f;
+    const float corners[4][2] = {{-hw, -hh}, {hw, -hh}, {hw, hh}, {-hw, hh}};
+    float px[4], py[4];
+    for (int i = 0; i < 4; ++i) {
+        px[i] = (float)x + corners[i][0] * c - corners[i][1] * s;
+        py[i] = (float)y + corners[i][0] * s + corners[i][1] * c;
+    }
+    const float cr = colorR / 255.0f, cg = colorG / 255.0f, cb = colorB / 255.0f, ca = colorA / 255.0f;
+    std::vector<float> verts;
+    verts.reserve(4 * 6);
+    for (int i = 0; i < 4; ++i) verts.insert(verts.end(), {px[i], py[i], cr, cg, cb, ca});
+
+    float proj[16];
+    GX2Gfx::buildOrtho(proj, 0.0f, static_cast<float>(getWidth()), static_cast<float>(getHeight()), 0.0f);
+    drawSolidFan(verts, proj);
+}
+
 void Renderer_GX2::drawRoundedBox(int w, int h, int x, int y, const CornerRadii &radii,
                                   uint8_t colorR, uint8_t colorG, uint8_t colorB, uint8_t colorA) {
     if (w <= 0 || h <= 0) return;

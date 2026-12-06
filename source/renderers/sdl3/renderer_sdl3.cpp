@@ -564,6 +564,24 @@ void Renderer_SDL3::drawBox(int w, int h, int x, int y, uint8_t colorR, uint8_t 
     SDL_RenderFillRect(Sdlrenderer, &rect);
 }
 
+void Renderer_SDL3::drawRotatedBox(int w, int h, int x, int y, float angleDeg, uint8_t colorR, uint8_t colorG, uint8_t colorB, uint8_t colorA) {
+    if (w <= 0 || h <= 0) return;
+    const float rad = angleDeg * 3.14159265358979f / 180.0f;
+    const float c = std::cos(rad), s = std::sin(rad);
+    const float hw = w / 2.0f, hh = h / 2.0f;
+    const float corners[4][2] = {{-hw, -hh}, {hw, -hh}, {hw, hh}, {-hw, hh}};
+    float px[4], py[4];
+    for (int i = 0; i < 4; ++i) {
+        px[i] = (float)x + corners[i][0] * c - corners[i][1] * s;
+        py[i] = (float)y + corners[i][0] * s + corners[i][1] * c;
+    }
+    const SDL_FColor col = {colorR / 255.0f, colorG / 255.0f, colorB / 255.0f, colorA / 255.0f};
+    SDL_Vertex verts[4];
+    for (int i = 0; i < 4; ++i) verts[i] = {{px[i], py[i]}, col, {0.0f, 0.0f}};
+    const int indices[6] = {0, 1, 2, 2, 3, 0};
+    SDL_RenderGeometry(Sdlrenderer, nullptr, verts, 4, indices, 6);
+}
+
 void Renderer_SDL3::drawRoundedBox(int w, int h, int x, int y, const CornerRadii &radii, uint8_t colorR, uint8_t colorG, uint8_t colorB, uint8_t colorA) {
     if (w <= 0 || h <= 0) return;
     if (radii.isZero()) {
