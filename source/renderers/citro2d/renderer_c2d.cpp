@@ -437,7 +437,26 @@ void Renderer_C2D::drawBox(int w, int h, int x, int y, uint8_t colorR, uint8_t c
 }
 
 void Renderer_C2D::drawRoundedBox(int w, int h, int x, int y, const CornerRadii &radii, uint8_t colorR, uint8_t colorG, uint8_t colorB, uint8_t colorA) {
-    drawBox(w, h, x, y, colorR, colorG, colorB, colorA);
+    if (w <= 0 || h <= 0) return;
+    if (radii.isZero()) {
+        drawBox(w, h, x, y, colorR, colorG, colorB, colorA);
+        return;
+    }
+
+    const auto outline = Render::roundedBoxOutline(w, h, x, y, radii, 6);
+    if (outline.size() < 3) return;
+
+    const u32 color = C2D_Color32(colorR, colorG, colorB, colorA);
+
+    const auto &p0 = outline[0];
+    for (size_t i = 1; i + 1 < outline.size(); ++i) {
+        const auto &p1 = outline[i];
+        const auto &p2 = outline[i + 1];
+        C2D_DrawTriangle(p0.x, p0.y, color,
+                         p1.x, p1.y, color,
+                         p2.x, p2.y, color,
+                         1.0f);
+    }
 }
 
 void Renderer_C2D::setClip(int x, int y, int w, int h) {
