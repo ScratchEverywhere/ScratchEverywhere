@@ -14,6 +14,7 @@
   "ui.menu.recentlyPlayed": "Recently Played",
   "ui.action.apply": "Apply",
   "ui.action.back": "Back",
+  "ui.action.cancel": "Cancel",
   "ui.controls.none": "No controls found in Project!",
   "ui.headless.projectPrompt": "Please type what project you want to open.",
   "ui.projects.noProjects": "No Scratch projects found!",

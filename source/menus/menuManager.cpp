@@ -210,9 +210,11 @@ void MenuManager::render() {
     constexpr int tabCount = 3;
 
     if (canChangeTabs) {
-        if (Input::keyHeldDuration["r"] == 1)
+        const bool tabPressed = !Keyboard::isOpen() && Input::keyHeldDuration["tab"] == 1;
+        const bool shiftHeld = Input::keyHeldDuration["shift"] > 0;
+        if (Input::keyHeldDuration["r"] == 1 || (tabPressed && !shiftHeld))
             changeMenu(static_cast<MenuId>((static_cast<uint8_t>(currentMenu) % tabCount) + 1));
-        else if (Input::keyHeldDuration["l"] == 1)
+        else if (Input::keyHeldDuration["l"] == 1 || (tabPressed && shiftHeld))
             changeMenu(static_cast<MenuId>(((static_cast<uint8_t>(currentMenu) + 1) % tabCount) + 1));
     }
 

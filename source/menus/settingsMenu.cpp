@@ -14,6 +14,11 @@ bool SettingsMenu::isToggled(const std::string &jsonKey) {
     return (json.contains(jsonKey) && json[jsonKey].is_boolean() && json[jsonKey].get<bool>());
 }
 
+bool SettingsMenu::isToggled(const std::string &jsonKey, bool defaultValue) {
+    if (json.contains(jsonKey) && json[jsonKey].is_boolean()) return json[jsonKey].get<bool>();
+    return defaultValue;
+}
+
 void SettingsMenu::toggle(UI::Builder &b, const std::string &jsonKey, const std::string &name, bool defaultValue, std::function<void(bool)> onChange) {
 
     bool toggled = defaultValue;

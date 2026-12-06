@@ -97,7 +97,7 @@ class SE_EXPORT Unzip {
 
     static int askAllowDeny(const std::string &text);
     static bool extractProject(const std::string &zipPath, const std::string &destFolder,
-                               const std::function<void(size_t done, size_t total)> &progress = nullptr);
+                               const std::function<bool(size_t done, size_t total)> &progress = nullptr);
     static bool deleteProjectFolder(const std::string &directory);
     static nlohmann::json getSetting(const std::string &settingName);
 

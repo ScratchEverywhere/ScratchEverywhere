@@ -1,4 +1,5 @@
 #include "unpackMenu.hpp"
+#include "input.hpp"
 #include "log.hpp"
 #include "menuManager.hpp"
 #include "os.hpp"
@@ -7,14 +8,17 @@
 #include "types.hpp"
 #include "unzip.hpp"
 #include <algorithm>
+#include <cstdio>
 #include <filesystem.hpp>
 
 static void unpackWorker(void *arg) {
     UnpackTask *task = static_cast<UnpackTask *>(arg);
 
+    const std::string marker = task->unpackedPath + "/.unpacking";
+
     bool shouldUnpack = false;
     if (FileSystem::fileExists(task->unpackedPath)) {
-        if (FileSystem::fileModifiedTime(task->sb3Path) > FileSystem::fileModifiedTime(task->unpackedPath)) {
+        if (FileSystem::fileExists(marker) || FileSystem::fileModifiedTime(task->sb3Path) > FileSystem::fileModifiedTime(task->unpackedPath)) {
             shouldUnpack = true;
         }
     } else {
@@ -22,18 +26,37 @@ static void unpackWorker(void *arg) {
     }
 
     bool success = true;
+    bool aborted = false;
     if (shouldUnpack) {
+        const auto madeFolder = FileSystem::createDirectory(task->unpackedPath + "/");
+        if (madeFolder.has_value()) {
+            if (FILE *markerFile = std::fopen(marker.c_str(), "wb")) std::fclose(markerFile);
+        }
+
         success = Unzip::extractProject(task->sb3Path, task->unpackedPath, [task](size_t done, size_t total) {
             task->mtx.lock();
             task->doneFiles = done;
             task->totalFiles = total;
+            const bool keepGoing = !task->cancel;
             task->mtx.unlock();
+            return keepGoing;
         });
+
+        task->mtx.lock();
+        aborted = task->cancel;
+        task->mtx.unlock();
+
+        if (success) {
+            std::remove(marker.c_str());
+        } else if (aborted) {
+            FileSystem::removeDirectory(task->unpackedPath);
+        }
     }
 
     task->mtx.lock();
     task->alreadyUnpacked = !shouldUnpack;
     task->success = success;
+    task->aborted = aborted;
     task->done = true;
     task->mtx.unlock();
 }
@@ -63,10 +86,19 @@ UnpackMenu::~UnpackMenu() {
     MenuManager::canChangeTabs = true;
 }
 
+void UnpackMenu::requestCancel() {
+    task.mtx.lock();
+    task.cancel = true;
+    task.mtx.unlock();
+}
+
 void UnpackMenu::callback(UI::Builder &b) {
+    if (Input::keyHeldDuration["b"] == 1) requestCancel();
+
     task.mtx.lock();
     const bool done = task.done;
     const bool success = task.success;
+    const bool aborted = task.aborted;
     const bool alreadyUnpacked = task.alreadyUnpacked;
     task.mtx.unlock();
 
@@ -80,6 +112,10 @@ void UnpackMenu::callback(UI::Builder &b) {
         }
         Unzip::filePath = unpackedPath;
         MenuManager::projectPendingLoad = true;
+        MenuManager::toUnload = MenuId::UnpackMenu;
+    } else if (aborted) {
+        Log::log("Unpacking aborted.");
+        MenuManager::changeMenu(MenuManager::lastMenu);
         MenuManager::toUnload = MenuId::UnpackMenu;
     } else {
         Log::logError("Failed to unpack project!");
@@ -142,5 +178,23 @@ void UnpackMenu::build(UI::Builder &b) {
                       .color = {255, 255, 255, 255},
                       .hAlign = UI::Align::Center,
                   });
+
+                  b.element({
+                                .flags = UI::Flag::Focusable,
+                                .w = UI::Size::fit(),
+                                .h = UI::Size::fit(),
+                                .padding = UI::Padding::axis(24, 10),
+                                .hAlign = UI::Align::Center,
+                                .vAlign = UI::Align::Center,
+                                .style = UI::StyleId::Button,
+                                .onClick = [this] { requestCancel(); },
+                            },
+                            [&] {
+                                b.text({
+                                    .text = TranslationManager::getTranslation("ui.action.cancel"),
+                                    .color = {255, 255, 255, 255},
+                                    .hAlign = UI::Align::Center,
+                                });
+                            });
               });
 }

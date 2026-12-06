@@ -12,6 +12,8 @@ struct UnpackTask {
     bool alreadyUnpacked = false;
     size_t doneFiles = 0;
     size_t totalFiles = 0;
+    bool cancel = false;
+    bool aborted = false;
 };
 
 class SE_EXPORT UnpackMenu : public Menu {
@@ -27,4 +29,5 @@ class SE_EXPORT UnpackMenu : public Menu {
     ~UnpackMenu() override;
     void build(UI::Builder &b) override;
     void callback(UI::Builder &b) override;
+    void requestCancel();
 };
