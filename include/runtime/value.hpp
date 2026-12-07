@@ -111,6 +111,11 @@ class SE_EXPORT StringPool {
     static void ensureConstructed();
 };
 
+struct StringPoolGuard {
+    StringPoolGuard() { StringPool::ensureConstructed(); }
+};
+inline StringPoolGuard stringPoolGuard;
+
 struct SE_EXPORT Undefined {};
 
 class SE_EXPORT ColorPool {
