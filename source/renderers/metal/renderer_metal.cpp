@@ -2,6 +2,7 @@
 #include <Metal/Metal.hpp>
 #include <QuartzCore/QuartzCore.hpp>
 
+#include "menuManager.hpp"
 #include "metal_shaders.hpp"
 #include "renderer_metal.hpp"
 #include "speech_manager_metal.hpp"
@@ -11,6 +12,7 @@
 #include <chrono>
 #include <cmath>
 #include <log.hpp>
+#include <runtime.hpp>
 #include <thread>
 #include <vector>
 #include <windowing/cocoa/window_cocoa.hpp>
@@ -301,7 +303,66 @@ void Renderer_Metal::clearClip() {
     applyClip();
 }
 
+static void drawBlackBars(Renderer &renderer, int screenWidth, int screenHeight) {
+    const float screenAspect = static_cast<float>(screenWidth) / screenHeight;
+    const float projectAspect = static_cast<float>(Scratch::projectWidth) / Scratch::projectHeight;
+
+    if (screenAspect > projectAspect) {
+        const float scale = static_cast<float>(screenHeight) / Scratch::projectHeight;
+        const int barWidth = static_cast<int>(std::ceil((screenWidth - Scratch::projectWidth * scale) / 2.0f));
+        renderer.drawBox(barWidth, screenHeight, barWidth / 2, screenHeight / 2, 0, 0, 0, 255);
+        renderer.drawBox(barWidth, screenHeight, screenWidth - barWidth + barWidth / 2, screenHeight / 2, 0, 0, 0, 255);
+    } else if (screenAspect < projectAspect) {
+        const float scale = static_cast<float>(screenWidth) / Scratch::projectWidth;
+        const int barHeight = static_cast<int>(std::ceil((screenHeight - Scratch::projectHeight * scale) / 2.0f));
+        renderer.drawBox(screenWidth, barHeight, screenWidth / 2, barHeight / 2, 0, 0, 0, 255);
+        renderer.drawBox(screenWidth, barHeight, screenWidth / 2, screenHeight - barHeight + barHeight / 2, 0, 0, 0, 255);
+    }
+}
+
 void Renderer_Metal::renderSprites() {
+    if (!hasFrameBegan) beginFrame(0, 255, 255, 255);
+    else drawBox(getWidth(), getHeight(), getWidth() / 2, getHeight() / 2, 255, 255, 255, 255);
+
+    for (auto it = Scratch::sprites.rbegin(); it != Scratch::sprites.rend(); ++it) {
+        Sprite *currentSprite = *it;
+
+        auto imgFind = Scratch::costumeImages.find(currentSprite->costumes[currentSprite->currentCostume].fullName);
+        if (imgFind != Scratch::costumeImages.end()) {
+            const bool isSVG = currentSprite->costumes[currentSprite->currentCostume].isSVG;
+            Render::calculateRenderPosition(currentSprite, isSVG);
+            if (!currentSprite->visible) continue;
+
+            ImageRenderParams params;
+            params.centered = true;
+            params.x = currentSprite->renderInfo.renderX;
+            params.y = currentSprite->renderInfo.renderY;
+            params.rotation = currentSprite->renderInfo.renderRotation;
+            params.scale = currentSprite->renderInfo.renderScaleY;
+            params.stretchX = std::abs(currentSprite->stretchX) * 0.01f;
+            params.stretchY = std::abs(currentSprite->stretchY) * 0.01f;
+            params.flip = (currentSprite->rotationStyle == currentSprite->LEFT_RIGHT && currentSprite->rotation < 0);
+            params.opacity = 1.0f - std::clamp(currentSprite->ghostEffect, 0.0f, 100.0f) * 0.01f;
+            params.brightness = currentSprite->brightnessEffect;
+            params.colorEffect = currentSprite->colorEffect;
+            params.fisheyeEffect = currentSprite->fisheyeEffect;
+            params.whirlEffect = currentSprite->whirlEffect;
+            params.pixelateEffect = currentSprite->pixelateEffect;
+            params.mosaicEffect = currentSprite->mosaicEffect;
+
+            imgFind->second->render(params);
+        }
+
+        if (currentSprite->isStage) renderPenLayer();
+    }
+
+    if (speechManager) speechManager->render();
+
+    drawBlackBars(*this, getWidth(), getHeight());
+    MenuManager::render();
+    Render::renderTouchControls();
+
+    endFrame(true);
 }
 
 void Renderer_Metal::renderPenLayer() {
@@ -432,6 +493,7 @@ void Renderer_Metal::drawRotatedBox(int w, int h, int x, int y, float angleDeg, 
 }
 
 bool Renderer_Metal::appShouldRun() {
+    if (OS::toExit) return false;
     if (!window) return false;
     window->pollEvents();
     return !window->shouldClose();
