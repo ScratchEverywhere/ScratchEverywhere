@@ -348,7 +348,7 @@ static const char *keyNameForCode(unsigned short code) {
 }
 
 - (void)windowDidResize:(NSNotification *)notification {
-    if (_owner) _owner->markResized();
+    if (_owner) _owner->handleResizeNotification();
 }
 
 - (void)windowDidChangeBackingProperties:(NSNotification *)notification {
@@ -491,13 +491,27 @@ void WindowCocoa::pollEvents() {
         }
         [NSApp updateWindows];
 
-        if (resizePending) {
-            resizePending = false;
-            const NSRect backing = [impl->view convertRectToBacking:impl->view.bounds];
-            pixelDensity = static_cast<float>(impl->window.backingScaleFactor);
-            resize(static_cast<int>(backing.size.width), static_cast<int>(backing.size.height));
-        }
+        applyPendingResize();
     }
+}
+
+void WindowCocoa::applyPendingResize() {
+    if (!resizePending) return;
+    resizePending = false;
+
+    const NSRect backing = [impl->view convertRectToBacking:impl->view.bounds];
+    pixelDensity = static_cast<float>(impl->window.backingScaleFactor);
+    resize(static_cast<int>(backing.size.width), static_cast<int>(backing.size.height));
+}
+
+void WindowCocoa::handleResizeNotification() {
+    resizePending = true;
+    if (!impl || cleanedUp || !impl->window.inLiveResize || !liveResizeHandler || inLiveResizeHandler) return;
+
+    inLiveResizeHandler = true;
+    applyPendingResize();
+    liveResizeHandler();
+    inLiveResizeHandler = false;
 }
 
 void WindowCocoa::swapBuffers() {

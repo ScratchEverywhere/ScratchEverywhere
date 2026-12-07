@@ -1,4 +1,5 @@
 #pragma once
+#include <functional>
 #include <se_export.hpp>
 #include <window.hpp>
 
@@ -25,6 +26,9 @@ class SE_EXPORT WindowCocoa : public WindowSE {
 
     void getMousePosition(int &x, int &y) const;
 
+    void setLiveResizeHandler(std::function<void()> handler) { liveResizeHandler = std::move(handler); }
+    void handleResizeNotification();
+
     void requestClose();
     void markResized();
 
@@ -38,4 +42,8 @@ class SE_EXPORT WindowCocoa : public WindowSE {
     bool closeRequested = false;
     bool resizePending = false;
     bool cleanedUp = false;
+    bool inLiveResizeHandler = false;
+    std::function<void()> liveResizeHandler;
+
+    void applyPendingResize();
 };

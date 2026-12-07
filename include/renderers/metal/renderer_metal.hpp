@@ -73,6 +73,7 @@ class SE_EXPORT Renderer_Metal : public Renderer {
 
     bool createPipelines();
     void applyClip();
+    void redrawForLiveResize();
     void drawSolidTriangles(const SolidVertex *vertices, size_t count);
     void drawSolidFan(const SolidVertex *vertices, size_t count);
 

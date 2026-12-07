@@ -65,7 +65,25 @@ Renderer_Metal::Renderer_Metal() {
         return;
     }
 
+    static_cast<WindowCocoa *>(window)->setLiveResizeHandler([this] { redrawForLiveResize(); });
+
     pool->release();
+}
+
+void Renderer_Metal::redrawForLiveResize() {
+    if (hasFrameBegan) return;
+
+    if (!Scratch::sprites.empty()) {
+        renderSprites();
+        return;
+    }
+
+    auto menu = MenuManager::loadedMenus.find(MenuManager::currentMenu);
+    if (menu == MenuManager::loadedMenus.end() || !menu->second) return;
+
+    beginFrame(1, 68, 44, 66);
+    MenuManager::render();
+    endFrame(false);
 }
 
 static MTL::RenderPipelineState *makePipeline(MTL::Device *device, const char *source, const char *vertexName, const char *fragmentName, bool blend, std::string &errorOut) {
