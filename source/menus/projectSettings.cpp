@@ -122,7 +122,7 @@ void ProjectSettingsMenu::build(UI::Builder &b) {
                   .vAlign = UI::Align::Center,
               },
               [&] {
-                  b.text({.text = TranslationManager::getTranslation(editingDefaults ? "ui.settings.projectDefaults" : "ui.menu.project"), .scale = 1.15, .color = {255, 255, 255, 255}, .hAlign = UI::Align::Center});
+                  b.text({.translation = editingDefaults ? "ui.settings.projectDefaults" : "ui.menu.project", .scale = 1.15, .color = {255, 255, 255, 255}, .hAlign = UI::Align::Center});
 
                   b.element({
                                 .flags = UI::Flag::ScrollY,
@@ -161,7 +161,7 @@ void ProjectSettingsMenu::build(UI::Builder &b) {
                                               },
                                               [&] {
                                                   b.text({
-                                                      .text = TranslationManager::getTranslation("ui.menu.play"),
+                                                      .translation = "ui.menu.play",
                                                       .color = {255, 255, 255, 255},
                                                       .hAlign = UI::Align::Center,
                                                   });

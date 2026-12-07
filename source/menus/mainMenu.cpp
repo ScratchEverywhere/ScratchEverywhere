@@ -84,7 +84,7 @@ void MainMenu::build(UI::Builder &b) {
                       if (recent.size() >= 3) break;
                   }
                   if (!recent.empty()) {
-                      b.text({.text = TranslationManager::getTranslation("ui.menu.recentlyPlayed"), .fontId = 0, .scale = 0.9f, .color = {255, 255, 255, 255}, .hAlign = UI::Align::Center});
+                      b.text({.translation = "ui.menu.recentlyPlayed", .fontId = 0, .scale = 0.9f, .color = {255, 255, 255, 255}, .hAlign = UI::Align::Center});
                       b.element({.flags = UI::Flag::EqualRowHeight,
                                  .w = UI::Size::grow(),
                                  .h = UI::Size::fit(),
