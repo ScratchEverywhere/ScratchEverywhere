@@ -77,6 +77,19 @@ void SettingsManager::saveProjectSettings(const sejson::Mut &json, const std::st
     outFile.close();
 }
 
+sejson::Mut SettingsManager::getProjectDefaults() {
+    sejson::Mut out = sejson::Mut::object();
+    sejson::Mut config = getConfigSettings();
+    if (config.contains("ProjectDefaults") && config["ProjectDefaults"].is_object()) out = config["ProjectDefaults"];
+    return out;
+}
+
+void SettingsManager::saveProjectDefaults(const sejson::Mut &defaults) {
+    sejson::Mut config = getConfigSettings();
+    config["ProjectDefaults"] = defaults;
+    saveConfigSettings(config);
+}
+
 std::vector<std::string> SettingsManager::getRecentProjects() {
     std::vector<std::string> out;
     std::ifstream file(OS::getConfigFolderLocation() + "Recent.json");

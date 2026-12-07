@@ -2,6 +2,7 @@
 #include "discord.hpp"
 #include "menuManager.hpp"
 #include "os.hpp"
+#include "projectSettings.hpp"
 #include "renderer.hpp"
 #include "theme.hpp"
 #include <algorithm>
@@ -312,6 +313,13 @@ void GlobalSettingsMenu::build(UI::Builder &b) {
                                           });
 
                                 section(b, "ui.menu.project");
+
+                                button(b, "ui.settings.projectDefaults", [&] {
+                                    MenuManager::unloadMenu(MenuId::ProjectSettingsMenu);
+                                    MenuManager::loadedMenus[MenuId::ProjectSettingsMenu] = std::make_unique<ProjectSettingsMenu>();
+                                    MenuManager::changeMenu(MenuId::ProjectSettingsMenu);
+                                    return;
+                                });
 
                                 toggle(b, "EnableUsername", "ui.settings.username", false);
                                 if (isToggled("EnableUsername")) {

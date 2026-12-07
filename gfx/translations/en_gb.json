@@ -9,6 +9,7 @@
   "ui.menu.advanced": "Advanced",
   "ui.menu.info": "Info",
   "ui.menu.projectSettings": "Project Settings",
+  "ui.settings.projectDefaults": "Default Project Settings",
   "ui.menu.exit": "Exit App",
   "ui.menu.other": "Other",
   "ui.menu.play": "Play!",

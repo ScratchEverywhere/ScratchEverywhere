@@ -9,9 +9,16 @@ class SE_EXPORT ProjectSettingsMenu : public SettingsMenu {
     std::string projectPath;
     std::string fileSize;
     bool hasUnpackedCopy = false;
+    bool editingDefaults = false;
+    sejson::Mut userDefaults;
+
+    void saveDefaults();
+    bool fallbackBool(const std::string &key, bool builtIn);
+    std::string fallbackString(const std::string &key, const std::string &builtIn);
 
   public:
     ProjectSettingsMenu(const std::string &projectPath);
+    ProjectSettingsMenu();
     ~ProjectSettingsMenu() override;
     void info(UI::Builder &b, const std::string &text);
     void build(UI::Builder &b) override;
