@@ -12,7 +12,8 @@ mkdir build && cd build
 	-DSE_CLOUDVARS=ON \
 	-DSE_DOWNLOAD=ON \
 	-DSE_AUDIO_ENGINE=sdl2 \
-	-DSE_WINDOWING=sdl2 \
+	-DSE_WINDOWING=cocoa \
+	-DSE_RENDERER=metal \
 	-DCMAKE_BUILD_TYPE=Release \
 	"${DISCORD_ARGS[@]}" \
 	..
