@@ -77,6 +77,8 @@ on:
       - source/audio/sdl3/**
       - cmake/audio/winmm.cmake
       - source/audio/winmm/**
+      - cmake/audio/coreaudio.cmake
+      - source/audio/coreaudio/**
       - gfx/linux/**
       - gfx/windows/**
       - gfx/macOS/**

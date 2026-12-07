@@ -21,6 +21,7 @@ endif()
 
 if(APPLE AND NOT IOS)
 	list(APPEND SE_RENDERER_VALID_OPTIONS "metal")
+	list(APPEND SE_AUDIO_ENGINE_VALID_OPTIONS "coreaudio")
 endif()
 
 if(NOT APPLE)
