@@ -11,8 +11,8 @@
 #include <deque>
 #include <memory>
 #include <new>
-#include <se_json.hpp>
 #include <se_export.hpp>
+#include <se_json.hpp>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -107,6 +107,8 @@ class SE_EXPORT StringPool {
     static bool isNumeric(uint32_t id, bool &hasDot);
     static double toNumber(uint32_t id);
     static void resetAll();
+
+    static void ensureConstructed();
 };
 
 struct SE_EXPORT Undefined {};
