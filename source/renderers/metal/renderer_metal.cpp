@@ -145,12 +145,13 @@ bool Renderer_Metal::createPipelines() {
     std::string failure;
     constexpr MTL::PixelFormat penFormat = MTL::PixelFormatRGBA8Unorm;
     constexpr int penSamples = 4;
+    frameSamples = device->supportsTextureSampleCount(4) ? 4 : 1;
 
-    solidPipeline = makePipeline(device, kMetalSolidShader, "solid_vertex", "solid_fragment", SpriteBlend::Alpha, kDrawablePixelFormat, 1, failure);
-    if (solidPipeline) spriteBlendPipeline = makePipeline(device, kMetalSpriteShader, "sprite_vertex", "sprite_fragment", SpriteBlend::Alpha, kDrawablePixelFormat, 1, failure);
-    if (spriteBlendPipeline) spriteOpaquePipeline = makePipeline(device, kMetalSpriteShader, "sprite_vertex", "sprite_fragment", SpriteBlend::Opaque, kDrawablePixelFormat, 1, failure);
-    if (spriteOpaquePipeline) spritePremultipliedPipeline = makePipeline(device, kMetalSpriteShader, "sprite_vertex", "sprite_fragment", SpriteBlend::Premultiplied, kDrawablePixelFormat, 1, failure);
-    if (spritePremultipliedPipeline) textPipeline = makePipeline(device, kMetalTextShader, "text_vertex", "text_fragment", SpriteBlend::Alpha, kDrawablePixelFormat, 1, failure);
+    solidPipeline = makePipeline(device, kMetalSolidShader, "solid_vertex", "solid_fragment", SpriteBlend::Alpha, kDrawablePixelFormat, frameSamples, failure);
+    if (solidPipeline) spriteBlendPipeline = makePipeline(device, kMetalSpriteShader, "sprite_vertex", "sprite_fragment", SpriteBlend::Alpha, kDrawablePixelFormat, frameSamples, failure);
+    if (spriteBlendPipeline) spriteOpaquePipeline = makePipeline(device, kMetalSpriteShader, "sprite_vertex", "sprite_fragment", SpriteBlend::Opaque, kDrawablePixelFormat, frameSamples, failure);
+    if (spriteOpaquePipeline) spritePremultipliedPipeline = makePipeline(device, kMetalSpriteShader, "sprite_vertex", "sprite_fragment", SpriteBlend::Premultiplied, kDrawablePixelFormat, frameSamples, failure);
+    if (spritePremultipliedPipeline) textPipeline = makePipeline(device, kMetalTextShader, "text_vertex", "text_fragment", SpriteBlend::Alpha, kDrawablePixelFormat, frameSamples, failure);
     if (textPipeline) penSolidPipeline = makePipeline(device, kMetalSolidShader, "solid_vertex", "solid_fragment", SpriteBlend::Alpha, penFormat, penSamples, failure);
     if (penSolidPipeline) penSpritePipeline = makePipeline(device, kMetalSpriteShader, "sprite_vertex", "sprite_fragment", SpriteBlend::Alpha, penFormat, penSamples, failure);
     if (!penSpritePipeline) {
@@ -177,6 +178,11 @@ Renderer_Metal::~Renderer_Metal() {
 
     TextObject::cleanupText();
     destroyPenCanvas();
+
+    if (frameMSTexture) {
+        frameMSTexture->release();
+        frameMSTexture = nullptr;
+    }
 
     for (auto *pipeline : {&solidPipeline, &spriteBlendPipeline, &spriteOpaquePipeline, &spritePremultipliedPipeline, &textPipeline, &penSolidPipeline, &penSpritePipeline}) {
         if (*pipeline) {
@@ -232,6 +238,26 @@ void Renderer_Metal::destroySpeechManager() {
     speechManager = nullptr;
 }
 
+void Renderer_Metal::ensureFrameMSTexture(int width, int height) {
+    if (frameMSTexture && static_cast<int>(frameMSTexture->width()) == width && static_cast<int>(frameMSTexture->height()) == height) return;
+
+    if (frameMSTexture) {
+        frameMSTexture->release();
+        frameMSTexture = nullptr;
+    }
+
+    MTL::TextureDescriptor *descriptor = MTL::TextureDescriptor::alloc()->init();
+    descriptor->setTextureType(MTL::TextureType2DMultisample);
+    descriptor->setPixelFormat(kDrawablePixelFormat);
+    descriptor->setWidth(width);
+    descriptor->setHeight(height);
+    descriptor->setSampleCount(frameSamples);
+    descriptor->setUsage(MTL::TextureUsageRenderTarget);
+    descriptor->setStorageMode(device->supportsFamily(MTL::GPUFamilyApple1) ? MTL::StorageModeMemoryless : MTL::StorageModePrivate);
+    frameMSTexture = device->newTexture(descriptor);
+    descriptor->release();
+}
+
 void Renderer_Metal::beginFrame(int screen, int colorR, int colorG, int colorB) {
     if (hasFrameBegan || !layer) return;
     closePenPass();
@@ -250,13 +276,19 @@ void Renderer_Metal::beginFrame(int screen, int colorR, int colorG, int colorB) 
 
     MTL::RenderPassDescriptor *pass = MTL::RenderPassDescriptor::renderPassDescriptor();
     MTL::RenderPassColorAttachmentDescriptor *color = pass->colorAttachments()->object(0);
-    color->setTexture(drawable->texture());
-    color->setLoadAction(MTL::LoadActionClear);
-    color->setStoreAction(MTL::StoreActionStore);
-    color->setClearColor(MTL::ClearColor::Make(colorR / 255.0, colorG / 255.0, colorB / 255.0, 1.0));
-
     frameWidth = static_cast<int>(drawable->texture()->width());
     frameHeight = static_cast<int>(drawable->texture()->height());
+    if (frameSamples > 1) {
+        ensureFrameMSTexture(frameWidth, frameHeight);
+        color->setTexture(frameMSTexture);
+        color->setResolveTexture(drawable->texture());
+        color->setStoreAction(MTL::StoreActionMultisampleResolve);
+    } else {
+        color->setTexture(drawable->texture());
+        color->setStoreAction(MTL::StoreActionStore);
+    }
+    color->setLoadAction(MTL::LoadActionClear);
+    color->setClearColor(MTL::ClearColor::Make(colorR / 255.0, colorG / 255.0, colorB / 255.0, 1.0));
 
     commandBuffer = queue->commandBuffer();
     encoder = commandBuffer->renderCommandEncoder(pass);

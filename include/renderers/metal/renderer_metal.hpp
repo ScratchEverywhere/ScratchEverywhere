@@ -85,6 +85,10 @@ class SE_EXPORT Renderer_Metal : public Renderer {
     std::chrono::steady_clock::time_point lastPresentTime{};
     bool edgeSmoothing = false;
 
+    MTL::Texture *frameMSTexture = nullptr;
+    int frameSamples = 1;
+    void ensureFrameMSTexture(int width, int height);
+
     MTL::Texture *penTexture = nullptr;
     MTL::Texture *penMSTexture = nullptr;
     int penWidth = 0;
