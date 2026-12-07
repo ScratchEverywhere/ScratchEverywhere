@@ -160,7 +160,7 @@ void Image_Metal::render(ImageRenderParams &params) {
     shaderParams.texWidth = static_cast<float>(getWidth());
     shaderParams.texHeight = static_cast<float>(getHeight());
 
-    renderer->drawTexturedQuad(texture, smoothScaling, params.blend, quad, shaderParams);
+    renderer->drawTexturedQuad(texture, smoothScaling, params.blend ? SpriteBlend::Alpha : SpriteBlend::Opaque, quad, shaderParams);
 }
 
 void Image_Metal::renderNineslice(double xPos, double yPos, double width, double height, double padding, bool centered) {
@@ -194,7 +194,7 @@ void Image_Metal::renderNineslice(double xPos, double yPos, double width, double
             {dx + dw, dy, u1, v0},
             {dx + dw, dy + dh, u1, v1},
             {dx, dy + dh, u0, v1}};
-        renderer->drawTexturedQuad(texture, smoothScaling, true, quad, shaderParams);
+        renderer->drawTexturedQuad(texture, smoothScaling, SpriteBlend::Alpha, quad, shaderParams);
     };
 
     drawSlice(0, 0, p, p, destX, destY, p, p);

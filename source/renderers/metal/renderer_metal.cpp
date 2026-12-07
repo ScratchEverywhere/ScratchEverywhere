@@ -86,7 +86,7 @@ void Renderer_Metal::redrawForLiveResize() {
     endFrame(false);
 }
 
-static MTL::RenderPipelineState *makePipeline(MTL::Device *device, const char *source, const char *vertexName, const char *fragmentName, bool blend, std::string &errorOut) {
+static MTL::RenderPipelineState *makePipeline(MTL::Device *device, const char *source, const char *vertexName, const char *fragmentName, SpriteBlend blend, MTL::PixelFormat pixelFormat, int sampleCount, std::string &errorOut) {
     NS::Error *compileError = nullptr;
     MTL::Library *library = device->newLibrary(NS::String::string(source, NS::UTF8StringEncoding), nullptr, &compileError);
     if (!library) {
@@ -102,13 +102,15 @@ static MTL::RenderPipelineState *makePipeline(MTL::Device *device, const char *s
     descriptor->setFragmentFunction(fragmentFunction);
 
     MTL::RenderPipelineColorAttachmentDescriptor *color = descriptor->colorAttachments()->object(0);
-    color->setPixelFormat(kDrawablePixelFormat);
-    color->setBlendingEnabled(blend);
-    if (blend) {
+    color->setPixelFormat(pixelFormat);
+    descriptor->setRasterSampleCount(sampleCount);
+    color->setBlendingEnabled(blend != SpriteBlend::Opaque);
+    if (blend != SpriteBlend::Opaque) {
+        const MTL::BlendFactor source = blend == SpriteBlend::Alpha ? MTL::BlendFactorSourceAlpha : MTL::BlendFactorOne;
         color->setRgbBlendOperation(MTL::BlendOperationAdd);
         color->setAlphaBlendOperation(MTL::BlendOperationAdd);
-        color->setSourceRGBBlendFactor(MTL::BlendFactorSourceAlpha);
-        color->setSourceAlphaBlendFactor(MTL::BlendFactorSourceAlpha);
+        color->setSourceRGBBlendFactor(source);
+        color->setSourceAlphaBlendFactor(source);
         color->setDestinationRGBBlendFactor(MTL::BlendFactorOneMinusSourceAlpha);
         color->setDestinationAlphaBlendFactor(MTL::BlendFactorOneMinusSourceAlpha);
     }
@@ -141,11 +143,17 @@ static MTL::SamplerState *makeSampler(MTL::Device *device, bool linear) {
 
 bool Renderer_Metal::createPipelines() {
     std::string failure;
-    solidPipeline = makePipeline(device, kMetalSolidShader, "solid_vertex", "solid_fragment", true, failure);
-    if (solidPipeline) spriteBlendPipeline = makePipeline(device, kMetalSpriteShader, "sprite_vertex", "sprite_fragment", true, failure);
-    if (spriteBlendPipeline) spriteOpaquePipeline = makePipeline(device, kMetalSpriteShader, "sprite_vertex", "sprite_fragment", false, failure);
-    if (spriteOpaquePipeline) textPipeline = makePipeline(device, kMetalTextShader, "text_vertex", "text_fragment", true, failure);
-    if (!textPipeline) {
+    constexpr MTL::PixelFormat penFormat = MTL::PixelFormatRGBA8Unorm;
+    constexpr int penSamples = 4;
+
+    solidPipeline = makePipeline(device, kMetalSolidShader, "solid_vertex", "solid_fragment", SpriteBlend::Alpha, kDrawablePixelFormat, 1, failure);
+    if (solidPipeline) spriteBlendPipeline = makePipeline(device, kMetalSpriteShader, "sprite_vertex", "sprite_fragment", SpriteBlend::Alpha, kDrawablePixelFormat, 1, failure);
+    if (spriteBlendPipeline) spriteOpaquePipeline = makePipeline(device, kMetalSpriteShader, "sprite_vertex", "sprite_fragment", SpriteBlend::Opaque, kDrawablePixelFormat, 1, failure);
+    if (spriteOpaquePipeline) spritePremultipliedPipeline = makePipeline(device, kMetalSpriteShader, "sprite_vertex", "sprite_fragment", SpriteBlend::Premultiplied, kDrawablePixelFormat, 1, failure);
+    if (spritePremultipliedPipeline) textPipeline = makePipeline(device, kMetalTextShader, "text_vertex", "text_fragment", SpriteBlend::Alpha, kDrawablePixelFormat, 1, failure);
+    if (textPipeline) penSolidPipeline = makePipeline(device, kMetalSolidShader, "solid_vertex", "solid_fragment", SpriteBlend::Alpha, penFormat, penSamples, failure);
+    if (penSolidPipeline) penSpritePipeline = makePipeline(device, kMetalSpriteShader, "sprite_vertex", "sprite_fragment", SpriteBlend::Alpha, penFormat, penSamples, failure);
+    if (!penSpritePipeline) {
         error = failure;
         return false;
     }
@@ -168,8 +176,9 @@ Renderer_Metal::~Renderer_Metal() {
     }
 
     TextObject::cleanupText();
+    destroyPenCanvas();
 
-    for (auto *pipeline : {&solidPipeline, &spriteBlendPipeline, &spriteOpaquePipeline, &textPipeline}) {
+    for (auto *pipeline : {&solidPipeline, &spriteBlendPipeline, &spriteOpaquePipeline, &spritePremultipliedPipeline, &textPipeline, &penSolidPipeline, &penSpritePipeline}) {
         if (*pipeline) {
             (*pipeline)->release();
             *pipeline = nullptr;
@@ -199,7 +208,8 @@ Renderer_Metal::~Renderer_Metal() {
 }
 
 bool Renderer_Metal::initPen() {
-    return true;
+    if (penTexture) return true;
+    return createPenCanvas();
 }
 
 void Renderer_Metal::setRenderTarget(void *renderTarget, int width, int height) {
@@ -224,6 +234,7 @@ void Renderer_Metal::destroySpeechManager() {
 
 void Renderer_Metal::beginFrame(int screen, int colorR, int colorG, int colorB) {
     if (hasFrameBegan || !layer) return;
+    closePenPass();
     hasFrameBegan = true;
 
     framePool = NS::AutoreleasePool::alloc()->init();
@@ -339,6 +350,8 @@ static void drawBlackBars(Renderer &renderer, int screenWidth, int screenHeight)
 }
 
 void Renderer_Metal::renderSprites() {
+    closePenPass();
+
     if (!hasFrameBegan) beginFrame(0, 255, 255, 255);
     else drawBox(getWidth(), getHeight(), getWidth() / 2, getHeight() / 2, 255, 255, 255, 255);
 
@@ -383,9 +396,6 @@ void Renderer_Metal::renderSprites() {
     endFrame(true);
 }
 
-void Renderer_Metal::renderPenLayer() {
-}
-
 void Renderer_Metal::drawSolidTriangles(const SolidVertex *vertices, size_t count) {
     if (!encoder || clipEmpty || count == 0) return;
 
@@ -418,10 +428,14 @@ void Renderer_Metal::drawSolidFan(const SolidVertex *vertices, size_t count) {
     drawSolidTriangles(triangles.data(), triangles.size());
 }
 
-void Renderer_Metal::drawTexturedQuad(MTL::Texture *texture, bool smooth, bool blend, const TexturedVertex (&quad)[4], const SpriteParams &params) {
-    if (!encoder || clipEmpty || !texture) return;
+void Renderer_Metal::drawTexturedQuad(MTL::Texture *texture, bool smooth, SpriteBlend blend, const TexturedVertex (&quad)[4], const SpriteParams &params) {
+    if (!encoder || (clipEmpty && !penTargetActive) || !texture) return;
 
-    encoder->setRenderPipelineState(blend ? spriteBlendPipeline : spriteOpaquePipeline);
+    MTL::RenderPipelineState *pipeline = spriteOpaquePipeline;
+    if (penTargetActive) pipeline = penSpritePipeline;
+    else if (blend == SpriteBlend::Alpha) pipeline = spriteBlendPipeline;
+    else if (blend == SpriteBlend::Premultiplied) pipeline = spritePremultipliedPipeline;
+    encoder->setRenderPipelineState(pipeline);
 
     const TexturedVertex triangles[6] = {quad[0], quad[1], quad[2], quad[0], quad[2], quad[3]};
     encoder->setVertexBytes(triangles, sizeof(triangles), 0);
@@ -514,23 +528,18 @@ bool Renderer_Metal::appShouldRun() {
     if (OS::toExit) return false;
     if (!window) return false;
     window->pollEvents();
+
+    static int lastW = 0, lastH = 0;
+    const int currentW = window->getWidth();
+    const int currentH = window->getHeight();
+    if (lastW != currentW || lastH != currentH) {
+        lastW = currentW;
+        lastH = currentH;
+        if (Scratch::hqpen && penTexture) {
+            destroyPenCanvas();
+            createPenCanvas();
+        }
+    }
+
     return !window->shouldClose();
-}
-
-void Renderer_Metal::penMoveFast(double x1, double y1, double x2, double y2, Sprite *sprite) {
-}
-
-void Renderer_Metal::penMoveAccurate(double x1, double y1, double x2, double y2, Sprite *sprite) {
-}
-
-void Renderer_Metal::penDotFast(Sprite *sprite) {
-}
-
-void Renderer_Metal::penDotAccurate(Sprite *sprite) {
-}
-
-void Renderer_Metal::penStamp(Sprite *sprite) {
-}
-
-void Renderer_Metal::penClear() {
 }

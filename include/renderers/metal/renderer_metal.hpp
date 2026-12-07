@@ -1,7 +1,9 @@
 #pragma once
 #include "nonstd/expected.hpp"
+#include <cstdint>
 #include <renderer.hpp>
 #include <se_export.hpp>
+#include <vector>
 
 namespace NS {
 class AutoreleasePool;
@@ -14,6 +16,7 @@ class RenderCommandEncoder;
 class RenderPipelineState;
 class SamplerState;
 class Texture;
+class Buffer;
 } // namespace MTL
 namespace CA {
 class MetalLayer;
@@ -25,6 +28,12 @@ struct SolidVertex {
     float r, g, b, a;
 };
 static_assert(sizeof(SolidVertex) == 24, "SolidVertex has to match the packed layout in the Metal shader");
+
+enum class SpriteBlend : uint8_t {
+    Opaque,
+    Alpha,
+    Premultiplied,
+};
 
 struct TexturedVertex {
     float x, y;
@@ -55,6 +64,9 @@ class SE_EXPORT Renderer_Metal : public Renderer {
     MTL::RenderPipelineState *spriteBlendPipeline = nullptr;
     MTL::RenderPipelineState *spriteOpaquePipeline = nullptr;
     MTL::RenderPipelineState *textPipeline = nullptr;
+    MTL::RenderPipelineState *spritePremultipliedPipeline = nullptr;
+    MTL::RenderPipelineState *penSolidPipeline = nullptr;
+    MTL::RenderPipelineState *penSpritePipeline = nullptr;
     MTL::SamplerState *nearestSampler = nullptr;
     MTL::SamplerState *linearSampler = nullptr;
 
@@ -71,6 +83,27 @@ class SE_EXPORT Renderer_Metal : public Renderer {
 
     bool edgeSmoothing = false;
 
+    MTL::Texture *penTexture = nullptr;
+    MTL::Texture *penMSTexture = nullptr;
+    int penWidth = 0;
+    int penHeight = 0;
+    MTL::CommandBuffer *penCommandBuffer = nullptr;
+    MTL::RenderCommandEncoder *penEncoder = nullptr;
+    std::vector<SolidVertex> penBatch;
+    uint64_t penGeneration = 0;
+    bool penTargetActive = false;
+
+    std::vector<uint8_t> penColorPixels;
+    int penColorX = 0, penColorRow = 0, penColorW = 0, penColorH = 0;
+    uint64_t penColorGeneration = ~uint64_t(0);
+
+    bool createPenCanvas();
+    void destroyPenCanvas();
+    void openPenPass(bool clear);
+    void closePenPass();
+    void flushPenBatch();
+    void penBegin();
+
     bool createPipelines();
     void applyClip();
     void redrawForLiveResize();
@@ -80,7 +113,7 @@ class SE_EXPORT Renderer_Metal : public Renderer {
   public:
     MTL::Device *getDevice() const { return device; }
 
-    void drawTexturedQuad(MTL::Texture *texture, bool smooth, bool blend, const TexturedVertex (&quad)[4], const SpriteParams &params);
+    void drawTexturedQuad(MTL::Texture *texture, bool smooth, SpriteBlend blend, const TexturedVertex (&quad)[4], const SpriteParams &params);
 
     void drawGlyphs(MTL::Texture *atlas, const TexturedVertex *triangles, size_t count, const float (&color)[4]);
 
@@ -122,4 +155,8 @@ class SE_EXPORT Renderer_Metal : public Renderer {
     void penDotAccurate(Sprite *sprite) override;
     void penStamp(Sprite *sprite) override;
     void penClear() override;
+    void cleanupPen() override;
+
+    void preparePenColorQuery(float minX, float minY, float maxX, float maxY) override;
+    bool samplePenColor(float x, float y, uint8_t &r, uint8_t &g, uint8_t &b, uint8_t &a) override;
 };
