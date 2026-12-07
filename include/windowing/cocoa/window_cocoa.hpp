@@ -12,6 +12,7 @@ class SE_EXPORT WindowCocoa : public WindowSE {
 
     bool shouldClose() override;
     void pollEvents() override;
+    void waitForEvents(double seconds);
     void swapBuffers() override;
     void resize(int width, int height) override;
 

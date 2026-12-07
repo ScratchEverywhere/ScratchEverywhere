@@ -1,5 +1,6 @@
 #pragma once
 #include "nonstd/expected.hpp"
+#include <chrono>
 #include <cstdint>
 #include <renderer.hpp>
 #include <se_export.hpp>
@@ -81,6 +82,7 @@ class SE_EXPORT Renderer_Metal : public Renderer {
     int clipX = 0, clipY = 0, clipW = 0, clipH = 0;
     bool clipEmpty = false;
 
+    std::chrono::steady_clock::time_point lastPresentTime{};
     bool edgeSmoothing = false;
 
     MTL::Texture *penTexture = nullptr;

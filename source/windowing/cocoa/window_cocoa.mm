@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <input.hpp>
 #include <log.hpp>
+#include <os.hpp>
 #include <renderer.hpp>
 #include <utf8.hpp>
 
@@ -15,6 +16,10 @@ static NSString *toNSString(const std::string &s) {
 }
 
 @interface SECocoaView : NSView
+@property(nonatomic, assign) BOOL usesOpenGL;
+@property(nonatomic, strong) NSOpenGLContext *glContext;
+- (instancetype)initWithFrame:(NSRect)frame openGL:(BOOL)openGL;
+- (void)updateDrawableSize;
 @end
 
 static const char *keyNameForCode(unsigned short code) {
@@ -166,11 +171,20 @@ static const char *keyNameForCode(unsigned short code) {
 
 @implementation SECocoaView
 
-- (instancetype)initWithFrame:(NSRect)frame {
+- (instancetype)initWithFrame:(NSRect)frame openGL:(BOOL)openGL {
     self = [super initWithFrame:frame];
     if (self) {
-        self.wantsLayer = YES;
-        self.layerContentsRedrawPolicy = NSViewLayerContentsRedrawNever;
+        _usesOpenGL = openGL;
+        if (openGL) {
+            // NSOpenGLContext attaches to a plain (non layer-backed) view.
+            self.wantsBestResolutionOpenGLSurface = YES;
+        } else {
+            self.wantsLayer = YES;
+            self.layerContentsRedrawPolicy = NSViewLayerContentsRedrawNever;
+        }
+#ifdef SE_FILE_DROP
+        [self registerForDraggedTypes:@[ NSPasteboardTypeFileURL ]];
+#endif
     }
     return self;
 }
@@ -184,6 +198,10 @@ static const char *keyNameForCode(unsigned short code) {
 }
 
 - (void)updateDrawableSize {
+    if (_usesOpenGL) {
+        if (_glContext) [_glContext update];
+        return;
+    }
     CAMetalLayer *layer = (CAMetalLayer *)self.layer;
     if (!layer) return;
     const CGFloat scale = self.window ? self.window.backingScaleFactor : (NSScreen.mainScreen ? NSScreen.mainScreen.backingScaleFactor : 1.0);
@@ -206,6 +224,20 @@ static const char *keyNameForCode(unsigned short code) {
     [super setFrameSize:newSize];
     [self updateDrawableSize];
 }
+
+#ifdef SE_FILE_DROP
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender {
+    return NSDragOperationCopy;
+}
+
+- (BOOL)performDragOperation:(id<NSDraggingInfo>)sender {
+    NSArray<NSURL *> *urls = [sender.draggingPasteboard readObjectsForClasses:@[ NSURL.class ]
+                                                                      options:@{NSPasteboardURLReadingFileURLsOnlyKey : @YES}];
+    if (urls.count == 0 || !OS::pendingOpenFile.empty()) return NO;
+    OS::pendingOpenFile = urls.firstObject.path.UTF8String;
+    return YES;
+}
+#endif
 
 - (BOOL)acceptsFirstResponder {
     return YES;
@@ -366,6 +398,7 @@ static const char *keyNameForCode(unsigned short code) {
 @end
 
 struct WindowCocoa::Impl {
+    NSOpenGLContext *glContext = nil;
     NSWindow *window = nil;
     SECocoaView *view = nil;
     SECocoaDelegate *delegate = nil;
@@ -374,6 +407,7 @@ struct WindowCocoa::Impl {
 static void setupApplication(SECocoaDelegate *delegate) {
     [NSApplication sharedApplication];
     [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+    NSWindow.allowsAutomaticWindowTabbing = NO;
 
     if ([NSApp mainMenu] == nil) {
         NSMenu *menuBar = [[NSMenu alloc] init];
@@ -387,6 +421,16 @@ static void setupApplication(SECocoaDelegate *delegate) {
         quitItem.target = delegate;
         [appMenu addItem:quitItem];
         [appItem setSubmenu:appMenu];
+
+        NSMenuItem *viewItem = [[NSMenuItem alloc] init];
+        [menuBar addItem:viewItem];
+        NSMenu *viewMenu = [[NSMenu alloc] initWithTitle:@"View"];
+        NSMenuItem *fullScreenItem = [[NSMenuItem alloc] initWithTitle:@"Enter Full Screen"
+                                                                action:@selector(toggleFullScreen:)
+                                                         keyEquivalent:@"f"];
+        fullScreenItem.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagControl;
+        [viewMenu addItem:fullScreenItem];
+        [viewItem setSubmenu:viewMenu];
 
         [NSApp setMainMenu:menuBar];
     }
@@ -420,9 +464,36 @@ WindowCocoa::WindowCocoa(int w, int h, const std::string &title) {
         impl->window.releasedWhenClosed = NO;
         impl->window.delegate = impl->delegate;
         impl->window.acceptsMouseMovedEvents = YES;
+        impl->window.collectionBehavior |= NSWindowCollectionBehaviorFullScreenPrimary;
 
-        impl->view = [[SECocoaView alloc] initWithFrame:contentRect];
+        const bool useGL = Render::currentRenderer == Renderers::OpenGLCore;
+        impl->view = [[SECocoaView alloc] initWithFrame:contentRect openGL:useGL];
         impl->window.contentView = impl->view;
+
+        if (useGL) {
+            const NSOpenGLPixelFormatAttribute attrs[] = {
+                NSOpenGLPFAOpenGLProfile, NSOpenGLProfileVersion4_1Core,
+                NSOpenGLPFADoubleBuffer,
+                NSOpenGLPFAColorSize, 24,
+                NSOpenGLPFAAlphaSize, 8,
+                NSOpenGLPFAAccelerated,
+                0};
+            NSOpenGLPixelFormat *format = [[NSOpenGLPixelFormat alloc] initWithAttributes:attrs];
+            if (!format) {
+                error = "Failed to create an OpenGL 4.1 core pixel format";
+                return;
+            }
+            impl->glContext = [[NSOpenGLContext alloc] initWithFormat:format shareContext:nil];
+            if (!impl->glContext) {
+                error = "Failed to create an OpenGL context";
+                return;
+            }
+            GLint swapInterval = 1;
+            [impl->glContext setValues:&swapInterval forParameter:NSOpenGLContextParameterSwapInterval];
+            impl->view.glContext = impl->glContext;
+            [impl->glContext setView:impl->view];
+            [impl->glContext makeCurrentContext];
+        }
 
         [impl->window center];
         [impl->window makeKeyAndOrderFront:nil];
@@ -434,7 +505,7 @@ WindowCocoa::WindowCocoa(int w, int h, const std::string &title) {
             [NSApp activateIgnoringOtherApps:YES];
         }
 
-        if (![impl->view.layer isKindOfClass:[CAMetalLayer class]]) {
+        if (!useGL && ![impl->view.layer isKindOfClass:[CAMetalLayer class]]) {
             error = "Content view did not create a CAMetalLayer";
             return;
         }
@@ -463,6 +534,12 @@ void WindowCocoa::cleanup() {
             impl->window.delegate = nil;
             [impl->window orderOut:nil];
             [impl->window close];
+        }
+        if (impl->glContext) {
+            [NSOpenGLContext clearCurrentContext];
+            [impl->glContext clearDrawable];
+            impl->view.glContext = nil;
+            impl->glContext = nil;
         }
         impl->view = nil;
         impl->window = nil;
@@ -495,6 +572,18 @@ void WindowCocoa::pollEvents() {
     }
 }
 
+void WindowCocoa::waitForEvents(double seconds) {
+    if (!impl || cleanedUp || seconds <= 0.0) return;
+
+    @autoreleasepool {
+        NSEvent *event = [NSApp nextEventMatchingMask:NSEventMaskAny
+                                            untilDate:[NSDate dateWithTimeIntervalSinceNow:seconds]
+                                               inMode:NSDefaultRunLoopMode
+                                              dequeue:YES];
+        if (event) [NSApp sendEvent:event];
+    }
+}
+
 void WindowCocoa::applyPendingResize() {
     if (!resizePending) return;
     resizePending = false;
@@ -515,6 +604,7 @@ void WindowCocoa::handleResizeNotification() {
 }
 
 void WindowCocoa::swapBuffers() {
+    if (impl && impl->glContext) [impl->glContext flushBuffer];
 }
 
 void WindowCocoa::resize(int w, int h) {

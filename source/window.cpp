@@ -143,6 +143,10 @@ WindowSE *createWindow(int width, int height, const std::string &title, Windowin
             b = WindowingBackends::SDL1;
             break;
 #endif
+#ifdef WINDOWING_COCOA
+            b = WindowingBackends::Cocoa;
+            break;
+#endif
             b = WindowingBackends::Headless;
             break;
         default: {

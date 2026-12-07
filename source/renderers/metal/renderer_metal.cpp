@@ -394,6 +394,7 @@ void Renderer_Metal::renderSprites() {
     Render::renderTouchControls();
 
     endFrame(true);
+    lastPresentTime = std::chrono::steady_clock::now();
 }
 
 void Renderer_Metal::drawSolidTriangles(const SolidVertex *vertices, size_t count) {
@@ -527,6 +528,19 @@ void Renderer_Metal::drawRotatedBox(int w, int h, int x, int y, float angleDeg, 
 bool Renderer_Metal::appShouldRun() {
     if (OS::toExit) return false;
     if (!window) return false;
+
+    auto *cocoaWindow = static_cast<WindowCocoa *>(window);
+    bool throttle = Scratch::FPS > 0 && !Scratch::turbo && cocoaWindow->isVisible();
+#ifdef ENABLE_MENU
+    throttle = throttle && MenuManager::currentMenu == MenuId::Ingame;
+#endif
+    if (throttle) {
+        using namespace std::chrono;
+        const auto due = lastPresentTime + microseconds(1000000 / Scratch::FPS);
+        const double remaining = duration<double>(due - steady_clock::now()).count();
+        if (remaining > 0.002 && remaining < 1.0) cocoaWindow->waitForEvents(remaining - 0.001);
+    }
+
     window->pollEvents();
 
     static int lastW = 0, lastH = 0;
