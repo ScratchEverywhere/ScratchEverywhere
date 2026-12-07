@@ -23,6 +23,8 @@ class SE_EXPORT WindowCocoa : public WindowSE {
 
     bool isVisible() const;
 
+    void getMousePosition(int &x, int &y) const;
+
     void requestClose();
     void markResized();
 

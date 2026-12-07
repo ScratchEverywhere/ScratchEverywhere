@@ -3,9 +3,11 @@
 
 #include "input_cocoa.hpp"
 #include "window_cocoa.hpp"
+#include <algorithm>
 #include <input.hpp>
 #include <log.hpp>
 #include <renderer.hpp>
+#include <utf8.hpp>
 
 static NSString *toNSString(const std::string &s) {
     NSString *str = [NSString stringWithUTF8String:s.c_str()];
@@ -14,6 +16,153 @@ static NSString *toNSString(const std::string &s) {
 
 @interface SECocoaView : NSView
 @end
+
+static const char *keyNameForCode(unsigned short code) {
+    switch (code) {
+    case 0:
+        return "a";
+    case 1:
+        return "s";
+    case 2:
+        return "d";
+    case 3:
+        return "f";
+    case 4:
+        return "h";
+    case 5:
+        return "g";
+    case 6:
+        return "z";
+    case 7:
+        return "x";
+    case 8:
+        return "c";
+    case 9:
+        return "v";
+    case 11:
+        return "b";
+    case 12:
+        return "q";
+    case 13:
+        return "w";
+    case 14:
+        return "e";
+    case 15:
+        return "r";
+    case 16:
+        return "y";
+    case 17:
+        return "t";
+    case 18:
+        return "1";
+    case 19:
+        return "2";
+    case 20:
+        return "3";
+    case 21:
+        return "4";
+    case 22:
+        return "6";
+    case 23:
+        return "5";
+    case 24:
+        return "=";
+    case 25:
+        return "9";
+    case 26:
+        return "7";
+    case 27:
+        return "-";
+    case 28:
+        return "8";
+    case 29:
+        return "0";
+    case 30:
+        return "]";
+    case 31:
+        return "o";
+    case 32:
+        return "u";
+    case 33:
+        return "[";
+    case 34:
+        return "i";
+    case 35:
+        return "p";
+    case 36:
+        return "enter";
+    case 37:
+        return "l";
+    case 38:
+        return "j";
+    case 39:
+        return "'";
+    case 40:
+        return "k";
+    case 41:
+        return ";";
+    case 42:
+        return "\\";
+    case 43:
+        return ",";
+    case 44:
+        return "/";
+    case 45:
+        return "n";
+    case 46:
+        return "m";
+    case 47:
+        return ".";
+    case 48:
+        return "tab";
+    case 49:
+        return "space";
+    case 50:
+        return "`";
+    case 51:
+        return "backspace";
+    case 53:
+        return "escape";
+    case 76:
+        return "enter";
+    case 117:
+        return "delete";
+    case 123:
+        return "left arrow";
+    case 124:
+        return "right arrow";
+    case 125:
+        return "down arrow";
+    case 126:
+        return "up arrow";
+    case 122:
+        return "f1";
+    case 120:
+        return "f2";
+    case 99:
+        return "f3";
+    case 118:
+        return "f4";
+    case 96:
+        return "f5";
+    case 97:
+        return "f6";
+    case 98:
+        return "f7";
+    case 100:
+        return "f8";
+    case 101:
+        return "f9";
+    case 109:
+        return "f10";
+    case 103:
+        return "f11";
+    case 111:
+        return "f12";
+    default:
+        return nullptr;
+    }
+}
 
 @implementation SECocoaView
 
@@ -67,9 +216,117 @@ static NSString *toNSString(const std::string &s) {
 }
 
 - (void)keyDown:(NSEvent *)event {
+    CocoaInputState &state = cocoaInputState();
+    if (const char *name = keyNameForCode(event.keyCode)) state.heldKeys.insert(name);
+
+    if (!state.textInputActive) return;
+
+    if (event.modifierFlags & NSEventModifierFlagCommand) {
+        if ([event.charactersIgnoringModifiers isEqualToString:@"v"]) {
+            NSString *clipboard = [NSPasteboard.generalPasteboard stringForType:NSPasteboardTypeString];
+            if (clipboard) {
+                std::string pasted = clipboard.UTF8String;
+                pasted.erase(std::remove(pasted.begin(), pasted.end(), '\r'), pasted.end());
+                pasted.erase(std::remove(pasted.begin(), pasted.end(), '\n'), pasted.end());
+                Input::inputText += pasted;
+            }
+        }
+        return;
+    }
+
+    switch (event.keyCode) {
+    case 36: // return
+    case 76: // keypad enter
+    case 53: // escape
+        state.textInputActive = false;
+        return;
+    case 51: // backspace
+        utf8::eraseLast(Input::inputText, 1);
+        return;
+    default:
+        break;
+    }
+
+    if (event.modifierFlags & NSEventModifierFlagControl) return;
+
+    NSString *typed = event.characters;
+    for (NSUInteger i = 0; i < typed.length; i++) {
+        const unichar c = [typed characterAtIndex:i];
+        if (c < 0x20 || c == 0x7f || (c >= 0xF700 && c <= 0xF8FF)) return;
+    }
+    if (typed.length > 0) Input::inputText += typed.UTF8String;
 }
 
 - (void)keyUp:(NSEvent *)event {
+    if (const char *name = keyNameForCode(event.keyCode)) cocoaInputState().heldKeys.erase(name);
+}
+
+- (void)flagsChanged:(NSEvent *)event {
+    NSEventModifierFlags mask = 0;
+    const char *name = nullptr;
+    switch (event.keyCode) {
+    case 56:
+    case 60:
+        mask = NSEventModifierFlagShift;
+        name = "shift";
+        break;
+    case 59:
+    case 62:
+        mask = NSEventModifierFlagControl;
+        name = "control";
+        break;
+    case 58:
+    case 61:
+        mask = NSEventModifierFlagOption;
+        name = "alt";
+        break;
+    default:
+        return;
+    }
+
+    CocoaInputState &state = cocoaInputState();
+    if (event.modifierFlags & mask) state.heldKeys.insert(name);
+    else state.heldKeys.erase(name);
+}
+
+- (void)mouseDown:(NSEvent *)event {
+    cocoaInputState().leftDown = true;
+}
+
+- (void)mouseUp:(NSEvent *)event {
+    cocoaInputState().leftDown = false;
+}
+
+- (void)rightMouseDown:(NSEvent *)event {
+    cocoaInputState().rightDown = true;
+}
+
+- (void)rightMouseUp:(NSEvent *)event {
+    cocoaInputState().rightDown = false;
+}
+
+- (void)otherMouseDown:(NSEvent *)event {
+    if (event.buttonNumber == 2) cocoaInputState().middleDown = true;
+}
+
+- (void)otherMouseUp:(NSEvent *)event {
+    if (event.buttonNumber == 2) cocoaInputState().middleDown = false;
+}
+
+- (void)scrollWheel:(NSEvent *)event {
+    CocoaInputState &state = cocoaInputState();
+    if (event.hasPreciseScrollingDeltas) {
+        const float lines = static_cast<float>(event.scrollingDeltaY) / 10.0f;
+        Input::mouseScrollPrecise += lines;
+        state.scrollRemainder += lines;
+        const int whole = static_cast<int>(state.scrollRemainder);
+        Input::mouseScrollDelta += whole;
+        state.scrollRemainder -= static_cast<float>(whole);
+    } else {
+        const float lines = static_cast<float>(event.scrollingDeltaY);
+        Input::mouseScrollPrecise += lines;
+        Input::mouseScrollDelta += static_cast<int>(std::lround(lines));
+    }
 }
 
 @end
@@ -96,6 +353,10 @@ static NSString *toNSString(const std::string &s) {
 
 - (void)windowDidChangeBackingProperties:(NSNotification *)notification {
     if (_owner) _owner->markResized();
+}
+
+- (void)windowDidResignKey:(NSNotification *)notification {
+    cocoaInputState().releaseAll();
 }
 
 - (void)windowDidEndLiveResize:(NSNotification *)notification {
@@ -216,6 +477,9 @@ bool WindowCocoa::shouldClose() {
 void WindowCocoa::pollEvents() {
     if (!impl || cleanedUp) return;
 
+    Input::mouseScrollDelta = 0;
+    Input::mouseScrollPrecise = 0.0f;
+
     @autoreleasepool {
         for (;;) {
             NSEvent *event = [NSApp nextEventMatchingMask:NSEventMaskAny
@@ -265,6 +529,18 @@ void *WindowCocoa::getHandle() {
 
 void *WindowCocoa::getMetalLayer() {
     return impl && impl->view ? (__bridge void *)impl->view.layer : nullptr;
+}
+
+void WindowCocoa::getMousePosition(int &x, int &y) const {
+    x = 0;
+    y = 0;
+    if (!impl || !impl->window || !impl->view) return;
+
+    const NSPoint inView = [impl->view convertPoint:impl->window.mouseLocationOutsideOfEventStream fromView:nil];
+    const NSPoint backing = [impl->view convertPointToBacking:inView];
+    const NSRect backingBounds = [impl->view convertRectToBacking:impl->view.bounds];
+    x = static_cast<int>(backing.x);
+    y = static_cast<int>(backingBounds.size.height - backing.y);
 }
 
 bool WindowCocoa::isVisible() const {
