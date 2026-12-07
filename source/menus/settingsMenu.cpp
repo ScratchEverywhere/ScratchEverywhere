@@ -160,8 +160,9 @@ void GlobalSettingsMenu::updateCacheSize() {
 static bool isWindowingCompatible(const std::string &renderer, const std::string &windowing) {
     static const std::unordered_map<std::string, std::vector<std::string>> table = {
         {"Direct3D 9", {"Windows Native"}},
+        {"Metal", {"macOS Native"}},
         {"GDI", {"Windows Native"}},
-        {"OpenGL Core", {"SDL3", "SDL2", "SDL1", "GLFW", "Windows Native"}},
+        {"OpenGL Core", {"SDL3", "SDL2", "SDL1", "GLFW", "Windows Native", "macOS Native"}},
         {"OpenGL Legacy", {"SDL3", "SDL2", "SDL1", "GLFW", "Windows Native"}},
         {"SDL3", {"SDL3"}},
         {"SDL2", {"SDL2"}},
