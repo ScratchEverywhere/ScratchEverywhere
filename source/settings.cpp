@@ -89,6 +89,22 @@ std::vector<std::string> SettingsManager::getRecentProjects() {
     return out;
 }
 
+void SettingsManager::renameRecentProject(const std::string &oldFile, const std::string &newFile) {
+    std::vector<std::string> recent = getRecentProjects();
+    bool changed = false;
+    for (auto &r : recent) {
+        if (r == oldFile) {
+            r = newFile;
+            changed = true;
+        }
+    }
+    if (!changed) return;
+    std::ofstream outFile(OS::getConfigFolderLocation() + "Recent.json");
+    sejson::Mut arr = sejson::Mut::array();
+    for (const auto &r : recent) arr.push_back(r);
+    outFile << arr.dump(4);
+}
+
 void SettingsManager::addRecentProject(const std::string &projectFile) {
     std::vector<std::string> recent = {projectFile};
     for (const auto &r : getRecentProjects())

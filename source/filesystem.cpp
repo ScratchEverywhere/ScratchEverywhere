@@ -269,6 +269,24 @@ std::string FileSystem::parentPath(const std::string &path) {
     return "";
 }
 
+bool FileSystem::isDirectory(const std::string &path) {
+#if defined(__XBOX__)
+    std::string norm = path;
+    for (char &c : norm)
+        if (c == '/') c = '\\';
+    while (norm.size() > 3 && norm.back() == '\\')
+        norm.pop_back();
+    DWORD attrs = GetFileAttributesA(norm.c_str());
+    return attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY);
+#else
+    std::string p = path;
+    while (p.size() > 1 && (p.back() == '/' || p.back() == '\\'))
+        p.pop_back();
+    struct stat st;
+    return stat(p.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+#endif
+}
+
 nonstd::expected<std::vector<std::string>, std::string> FileSystem::listDirectory(const std::string &path) {
     std::vector<std::string> files;
 

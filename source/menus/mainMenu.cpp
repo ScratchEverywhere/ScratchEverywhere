@@ -108,7 +108,9 @@ void MainMenu::build(UI::Builder &b) {
                                                        MenuManager::projectPendingLoad = true;
                                                    }},
                                                   [&] {
-                                                      b.text({.text = project.substr(0, project.size() - 4), .fontId = 1, .color = {0, 0, 0, 255}, .hAlign = UI::Align::Center});
+                                                      const size_t slash = project.find_last_of('/');
+                                                      const std::string shown = project.substr(slash == std::string::npos ? 0 : slash + 1);
+                                                      b.text({.text = shown.substr(0, shown.size() - 4), .fontId = 1, .color = {0, 0, 0, 255}, .hAlign = UI::Align::Center});
                                                   });
                                     }
                                 });

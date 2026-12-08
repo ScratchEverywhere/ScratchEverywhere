@@ -1,6 +1,7 @@
 #include "projectSettings.hpp"
 #include "controlsMenu.hpp"
 #include "filesystem.hpp"
+#include "groupPickerMenu.hpp"
 #include "menuManager.hpp"
 #include "os.hpp"
 #include "settings.hpp"
@@ -138,6 +139,18 @@ void ProjectSettingsMenu::build(UI::Builder &b) {
 
                                 info(b, projectPath);
                                 info(b, fileSize);
+
+                                section(b, "ui.groups.group");
+
+                                {
+                                    const size_t slash = projectPath.find_last_of('/');
+                                    info(b, slash == std::string::npos ? TranslationManager::getTranslation("ui.groups.none") : projectPath.substr(0, slash));
+                                }
+                                button(b, "ui.groups.move", [this] {
+                                    MenuManager::unloadMenu(MenuId::GroupPickerMenu);
+                                    MenuManager::loadedMenus[MenuId::GroupPickerMenu] = std::make_unique<GroupPickerMenu>(projectPath);
+                                    MenuManager::changeMenu(MenuId::GroupPickerMenu);
+                                });
 
                                 section(b, "ui.menu.projectSettings");
 

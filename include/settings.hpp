@@ -1,6 +1,6 @@
 #pragma once
-#include <se_json.hpp>
 #include <se_export.hpp>
+#include <se_json.hpp>
 #include <string>
 #include <vector>
 
@@ -12,6 +12,7 @@ SE_EXPORT void saveConfigSettings(const sejson::Mut &json);
 
 SE_EXPORT std::vector<std::string> getRecentProjects();
 SE_EXPORT void addRecentProject(const std::string &projectFile);
+SE_EXPORT void renameRecentProject(const std::string &oldFile, const std::string &newFile);
 
 SE_EXPORT sejson::Mut getProjectSettings(const std::string &projectName);
 SE_EXPORT void saveProjectSettings(const sejson::Mut &json, const std::string &projectName);

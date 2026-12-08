@@ -5,6 +5,7 @@
 #include "renderer.hpp"
 #include "runtime.hpp"
 #include "translation.hpp"
+#include <algorithm>
 #include <atomic>
 #include <cstring>
 #include <ctime>
@@ -448,6 +449,148 @@ std::vector<std::string> Unzip::getProjectFiles(const std::string &directory) {
     return projectFiles.value();
 }
 
+bool Unzip::isReservedFolderName(const std::string &name) {
+    return name == "cache" || name == "extensions" || name == "assets" || name == "project";
+}
+
+std::string Unzip::sanitizeGroupName(const std::string &name) {
+    std::string out;
+    for (char c : name) {
+        if (static_cast<unsigned char>(c) < 32 || std::strchr("/\\:*?\"<>|", c)) continue;
+        out += c;
+    }
+    const auto isTrim = [](char c) { return c == ' ' || c == '.'; };
+    while (!out.empty() && isTrim(out.back()))
+        out.pop_back();
+    size_t start = 0;
+    while (start < out.size() && isTrim(out[start]))
+        start++;
+    out = out.substr(start);
+    if (isReservedFolderName(out)) return "";
+    return out;
+}
+
+bool Unzip::moveProject(const std::string &oldPath, const std::string &newPath, std::string &error) {
+    if (oldPath == newPath) return true;
+    const std::string root = OS::getScratchFolderLocation();
+
+    if (FileSystem::fileExists(root + newPath)) {
+        error = "exists";
+        return false;
+    }
+
+    const std::string newParent = FileSystem::parentPath(root + newPath);
+    if (!newParent.empty()) {
+        auto created = FileSystem::createDirectory(newParent);
+        if (!created.has_value()) {
+            error = created.error();
+            return false;
+        }
+    }
+
+    FileSystem::renameFile(root + oldPath, root + newPath);
+    if (!FileSystem::fileExists(root + newPath) || FileSystem::fileExists(root + oldPath)) {
+        error = "failed";
+        return false;
+    }
+
+    const auto settingsFor = [&](const std::string &path) {
+        return root + (path.size() >= 4 ? path.substr(0, path.size() - 4) : path) + ".sb3.json";
+    };
+    if (FileSystem::fileExists(settingsFor(oldPath))) FileSystem::renameFile(settingsFor(oldPath), settingsFor(newPath));
+
+    const std::string oldUnpacked = unpackedFolderFor(oldPath);
+    if (FileSystem::fileExists(oldUnpacked)) {
+        const std::string newUnpacked = unpackedFolderFor(newPath);
+        const std::string parent = FileSystem::parentPath(newUnpacked);
+        if (!parent.empty()) FileSystem::createDirectory(parent);
+        FileSystem::renameFile(oldUnpacked, newUnpacked);
+    }
+
+    SettingsManager::renameRecentProject(oldPath, newPath);
+    return true;
+}
+
+bool Unzip::looksLikeUnpackedProject(const std::string &directory) {
+    return FileSystem::fileExists(directory + "/project.json") || FileSystem::fileExists(directory + "/bytecode.cache");
+}
+
+void Unzip::migrateLegacyUnpacked() {
+    const std::string root = OS::getScratchFolderLocation();
+    const auto entries = FileSystem::listDirectory(root);
+    if (!entries.has_value()) return;
+
+    std::vector<std::string> migrated;
+    for (const auto &name : entries.value()) {
+        if (name.empty() || name[0] == '.' || isReservedFolderName(name)) continue;
+        if (!FileSystem::isDirectory(root + name) || !looksLikeUnpackedProject(root + name)) continue;
+
+        bool hasSource = false;
+        for (const char *ext : {".sb3", ".sb2", ".sb"})
+            if (FileSystem::fileExists(root + name + ext)) hasSource = true;
+        if (!hasSource) {
+            Log::logWarning("Unpacked project '" + name + "' has no project file next to it, leaving it alone.");
+            continue;
+        }
+
+        const std::string target = unpackedFolderFor(name + ".sb3");
+        if (!FileSystem::fileExists(target)) {
+            FileSystem::createDirectory(FileSystem::parentPath(target) + "/");
+            FileSystem::renameFile(root + name, target);
+            if (FileSystem::fileExists(root + name)) {
+                Log::logWarning("Could not move unpacked project '" + name + "' into the cache.");
+                continue;
+            }
+            Log::log("Moved legacy unpacked project '" + name + "' into the cache.");
+        }
+        migrated.push_back(name);
+    }
+    if (migrated.empty()) return;
+
+    const std::string listPath = root + "UnpackedGames.json";
+    std::ifstream in(listPath);
+    if (!in.is_open()) return;
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    in.close();
+    const sejson::Doc doc = sejson::Doc::parse(text);
+    if (!doc.root().is_object() || !doc.root()["items"].is_array()) return;
+
+    sejson::Mut items = sejson::Mut::array();
+    bool changed = false;
+    for (const auto &item : doc.root()["items"]) {
+        const std::string itemName = item["name"].is_string() ? item["name"].get<std::string>() : "";
+        if (std::find(migrated.begin(), migrated.end(), itemName) != migrated.end()) {
+            changed = true;
+            continue;
+        }
+        items.push_back(item);
+    }
+    if (!changed) return;
+    sejson::Mut out = sejson::Mut::object();
+    out["items"] = items;
+    std::ofstream outFile(listPath);
+    outFile << out.dump(2);
+}
+
+std::vector<std::string> Unzip::getProjectFolders(const std::string &directory) {
+    auto entries = FileSystem::listDirectory(directory);
+    if (!entries.has_value()) return {};
+
+    std::vector<std::string> folders;
+    for (const auto &name : entries.value()) {
+        if (name.empty() || name[0] == '.' || isReservedFolderName(name)) continue;
+        if (FileSystem::isDirectory(directory + name) && !looksLikeUnpackedProject(directory + name)) folders.push_back(name);
+    }
+
+    std::sort(folders.begin(), folders.end(), [](const std::string &a, const std::string &b) {
+        return std::lexicographical_compare(
+            a.begin(), a.end(),
+            b.begin(), b.end(),
+            [](char x, char y) { return std::tolower(x) < std::tolower(y); });
+    });
+    return folders;
+}
+
 void *Unzip::getFileInSB3(const std::string &fileName, size_t *outSize) {
     if (void *extra = ExtensionAssets::copyToHeap(fileName, outSize)) return extra;
     if (!Unzip::loader) return nullptr;
@@ -537,6 +680,9 @@ sejson::Mut Unzip::getSetting(const std::string &settingName) {
             folder.pop_back();
         const std::string name = folder.substr(folder.find_last_of('/') + 1);
         std::ifstream file(folder + ".sb3.json");
+        const std::string cacheRoot = OS::getScratchFolderLocation() + "cache/";
+        if (!file.is_open() && folder.compare(0, cacheRoot.size(), cacheRoot) == 0)
+            file.open(OS::getScratchFolderLocation() + folder.substr(cacheRoot.size()) + ".sb3.json");
         if (!file.is_open()) file.open(OS::getScratchFolderLocation() + name + ".sb3.json");
         if (!file.is_open()) {
             Log::logWarning("Project settings file not found for unpacked project: " + folder);
