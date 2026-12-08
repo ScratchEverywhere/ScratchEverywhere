@@ -13,6 +13,7 @@
 #include <libdlgmod/libdlgmod.h>
 #endif
 #include <algorithm>
+#include <optional>
 #include <cstdlib>
 #include <input.hpp>
 #include <log.hpp>
@@ -40,8 +41,35 @@ bool touchActive = false;
 SDL_Point touchPosition;
 #endif
 
+#ifndef SDL3_NO_TEXT_INPUT
+static std::optional<TextKey> textKeyFromSDL(SDL_Scancode scancode) {
+    switch (scancode) {
+    case SDL_SCANCODE_LEFT: return TextKey::Left;
+    case SDL_SCANCODE_RIGHT: return TextKey::Right;
+    case SDL_SCANCODE_UP: return TextKey::Up;
+    case SDL_SCANCODE_DOWN: return TextKey::Down;
+    case SDL_SCANCODE_HOME: return TextKey::Home;
+    case SDL_SCANCODE_END: return TextKey::End;
+    case SDL_SCANCODE_BACKSPACE: return TextKey::Backspace;
+    case SDL_SCANCODE_DELETE: return TextKey::Delete;
+    case SDL_SCANCODE_RETURN:
+    case SDL_SCANCODE_KP_ENTER: return TextKey::Enter;
+    case SDL_SCANCODE_ESCAPE: return TextKey::Escape;
+    case SDL_SCANCODE_TAB: return TextKey::Tab;
+    case SDL_SCANCODE_A: return TextKey::A;
+    case SDL_SCANCODE_C: return TextKey::C;
+    case SDL_SCANCODE_V: return TextKey::V;
+    case SDL_SCANCODE_X: return TextKey::X;
+    default: return std::nullopt;
+    }
+}
+#endif
+
 WindowSDL3::WindowSDL3(int width, int height, const std::string &title) {
     Input::setGlobalInputDevice(new InputDevice_SDL3);
+#ifndef SDL3_NO_TEXT_INPUT
+    Input::textEventsNative = true;
+#endif
 #if defined(VITA)
     setenv("VITA_DISABLE_TOUCH_BACK", "1", 1);
 #endif
@@ -256,11 +284,24 @@ void WindowSDL3::pollEvents() {
 #endif
 #ifndef SDL3_NO_TEXT_INPUT
         case SDL_EVENT_TEXT_INPUT:
-            Input::inputText += event.text.text;
+            if (!Input::sendTypedText(event.text.text)) Input::inputText += event.text.text;
             break;
 
         case SDL_EVENT_KEY_DOWN:
             if (!Input::isTextInputActive()) break;
+            if (Input::textEditorActive) {
+                if (const std::optional<TextKey> key = textKeyFromSDL(event.key.scancode)) {
+#ifdef __APPLE__
+                    const bool shortcut = (event.key.mod & SDL_KMOD_GUI) != 0;
+                    const bool word = (event.key.mod & SDL_KMOD_ALT) != 0;
+#else
+                    const bool shortcut = (event.key.mod & SDL_KMOD_CTRL) != 0;
+                    const bool word = shortcut;
+#endif
+                    Input::sendTextKey(*key, ((event.key.mod & SDL_KMOD_SHIFT) ? TextMod::Shift : 0) | (shortcut ? TextMod::Shortcut : 0) | (word ? TextMod::Word : 0));
+                }
+                break;
+            }
             switch (event.key.scancode) {
             case SDL_SCANCODE_RETURN:
             case SDL_SCANCODE_KP_ENTER:

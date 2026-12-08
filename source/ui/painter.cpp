@@ -34,6 +34,7 @@ void Painter::render(const Pool *pool) {
         switch (e.kind) {
         case ElementKind::Box:
             drawBox(renderer, e, bounds);
+            if (e.fieldId != NONE) drawField(*pool, renderer, e, bounds, clip);
             break;
         case ElementKind::Text:
             drawText(*pool, e, bounds);
@@ -100,6 +101,47 @@ void Painter::drawBox(Renderer *renderer, const Element &e, const Rect &bounds) 
 
     if (style.borderThickness > 0) fillBox(renderer, bounds, style.borderThickness, border, style.round);
     if (color.a > 0) fillBox(renderer, bounds, 0, color, style.round);
+}
+
+void Painter::drawField(const Pool &pool, Renderer *renderer, const Element &e, const Rect &bounds, const Rect &clip) {
+    const FieldBinding &field = pool.fields[e.fieldId];
+    const TextEdit &edit = *field.edit;
+    const std::string &value = *field.value;
+
+    const Rect inner = {
+        static_cast<int16_t>(bounds.x + e.padding.left), static_cast<int16_t>(bounds.y + e.padding.up),
+        static_cast<int16_t>(std::max(0, bounds.w - e.padding.left - e.padding.right)),
+        static_cast<int16_t>(std::max(0, bounds.h - e.padding.up - e.padding.down))};
+    const Rect visible = inner.intersect(clip);
+    if (visible.w <= 0 || visible.h <= 0) return;
+    renderer->setClip(visible.x, visible.y, visible.w, visible.h);
+
+    const int textHeight = static_cast<int>(std::lround(field.hintText->getStringSize("Ag")[1]));
+    const int textY = inner.y + (inner.h - textHeight) / 2;
+    const int textX = inner.x - static_cast<int>(std::lround(edit.scrollX));
+
+    if (value.empty()) {
+        field.hintText->render(inner.x, textY);
+    } else {
+        if (field.active && edit.hasSelection()) {
+            const int from = textX + static_cast<int>(std::lround(field.widthTo(edit.selStart())));
+            const int to = textX + static_cast<int>(std::lround(field.widthTo(edit.selEnd())));
+            const Color &c = field.selectionColor;
+            renderer->drawBox(to - from, textHeight, (from + to) / 2, textY + textHeight / 2, c.r, c.g, c.b, c.a);
+        }
+        field.valueText->render(textX, textY);
+    }
+
+    const uint32_t now = static_cast<uint32_t>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+    constexpr uint32_t BLINK_MS = 530;
+    if (field.active && !edit.hasSelection() && ((now - edit.lastActivityMs) / BLINK_MS) % 2 == 0) {
+        const int caretWidth = std::max(1, textHeight / 14);
+        const int caretX = textX + static_cast<int>(std::lround(field.widthTo(edit.cursor)));
+        const Color &c = field.caretColor;
+        renderer->drawBox(caretWidth, textHeight, caretX + caretWidth / 2, textY + textHeight / 2, c.r, c.g, c.b, c.a);
+    }
+
+    renderer->setClip(clip.x, clip.y, clip.w, clip.h);
 }
 
 void Painter::drawText(const Pool &pool, const Element &e, const Rect &bounds) {

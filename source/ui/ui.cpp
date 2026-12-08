@@ -31,6 +31,7 @@ void Builder::begin(Pool *p) {
     pool->imageCount = 0;
     pool->callbackCount = 0;
     pool->dragCallbackCount = 0;
+    pool->fieldCount = 0;
     pool->viewport = windowRect();
     const Rect &v = pool->viewport;
     pool->safeArea = {
@@ -72,6 +73,7 @@ void Builder::layout() {
 
 void Builder::input() {
     inputHandler.update(*pool, keyboardNav, scale);
+    if (inputHandler.takeRebuildRequest()) dirty = true;
 }
 
 void Builder::cleanup() {
@@ -199,6 +201,54 @@ uint16_t Builder::text(const TextProps &props) {
     pool->textBaseScale[pool->textCount] = props.scale * scale;
     pool->texts[pool->textCount++] = std::move(textObject);
 
+    return leaf(e);
+}
+
+uint16_t Builder::textField(const TextFieldProps &props) {
+    if (skipped > 0) return NONE;
+    if (!props.value || !props.edit || props.id == 0) {
+        Log::logError("UI: textField needs a value, an edit state and a nonzero id");
+        return NONE;
+    }
+    if (pool->fieldCount >= MAX_FIELDS) {
+        Log::logError("UI: text field pool full");
+        return NONE;
+    }
+    if (pool->textCount + 2 > MAX_TEXT_ELEMENTS) {
+        Log::logError("UI: text pool full");
+        return NONE;
+    }
+
+    Element e = ElementProps::toElement({.flags = Flag::Focusable, .w = props.w, .h = props.h, .maxW = props.maxW, .padding = props.padding, .color = {255, 255, 255, 255}, .style = props.style, .id = props.id}, scale);
+
+    const size_t fontId = std::min<size_t>(props.fontId, Theme::fonts.size() - 1);
+    const auto makeText = [&](const std::string &content, const Color &color) {
+        auto object = createTextObject(content, 0, 0, Theme::fonts[fontId]);
+        object->setColor(Math::color(color.r, color.g, color.b, color.a));
+        object->setCenterAligned(false);
+        object->setScale(props.scale * scale);
+        return std::shared_ptr<TextObject>(std::move(object));
+    };
+
+    FieldBinding &field = pool->fields[pool->fieldCount];
+    field = FieldBinding{};
+    field.value = props.value;
+    field.edit = props.edit;
+    field.valueText = makeText(*props.value, props.textColor);
+    field.hintText = makeText(props.placeholder, props.placeholderColor);
+    field.onChange = props.onChange;
+    field.onSubmit = props.onSubmit;
+    field.hint = props.hint.empty() ? props.placeholder : props.hint;
+    field.external = props.external;
+    field.selectionColor = props.selectionColor;
+    field.caretColor = props.caretColor;
+
+    if (props.h.mode == SizeMode::Fit) {
+        const float lineHeight = field.hintText->getStringSize("Ag")[1];
+        e.h = Size::fixed(static_cast<uint16_t>(std::lround(lineHeight) + e.padding.up + e.padding.down));
+    }
+
+    e.fieldId = pool->fieldCount++;
     return leaf(e);
 }
 
@@ -399,15 +449,22 @@ void Builder::arrangeLinear(Element &parent) {
 
         accumulatedWeight += mainStyle.value ? mainStyle.value : 1;
         const int share = leftover * accumulatedWeight / totalWeight;
-        axis.mainSize(e) = static_cast<int16_t>(share - given);
+        int size = share - given;
+        if (axis.horizontal && e.maxW > 0) size = std::min<int>(size, e.maxW);
+        axis.mainSize(e) = static_cast<int16_t>(size);
         given = share;
     }
 
+    int occupied = gap * (inFlow - 1);
+    for (uint16_t c = parent.firstChild; c != NONE; c = pool->elements[c].next)
+        if (!(pool->elements[c].flags & Flag::Floating)) occupied += axis.mainSize(pool->elements[c]);
+    const int slack = std::max(0, contentMain - occupied);
+
     int cursor = mainStart;
-    if (totalWeight == 0 && leftover > 0) {
+    if (slack > 0) {
         const Align mainAlign = axis.horizontal ? parent.hAlign : parent.vAlign;
-        if (mainAlign == Align::Center) cursor += leftover / 2;
-        else if (mainAlign == Align::End) cursor += leftover;
+        if (mainAlign == Align::Center) cursor += slack / 2;
+        else if (mainAlign == Align::End) cursor += slack;
     }
 
     for (uint16_t c = parent.firstChild; c != NONE; c = pool->elements[c].next) {

@@ -14,6 +14,7 @@ constexpr uint16_t MAX_IMAGE_ELEMENTS = 128;
 constexpr uint16_t MAX_CALLBACKS = 128;
 constexpr uint16_t MAX_SCROLL_CONTAINERS = 8;
 constexpr uint16_t MAX_DRAG_CALLBACKS = 8;
+constexpr uint16_t MAX_FIELDS = 2;
 #else
 constexpr uint16_t MAX_ELEMENTS = 1024;
 constexpr uint16_t MAX_TEXT_ELEMENTS = 256;
@@ -21,6 +22,7 @@ constexpr uint16_t MAX_IMAGE_ELEMENTS = 128;
 constexpr uint16_t MAX_CALLBACKS = 128;
 constexpr uint16_t MAX_SCROLL_CONTAINERS = 16;
 constexpr uint16_t MAX_DRAG_CALLBACKS = 16;
+constexpr uint16_t MAX_FIELDS = 4;
 #endif
 
 namespace Flag {
@@ -29,6 +31,7 @@ constexpr uint8_t ScrollY = 1 << 1;
 constexpr uint8_t Floating = 1 << 2;
 constexpr uint8_t ScrollHost = 1 << 3;
 constexpr uint8_t EqualRowHeight = 1 << 4;
+constexpr uint8_t KeyboardOverlay = 1 << 5;
 } // namespace Flag
 
 namespace StateFlag {

@@ -18,6 +18,7 @@ class Painter {
     static bool isCulled(const Pool &pool, const Element &e, const Rect &bounds, const Rect &clip);
 
     static void drawBox(Renderer *renderer, const Element &e, const Rect &bounds);
+    static void drawField(const Pool &pool, Renderer *renderer, const Element &e, const Rect &bounds, const Rect &clip);
     static void drawText(const Pool &pool, const Element &e, const Rect &bounds);
     static void drawImage(const Pool &pool, const Element &e, const Rect &bounds);
     static void drawScrollbars(Renderer *renderer, const Pool &pool);

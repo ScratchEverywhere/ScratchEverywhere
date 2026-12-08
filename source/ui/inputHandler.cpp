@@ -1,9 +1,15 @@
 #include "inputHandler.hpp"
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <input.hpp>
+#include <vector>
 
 namespace UI {
+
+static uint32_t nowMs() {
+    return static_cast<uint32_t>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+}
 
 bool InputHandler::Keys::up() {
     return Input::keyHeldDuration["up arrow"] == 1 || Input::keyHeldDuration["u"] == 1;
@@ -80,6 +86,8 @@ void InputHandler::update(Pool &pool, bool keyboardNav, float uiScale) {
     const Pointer pointer = readPointer();
 
     validateFocus(pool);
+    refreshFields(pool);
+    if (!Keys::selectHeld()) selectBlocked = false;
     if (pointer.active) navMode = false;
 
     const uint16_t hovered = pool.hitTest(pointer.x, pointer.y, true);
@@ -88,6 +96,7 @@ void InputHandler::update(Pool &pool, bool keyboardNav, float uiScale) {
         beginPress(pool, pointer);
         beginSlide(pool, pointer);
     }
+    updateFieldPointer(pool, pointer);
     updateSlide(pool, pointer);
     updateDrag(pool, pointer, dt);
     bool endedDrag = pointer.released && endPress();
@@ -100,7 +109,9 @@ void InputHandler::update(Pool &pool, bool keyboardNav, float uiScale) {
     if (!navMode && !dragging && hovered != NONE && hovered != focusedIndex)
         setFocus(pool, hovered);
 
-    uint16_t activate = handleKeys(pool, keyboardNav, hovered);
+    processFieldInput(pool);
+
+    uint16_t activate = isEditingText() ? NONE : handleKeys(pool, keyboardNav, hovered);
 
     if (pointer.released && !endedDrag && hovered != NONE &&
         std::abs(pointer.x - pressX) < DRAG_ACTIVATION_PX && std::abs(pointer.y - pressY) < DRAG_ACTIVATION_PX)
@@ -108,6 +119,11 @@ void InputHandler::update(Pool &pool, bool keyboardNav, float uiScale) {
 
     updateHighlight(pool, pointer, hovered);
     handleWheel(pool, pointer, uiScale);
+
+    if (activate != NONE && pool.elements[activate].fieldId != NONE) {
+        activateField(pool, activate);
+        activate = NONE;
+    }
 
     if (activate != NONE && pool.elements[activate].onClickId != NONE) {
         const std::function<void()> callback = pool.callbacks[pool.elements[activate].onClickId];
@@ -257,7 +273,7 @@ uint16_t InputHandler::handleKeys(Pool &pool, bool keyboardNav, uint16_t hovered
         return NONE;
     }
 
-    if (Keys::select()) {
+    if (Keys::select() && !selectBlocked) {
         if (navMode) return focusedIndex;
         if (hovered != NONE) return hovered;
 
@@ -275,6 +291,10 @@ void InputHandler::updateHighlight(Pool &pool, const Pointer &pointer, uint16_t 
 
     const uint16_t lit = dragging ? NONE : (navMode ? focusedIndex : hovered);
     if (lit != NONE) pool.elements[lit].state = StateFlag::Focused;
+    if (activeFieldId != 0) {
+        const uint16_t editing = findField(pool, activeFieldId);
+        if (editing != NONE) pool.elements[editing].state = StateFlag::Focused;
+    }
 
     if (pointer.down && hovered != NONE && !dragging)
         pool.elements[hovered].state = StateFlag::Pressed;
@@ -396,6 +416,208 @@ void InputHandler::reattachGestures(const Pool &pool) {
     if (dragArmed) dragTarget = find(dragTargetId);
     if (flingArmed) flingTarget = find(flingTargetId);
     dragArmed = flingArmed = false;
+}
+
+uint16_t InputHandler::findField(const Pool &pool, uint16_t id) const {
+    for (uint16_t i = 0; i < pool.count; i++)
+        if (pool.elements[i].fieldId != NONE && pool.elements[i].id == id) return i;
+    return NONE;
+}
+
+void InputHandler::refreshFields(Pool &pool) {
+    keyboardOverlayVisible = false;
+    for (uint16_t i = 0; i < pool.count; i++) {
+        if (pool.elements[i].flags & Flag::KeyboardOverlay) {
+            keyboardOverlayVisible = true;
+            break;
+        }
+    }
+
+    for (uint16_t i = 0; i < pool.fieldCount; i++)
+        pool.fields[i].active = false;
+
+    if (activeFieldId != 0) {
+        const uint16_t index = findField(pool, activeFieldId);
+        if (index == NONE) deactivateField();
+        else pool.fields[pool.elements[index].fieldId].active = true;
+        return;
+    }
+
+    if (!Input::isTextInputActive()) return;
+    for (uint16_t i = 0; i < pool.count; i++) {
+        const uint16_t field = pool.elements[i].fieldId;
+        if (field != NONE && pool.fields[field].external) {
+            activateField(pool, i);
+            return;
+        }
+    }
+}
+
+void InputHandler::activateField(Pool &pool, uint16_t index) {
+    const Element &element = pool.elements[index];
+    FieldBinding &field = pool.fields[element.fieldId];
+    if (activeFieldId == element.id) return;
+    if (activeFieldId != 0) deactivateField();
+
+    activeFieldId = element.id;
+    activeFieldExternal = field.external;
+    field.active = true;
+
+    field.edit->syncExternal(*field.value);
+    field.edit->cursor = field.edit->anchor = field.value->size();
+    field.edit->lastActivityMs = nowMs();
+
+    Input::textEvents.clear();
+    Input::textEditorActive = Input::textEventsNative;
+    if (!field.external) {
+        Input::inputText = *field.value;
+        Input::startTextInput(field.hint);
+    }
+}
+
+void InputHandler::deactivateField() {
+    if (activeFieldId == 0) return;
+
+    const bool external = activeFieldExternal;
+    activeFieldId = 0;
+    fieldSelecting = false;
+    selectBlocked = true;
+
+    Input::textEditorActive = false;
+    Input::textEvents.clear();
+    if (!external) {
+        Input::endTextInput();
+        Input::inputText.clear();
+    }
+}
+
+size_t InputHandler::fieldOffsetAt(const Pool &pool, uint16_t index, int px) const {
+    const Element &element = pool.elements[index];
+    const FieldBinding &field = pool.fields[element.fieldId];
+    const std::string &value = *field.value;
+
+    const float local = static_cast<float>(px - (element.screenRect().x + element.padding.left)) + field.edit->scrollX;
+    if (value.empty() || local <= 0.0f) return 0;
+
+    std::vector<size_t> boundaries;
+    for (size_t at = 0;; at = TextEdit::nextBoundary(value, at)) {
+        boundaries.push_back(at);
+        if (at >= value.size()) break;
+    }
+
+    size_t lo = 0, hi = boundaries.size() - 1;
+    while (lo < hi) {
+        const size_t mid = (lo + hi) / 2;
+        if (field.widthTo(boundaries[mid]) >= local) hi = mid;
+        else lo = mid + 1;
+    }
+    if (lo > 0 && local - field.widthTo(boundaries[lo - 1]) < field.widthTo(boundaries[lo]) - local) lo--;
+    return boundaries[lo];
+}
+
+void InputHandler::scrollFieldToCaret(Pool &pool, uint16_t index) {
+    const Element &element = pool.elements[index];
+    const FieldBinding &field = pool.fields[element.fieldId];
+    TextEdit &edit = *field.edit;
+
+    constexpr float MARGIN = 2.0f;
+    const float inner = static_cast<float>(element.rect.w - element.padding.left - element.padding.right);
+    const float caret = field.widthTo(edit.cursor);
+
+    if (caret - edit.scrollX > inner - MARGIN) edit.scrollX = caret - inner + MARGIN;
+    if (caret - edit.scrollX < 0.0f) edit.scrollX = caret;
+    edit.scrollX = std::clamp(edit.scrollX, 0.0f, std::max(0.0f, field.widthTo(field.value->size()) - inner + MARGIN));
+}
+
+void InputHandler::updateFieldPointer(Pool &pool, const Pointer &pointer) {
+    if (pointer.pressStart) {
+        const uint16_t hit = pool.hitTest(pointer.x, pointer.y, true);
+        if (hit != NONE && pool.elements[hit].fieldId != NONE) {
+            dragTarget = NONE;
+            activateField(pool, hit);
+            if (activeFieldId != pool.elements[hit].id) return;
+
+            FieldBinding &field = pool.fields[pool.elements[hit].fieldId];
+            if (field.external) {
+                Input::endTextInput();
+                Input::startTextInput(field.hint);
+            }
+            fieldSelecting = field.edit->press(*field.value, fieldOffsetAt(pool, hit, pointer.x), nowMs());
+            scrollFieldToCaret(pool, hit);
+        } else if (activeFieldId != 0 && !activeFieldExternal) {
+            bool onKeyboard = false;
+            for (uint16_t i = pool.hitTest(pointer.x, pointer.y, false); i != NONE && !onKeyboard; i = pool.elements[i].parent)
+                onKeyboard = (pool.elements[i].flags & Flag::KeyboardOverlay) != 0;
+            if (!onKeyboard) deactivateField();
+        }
+        return;
+    }
+
+    if (pointer.released) fieldSelecting = false;
+    if (!fieldSelecting || !pointer.down || activeFieldId == 0) return;
+
+    const uint16_t index = findField(pool, activeFieldId);
+    if (index == NONE) return;
+    FieldBinding &field = pool.fields[pool.elements[index].fieldId];
+    field.edit->cursor = fieldOffsetAt(pool, index, pointer.x);
+    field.edit->lastActivityMs = nowMs();
+    scrollFieldToCaret(pool, index);
+}
+
+void InputHandler::processFieldInput(Pool &pool) {
+    if (activeFieldId == 0) return;
+
+    const uint16_t index = findField(pool, activeFieldId);
+    if (index == NONE) return deactivateField();
+
+    FieldBinding &field = pool.fields[pool.elements[index].fieldId];
+    TextEdit &edit = *field.edit;
+    std::string &value = *field.value;
+    const bool external = field.external;
+    const uint16_t id = activeFieldId;
+
+    bool changed = false, moved = false;
+    TextEdit::Result ending = TextEdit::Result::None;
+
+    if (&value != &Input::inputText && Input::inputText != value) value = Input::inputText;
+    if (edit.syncExternal(value)) changed = true;
+
+    std::vector<TextEvent> events;
+    events.swap(Input::textEvents);
+    for (const TextEvent &event : events) {
+        if (event.type == TextEvent::Type::Text) {
+            changed |= edit.insert(value, event.text);
+            continue;
+        }
+        const TextEdit::Result result = edit.key(value, event.key, event.mods);
+        changed |= result == TextEdit::Result::Changed;
+        moved |= result == TextEdit::Result::Moved;
+        if (result == TextEdit::Result::Submit || result == TextEdit::Result::Cancel) {
+            ending = result;
+            break;
+        }
+    }
+
+    if (changed || moved) {
+        edit.lastActivityMs = nowMs();
+        scrollFieldToCaret(pool, index);
+    }
+    if (changed) {
+        if (&value != &Input::inputText) Input::inputText = value;
+        rebuildRequested = true;
+        if (field.onChange) field.onChange();
+        if (activeFieldId != id) return;
+    }
+
+    if (ending != TextEdit::Result::None) {
+        if (ending == TextEdit::Result::Submit && field.onSubmit) field.onSubmit();
+        if (activeFieldId != id) return;
+        if (external) Input::endTextInput();
+        else deactivateField();
+        return;
+    }
+
+    if (!Input::isTextInputActive()) deactivateField();
 }
 
 } // namespace UI

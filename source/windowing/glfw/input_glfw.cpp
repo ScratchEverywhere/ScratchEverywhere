@@ -210,6 +210,12 @@ void InputDevice_GLFW::setClipboardText(const std::string &text) {
     glfwSetClipboardString(inputWindow(), text.c_str());
 }
 
+bool InputDevice_GLFW::getClipboardText(std::string &out) {
+    const char *clipboard = glfwGetClipboardString(inputWindow());
+    out = clipboard ? clipboard : "";
+    return true;
+}
+
 void InputDevice_GLFW::startTextInput(const std::string &, bool) { g_textInputActive = true; }
 bool InputDevice_GLFW::isTextInputActive() { return g_textInputActive; }
 void InputDevice_GLFW::endTextInput() { g_textInputActive = false; }

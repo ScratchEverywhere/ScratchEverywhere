@@ -3,15 +3,16 @@
 #include <array>
 #include <fstream>
 #include <map>
-#include <se_json.hpp>
 #include <os.hpp>
 #include <runtime.hpp>
 #include <se_export.hpp>
+#include <se_json.hpp>
 #include <string>
 #include <unordered_set>
 #include <vector>
 
 #include <input_strings.hpp>
+#include <text_events.hpp>
 
 struct SE_EXPORT InputTouch {
     int x = 0;
@@ -49,6 +50,7 @@ class SE_EXPORT InputDevice {
     virtual std::string openSoftwareKeyboard(const char *hintText);
 
     virtual void setClipboardText(const std::string &text) {};
+    virtual bool getClipboardText(std::string &out) { return false; }
 
     virtual void startTextInput(const std::string &hintText = "", bool numberKeyboard = false);
     virtual bool isTextInputActive();
@@ -134,6 +136,13 @@ class SE_EXPORT Input {
     static std::string openSoftwareKeyboard(const char *hintText);
 
     static void setClipboardText(const std::string &text);
+    static std::string getClipboardText();
+
+    static std::vector<TextEvent> textEvents;
+    static bool textEventsNative;
+    static bool textEditorActive;
+    static bool sendTypedText(const std::string &text);
+    static bool sendTextKey(TextKey key, uint8_t mods);
 
     static void startTextInput(const std::string &hintText = "", bool numberKeyboard = false);
     static bool isTextInputActive();

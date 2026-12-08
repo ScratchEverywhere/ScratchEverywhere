@@ -1,4 +1,5 @@
 #pragma once
+#include "textEdit.hpp"
 #include "theme.hpp"
 #include "types.hpp"
 #include <array>
@@ -50,6 +51,22 @@ struct DragPoint {
     float ty() const { return h > 0 ? std::clamp(static_cast<float>(y) / static_cast<float>(h), 0.0f, 1.0f) : 0.0f; }
 };
 
+struct FieldBinding {
+    std::string *value = nullptr;
+    TextEdit *edit = nullptr;
+    std::shared_ptr<TextObject> valueText, hintText;
+    std::function<void()> onChange, onSubmit;
+    std::string hint;
+    bool external = false;
+    Color selectionColor, caretColor;
+    bool active = false;
+
+    float widthTo(size_t bytes) const {
+        if (!value || !valueText || bytes == 0) return 0.0f;
+        return valueText->getStringSize(value->substr(0, std::min(bytes, value->size())))[0];
+    }
+};
+
 struct Element {
     // children index is higher than parent
     uint16_t parent = NONE, firstChild = NONE, next = NONE;
@@ -65,11 +82,15 @@ struct Element {
     // index into Pool::dragCallbacks
     uint16_t onDragId = NONE;
 
+    // index into Pool::fields
+    uint16_t fieldId = NONE;
+
     // use UI::Flag for this
     uint8_t flags = 0;
 
     Size w = Size::fit();
     Size h = Size::fit();
+    uint16_t maxW = 0;
     ChildDir childDirection = ChildDir::UpDown;
     Align hAlign = Align::Start;
     Align vAlign = Align::Start;
@@ -101,6 +122,7 @@ struct ElementProps {
     Size h = Size::fit();
     // only used if UI::Flag::Floating is set.
     int16_t x = 0, y = 0;
+    uint16_t maxW = 0;
     ChildDir childDirection = ChildDir::UpDown;
     uint8_t childGap = 0;
     Padding padding = {0, 0, 0, 0};
@@ -116,6 +138,7 @@ struct ElementProps {
         Element e;
         e.w = p.w.scaled(k);
         e.h = p.h.scaled(k);
+        e.maxW = static_cast<uint16_t>(Scaling::i16(p.maxW, k));
         e.padding = p.padding.scaled(k);
         e.childGap = Scaling::u8(p.childGap, k);
         e.childDirection = p.childDirection;
@@ -156,6 +179,9 @@ struct Pool {
 
     std::array<std::function<void(const DragPoint &)>, MAX_DRAG_CALLBACKS> dragCallbacks;
     uint16_t dragCallbackCount = 0;
+
+    std::array<FieldBinding, MAX_FIELDS> fields;
+    uint16_t fieldCount = 0;
 
     Rect visibleArea(uint16_t clipOwner) const;
 

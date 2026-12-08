@@ -1,19 +1,33 @@
 #pragma once
 #include "menuManager.hpp"
+#include <ui/textEdit.hpp>
 
 class SE_EXPORT ProjectMenu : public Menu {
   private:
     std::vector<std::string> projectFiles;
     std::vector<std::string> folders;
+    std::vector<std::string> shown;
     std::string currentFolder;
+    std::string searchText;
+    UI::TextEdit searchEdit;
     uint8_t page = 0;
     uint8_t maxPages = 1;
     static constexpr int projectsPerPage = 90;
 
-    enum class Sort { NameAZ, NameZA, RecentlyPlayed, OldestPlayed, RecentlyModified, OldestModified, Largest, Smallest, Count };
+    enum class Sort { NameAZ,
+                      NameZA,
+                      RecentlyPlayed,
+                      OldestPlayed,
+                      RecentlyModified,
+                      OldestModified,
+                      Largest,
+                      Smallest,
+                      Count };
     static Sort sortMode;
     static bool sortLoaded;
 
+    bool isSearching() const;
+    void collectMatches(const std::string &folder, std::vector<std::string> &out, int depth) const;
     void sortProjects();
     void cycleSort();
     void deleteCurrentGroup();

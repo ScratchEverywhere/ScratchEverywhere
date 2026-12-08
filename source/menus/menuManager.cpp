@@ -287,7 +287,7 @@ void MenuManager::render() {
 
     constexpr int tabCount = 3;
 
-    if (canChangeTabs) {
+    if (canChangeTabs && !builder.isEditingText()) {
         const bool tabPressed = !Keyboard::isOpen() && Input::keyHeldDuration["tab"] == 1;
         const bool shiftHeld = Input::keyHeldDuration["shift"] > 0;
         if (Input::keyHeldDuration["r"] == 1 || (tabPressed && !shiftHeld))

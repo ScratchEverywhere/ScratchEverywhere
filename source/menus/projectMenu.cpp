@@ -21,41 +21,43 @@ bool ProjectMenu::sortLoaded = false;
 static const char *const sortIds[] = {"az", "za", "played", "oldplayed", "modified", "oldmodified", "largest", "smallest"};
 static const char *const sortKeys[] = {"ui.sort.az", "ui.sort.za", "ui.sort.recentlyPlayed", "ui.sort.oldestPlayed", "ui.sort.recentlyModified", "ui.sort.oldestModified", "ui.sort.largest", "ui.sort.smallest"};
 
-void ProjectMenu::sortProjects() {
-    if (sortMode == Sort::NameAZ) return;
+static std::string baseName(const std::string &path) {
+    const size_t slash = path.find_last_of('/');
+    return slash == std::string::npos ? path : path.substr(slash + 1);
+}
 
+void ProjectMenu::sortProjects() {
     const auto lower = [](const std::string &a, const std::string &b) {
         return std::lexicographical_compare(a.begin(), a.end(), b.begin(), b.end(), [](char x, char y) { return std::tolower(x) < std::tolower(y); });
     };
 
     struct Entry {
-        std::string file;
+        std::string path;
         long key = 0;
         bool hasKey = true;
     };
     std::vector<Entry> entries;
-    entries.reserve(projectFiles.size());
+    entries.reserve(shown.size());
 
     const bool byPlayed = sortMode == Sort::RecentlyPlayed || sortMode == Sort::OldestPlayed;
     const auto played = byPlayed ? SettingsManager::getPlayedTimes() : std::unordered_map<std::string, long>{};
-    for (auto &file : projectFiles) {
-        Entry e{file};
-        const std::string path = OS::getScratchFolderLocation() + currentFolder + file;
+    for (auto &path : shown) {
+        Entry e{path};
         switch (sortMode) {
         case Sort::RecentlyPlayed:
         case Sort::OldestPlayed: {
-            auto it = played.find(currentFolder + file);
+            auto it = played.find(path);
             e.hasKey = it != played.end();
             if (e.hasKey) e.key = it->second;
             break;
         }
         case Sort::RecentlyModified:
         case Sort::OldestModified:
-            e.key = FileSystem::fileModifiedTime(path);
+            e.key = FileSystem::fileModifiedTime(OS::getScratchFolderLocation() + path);
             break;
         case Sort::Largest:
         case Sort::Smallest:
-            e.key = FileSystem::getFileSize(path);
+            e.key = FileSystem::getFileSize(OS::getScratchFolderLocation() + path);
             break;
         default:
             break;
@@ -63,16 +65,18 @@ void ProjectMenu::sortProjects() {
         entries.push_back(std::move(e));
     }
 
-    const bool descending = sortMode == Sort::NameZA || sortMode == Sort::RecentlyPlayed || sortMode == Sort::RecentlyModified || sortMode == Sort::Largest;
+    const bool descending = sortMode == Sort::RecentlyPlayed || sortMode == Sort::RecentlyModified || sortMode == Sort::Largest;
     std::stable_sort(entries.begin(), entries.end(), [&](const Entry &a, const Entry &b) {
-        if (sortMode == Sort::NameZA) return lower(b.file, a.file);
+        const std::string nameA = baseName(a.path), nameB = baseName(b.path);
+        if (sortMode == Sort::NameAZ) return lower(nameA, nameB);
+        if (sortMode == Sort::NameZA) return lower(nameB, nameA);
         if (a.hasKey != b.hasKey) return a.hasKey;
         if (a.key != b.key) return descending ? a.key > b.key : a.key < b.key;
-        return lower(a.file, b.file);
+        return lower(nameA, nameB);
     });
 
     for (size_t i = 0; i < entries.size(); i++)
-        projectFiles[i] = std::move(entries[i].file);
+        shown[i] = std::move(entries[i].path);
 }
 
 void ProjectMenu::cycleSort() {
@@ -93,15 +97,45 @@ ProjectMenu::ProjectMenu() {
     loadFolder("");
 }
 
+bool ProjectMenu::isSearching() const {
+    return searchText.find_first_not_of(" \t") != std::string::npos;
+}
+
 int ProjectMenu::entryCount() const {
-    return (currentFolder.empty() ? 0 : 1) + folders.size() + projectFiles.size();
+    if (isSearching()) return shown.size();
+    return (currentFolder.empty() ? 0 : 1) + folders.size() + shown.size();
+}
+
+void ProjectMenu::collectMatches(const std::string &folder, std::vector<std::string> &out, int depth) const {
+    const auto lowerCase = [](std::string text) {
+        std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return std::tolower(c); });
+        return text;
+    };
+    const size_t first = searchText.find_first_not_of(" \t"), last = searchText.find_last_not_of(" \t");
+    const std::string query = lowerCase(searchText.substr(first, last - first + 1));
+
+    for (const auto &file : Unzip::getProjectFiles(OS::getScratchFolderLocation() + folder))
+        if (lowerCase(file.substr(0, file.size() - 4)).find(query) != std::string::npos) out.push_back(folder + file);
+
+    if (depth <= 0) return;
+    for (const auto &group : Unzip::getProjectFolders(OS::getScratchFolderLocation() + folder))
+        collectMatches(folder + group + "/", out, depth - 1);
 }
 
 void ProjectMenu::loadFolder(const std::string &folder) {
     currentFolder = folder;
     projectFiles = Unzip::getProjectFiles(OS::getScratchFolderLocation() + folder);
     folders = Unzip::getProjectFolders(OS::getScratchFolderLocation() + folder);
+
+    shown.clear();
+    if (isSearching()) {
+        collectMatches("", shown, 4);
+    } else {
+        for (const auto &file : projectFiles)
+            shown.push_back(folder + file);
+    }
     sortProjects();
+
     page = 0;
     maxPages = std::max(1, (entryCount() + projectsPerPage - 1) / projectsPerPage);
 }
@@ -125,7 +159,7 @@ void ProjectMenu::deleteCurrentGroup() {
 }
 
 void ProjectMenu::callback(UI::Builder &b) {
-    if (!currentFolder.empty() && Input::keyHeldDuration["b"] == 1) {
+    if (!currentFolder.empty() && !b.isEditingText() && Input::keyHeldDuration["b"] == 1) {
         std::string parent = currentFolder.substr(0, currentFolder.size() - 1);
         const size_t slash = parent.find_last_of('/');
         loadFolder(slash == std::string::npos ? "" : parent.substr(0, slash + 1));
@@ -137,8 +171,9 @@ ProjectMenu::~ProjectMenu() {
 }
 
 void ProjectMenu::buildProjects(UI::Builder &b) {
-    std::string title = std::to_string(projectFiles.size()) + " " + TranslationManager::getTranslation("ui.menu.projects");
-    if (!currentFolder.empty()) title = currentFolder.substr(0, currentFolder.size() - 1) + " - " + title;
+    const bool searching = isSearching();
+    std::string title = std::to_string(shown.size()) + " " + TranslationManager::getTranslation("ui.menu.projects");
+    if (!currentFolder.empty() && !searching) title = currentFolder.substr(0, currentFolder.size() - 1) + " - " + title;
     b.text({.text = title, .scale = 1.15, .color = {255, 255, 255, 255}, .hAlign = UI::Align::Center});
 
     const auto actionButton = [&](const std::string &label, std::function<void()> onClick) {
@@ -158,9 +193,11 @@ void ProjectMenu::buildProjects(UI::Builder &b) {
                   });
     };
 
-    const bool groupIsEmpty = !currentFolder.empty() && entryCount() == 1;
+    const bool groupIsEmpty = !searching && !currentFolder.empty() && entryCount() == 1;
     if (groupIsEmpty)
         b.text({.text = TranslationManager::getTranslation("ui.groups.empty"), .fontId = 1, .scale = 0.85, .color = {255, 255, 255, 255}, .hAlign = UI::Align::Center});
+    else if (searching && shown.empty())
+        b.text({.text = TranslationManager::getTranslation("ui.search.noResults"), .fontId = 1, .scale = 0.85, .color = {255, 255, 255, 255}, .hAlign = UI::Align::Center});
 
     b.element({.w = UI::Size::grow(),
                .h = UI::Size::fit(),
@@ -169,8 +206,17 @@ void ProjectMenu::buildProjects(UI::Builder &b) {
                .hAlign = UI::Align::Center,
                .vAlign = UI::Align::Center},
               [&] {
-                  if (projectFiles.size() > 1)
+                  if (shown.size() > 1 || searching)
                       actionButton(TranslationManager::getTranslation("ui.sort.label") + ": " + TranslationManager::getTranslation(sortKeys[static_cast<int>(sortMode)]), [this] { cycleSort(); });
+
+                  b.textField({
+                      .value = &searchText,
+                      .edit = &searchEdit,
+                      .id = 2,
+                      .placeholder = TranslationManager::getTranslation("ui.search.placeholder"),
+                      .maxW = 350,
+                      .onChange = [this] { loadFolder(currentFolder); },
+                  });
 
                   if (currentFolder.empty()) {
                       actionButton("ui.groups.new", [this] {
@@ -194,13 +240,14 @@ void ProjectMenu::buildProjects(UI::Builder &b) {
                .vAlign = UI::Align::Center,
                .id = 1},
               [&] {
-                  const bool hasBack = !currentFolder.empty();
+                  const bool hasBack = !searching && !currentFolder.empty();
+                  const size_t folderCount = searching ? 0 : folders.size();
                   const int total = entryCount();
                   const int first = projectsPerPage * page;
                   for (int i = first; i < total && i - first < projectsPerPage; i++) {
                       const bool isBack = hasBack && i == 0;
                       const int folderIndex = i - (hasBack ? 1 : 0);
-                      const bool isFolder = !isBack && folderIndex < (int)folders.size();
+                      const bool isFolder = !isBack && folderIndex < (int)folderCount;
 
                       if (isBack || isFolder) {
                           const std::string target = isBack ? "" : currentFolder + folders[folderIndex] + "/";
@@ -228,8 +275,10 @@ void ProjectMenu::buildProjects(UI::Builder &b) {
                           continue;
                       }
 
-                      const std::string project = currentFolder + projectFiles[folderIndex - folders.size()];
-                      const std::string &file = projectFiles[folderIndex - folders.size()];
+                      const std::string &project = shown[folderIndex - folderCount];
+                      const std::string file = baseName(project);
+                      std::string label = file.substr(0, file.size() - 4);
+                      if (searching && project.size() > file.size()) label = project.substr(0, project.size() - file.size() - 1) + " / " + label;
                       b.element({.flags = UI::Flag::Focusable,
                                  .w = UI::Size::fixed(300),
                                  .h = UI::Size::fit(),
@@ -245,7 +294,7 @@ void ProjectMenu::buildProjects(UI::Builder &b) {
                                      return;
                                  }},
                                 [&] {
-                                    b.text({.text = file.substr(0, file.size() - 4), .fontId = 1, .color = {0, 0, 0, 255}, .hAlign = UI::Align::Center});
+                                    b.text({.text = label, .fontId = 1, .color = {0, 0, 0, 255}, .hAlign = UI::Align::Center});
                                 });
                   }
 
