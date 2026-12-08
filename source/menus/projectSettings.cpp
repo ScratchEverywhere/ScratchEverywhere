@@ -14,9 +14,7 @@ ProjectSettingsMenu::ProjectSettingsMenu() : editingDefaults(true) {
 void ProjectSettingsMenu::saveDefaults() {
     SettingsManager::saveProjectDefaults(json);
     const auto it = MenuManager::loadedMenus.find(MenuId::GlobalSettingsMenu);
-    if (it != MenuManager::loadedMenus.end() && it->second) {
-        if (auto *global = dynamic_cast<GlobalSettingsMenu *>(it->second.get())) global->json["ProjectDefaults"] = json;
-    }
+    if (it != MenuManager::loadedMenus.end() && it->second) static_cast<GlobalSettingsMenu *>(it->second.get())->json["ProjectDefaults"] = json;
 }
 
 bool ProjectSettingsMenu::fallbackBool(const std::string &key, bool builtIn) {
