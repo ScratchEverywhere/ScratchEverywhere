@@ -35,6 +35,16 @@ constexpr bool kDefaultAggregateOnly = true;
 #else
 constexpr bool kDefaultAggregateOnly = false;
 #endif
+#ifdef SE_SMART_TEXTURES
+constexpr bool kSmartTexturesCompiled = true;
+#else
+constexpr bool kSmartTexturesCompiled = false;
+#endif
+#ifdef SE_EXPERIMENTAL_TEXTURE_DEBUG_CONFIG
+constexpr bool kDebugConfigCompiled = true;
+#else
+constexpr bool kDebugConfigCompiled = false;
+#endif
 #ifdef SE_GIT_COMMIT_HASH
 constexpr const char *kTelemetryBuildHash = SE_GIT_COMMIT_HASH;
 #else
@@ -205,7 +215,7 @@ void Log::initNetworkTrace() {
         char banner[320];
         if (se::telemetry::formatTelemetryStartBanner(
                 banner, sizeof(banner), "xbox360", g_activeHost, g_activePort,
-                g_activeAggregate, kTelemetryBuildHash) > 0) {
+                g_activeAggregate, kSmartTexturesCompiled, kDebugConfigCompiled, kTelemetryBuildHash) > 0) {
             writeDiagnostic("SE", banner, se::telemetry::UdpTraceLevel::Log);
         }
     }

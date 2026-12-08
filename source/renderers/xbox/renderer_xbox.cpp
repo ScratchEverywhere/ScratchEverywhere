@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <audio.hpp>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdlib>
@@ -18,6 +19,10 @@
 #include <menuManager.hpp>
 #include <os.hpp>
 #include <runtime.hpp>
+#ifdef SE_SMART_TEXTURES
+#include <renderers/xbox/texture_backend_nv2a.hpp>
+#include <runtime/texture_manager.hpp>
+#endif
 #include <string>
 #include <text.hpp>
 #include <types.hpp>
@@ -711,9 +716,21 @@ Renderer_Xbox::Renderer_Xbox() {
 
     Log::log("Renderer_Xbox hardware initialized: " + std::to_string(windowWidth) + "x" + std::to_string(windowHeight));
 #endif
+#ifdef SE_SMART_TEXTURES
+    smartTextureBackend_ = std::make_unique<se::Nv2aTextureBackend>();
+    smartTextureScope_ = std::make_unique<se::ScopedTextureBackend>();
+    smartTextureScope_->attach(smartTextureBackend_.get());
+#endif
 }
 
 Renderer_Xbox::~Renderer_Xbox() {
+#ifdef SE_SMART_TEXTURES
+    if (smartTextureScope_) {
+        smartTextureScope_->detach();
+        smartTextureScope_.reset();
+    }
+    smartTextureBackend_.reset();
+#endif
     cleanupPen();
     if (speechManager) {
         delete speechManager;
@@ -762,7 +779,7 @@ static void flushRetiredTextures(bool syncGpu) {
 
 #ifdef __XBOX__
     if (syncGpu) {
-
+        const auto t0 = std::chrono::steady_clock::now();
         uint32_t *p = pb_begin();
         p = pb_push1(p, NV097_WAIT_FOR_IDLE, 0);
         pb_end(p);
@@ -770,6 +787,13 @@ static void flushRetiredTextures(bool syncGpu) {
             __asm__ __volatile__("pause");
         }
         pb_wait_until_gr_not_busy();
+#ifdef SE_SMART_TEXTURES
+        const auto waitUs = static_cast<uint64_t>(
+            std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count());
+        se::globalTextureManager().recordGpuWait(waitUs);
+#else
+        (void)t0;
+#endif
     }
 #else
     (void)syncGpu;
@@ -2019,7 +2043,14 @@ void Renderer_Xbox::penStamp(Sprite *sprite) {
     params.pixelateEffect = sprite->pixelateEffect;
     params.mosaicEffect = sprite->mosaicEffect;
 
+#ifdef SE_SMART_TEXTURES
+    const std::string &penCostumeId = sprite->costumes[sprite->currentCostume].fullName;
+    se::globalTextureManager().setPinFlags(penCostumeId, se::TEXTURE_PIN_PEN_OR_COLLISION, true);
     image->render(params);
+    se::globalTextureManager().setPinFlags(penCostumeId, se::TEXTURE_PIN_PEN_OR_COLLISION, false);
+#else
+    image->render(params);
+#endif
 }
 
 void Renderer_Xbox::penClear() {
@@ -2213,6 +2244,9 @@ void Renderer_Xbox::renderSprites() {
 #endif
 
     endFrame(true);
+#ifdef SE_SMART_TEXTURES
+    se::globalTextureManager().clearPinFlagsAll(se::TEXTURE_PIN_IN_FLIGHT_GPU);
+#endif
 }
 
 bool Renderer_Xbox::appShouldRun() {
