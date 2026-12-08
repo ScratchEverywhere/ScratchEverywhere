@@ -71,7 +71,7 @@ void SafeAreaMenu::build(UI::Builder &b) {
                   .padding = {5, 5, 15, 0},
               },
               [&] {
-                  b.text({.text = TranslationManager::getTranslation("ui.settings.safeArea"), .scale = 1.15, .color = {255, 255, 255, 255}, .hAlign = UI::Align::Center});
+                  b.text({.translation = "ui.settings.safeArea", .scale = 1.15, .color = {255, 255, 255, 255}, .hAlign = UI::Align::Center});
 
                   b.element({
                                 .w = UI::Size::grow(),
@@ -83,7 +83,7 @@ void SafeAreaMenu::build(UI::Builder &b) {
                             },
                             [&] {
                                 b.text({
-                                    .text = TranslationManager::getTranslation("ui.safeArea.directions"),
+                                    .translation = "ui.safeArea.directions",
                                     .scale = 1.0,
                                     .color = {255, 255, 255, 255},
                                     .hAlign = UI::Align::Center,

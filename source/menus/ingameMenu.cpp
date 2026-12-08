@@ -327,25 +327,19 @@ void IngameMenu::askMenu(UI::Builder &b) {
                                 .style = UI::StyleId::AskBox,
                             },
                             [&] {
-                                b.element({.flags = UI::Flag::Focusable,
-                                           .w = UI::Size::grow(),
-                                           .h = UI::Size::fit(),
-                                           .childDirection = UI::ChildDir::LeftRight,
-                                           .padding = UI::Padding::axis(5, 0),
-                                           .style = UI::StyleId::AskTextInput,
-                                           .onClick = [&] {
-                                               Input::endTextInput();
-                                               Input::startTextInput();
-                                           }},
-                                          [&] {
-                                              b.text({
-                                                  .text = Input::inputText + "|",
-                                                  .fontId = 1,
-                                                  .scale = 0.75,
-                                                  .color = {0, 0, 0, 255},
-                                                  .hAlign = UI::Align::Start,
-                                              });
-                                          });
+                                b.textField({
+                                    .value = &Input::inputText,
+                                    .edit = &askEdit,
+                                    .id = 3,
+                                    .padding = UI::Padding::axis(8, 4),
+                                    .style = UI::StyleId::AskTextInput,
+                                    .fontId = 1,
+                                    .scale = 0.75,
+                                    .textColor = {0, 0, 0, 255},
+                                    .selectionColor = {170, 205, 255, 255},
+                                    .caretColor = {0, 0, 0, 255},
+                                    .external = true,
+                                });
 
                                 b.element({.flags = UI::Flag::Focusable,
                                            .w = UI::Size::fixed(32),

@@ -38,7 +38,7 @@ void PauseMenu::pauseToggle(UI::Builder &b, const std::string &name, bool &value
                       .style = value ? UI::StyleId::TogglePressed : UI::StyleId::Toggle,
                       .id = static_cast<uint16_t>(0x8000 | (std::hash<std::string>{}(name) & 0x7FFF)),
                   });
-                  b.text({.text = TranslationManager::getTranslation(name),
+                  b.text({.translation = name,
                           .color = {255, 255, 255, 255},
                           .hAlign = UI::Align::Start});
               });
@@ -61,7 +61,7 @@ void PauseMenu::build(UI::Builder &b) {
                                 .color = {118, 75, 114, 240},
                             },
                             [&] {
-                                b.text({.text = TranslationManager::getTranslation("ui.menu.paused"), .scale = 1.15, .color = {255, 255, 255, 255}, .hAlign = UI::Align::Center});
+                                b.text({.translation = "ui.menu.paused", .scale = 1.15, .color = {255, 255, 255, 255}, .hAlign = UI::Align::Center});
 
                                 b.element({
                                               .flags = UI::Flag::ScrollY,

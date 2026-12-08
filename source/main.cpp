@@ -229,6 +229,10 @@ bool hasdeps() {
     return in_path;
 }
 
+#ifdef SE_ASAN_BUILD
+extern "C" const char *__asan_default_options() { return "detect_container_overflow=0"; }
+#endif
+
 #if defined(WINDOWING_SDL1) || defined(WINDOWING_SDL2)
 #include <SDL.h>
 

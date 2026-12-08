@@ -29,6 +29,7 @@ enum StyleId : uint8_t {
     AskConfirm,
     KeyboardBackground,
     KeyboardKey,
+    TextField,
 };
 
 struct StateStyle {

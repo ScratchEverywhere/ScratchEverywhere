@@ -618,6 +618,7 @@ if(SE_EXECUTABLE)
     if(SE_ASAN)
         target_compile_options(scratch-everywhere PRIVATE -fsanitize=address -fno-omit-frame-pointer)
         target_link_libraries(scratch-everywhere PRIVATE -fsanitize=address)
+        target_compile_definitions(scratch-everywhere PRIVATE SE_ASAN_BUILD)
     endif()
 
     set_target_properties(scratch-everywhere PROPERTIES ENABLE_EXPORTS TRUE)

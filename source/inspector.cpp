@@ -19,6 +19,7 @@
 namespace Inspector {
 
 bool paused = false;
+bool active = false;
 int stepsRemaining = 0;
 
 struct WatchEntry {
@@ -105,6 +106,7 @@ static void loop(void *arg) {
 }
 
 void init() {
+    active = true;
     queueMutex.init();
     cliThread.create(loop, nullptr, 0, 1, -2, "Inspector");
     cliThread.detach();

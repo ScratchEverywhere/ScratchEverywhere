@@ -25,6 +25,10 @@ int Input::mouseScrollDelta = 0;
 float Input::mouseScrollPrecise = 0.0f;
 
 std::string Input::inputText = "";
+std::vector<TextEvent> Input::textEvents;
+bool Input::textEventsNative = false;
+bool Input::textEditorActive = false;
+static std::string appClipboard;
 
 int Input::inputViewportX = 0;
 int Input::inputViewportY = 0;
@@ -140,7 +144,32 @@ std::string Input::openSoftwareKeyboard(const char *hintText) {
 }
 
 void Input::setClipboardText(const std::string &text) {
+    appClipboard = text;
     if (globalInputDevice) globalInputDevice->setClipboardText(text);
+}
+
+bool Input::sendTypedText(const std::string &text) {
+    if (!textEditorActive) return false;
+    TextEvent event;
+    event.text = text;
+    textEvents.push_back(std::move(event));
+    return true;
+}
+
+bool Input::sendTextKey(TextKey key, uint8_t mods) {
+    if (!textEditorActive) return false;
+    TextEvent event;
+    event.type = TextEvent::Type::Key;
+    event.key = key;
+    event.mods = mods;
+    textEvents.push_back(std::move(event));
+    return true;
+}
+
+std::string Input::getClipboardText() {
+    std::string system;
+    if (globalInputDevice && globalInputDevice->getClipboardText(system)) return system;
+    return appClipboard;
 }
 
 void Input::setInputViewport(int x, int y, int w, int h) {

@@ -2,6 +2,7 @@
 #include "discord.hpp"
 #include "menuManager.hpp"
 #include "os.hpp"
+#include "projectSettings.hpp"
 #include "renderer.hpp"
 #include "theme.hpp"
 #include <algorithm>
@@ -54,7 +55,7 @@ void SettingsMenu::toggle(UI::Builder &b, const std::string &jsonKey, const std:
                       .style = style,
                       .id = static_cast<uint16_t>(0x8000 | (std::hash<std::string>{}(jsonKey) & 0x7FFF)),
                   });
-                  b.text({.text = TranslationManager::getTranslation(name),
+                  b.text({.translation = name,
                           .color = {255, 255, 255, 255},
                           .hAlign = UI::Align::Start});
               });
@@ -77,7 +78,7 @@ void SettingsMenu::button(UI::Builder &b, const std::string &name, std::function
                    b.dirty = true;
                }},
               [&] {
-                  b.text({.text = TranslationManager::getTranslation(name),
+                  b.text({.translation = name,
                           .color = {255, 255, 255, 255},
                           .hAlign = fullWidth ? UI::Align::Start : UI::Align::Center});
               });
@@ -110,7 +111,7 @@ void SettingsMenu::dropdown(UI::Builder &b, const std::string &jsonKey, const st
                    b.dirty = true;
                }},
               [&] {
-                  b.text({.text = TranslationManager::getTranslation(name),
+                  b.text({.translation = name,
                           .color = {255, 255, 255, 255}});
                   b.element({
                                 .w = UI::Size::fit(),
@@ -144,7 +145,7 @@ void SettingsMenu::section(UI::Builder &b, const std::string &name) {
                   .childGap = 5,
               },
               [&] {
-                  b.text({.text = TranslationManager::getTranslation(name), .scale = 1.15, .color = {255, 255, 255, 255}});
+                  b.text({.translation = name, .scale = 1.15, .color = {255, 255, 255, 255}});
                   b.element({
                       .w = UI::Size::grow(),
                       .h = UI::Size::fixed(2),
@@ -185,6 +186,7 @@ static void removeHeadless(std::vector<std::string> &list) {
 
 GlobalSettingsMenu::GlobalSettingsMenu() {
     json = SettingsManager::getConfigSettings();
+    loadedJson = json.clone();
     rendererList = Render::getAvailableRenderers();
     windowingList = WindowSE::getAvailableWindowingBackends();
     audioEngineList = SoundPlayer::getAvailableAudioBackends();
@@ -195,7 +197,7 @@ GlobalSettingsMenu::GlobalSettingsMenu() {
 }
 
 GlobalSettingsMenu::~GlobalSettingsMenu() {
-    SettingsManager::saveConfigSettings(json);
+    SettingsManager::saveConfigChanges(json, loadedJson);
 }
 
 void GlobalSettingsMenu::changeProjectPath() {
@@ -242,7 +244,7 @@ void GlobalSettingsMenu::build(UI::Builder &b) {
                   .padding = {5, 5, 15, 0},
               },
               [&] {
-                  b.text({.text = TranslationManager::getTranslation("ui.menu.settings"), .scale = 1.15, .color = {255, 255, 255, 255}, .hAlign = UI::Align::Center});
+                  b.text({.translation = "ui.menu.settings", .scale = 1.15, .color = {255, 255, 255, 255}, .hAlign = UI::Align::Center});
 
                   b.element({
                                 .flags = UI::Flag::ScrollY,
@@ -313,6 +315,13 @@ void GlobalSettingsMenu::build(UI::Builder &b) {
                                           });
 
                                 section(b, "ui.menu.project");
+
+                                button(b, "ui.settings.projectDefaults", [&] {
+                                    MenuManager::unloadMenu(MenuId::ProjectSettingsMenu);
+                                    MenuManager::loadedMenus[MenuId::ProjectSettingsMenu] = std::make_unique<ProjectSettingsMenu>();
+                                    MenuManager::changeMenu(MenuId::ProjectSettingsMenu);
+                                    return;
+                                });
 
                                 toggle(b, "EnableUsername", "ui.settings.username", false);
                                 if (isToggled("EnableUsername")) {

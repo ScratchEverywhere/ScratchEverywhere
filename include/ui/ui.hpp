@@ -7,6 +7,30 @@
 
 namespace UI {
 
+struct TextFieldProps {
+    std::string *value = nullptr;
+    TextEdit *edit = nullptr;
+    uint16_t id = 0;
+
+    std::string placeholder;
+    Size w = Size::grow();
+    Size h = Size::fit();
+    uint16_t maxW = 0;
+    Padding padding = Padding::axis(14, 14);
+    uint8_t style = StyleId::TextField;
+    uint8_t fontId = 0;
+    float scale = 1.0f;
+    Color textColor = {255, 255, 255, 255};
+    Color placeholderColor = {255, 255, 255, 120};
+    Color selectionColor = {164, 114, 160, 255};
+    Color caretColor = {255, 255, 255, 255};
+
+    std::function<void()> onChange = nullptr;
+    std::function<void()> onSubmit = nullptr;
+    bool external = false;
+    std::string hint;
+};
+
 class Builder {
   public:
     const float ingameScale = 1.0f; // TODO: customizable?
@@ -35,6 +59,9 @@ class Builder {
     uint16_t element(const ElementProps &p) { return leaf(makeElement(p)); }
 
     uint16_t text(const TextProps &props);
+    uint16_t textField(const TextFieldProps &props);
+
+    bool isEditingText() const { return inputHandler.isEditingText(); }
     uint16_t image(const ImageProps &props);
 
     struct Insets {

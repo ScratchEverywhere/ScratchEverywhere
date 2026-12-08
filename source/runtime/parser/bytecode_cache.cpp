@@ -608,7 +608,7 @@ bool dirty_ = false;
 LoadStatus status_ = LoadStatus::Missing;
 std::string cachePath_;
 std::vector<CachedSpriteEntry> entries_;
-ProjectMeta loadedMeta_;
+ProjectMeta loadedMeta_ = (StringPool::ensureConstructed(), ProjectMeta{});
 
 std::string extensionsJson_;
 std::vector<std::pair<std::string, std::string>> fonts_;
