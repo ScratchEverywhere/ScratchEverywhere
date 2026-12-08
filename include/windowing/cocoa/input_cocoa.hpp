@@ -32,6 +32,7 @@ class SE_EXPORT InputDevice_Cocoa : public InputDevice {
     bool hasConnectedGamepad() override;
 
     void setClipboardText(const std::string &text) override;
+    bool getClipboardText(std::string &out) override;
 
     void startTextInput(const std::string &hintText = "", bool numberKeyboard = false) override;
     bool isTextInputActive() override;

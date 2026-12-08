@@ -169,6 +169,59 @@ static const char *keyNameForCode(unsigned short code) {
     }
 }
 
+static bool textKeyForCode(unsigned short code, TextKey &out) {
+    switch (code) {
+    case 123:
+        out = TextKey::Left;
+        return true;
+    case 124:
+        out = TextKey::Right;
+        return true;
+    case 126:
+        out = TextKey::Up;
+        return true;
+    case 125:
+        out = TextKey::Down;
+        return true;
+    case 115:
+        out = TextKey::Home;
+        return true;
+    case 119:
+        out = TextKey::End;
+        return true;
+    case 51:
+        out = TextKey::Backspace;
+        return true;
+    case 117:
+        out = TextKey::Delete;
+        return true;
+    case 36:
+    case 76:
+        out = TextKey::Enter;
+        return true;
+    case 53:
+        out = TextKey::Escape;
+        return true;
+    case 48:
+        out = TextKey::Tab;
+        return true;
+    case 0:
+        out = TextKey::A;
+        return true;
+    case 8:
+        out = TextKey::C;
+        return true;
+    case 9:
+        out = TextKey::V;
+        return true;
+    case 7:
+        out = TextKey::X;
+        return true;
+    default:
+        return false;
+    }
+}
+
 @implementation SECocoaView
 
 - (instancetype)initWithFrame:(NSRect)frame openGL:(BOOL)openGL {
@@ -252,6 +305,30 @@ static const char *keyNameForCode(unsigned short code) {
     if (const char *name = keyNameForCode(event.keyCode)) state.heldKeys.insert(name);
 
     if (!state.textInputActive) return;
+
+    if (Input::textEditorActive) {
+        const NSEventModifierFlags flags = event.modifierFlags;
+        const bool command = (flags & NSEventModifierFlagCommand) != 0;
+        const bool option = (flags & NSEventModifierFlagOption) != 0;
+
+        TextKey key;
+        if (textKeyForCode(event.keyCode, key)) {
+            const bool isLetterKey = key == TextKey::A || key == TextKey::C || key == TextKey::V || key == TextKey::X;
+            if (!isLetterKey || command) {
+                Input::sendTextKey(key, ((flags & NSEventModifierFlagShift) ? TextMod::Shift : 0) | (command ? TextMod::Shortcut : 0) | (option ? TextMod::Word : 0));
+                return;
+            }
+        }
+        if (command || (flags & NSEventModifierFlagControl)) return;
+
+        NSString *typed = event.characters;
+        for (NSUInteger i = 0; i < typed.length; i++) {
+            const unichar c = [typed characterAtIndex:i];
+            if (c < 0x20 || c == 0x7f || (c >= 0xF700 && c <= 0xF8FF)) return;
+        }
+        if (typed.length > 0) Input::sendTypedText(typed.UTF8String);
+        return;
+    }
 
     if (event.modifierFlags & NSEventModifierFlagCommand) {
         if ([event.charactersIgnoringModifiers isEqualToString:@"v"]) {
@@ -440,6 +517,7 @@ static void setupApplication(SECocoaDelegate *delegate) {
 
 WindowCocoa::WindowCocoa(int w, int h, const std::string &title) {
     Input::setGlobalInputDevice(new InputDevice_Cocoa);
+    Input::textEventsNative = true;
 
     @autoreleasepool {
         impl = new Impl;

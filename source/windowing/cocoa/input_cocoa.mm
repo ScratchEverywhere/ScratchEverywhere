@@ -144,6 +144,14 @@ void InputDevice_Cocoa::setClipboardText(const std::string &text) {
     }
 }
 
+bool InputDevice_Cocoa::getClipboardText(std::string &out) {
+    @autoreleasepool {
+        NSString *string = [NSPasteboard.generalPasteboard stringForType:NSPasteboardTypeString];
+        out = string ? string.UTF8String : "";
+        return true;
+    }
+}
+
 void InputDevice_Cocoa::startTextInput(const std::string &, bool) {
     cocoaInputState().textInputActive = true;
 }
