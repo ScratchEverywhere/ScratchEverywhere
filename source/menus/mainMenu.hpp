@@ -11,5 +11,5 @@ class SE_EXPORT MainMenu : public Menu {
     ~MainMenu() override;
     void build(UI::Builder &b) override;
     void callback(UI::Builder &b) override;
-    int slideIndex() const override { return 0; }
+    int slideIndex() const override { return 1; }
 };

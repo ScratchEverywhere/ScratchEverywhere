@@ -247,6 +247,10 @@ void MenuManager::changeMenu(MenuId id) {
             loadedMenus[id] = std::make_unique<LoadingMenu>();
             break;
         }
+        case MenuId::NewsPostMenu: {
+            loadedMenus[id] = std::make_unique<NewsPostMenu>();
+            break;
+        }
         case MenuId::NewsMenu: {
             loadedMenus[id] = std::make_unique<NewsMenu>();
             break;

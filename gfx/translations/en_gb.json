@@ -15,6 +15,8 @@
   "ui.menu.play": "Play!",
   "ui.menu.recentlyPlayed": "Recently Played",
   "ui.menu.news": "News",
+  "ui.news.loading": "Loading...",
+  "ui.news.failed": "Couldn't load this post.",
   "ui.menu.updateAvailable": "Update available:",
   "ui.action.apply": "Apply",
   "ui.action.back": "Back",

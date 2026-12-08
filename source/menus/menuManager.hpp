@@ -21,6 +21,7 @@ enum class MenuId : uint8_t {
     SafeAreaMenu,
     GroupPickerMenu,
     NewsMenu,
+    NewsPostMenu,
 };
 
 class SE_EXPORT Menu {
