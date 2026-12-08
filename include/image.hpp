@@ -12,6 +12,9 @@
 #include <vector>
 #include <zip_archive.hpp>
 
+constexpr const char *EXTERNAL_IMAGE_PREFIX = "file://";
+inline std::string externalImagePath(const std::string &absolutePath) { return EXTERNAL_IMAGE_PREFIX + absolutePath; }
+
 struct SE_EXPORT ImageSubrect {
     int x = 0;
     int y = 0;
@@ -72,7 +75,7 @@ class SE_EXPORT Image {
 
     bool loadFont(const std::string &family);
     void releaseSVGDocumentIfFinal(float requestedScale, float renderedScale);
-    inline nonstd::expected<std::vector<unsigned char>, std::string> readFileToBuffer(const std::string &filePath, bool fromScratchProject);
+    inline nonstd::expected<std::vector<unsigned char>, std::string> readFileToBuffer(const std::string &filePath, bool fromScratchProject, bool external = false);
     inline nonstd::expected<unsigned char *, std::string> loadSVGFromMemory(const char *data, size_t size, int &width, int &height, float scale = 1, bool scratch2 = false);
     inline nonstd::expected<unsigned char *, std::string> loadRasterFromMemory(const unsigned char *data, size_t size, int &width, int &height, bool bitmapHalfQuality = false,
                                                                                const unsigned char *textData = nullptr, size_t textSize = 0);

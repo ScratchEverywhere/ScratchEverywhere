@@ -97,6 +97,7 @@ class SE_EXPORT Unzip {
     static bool looksLikeUnpackedProject(const std::string &directory);
     static void migrateLegacyUnpacked();
     static std::string sanitizeGroupName(const std::string &name);
+    static std::string findProjectIcon(const std::string &projectPath);
     static bool moveProject(const std::string &oldPath, const std::string &newPath, std::string &error);
     static void *getFileInSB3(const std::string &fileName, size_t *outSize = nullptr);
     static int openFile(std::istream *&file, ProjectFormat format);

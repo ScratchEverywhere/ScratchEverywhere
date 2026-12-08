@@ -7,6 +7,7 @@ class SE_EXPORT ProjectMenu : public Menu {
     std::vector<std::string> projectFiles;
     std::vector<std::string> folders;
     std::vector<std::string> shown;
+    std::vector<std::string> icons;
     std::string currentFolder;
     std::string searchText;
     UI::TextEdit searchEdit;

@@ -470,6 +470,29 @@ std::string Unzip::sanitizeGroupName(const std::string &name) {
     return out;
 }
 
+std::string Unzip::findProjectIcon(const std::string &projectPath) {
+    static constexpr const char *extensions[] = {
+#ifdef ENABLE_BITMAP
+        "png",
+        "jpg",
+        "jpeg",
+        "bmp",
+        "gif",
+        "tga",
+#endif
+#ifdef ENABLE_SVG
+        "svg",
+#endif
+    };
+    const size_t dot = projectPath.find_last_of('.');
+    const std::string stem = OS::getScratchFolderLocation() + (dot == std::string::npos || dot < projectPath.find_last_of('/') + 1 ? projectPath : projectPath.substr(0, dot));
+    for (const char *extension : extensions) {
+        const std::string candidate = stem + "." + extension;
+        if (FileSystem::fileExists(candidate)) return candidate;
+    }
+    return "";
+}
+
 bool Unzip::moveProject(const std::string &oldPath, const std::string &newPath, std::string &error) {
     if (oldPath == newPath) return true;
     const std::string root = OS::getScratchFolderLocation();
@@ -498,6 +521,13 @@ bool Unzip::moveProject(const std::string &oldPath, const std::string &newPath, 
         return root + (path.size() >= 4 ? path.substr(0, path.size() - 4) : path) + ".sb3.json";
     };
     if (FileSystem::fileExists(settingsFor(oldPath))) FileSystem::renameFile(settingsFor(oldPath), settingsFor(newPath));
+
+    const std::string icon = findProjectIcon(oldPath);
+    if (!icon.empty()) {
+        const size_t dot = newPath.find_last_of('.');
+        const std::string newStem = dot == std::string::npos ? newPath : newPath.substr(0, dot);
+        FileSystem::renameFile(icon, root + newStem + icon.substr(icon.find_last_of('.')));
+    }
 
     const std::string oldUnpacked = unpackedFolderFor(oldPath);
     if (FileSystem::fileExists(oldUnpacked)) {

@@ -78,7 +78,10 @@ void Builder::input() {
 }
 
 void Builder::cleanup() {
-    if (pool) pool->imageData.clear();
+    if (pool) {
+        pool->imageData.clear();
+        pool->failedImages.clear();
+    }
 }
 
 Element Builder::makeElement(const ElementProps &p) {
@@ -258,9 +261,12 @@ Image *Builder::loadImage(const std::string &path) {
     const auto cached = pool->imageData.find(path);
     if (cached != pool->imageData.end()) return cached->second.get();
 
+    if (pool->failedImages.count(path)) return nullptr;
+
     auto loaded = createImageFromFile(path, false, false, 1.0f);
     if (!loaded.has_value()) {
         Log::logError("Failed to load menu image: " + path + ": " + loaded.error());
+        pool->failedImages.insert(path);
         return nullptr;
     }
 
@@ -286,9 +292,15 @@ uint16_t Builder::image(const ImageProps &props) {
         .color = {0, 0, 0, 255},
     });
     e.kind = ElementKind::Image;
+    if (props.fitBox) {
+        e.w = Size::grow();
+        e.h = Size::grow();
+    }
 
     ImageProps payload = props;
     payload.scale *= scale;
+    if (props.fitSize > 0 && img && img->getWidth() > 0 && img->getHeight() > 0)
+        payload.scale = static_cast<float>(props.fitSize) * scale / static_cast<float>(std::max(img->getWidth(), img->getHeight()));
 
 #if defined(__3DS__) || defined(__NDS__) || defined(VITA) || defined(__PSP__) || defined(__WII__) || defined(__GAMECUBE__) || defined(__XBOX__)
     constexpr float OVERSCALE = 1.0f;
@@ -376,7 +388,7 @@ void Builder::measureBox(Element &e) {
         break;
     }
 
-    if (e.kind == ElementKind::Image) {
+    if (e.kind == ElementKind::Image && !pool->images[e.payloadId].fitBox) {
         const ImageProps &image = pool->images[e.payloadId];
         e.rect.w = static_cast<int16_t>(static_cast<float>(e.rect.w) * image.scale);
         e.rect.h = static_cast<int16_t>(static_cast<float>(e.rect.h) * image.scale);
@@ -391,7 +403,7 @@ void Builder::accumulateFit() {
         if (e.childDirection == ChildDir::Grid && e.h.mode == SizeMode::Fit)
             e.rect.h = static_cast<int16_t>(flowChildren(e, false));
         if (e.w.mode == SizeMode::Fit) e.rect.w += (e.padding.left + e.padding.right);
-        if (e.h.mode == SizeMode::Fit) e.rect.h += (e.padding.up + e.padding.down);
+        if (e.h.mode == SizeMode::Fit) e.rect.h = std::max<int>(e.rect.h + e.padding.up + e.padding.down, e.minH);
 
         // floating and root elements don't contribute to a parent
         if (e.flags & Flag::Floating) continue;
@@ -434,6 +446,12 @@ void Builder::arrangeLinear(Element &parent) {
         const Size mainStyle = axis.mainStyle(e);
         const Size crossStyle = axis.crossStyle(e);
         if (crossStyle.mode == SizeMode::Grow) axis.crossSize(e) = static_cast<int16_t>(contentCross);
+
+        if (mainStyle.mode == SizeMode::Square && axis.horizontal) {
+            int side = axis.crossSize(e);
+            if (e.maxW > 0) side = std::min<int>(side, e.maxW);
+            axis.mainSize(e) = static_cast<int16_t>(side);
+        }
 
         if (mainStyle.mode == SizeMode::Grow) totalWeight += mainStyle.value ? mainStyle.value : 1;
         else used += axis.mainSize(e);

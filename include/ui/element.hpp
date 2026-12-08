@@ -9,6 +9,7 @@
 #include <string>
 #include <text.hpp>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace UI {
 
@@ -34,6 +35,8 @@ struct TextProps {
 struct ImageProps {
     std::string imagePath;
     float scale = 1.0f;
+    uint16_t fitSize = 0;
+    bool fitBox = false;
     Align hAlign = Align::Start;
     Anim anim = {};
 };
@@ -92,6 +95,7 @@ struct Element {
     Size w = Size::fit();
     Size h = Size::fit();
     uint16_t maxW = 0;
+    uint16_t minH = 0;
     ChildDir childDirection = ChildDir::UpDown;
     Align hAlign = Align::Start;
     Align vAlign = Align::Start;
@@ -124,6 +128,7 @@ struct ElementProps {
     // only used if UI::Flag::Floating is set.
     int16_t x = 0, y = 0;
     uint16_t maxW = 0;
+    uint16_t minH = 0;
     ChildDir childDirection = ChildDir::UpDown;
     uint8_t childGap = 0;
     Padding padding = {0, 0, 0, 0};
@@ -140,6 +145,7 @@ struct ElementProps {
         e.w = p.w.scaled(k);
         e.h = p.h.scaled(k);
         e.maxW = static_cast<uint16_t>(Scaling::i16(p.maxW, k));
+        e.minH = static_cast<uint16_t>(Scaling::i16(p.minH, k));
         e.padding = p.padding.scaled(k);
         e.childGap = Scaling::u8(p.childGap, k);
         e.childDirection = p.childDirection;
@@ -170,6 +176,7 @@ struct Pool {
     std::array<ImageProps, MAX_IMAGE_ELEMENTS> images;
     uint16_t imageCount = 0;
     std::unordered_map<std::string, std::shared_ptr<Image>> imageData;
+    std::unordered_set<std::string> failedImages;
 
     std::array<std::function<void()>, MAX_CALLBACKS> callbacks;
     uint16_t callbackCount = 0;

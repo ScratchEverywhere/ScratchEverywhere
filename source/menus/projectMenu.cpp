@@ -1,5 +1,6 @@
 #include "projectMenu.hpp"
 #include "filesystem.hpp"
+#include "image.hpp"
 #include "input.hpp"
 #include "menuManager.hpp"
 #include "os.hpp"
@@ -20,6 +21,12 @@ bool ProjectMenu::sortLoaded = false;
 
 static const char *const sortIds[] = {"az", "za", "played", "oldplayed", "modified", "oldmodified", "largest", "smallest"};
 static const char *const sortKeys[] = {"ui.sort.az", "ui.sort.za", "ui.sort.recentlyPlayed", "ui.sort.oldestPlayed", "ui.sort.recentlyModified", "ui.sort.oldestModified", "ui.sort.largest", "ui.sort.smallest"};
+
+#if defined(ENABLE_SVG) && !defined(__NDS__)
+static const std::string defaultIcon = "gfx/menu/default-icon.svg";
+#else
+static const std::string defaultIcon;
+#endif
 
 static std::string baseName(const std::string &path) {
     const size_t slash = path.find_last_of('/');
@@ -77,6 +84,15 @@ void ProjectMenu::sortProjects() {
 
     for (size_t i = 0; i < entries.size(); i++)
         shown[i] = std::move(entries[i].path);
+
+    icons.clear();
+    for (const auto &path : shown) {
+#ifdef __NDS__
+        icons.emplace_back();
+#else
+        icons.push_back(Unzip::findProjectIcon(path));
+#endif
+    }
 }
 
 void ProjectMenu::cycleSort() {
@@ -279,11 +295,17 @@ void ProjectMenu::buildProjects(UI::Builder &b) {
                       const std::string file = baseName(project);
                       std::string label = file.substr(0, file.size() - 4);
                       if (searching && project.size() > file.size()) label = project.substr(0, project.size() - file.size() - 1) + " / " + label;
+                      constexpr int tileWidth = 300, tilePadding = 8, iconColumn = 64, iconMinSize = 40, iconGap = 8;
+                      const std::string iconPath = icons[folderIndex - folderCount].empty() ? defaultIcon : externalImagePath(icons[folderIndex - folderCount]);
+                      const bool hasIcon = !iconPath.empty();
                       b.element({.flags = UI::Flag::Focusable,
-                                 .w = UI::Size::fixed(300),
+                                 .w = UI::Size::fixed(tileWidth),
                                  .h = UI::Size::fit(),
-                                 .padding = UI::Padding::axis(8, 12),
-                                 .hAlign = UI::Align::Center,
+                                 .minH = static_cast<uint16_t>(hasIcon ? iconMinSize + 2 * tilePadding : 0),
+                                 .childDirection = hasIcon ? UI::ChildDir::LeftRight : UI::ChildDir::UpDown,
+                                 .childGap = iconGap,
+                                 .padding = UI::Padding::axis(tilePadding, hasIcon ? tilePadding : 12),
+                                 .hAlign = hasIcon ? UI::Align::Start : UI::Align::Center,
                                  .vAlign = UI::Align::Center,
                                  .color = {225, 225, 235, 255},
                                  .style = UI::StyleId::ProjectButton,
@@ -294,7 +316,16 @@ void ProjectMenu::buildProjects(UI::Builder &b) {
                                      return;
                                  }},
                                 [&] {
-                                    b.text({.text = label, .fontId = 1, .color = {0, 0, 0, 255}, .hAlign = UI::Align::Center});
+                                    if (!hasIcon) {
+                                        b.text({.text = label, .fontId = 1, .color = {0, 0, 0, 255}, .hAlign = UI::Align::Center});
+                                        return;
+                                    }
+                                    b.element({.w = UI::Size::square(), .h = UI::Size::grow(), .maxW = iconColumn, .vAlign = UI::Align::Center}, [&] {
+                                        b.image({.imagePath = iconPath, .fitSize = iconColumn, .fitBox = true});
+                                    });
+                                    b.element({.w = UI::Size::fixed(tileWidth - 2 * tilePadding - iconColumn - iconGap)}, [&] {
+                                        b.text({.text = label, .fontId = 1, .color = {0, 0, 0, 255}});
+                                    });
                                 });
                   }
 

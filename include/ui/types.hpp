@@ -50,6 +50,7 @@ enum class SizeMode : uint8_t {
     Fixed,
     Fit,
     Grow,
+    Square,
 };
 
 enum class ChildDir : uint8_t {
@@ -134,6 +135,7 @@ struct Size {
     static Size fixed(uint16_t v) { return make(SizeMode::Fixed, v); }
     static Size fit() { return make(SizeMode::Fit, 0); }
     static Size grow() { return make(SizeMode::Grow, 1); }
+    static Size square() { return make(SizeMode::Square, 0); }
 
     Size scaled(float k) const {
         if (mode != SizeMode::Fixed) return *this;

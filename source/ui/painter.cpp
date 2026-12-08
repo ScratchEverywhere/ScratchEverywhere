@@ -173,10 +173,21 @@ void Painter::drawImage(const Pool &pool, const Element &e, const Rect &bounds) 
     const auto it = pool.imageData.find(props.imagePath);
     if (it == pool.imageData.end()) return;
 
+    float scale = props.scale;
+    float centerX = static_cast<float>(bounds.x) + static_cast<float>(bounds.w) / 2.0f;
+    if (props.fitBox) {
+        Image *image = it->second.get();
+        if (image->getWidth() <= 0 || image->getHeight() <= 0 || bounds.w <= 0 || bounds.h <= 0) return;
+        scale = std::min(static_cast<float>(bounds.w) / static_cast<float>(image->getWidth()), static_cast<float>(bounds.h) / static_cast<float>(image->getHeight()));
+        const float drawnWidth = static_cast<float>(image->getWidth()) * scale;
+        if (props.hAlign == Align::Start) centerX = static_cast<float>(bounds.x) + drawnWidth / 2.0f;
+        else if (props.hAlign == Align::End) centerX = static_cast<float>(bounds.x + bounds.w) - drawnWidth / 2.0f;
+    }
+
     ImageRenderParams params = {
-        .x = static_cast<float>(bounds.x) + static_cast<float>(bounds.w) / 2.0f,
+        .x = centerX,
         .y = static_cast<float>(bounds.y) + static_cast<float>(bounds.h) / 2.0f + props.anim.bobPx * wave(props.anim.bobHz),
-        .scale = props.scale * (1.0f + props.anim.pulse * wave(props.anim.pulseHz)),
+        .scale = scale * (1.0f + props.anim.pulse * wave(props.anim.pulseHz)),
         .centered = true,
     };
     if (props.anim.active()) params.rotation = 0.001f;
