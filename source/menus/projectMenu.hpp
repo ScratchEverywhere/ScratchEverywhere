@@ -32,6 +32,7 @@ class SE_EXPORT ProjectMenu : public Menu {
     void sortProjects();
     void cycleSort();
     void deleteCurrentGroup();
+    void goUp();
     void loadFolder(const std::string &folder);
     int entryCount() const;
 

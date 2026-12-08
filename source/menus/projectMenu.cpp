@@ -119,7 +119,7 @@ bool ProjectMenu::isSearching() const {
 
 int ProjectMenu::entryCount() const {
     if (isSearching()) return shown.size();
-    return (currentFolder.empty() ? 0 : 1) + folders.size() + shown.size();
+    return folders.size() + shown.size();
 }
 
 void ProjectMenu::collectMatches(const std::string &folder, std::vector<std::string> &out, int depth) const {
@@ -169,6 +169,10 @@ void ProjectMenu::deleteCurrentGroup() {
     auto leftovers = FileSystem::listDirectory(OS::getScratchFolderLocation() + currentFolder);
     if (!leftovers.has_value() || !leftovers.value().empty()) return;
     FileSystem::removeDirectory(OS::getScratchFolderLocation() + currentFolder);
+    goUp();
+}
+
+void ProjectMenu::goUp() {
     std::string parent = currentFolder.substr(0, currentFolder.size() - 1);
     const size_t slash = parent.find_last_of('/');
     loadFolder(slash == std::string::npos ? "" : parent.substr(0, slash + 1));
@@ -176,9 +180,7 @@ void ProjectMenu::deleteCurrentGroup() {
 
 void ProjectMenu::callback(UI::Builder &b) {
     if (!currentFolder.empty() && !b.isEditingText() && Input::keyHeldDuration["b"] == 1) {
-        std::string parent = currentFolder.substr(0, currentFolder.size() - 1);
-        const size_t slash = parent.find_last_of('/');
-        loadFolder(slash == std::string::npos ? "" : parent.substr(0, slash + 1));
+        goUp();
         b.dirty = true;
     }
 }
@@ -196,7 +198,7 @@ void ProjectMenu::buildProjects(UI::Builder &b) {
         b.element({.flags = UI::Flag::Focusable,
                    .w = UI::Size::fit(),
                    .h = UI::Size::fit(),
-                   .padding = UI::Padding::axis(6, 14),
+                   .padding = UI::Padding::axis(18, 14),
                    .hAlign = UI::Align::Center,
                    .vAlign = UI::Align::Center,
                    .style = UI::StyleId::Button,
@@ -209,7 +211,7 @@ void ProjectMenu::buildProjects(UI::Builder &b) {
                   });
     };
 
-    const bool groupIsEmpty = !searching && !currentFolder.empty() && entryCount() == 1;
+    const bool groupIsEmpty = !searching && !currentFolder.empty() && entryCount() == 0;
     if (groupIsEmpty)
         b.text({.text = TranslationManager::getTranslation("ui.groups.empty"), .fontId = 1, .scale = 0.85, .color = {255, 255, 255, 255}, .hAlign = UI::Align::Center});
     else if (searching && shown.empty())
@@ -222,6 +224,8 @@ void ProjectMenu::buildProjects(UI::Builder &b) {
                .hAlign = UI::Align::Center,
                .vAlign = UI::Align::Center},
               [&] {
+                  if (!searching && !currentFolder.empty()) actionButton("ui.action.back", [this] { goUp(); });
+
                   if (shown.size() > 1 || searching)
                       actionButton(TranslationManager::getTranslation("ui.sort.label") + ": " + TranslationManager::getTranslation(sortKeys[static_cast<int>(sortMode)]), [this] { cycleSort(); });
 
@@ -256,18 +260,14 @@ void ProjectMenu::buildProjects(UI::Builder &b) {
                .vAlign = UI::Align::Center,
                .id = 1},
               [&] {
-                  const bool hasBack = !searching && !currentFolder.empty();
                   const size_t folderCount = searching ? 0 : folders.size();
                   const int total = entryCount();
                   const int first = projectsPerPage * page;
                   for (int i = first; i < total && i - first < projectsPerPage; i++) {
-                      const bool isBack = hasBack && i == 0;
-                      const int folderIndex = i - (hasBack ? 1 : 0);
-                      const bool isFolder = !isBack && folderIndex < (int)folderCount;
+                      const int folderIndex = i;
 
-                      if (isBack || isFolder) {
-                          const std::string target = isBack ? "" : currentFolder + folders[folderIndex] + "/";
-                          const std::string label = isBack ? TranslationManager::getTranslation("ui.action.back") : folders[folderIndex];
+                      if (folderIndex < (int)folderCount) {
+                          const std::string target = currentFolder + folders[folderIndex] + "/";
                           b.element({.flags = UI::Flag::Focusable,
                                      .w = UI::Size::fixed(300),
                                      .h = UI::Size::fit(),
@@ -275,18 +275,12 @@ void ProjectMenu::buildProjects(UI::Builder &b) {
                                      .hAlign = UI::Align::Center,
                                      .vAlign = UI::Align::Center,
                                      .style = UI::StyleId::Button,
-                                     .onClick = [this, isBack, target, &b] {
-                                         if (isBack) {
-                                             std::string parent = currentFolder.substr(0, currentFolder.size() - 1);
-                                             const size_t slash = parent.find_last_of('/');
-                                             loadFolder(slash == std::string::npos ? "" : parent.substr(0, slash + 1));
-                                         } else {
-                                             loadFolder(target);
-                                         }
+                                     .onClick = [this, target, &b] {
+                                         loadFolder(target);
                                          b.dirty = true;
                                      }},
                                     [&] {
-                                        b.text({.text = label, .fontId = 1, .color = {255, 255, 255, 255}, .hAlign = UI::Align::Center});
+                                        b.text({.text = folders[folderIndex], .fontId = 1, .color = {255, 255, 255, 255}, .hAlign = UI::Align::Center});
                                     });
                           continue;
                       }
