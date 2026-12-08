@@ -102,5 +102,9 @@
   "ui.groups.move": "Переместить в группу",
   "ui.settings.clearIcon": "Очистить кэшированные иконки",
   "ui.groups.choose": "Выберите группу",
-  "ui.groups.enterName": "Введите название группы"
+  "ui.groups.enterName": "Введите название группы",
+  "ui.groups.empty": "Группа пуста.",
+  "ui.groups.delete": "Удалить пустую группу",
+  "ui.groups.exists": "В группе уже есть проект с таким названием.",
+  "ui.groups.failed": "Не удалось переместить проект."
 }
