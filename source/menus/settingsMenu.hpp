@@ -25,6 +25,7 @@ class SE_EXPORT GlobalSettingsMenu : public SettingsMenu {
     std::vector<std::string> windowingList;
     std::vector<std::string> audioEngineList;
     std::string cacheSize;
+    sejson::Mut loadedJson;
 
     void changeProjectPath();
     inline void updateCacheSize();

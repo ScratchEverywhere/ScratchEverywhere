@@ -1,4 +1,5 @@
 #include "mainMenu.hpp"
+#include "projectTile.hpp"
 #include "filesystem.hpp"
 #include "menuManager.hpp"
 #include "os.hpp"
@@ -95,21 +96,13 @@ void MainMenu::build(UI::Builder &b) {
                                  .vAlign = UI::Align::Center},
                                 [&] {
                                     for (const auto &project : recent) {
-                                        b.element({.flags = UI::Flag::Focusable,
-                                                   .w = UI::Size::fixed(300),
-                                                   .h = UI::Size::fit(),
-                                                   .padding = UI::Padding::axis(8, 12),
-                                                   .hAlign = UI::Align::Center,
-                                                   .vAlign = UI::Align::Center,
-                                                   .color = {225, 225, 235, 255},
-                                                   .style = UI::StyleId::ProjectButton,
-                                                   .onClick = [project] {
-                                                       Unzip::filePath = OS::getScratchFolderLocation() + project;
-                                                       MenuManager::projectPendingLoad = true;
-                                                   }},
-                                                  [&] {
-                                                      b.text({.text = project.substr(0, project.size() - 4), .fontId = 1, .color = {0, 0, 0, 255}, .hAlign = UI::Align::Center});
-                                                  });
+                                        const size_t slash = project.find_last_of('/');
+                                        const std::string shown = project.substr(slash == std::string::npos ? 0 : slash + 1);
+                                        ProjectTile::build(b, shown.substr(0, shown.size() - 4), Unzip::findProjectIcon(project), [project] {
+                                            SettingsManager::addRecentProject(project);
+                                            Unzip::filePath = OS::getScratchFolderLocation() + project;
+                                            MenuManager::projectPendingLoad = true;
+                                        });
                                     }
                                 });
                   }

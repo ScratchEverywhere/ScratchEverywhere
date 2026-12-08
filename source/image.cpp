@@ -386,9 +386,9 @@ nonstd::expected<std::shared_ptr<Image>, std::string> createImageFromZip(std::st
     return img;
 }
 
-nonstd::expected<std::vector<unsigned char>, std::string> Image::readFileToBuffer(const std::string &filePath, bool fromScratchProject) {
+nonstd::expected<std::vector<unsigned char>, std::string> Image::readFileToBuffer(const std::string &filePath, bool fromScratchProject, bool external) {
 #ifdef USE_BUNDLE
-    if (!Unzip::UnpackedInSD || !fromScratchProject) {
+    if (!external && (!Unzip::UnpackedInSD || !fromScratchProject)) {
         auto archive = fromScratchProject ? Bundle::project() : Bundle::assets();
         auto entry = archive.find(filePath);
         if (!entry) return nonstd::make_unexpected("File not found: " + filePath);
@@ -851,7 +851,9 @@ nonstd::expected<void, std::string> Image::init(std::string filePath, bool fromS
         return OS::getRomFSLocation() + name;
     };
     const std::string projectAssetName = filePath;
-    filePath = resolvePath(filePath);
+    const size_t prefixLength = std::char_traits<char>::length(EXTERNAL_IMAGE_PREFIX);
+    const bool external = !fromScratchProject && filePath.compare(0, prefixLength, EXTERNAL_IMAGE_PREFIX) == 0;
+    filePath = external ? filePath.substr(prefixLength) : resolvePath(filePath);
 
     const bool isSVG = hasSVGExtension(filePath);
     isSVGImage = isSVG;
@@ -863,7 +865,7 @@ nonstd::expected<void, std::string> Image::init(std::string filePath, bool fromS
         copy[extra->size()] = '\0';
         buffer = std::move(copy);
     } else {
-        buffer = readFileToBuffer(filePath, fromScratchProject);
+        buffer = readFileToBuffer(filePath, fromScratchProject, external);
     }
     if (!buffer.has_value()) return nonstd::make_unexpected(buffer.error());
     std::vector<unsigned char> textBuffer;

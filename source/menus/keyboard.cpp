@@ -82,6 +82,7 @@ void row(UI::Builder &b, F &&body) {
 
 void Keyboard::build(UI::Builder &b) {
     b.element({
+                  .flags = UI::Flag::KeyboardOverlay,
                   .w = UI::Size::grow(),
                   .h = UI::Size::fit(),
                   .childDirection = UI::ChildDir::UpDown,

@@ -9,6 +9,7 @@ class SE_EXPORT ProjectSettingsMenu : public SettingsMenu {
     std::string projectPath;
     std::string fileSize;
     bool hasUnpackedCopy = false;
+    bool hasCachedIcon = false;
     bool editingDefaults = false;
     sejson::Mut userDefaults;
 

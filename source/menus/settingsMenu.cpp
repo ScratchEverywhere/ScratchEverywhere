@@ -185,6 +185,7 @@ static void removeHeadless(std::vector<std::string> &list) {
 
 GlobalSettingsMenu::GlobalSettingsMenu() {
     json = SettingsManager::getConfigSettings();
+    loadedJson = json.clone();
     rendererList = Render::getAvailableRenderers();
     windowingList = WindowSE::getAvailableWindowingBackends();
     audioEngineList = SoundPlayer::getAvailableAudioBackends();
@@ -195,7 +196,7 @@ GlobalSettingsMenu::GlobalSettingsMenu() {
 }
 
 GlobalSettingsMenu::~GlobalSettingsMenu() {
-    SettingsManager::saveConfigSettings(json);
+    SettingsManager::saveConfigChanges(json, loadedJson);
 }
 
 void GlobalSettingsMenu::changeProjectPath() {

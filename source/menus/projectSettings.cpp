@@ -1,6 +1,7 @@
 #include "projectSettings.hpp"
 #include "controlsMenu.hpp"
 #include "filesystem.hpp"
+#include "groupPickerMenu.hpp"
 #include "menuManager.hpp"
 #include "os.hpp"
 #include "settings.hpp"
@@ -32,6 +33,8 @@ ProjectSettingsMenu::ProjectSettingsMenu(const std::string &projectPath) {
     json = SettingsManager::getProjectSettings(projectPath.substr(0, projectPath.size() - 4));
     this->projectPath = projectPath;
     fileSize = FileSystem::formatFilesize(FileSystem::getFileSize(OS::getScratchFolderLocation() + projectPath));
+
+    hasCachedIcon = !Unzip::findCachedIcon(projectPath).empty();
 
     const std::string unpackedPath = Unzip::unpackedFolderFor(projectPath);
     hasUnpackedCopy = FileSystem::fileExists(unpackedPath) &&
@@ -171,7 +174,28 @@ void ProjectSettingsMenu::build(UI::Builder &b) {
                                     info(b, fileSize);
                                 }
 
-                                if (!editingDefaults) section(b, "ui.menu.projectSettings");
+                                if (!editingDefaults) {
+                                    section(b, "ui.groups.group");
+
+                                    {
+                                        const size_t slash = projectPath.find_last_of('/');
+                                        info(b, slash == std::string::npos ? TranslationManager::getTranslation("ui.groups.none") : projectPath.substr(0, slash));
+                                    }
+                                    button(b, "ui.groups.move", [this] {
+                                        MenuManager::unloadMenu(MenuId::GroupPickerMenu);
+                                        MenuManager::loadedMenus[MenuId::GroupPickerMenu] = std::make_unique<GroupPickerMenu>(projectPath);
+                                        MenuManager::changeMenu(MenuId::GroupPickerMenu);
+                                    });
+
+                                    if (hasCachedIcon) {
+                                        button(b, "ui.settings.clearIcon", [this] {
+                                            Unzip::clearCachedIcon(projectPath);
+                                            hasCachedIcon = false;
+                                        });
+                                    }
+
+                                    section(b, "ui.menu.projectSettings"); // no double title
+                                }
 
                                 if (!editingDefaults && Input::hasConnectedGamepad()) {
                                     button(b, "ui.settings.controls", [&] {
