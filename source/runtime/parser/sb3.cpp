@@ -973,14 +973,23 @@ Block *Parser::loadBlockSb3(Sprite *newSprite, const std::string &id, const sejs
                 std::string procode = blockData["mutation"]["proccode"];
 
                 if (procode == "​​log​​ %s") {
-                    newBlock->blockFunction = BlockExecutor::getHandlers()["logs_log"];
-                    newBlock->bytecodeCallOpcode = "logs_log";
+                    newBlock->blockFunction = BlockExecutor::getHandlers()["debugger_log"];
+                    newBlock->bytecodeCallOpcode = "debugger_log";
                 } else if (procode == "​​warn​​ %s") {
-                    newBlock->blockFunction = BlockExecutor::getHandlers()["logs_warn"];
-                    newBlock->bytecodeCallOpcode = "logs_warn";
+                    newBlock->blockFunction = BlockExecutor::getHandlers()["debugger_warn"];
+                    newBlock->bytecodeCallOpcode = "debugger_warn";
                 } else if (procode == "​​error​​ %s") {
-                    newBlock->blockFunction = BlockExecutor::getHandlers()["logs_error"];
-                    newBlock->bytecodeCallOpcode = "logs_error";
+                    newBlock->blockFunction = BlockExecutor::getHandlers()["debugger_error"];
+                    newBlock->bytecodeCallOpcode = "debugger_error";
+                } else if (procode == "​​breakpoint​​") {
+                    newBlock->blockFunction = BlockExecutor::getHandlers()["debugger_breakpoint"];
+                    newBlock->bytecodeCallOpcode = "debugger_breakpoint";
+                } else if (procode == "​​start timer​​ %s") {
+                    newBlock->blockFunction = BlockExecutor::getHandlers()["debugger_startTimer"];
+                    newBlock->bytecodeCallOpcode = "debugger_startTimer";
+                } else if (procode == "​​stop timer​​ %s") {
+                    newBlock->blockFunction = BlockExecutor::getHandlers()["debugger_stopTimer"];
+                    newBlock->bytecodeCallOpcode = "debugger_stopTimer";
                 } else if (procode == "​​open​​ %s .sb3") {
                     newBlock->blockFunction = BlockExecutor::getHandlers()["sceneManager_openSB3"];
                     newBlock->bytecodeCallOpcode = "sceneManager_openSB3";

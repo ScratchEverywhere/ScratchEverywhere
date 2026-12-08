@@ -8,7 +8,30 @@
 #include "unpackMenu.hpp"
 #include <unzip.hpp>
 
+ProjectSettingsMenu::ProjectSettingsMenu() : editingDefaults(true) {
+    json = SettingsManager::getProjectDefaults();
+}
+
+void ProjectSettingsMenu::saveDefaults() {
+    SettingsManager::saveProjectDefaults(json);
+    const auto it = MenuManager::loadedMenus.find(MenuId::GlobalSettingsMenu);
+    if (it != MenuManager::loadedMenus.end() && it->second) {
+        if (auto *global = dynamic_cast<GlobalSettingsMenu *>(it->second.get())) global->json["ProjectDefaults"] = json;
+    }
+}
+
+bool ProjectSettingsMenu::fallbackBool(const std::string &key, bool builtIn) {
+    if (!editingDefaults && userDefaults.contains(key) && userDefaults[key].is_boolean()) return userDefaults[key].get<bool>();
+    return builtIn;
+}
+
+std::string ProjectSettingsMenu::fallbackString(const std::string &key, const std::string &builtIn) {
+    if (!editingDefaults && userDefaults.contains(key) && userDefaults[key].is_string()) return userDefaults[key].get<std::string>();
+    return builtIn;
+}
+
 ProjectSettingsMenu::ProjectSettingsMenu(const std::string &projectPath) {
+    userDefaults = SettingsManager::getProjectDefaults();
     json = SettingsManager::getProjectSettings(projectPath.substr(0, projectPath.size() - 4));
     this->projectPath = projectPath;
     fileSize = FileSystem::formatFilesize(FileSystem::getFileSize(OS::getScratchFolderLocation() + projectPath));
@@ -20,6 +43,10 @@ ProjectSettingsMenu::ProjectSettingsMenu(const std::string &projectPath) {
 }
 
 ProjectSettingsMenu::~ProjectSettingsMenu() {
+    if (editingDefaults) {
+        saveDefaults();
+        return;
+    }
     SettingsManager::saveProjectSettings(json, projectPath.substr(0, projectPath.size() - 4));
 }
 
@@ -47,6 +74,7 @@ void ProjectSettingsMenu::info(UI::Builder &b, const std::string &text) {
 
 void ProjectSettingsMenu::callback(UI::Builder &b) {
     if (Input::keyHeldDuration["b"] == 1) {
+        if (editingDefaults) saveDefaults();
         MenuManager::changeMenu(MenuManager::lastMenu);
     }
 }
@@ -54,33 +82,37 @@ void ProjectSettingsMenu::callback(UI::Builder &b) {
 void ProjectSettingsMenu::build(UI::Builder &b) {
 
 #if defined(__NDS__) || defined(__3DS__) || defined(__PSP__)
-    constexpr bool collisionDefault = false;
+    constexpr bool collisionHard = false;
 #else
-    constexpr bool collisionDefault = true;
+    constexpr bool collisionHard = true;
 #endif
 #if defined(__PC__) || defined(__SWITCH__) || defined(__WIIU__) || defined(__PS4__) // TODO: maybe add more platforms?
-    const bool unpackDefault = projectPath.size() >= 4 && projectPath.compare(projectPath.size() - 4, 4, ".sb3") == 0;
+    const bool unpackHard = editingDefaults || (projectPath.size() >= 4 && projectPath.compare(projectPath.size() - 4, 4, ".sb3") == 0);
 #else
-    const bool unpackDefault = false;
+    const bool unpackHard = false;
 #endif
 #if defined(__NDS__) || defined(GAMECUBE) || defined(__PSP__) || defined(__XBOX__)
-    constexpr bool ramDefault = false;
+    constexpr bool ramHard = false;
 #else
-    constexpr bool ramDefault = true;
-#endif
-#if defined(__NDS__) || defined(__OGC__) || defined(__3DS__) || defined(__PSP__)
-    constexpr bool svgDefault = false;
-#else
-    constexpr bool svgDefault = true;
+    constexpr bool ramHard = true;
 #endif
 
 #if defined(__NDS__) || defined(GAMECUBE) || defined(__PSP__)
-    const std::string runtimeDefault = "interpreter";
+    const std::string runtimeHard = "interpreter";
 #elif defined(SE_JIT)
-    const std::string runtimeDefault = "jit";
+    const std::string runtimeHard = "jit";
 #else
-    const std::string runtimeDefault = "bytecode";
+    const std::string runtimeHard = "bytecode";
 #endif
+
+    const bool collisionDefault = fallbackBool("accurateCollision", collisionHard);
+    const bool unpackDefault = fallbackBool("unpack", unpackHard);
+    const bool ramDefault = fallbackBool("sb3InRam", ramHard);
+    const bool svgDefault = fallbackBool("highQualitySvgs", unpackHard);
+    const bool penDefault = fallbackBool("accuratePen", true);
+    const bool warpDefault = fallbackBool("warpTimer", true);
+    const bool fpsDefault = fallbackBool("debugVars", false);
+    const std::string runtimeDefault = fallbackString("runtime", runtimeHard);
 
     b.element({
                   .w = UI::Size::grow(),
@@ -91,7 +123,7 @@ void ProjectSettingsMenu::build(UI::Builder &b) {
                   .vAlign = UI::Align::Center,
               },
               [&] {
-                  b.text({.text = TranslationManager::getTranslation("ui.menu.project"), .scale = 1.15, .color = {255, 255, 255, 255}, .hAlign = UI::Align::Center});
+                  b.text({.translation = editingDefaults ? "ui.settings.projectDefaults" : "ui.menu.project", .scale = 1.15, .color = {255, 255, 255, 255}, .hAlign = UI::Align::Center});
 
                   b.element({
                                 .flags = UI::Flag::ScrollY,
@@ -102,59 +134,63 @@ void ProjectSettingsMenu::build(UI::Builder &b) {
                                 .hAlign = UI::Align::Start,
                             },
                             [&] {
-                                b.element({
-                                              .flags = UI::Flag::Focusable,
-                                              .w = UI::Size::grow(),
-                                              .h = UI::Size::fit(),
-                                              .childDirection = UI::ChildDir::LeftRight,
-                                              .childGap = 5,
-                                              .padding = UI::Padding::all(10),
-                                              .hAlign = UI::Align::Center,
-                                              .vAlign = UI::Align::Center,
-                                              .style = UI::StyleId::Button,
-                                              .onClick = [&, unpackDefault] {
-                                                  SettingsManager::addRecentProject(projectPath);
-                                                  if (isToggled("unpack", unpackDefault)) {
-                                                      MenuManager::unloadMenu(MenuId::UnpackMenu);
-                                                      MenuManager::loadedMenus[MenuId::UnpackMenu] = std::make_unique<UnpackMenu>(projectPath);
-                                                      MenuManager::changeMenu(MenuId::UnpackMenu);
-                                                      return;
-                                                  } else {
-                                                      Unzip::filePath = OS::getScratchFolderLocation() + projectPath;
-                                                      MenuManager::projectPendingLoad = true;
-                                                  }
-
-                                                  return;
-                                              },
-                                          },
-                                          [&] {
-                                              b.text({
-                                                  .text = TranslationManager::getTranslation("ui.menu.play"),
-                                                  .color = {255, 255, 255, 255},
+                                if (!editingDefaults) {
+                                    b.element({
+                                                  .flags = UI::Flag::Focusable,
+                                                  .w = UI::Size::grow(),
+                                                  .h = UI::Size::fit(),
+                                                  .childDirection = UI::ChildDir::LeftRight,
+                                                  .childGap = 5,
+                                                  .padding = UI::Padding::all(10),
                                                   .hAlign = UI::Align::Center,
+                                                  .vAlign = UI::Align::Center,
+                                                  .style = UI::StyleId::Button,
+                                                  .onClick = [&, unpackDefault] {
+                                                      SettingsManager::addRecentProject(projectPath);
+                                                      if (isToggled("unpack", unpackDefault)) {
+                                                          MenuManager::unloadMenu(MenuId::UnpackMenu);
+                                                          MenuManager::loadedMenus[MenuId::UnpackMenu] = std::make_unique<UnpackMenu>(projectPath);
+                                                          MenuManager::changeMenu(MenuId::UnpackMenu);
+                                                          return;
+                                                      } else {
+                                                          Unzip::filePath = OS::getScratchFolderLocation() + projectPath;
+                                                          MenuManager::projectPendingLoad = true;
+                                                      }
+
+                                                      return;
+                                                  },
+                                              },
+                                              [&] {
+                                                  b.text({
+                                                      .translation = "ui.menu.play",
+                                                      .color = {255, 255, 255, 255},
+                                                      .hAlign = UI::Align::Center,
+                                                  });
                                               });
-                                          });
 
-                                section(b, "ui.menu.info");
+                                    section(b, "ui.menu.info");
 
-                                info(b, projectPath);
-                                info(b, fileSize);
-
-                                section(b, "ui.groups.group");
-
-                                {
-                                    const size_t slash = projectPath.find_last_of('/');
-                                    info(b, slash == std::string::npos ? TranslationManager::getTranslation("ui.groups.none") : projectPath.substr(0, slash));
+                                    info(b, projectPath);
+                                    info(b, fileSize);
                                 }
-                                button(b, "ui.groups.move", [this] {
-                                    MenuManager::unloadMenu(MenuId::GroupPickerMenu);
-                                    MenuManager::loadedMenus[MenuId::GroupPickerMenu] = std::make_unique<GroupPickerMenu>(projectPath);
-                                    MenuManager::changeMenu(MenuId::GroupPickerMenu);
-                                });
 
-                                section(b, "ui.menu.projectSettings");
+                                if (!editingDefaults) {
+                                    section(b, "ui.groups.group");
 
-                                if (Input::hasConnectedGamepad()) {
+                                    {
+                                        const size_t slash = projectPath.find_last_of('/');
+                                        info(b, slash == std::string::npos ? TranslationManager::getTranslation("ui.groups.none") : projectPath.substr(0, slash));
+                                    }
+                                    button(b, "ui.groups.move", [this] {
+                                        MenuManager::unloadMenu(MenuId::GroupPickerMenu);
+                                        MenuManager::loadedMenus[MenuId::GroupPickerMenu] = std::make_unique<GroupPickerMenu>(projectPath);
+                                        MenuManager::changeMenu(MenuId::GroupPickerMenu);
+                                    });
+
+                                    section(b, "ui.menu.projectSettings"); // no double title
+                                }
+
+                                if (!editingDefaults && Input::hasConnectedGamepad()) {
                                     button(b, "ui.settings.controls", [&] {
                                         MenuManager::unloadMenu(MenuId::ControlsMenu);
                                         MenuManager::loadedMenus[MenuId::ControlsMenu] = std::make_unique<ControlsMenu>(projectPath, json);
@@ -164,25 +200,25 @@ void ProjectSettingsMenu::build(UI::Builder &b) {
                                 }
 
 #if defined(PLATFORM_HAS_TOUCH) && !defined(PLATFORM_HAS_MOUSE) && !defined(__3DS__) && !defined(__NDS__)
-                                dropdown(b, "onScreenControls", "ui.settings.onScreenControls", {"auto", "on", "off"}, "auto");
+                                dropdown(b, "onScreenControls", "ui.settings.onScreenControls", {"auto", "on", "off"}, fallbackString("onScreenControls", "auto"));
 #endif
 
-                                toggle(b, "debugVars", "ui.settings.fps", false);
+                                toggle(b, "debugVars", "ui.settings.fps", fpsDefault);
 #if defined(__3DS__) || defined(__NDS__)
-                                toggle(b, "bottomScreen", "ui.settings.bottom", false);
+                                toggle(b, "bottomScreen", "ui.settings.bottom", fallbackBool("bottomScreen", false));
 #endif
 
                                 toggle(b, "unpack", hasUnpackedCopy ? "ui.settings.useUnpacked" : "ui.settings.unpack", unpackDefault);
 
                                 dropdown(b, "runtime", "ui.settings.runtime", getRuntimeBackends(), runtimeDefault);
 
-                                toggle(b, "highQualitySvgs", "ui.settings.svg", unpackDefault);
+                                toggle(b, "highQualitySvgs", "ui.settings.svg", svgDefault);
 
-                                toggle(b, "accuratePen", "ui.settings.penMode", true);
+                                toggle(b, "accuratePen", "ui.settings.penMode", penDefault);
 
                                 toggle(b, "accurateCollision", "ui.settings.collisionMode", collisionDefault);
 
-                                toggle(b, "warpTimer", "ui.settings.warp", true);
+                                toggle(b, "warpTimer", "ui.settings.warp", warpDefault);
 
                                 if (!isToggled("unpack", unpackDefault))
                                     toggle(b, "sb3InRam", "ui.settings.keepProjectInRam", ramDefault);

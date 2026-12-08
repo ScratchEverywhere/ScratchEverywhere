@@ -23,6 +23,7 @@ struct Anim {
 
 struct TextProps {
     std::string text;
+    std::string translation;
     uint8_t fontId = 0;
     float scale = 1.0f;
     Color color = {0, 0, 0, 255};

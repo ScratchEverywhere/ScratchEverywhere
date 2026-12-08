@@ -19,7 +19,7 @@ void LanguageMenu::build(UI::Builder &b) {
                   .vAlign = UI::Align::Center,
               },
               [&] {
-                  b.text({.text = TranslationManager::getTranslation("ui.settings.language"), .scale = 1.15, .color = {255, 255, 255, 255}, .hAlign = UI::Align::Center});
+                  b.text({.translation = "ui.settings.language", .scale = 1.15, .color = {255, 255, 255, 255}, .hAlign = UI::Align::Center});
 
                   b.element({
                                 .flags = UI::Flag::ScrollY,

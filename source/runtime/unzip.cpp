@@ -671,6 +671,15 @@ bool Unzip::deleteProjectFolder(const std::string &directory) {
 }
 
 sejson::Mut Unzip::getSetting(const std::string &settingName) {
+    sejson::Mut own = getProjectFileSetting(settingName);
+    if (!own.is_null()) return own;
+
+    const sejson::Mut defaults = SettingsManager::getProjectDefaults();
+    if (defaults.contains(settingName)) return defaults[settingName];
+    return sejson::Mut();
+}
+
+sejson::Mut Unzip::getProjectFileSetting(const std::string &settingName) {
     std::string folderPath = filePath + ".json";
     std::string content;
 

@@ -22,4 +22,7 @@ SE_EXPORT void renameRecentProject(const std::string &oldFile, const std::string
 SE_EXPORT sejson::Mut getProjectSettings(const std::string &projectName);
 SE_EXPORT void saveProjectSettings(const sejson::Mut &json, const std::string &projectName);
 
+SE_EXPORT sejson::Mut getProjectDefaults();
+SE_EXPORT void saveProjectDefaults(const sejson::Mut &defaults);
+
 }; // namespace SettingsManager

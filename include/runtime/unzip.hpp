@@ -108,6 +108,7 @@ class SE_EXPORT Unzip {
     static bool deleteProjectFolder(const std::string &directory);
     static std::string unpackedFolderFor(const std::string &projectPath);
     static sejson::Mut getSetting(const std::string &settingName);
+    static sejson::Mut getProjectFileSetting(const std::string &settingName);
 
     static ProjectFormat detectFormat(const std::string &path);
 

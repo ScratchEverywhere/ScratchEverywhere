@@ -104,6 +104,13 @@ uint32_t StringPool::getOrInsert(std::string_view str) {
     return id;
 }
 
+void StringPool::ensureConstructed() {
+    storageRef();
+    lookupRef();
+    freeListRef();
+    asciiIdsRef();
+}
+
 void StringPool::addRef(uint32_t id) {
     if (id == 0) return;
     auto &pool = storageRef();

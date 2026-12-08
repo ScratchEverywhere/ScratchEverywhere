@@ -349,8 +349,8 @@ void ProjectMenu::buildProjects(UI::Builder &b) {
 
 void ProjectMenu::noProjects(UI::Builder &b) {
     b.image({.imagePath = "gfx/menu/noProjects.svg", .hAlign = UI::Align::Center});
-    b.text({.text = TranslationManager::getTranslation("ui.projects.noProjects"), .color = {255, 255, 255, 255}});
-    b.text({.text = TranslationManager::getTranslation("ui.projects.path"), .color = {255, 255, 255, 255}});
+    b.text({.translation = "ui.projects.noProjects", .color = {255, 255, 255, 255}});
+    b.text({.translation = "ui.projects.path", .color = {255, 255, 255, 255}});
     b.text({.text = OS::getScratchFolderLocation(), .color = {255, 255, 255, 255}, .hAlign = UI::Align::Start});
 }
 

@@ -2,13 +2,17 @@
 #include "discord.hpp"
 #include "menuManager.hpp"
 #include "os.hpp"
+#include "projectSettings.hpp"
 #include "renderer.hpp"
 #include "theme.hpp"
+#include <algorithm>
 #include <filesystem.hpp>
 #include <log.hpp>
 #include <settings.hpp>
 #include <string>
 #include <translation.hpp>
+#include <unordered_map>
+#include <vector>
 
 bool SettingsMenu::isToggled(const std::string &jsonKey) {
     return (json.contains(jsonKey) && json[jsonKey].is_boolean() && json[jsonKey].get<bool>());
@@ -51,7 +55,7 @@ void SettingsMenu::toggle(UI::Builder &b, const std::string &jsonKey, const std:
                       .style = style,
                       .id = static_cast<uint16_t>(0x8000 | (std::hash<std::string>{}(jsonKey) & 0x7FFF)),
                   });
-                  b.text({.text = TranslationManager::getTranslation(name),
+                  b.text({.translation = name,
                           .color = {255, 255, 255, 255},
                           .hAlign = UI::Align::Start});
               });
@@ -74,7 +78,7 @@ void SettingsMenu::button(UI::Builder &b, const std::string &name, std::function
                    b.dirty = true;
                }},
               [&] {
-                  b.text({.text = TranslationManager::getTranslation(name),
+                  b.text({.translation = name,
                           .color = {255, 255, 255, 255},
                           .hAlign = fullWidth ? UI::Align::Start : UI::Align::Center});
               });
@@ -107,7 +111,7 @@ void SettingsMenu::dropdown(UI::Builder &b, const std::string &jsonKey, const st
                    b.dirty = true;
                }},
               [&] {
-                  b.text({.text = TranslationManager::getTranslation(name),
+                  b.text({.translation = name,
                           .color = {255, 255, 255, 255}});
                   b.element({
                                 .w = UI::Size::fit(),
@@ -141,7 +145,7 @@ void SettingsMenu::section(UI::Builder &b, const std::string &name) {
                   .childGap = 5,
               },
               [&] {
-                  b.text({.text = TranslationManager::getTranslation(name), .scale = 1.15, .color = {255, 255, 255, 255}});
+                  b.text({.translation = name, .scale = 1.15, .color = {255, 255, 255, 255}});
                   b.element({
                       .w = UI::Size::grow(),
                       .h = UI::Size::fixed(2),
@@ -154,12 +158,40 @@ void GlobalSettingsMenu::updateCacheSize() {
     cacheSize = FileSystem::formatFilesize(FileSystem::getDirectorySize(OS::getScratchFolderLocation() + "cache/"));
 }
 
+static bool isWindowingCompatible(const std::string &renderer, const std::string &windowing) {
+    static const std::unordered_map<std::string, std::vector<std::string>> table = {
+        {"Direct3D 9", {"Windows Native"}},
+        {"GDI", {"Windows Native"}},
+        {"OpenGL Core", {"SDL3", "SDL2", "SDL1", "GLFW", "Windows Native"}},
+        {"OpenGL Legacy", {"SDL3", "SDL2", "SDL1", "GLFW", "Windows Native"}},
+        {"SDL3", {"SDL3"}},
+        {"SDL2", {"SDL2"}},
+        {"SDL1", {"SDL1"}},
+        {"Xbox", {"Xbox"}},
+        {"Xbox 360", {"Xbox 360"}},
+        {"GX2", {"Wii U"}},
+        {"Citro2D", {"3DS"}},
+        {"GL2D", {"NDS"}},
+        {"Flatland", {"Flatland"}},
+    };
+    const auto it = table.find(renderer);
+    if (it == table.end()) return true;
+    return std::find(it->second.begin(), it->second.end(), windowing) != it->second.end();
+}
+
+static void removeHeadless(std::vector<std::string> &list) {
+    list.erase(std::remove(list.begin(), list.end(), "Headless"), list.end());
+}
+
 GlobalSettingsMenu::GlobalSettingsMenu() {
     json = SettingsManager::getConfigSettings();
     loadedJson = json.clone();
     rendererList = Render::getAvailableRenderers();
     windowingList = WindowSE::getAvailableWindowingBackends();
     audioEngineList = SoundPlayer::getAvailableAudioBackends();
+    removeHeadless(rendererList);
+    removeHeadless(windowingList);
+    removeHeadless(audioEngineList);
     updateCacheSize();
 }
 
@@ -211,7 +243,7 @@ void GlobalSettingsMenu::build(UI::Builder &b) {
                   .padding = {5, 5, 15, 0},
               },
               [&] {
-                  b.text({.text = TranslationManager::getTranslation("ui.menu.settings"), .scale = 1.15, .color = {255, 255, 255, 255}, .hAlign = UI::Align::Center});
+                  b.text({.translation = "ui.menu.settings", .scale = 1.15, .color = {255, 255, 255, 255}, .hAlign = UI::Align::Center});
 
                   b.element({
                                 .flags = UI::Flag::ScrollY,
@@ -283,6 +315,13 @@ void GlobalSettingsMenu::build(UI::Builder &b) {
 
                                 section(b, "ui.menu.project");
 
+                                button(b, "ui.settings.projectDefaults", [&] {
+                                    MenuManager::unloadMenu(MenuId::ProjectSettingsMenu);
+                                    MenuManager::loadedMenus[MenuId::ProjectSettingsMenu] = std::make_unique<ProjectSettingsMenu>();
+                                    MenuManager::changeMenu(MenuId::ProjectSettingsMenu);
+                                    return;
+                                });
+
                                 toggle(b, "EnableUsername", "ui.settings.username", false);
                                 if (isToggled("EnableUsername")) {
                                     button(b, "ui.settings.name", [&] {
@@ -316,7 +355,20 @@ void GlobalSettingsMenu::build(UI::Builder &b) {
                                     section(b, "ui.menu.advanced");
 
                                     dropdown(b, "Renderer", "ui.settings.renderer", rendererList, RendererNames[static_cast<uint8_t>(Render::currentRenderer)]);
-                                    dropdown(b, "Windowing", "ui.settings.windowing", windowingList, WindowingBackendNames[static_cast<uint8_t>(WindowSE::currentWindowingBackend)]);
+
+                                    std::string selectedRenderer = RendererNames[static_cast<uint8_t>(Render::currentRenderer)];
+                                    if (json.contains("Renderer") && json["Renderer"].is_string())
+                                        selectedRenderer = json["Renderer"].get<std::string>();
+                                    std::vector<std::string> compatibleWindowing;
+                                    for (const auto &w : windowingList)
+                                        if (isWindowingCompatible(selectedRenderer, w)) compatibleWindowing.push_back(w);
+                                    std::string selectedWindowing = WindowingBackendNames[static_cast<uint8_t>(WindowSE::currentWindowingBackend)];
+                                    if (json.contains("Windowing") && json["Windowing"].is_string())
+                                        selectedWindowing = json["Windowing"].get<std::string>();
+                                    if (!compatibleWindowing.empty() &&
+                                        std::find(compatibleWindowing.begin(), compatibleWindowing.end(), selectedWindowing) == compatibleWindowing.end())
+                                        json["Windowing"] = compatibleWindowing[0];
+                                    dropdown(b, "Windowing", "ui.settings.windowing", compatibleWindowing, WindowingBackendNames[static_cast<uint8_t>(WindowSE::currentWindowingBackend)]);
                                     dropdown(b, "AudioEngine", "ui.settings.audioEngine", audioEngineList, AudioBackendNames[static_cast<uint8_t>(SoundPlayer::currentSoundBackend)]);
                                 }
 #ifdef ENABLE_DISCORD_RPC

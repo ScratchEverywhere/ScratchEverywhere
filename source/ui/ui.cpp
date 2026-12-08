@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <log.hpp>
 #include <renderer.hpp>
+#include <translation.hpp>
 #include <vector>
 
 namespace UI {
@@ -191,7 +192,8 @@ uint16_t Builder::text(const TextProps &props) {
     e.kind = ElementKind::Text;
 
     const size_t fontId = std::min<size_t>(props.fontId, Theme::fonts.size() - 1);
-    auto textObject = createTextObject(props.text, 0, 0, Theme::fonts[fontId]);
+    const std::string content = props.translation.empty() ? props.text : TranslationManager::getTranslation(props.translation);
+    auto textObject = createTextObject(content, 0, 0, Theme::fonts[fontId]);
     textObject->setColor(Math::color(props.color.r, props.color.g, props.color.b, props.color.a));
     textObject->setCenterAligned(false);
     textObject->setScale(props.scale * scale);
