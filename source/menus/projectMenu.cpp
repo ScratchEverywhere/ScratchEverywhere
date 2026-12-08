@@ -8,6 +8,7 @@
 #include "projectTile.hpp"
 #include "theme.hpp"
 #include "types.hpp"
+#include "utf8.hpp"
 #include <algorithm>
 #include <cctype>
 #include <log.hpp>
@@ -28,9 +29,52 @@ static std::string baseName(const std::string &path) {
     return slash == std::string::npos ? path : path.substr(slash + 1);
 }
 
+static uint32_t foldCase(uint32_t c) {
+    if (c < 0x80) return (c >= 'A' && c <= 'Z') ? c + 32 : c;
+    if ((c >= 0xC0 && c <= 0xDE && c != 0xD7)) return c + 32;
+    if (c >= 0x100 && c <= 0x17F) {
+        if ((c >= 0x139 && c <= 0x148) || (c >= 0x179 && c <= 0x17E)) return (c & 1) ? c + 1 : c;
+        if (c == 0x130 || c == 0x138 || c == 0x149 || c == 0x17F) return c;
+        return (c & 1) ? c : c + 1;
+    }
+    if (c >= 0x391 && c <= 0x3A9 && c != 0x3A2) return c + 32;
+    if (c >= 0x410 && c <= 0x42F) return c + 32;
+    if (c >= 0x400 && c <= 0x40F) return c + 80;
+    return c;
+}
+
+static std::vector<uint32_t> foldString(const std::string &text) {
+    std::vector<uint32_t> cps = utf8::decode(text);
+    for (auto &c : cps)
+        c = foldCase(c);
+    return cps;
+}
+
+static std::string lowerCaseUtf8(const std::string &text) {
+    std::string out;
+    for (uint32_t c : foldString(text)) {
+        if (c < 0x80) out += static_cast<char>(c);
+        else if (c < 0x800) {
+            out += static_cast<char>(0xC0 | (c >> 6));
+            out += static_cast<char>(0x80 | (c & 0x3F));
+        } else if (c < 0x10000) {
+            out += static_cast<char>(0xE0 | (c >> 12));
+            out += static_cast<char>(0x80 | ((c >> 6) & 0x3F));
+            out += static_cast<char>(0x80 | (c & 0x3F));
+        } else {
+            out += static_cast<char>(0xF0 | (c >> 18));
+            out += static_cast<char>(0x80 | ((c >> 12) & 0x3F));
+            out += static_cast<char>(0x80 | ((c >> 6) & 0x3F));
+            out += static_cast<char>(0x80 | (c & 0x3F));
+        }
+    }
+    return out;
+}
+
 void ProjectMenu::sortProjects() {
     const auto lower = [](const std::string &a, const std::string &b) {
-        return std::lexicographical_compare(a.begin(), a.end(), b.begin(), b.end(), [](char x, char y) { return std::tolower(x) < std::tolower(y); });
+        const auto fa = foldString(a), fb = foldString(b);
+        return std::lexicographical_compare(fa.begin(), fa.end(), fb.begin(), fb.end());
     };
 
     struct Entry {
@@ -118,10 +162,7 @@ int ProjectMenu::entryCount() const {
 }
 
 void ProjectMenu::collectMatches(const std::string &folder, std::vector<std::string> &out, int depth) const {
-    const auto lowerCase = [](std::string text) {
-        std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return std::tolower(c); });
-        return text;
-    };
+    const auto lowerCase = [](const std::string &text) { return lowerCaseUtf8(text); };
     const size_t first = searchText.find_first_not_of(" \t"), last = searchText.find_last_not_of(" \t");
     const std::string query = lowerCase(searchText.substr(first, last - first + 1));
 
