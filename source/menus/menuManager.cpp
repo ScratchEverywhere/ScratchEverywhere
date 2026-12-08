@@ -5,6 +5,7 @@
 #include "languageMenu.hpp"
 #include "loadingMenu.hpp"
 #include "mainMenu.hpp"
+#include "newsMenu.hpp"
 #include "pauseMenu.hpp"
 #include "projectMenu.hpp"
 #include "projectSettings.hpp"
@@ -14,8 +15,11 @@
 #include "settingsMenu.hpp"
 #include "theme.hpp"
 #include "types.hpp"
+#include <algorithm>
 #include <audio.hpp>
 #include <audiostack.hpp>
+#include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <downloader.hpp>
 #include <filesystem.hpp>
@@ -46,6 +50,36 @@ static const std::string defaultMusicPath = "gfx/menu/mm_splash.ogg";
 #define SE_SEASONAL_MUSIC
 static const std::string seasonalMusicUrl = "https://odysea.us.to/assets/audio/se_mm_seasonal.ogg";
 #endif
+
+constexpr uint32_t slideMs = 350;
+constexpr uint16_t stageScrollId = 0xF001;
+constexpr float menuBarHeight = 50;
+
+static struct {
+    bool active = false;
+    MenuId upper = MenuId::None, lower = MenuId::None;
+    bool towardsLower = false;
+    uint32_t startMs = 0;
+} slide;
+
+static uint32_t nowMs() {
+    return static_cast<uint32_t>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+}
+
+static int slideIndexOf(MenuId id) {
+    const auto it = MenuManager::loadedMenus.find(id);
+    return it == MenuManager::loadedMenus.end() ? -1 : it->second->slideIndex();
+}
+
+static void startSlide(MenuId from, MenuId to) {
+    const int fromIndex = slideIndexOf(from), toIndex = slideIndexOf(to);
+    slide.active = fromIndex >= 0 && toIndex >= 0 && fromIndex != toIndex;
+    if (!slide.active) return;
+    slide.towardsLower = toIndex > fromIndex;
+    slide.upper = slide.towardsLower ? from : to;
+    slide.lower = slide.towardsLower ? to : from;
+    slide.startMs = nowMs();
+}
 
 static std::string musicPath = defaultMusicPath;
 static bool musicOnDisk = false;
@@ -213,6 +247,10 @@ void MenuManager::changeMenu(MenuId id) {
             loadedMenus[id] = std::make_unique<LoadingMenu>();
             break;
         }
+        case MenuId::NewsMenu: {
+            loadedMenus[id] = std::make_unique<NewsMenu>();
+            break;
+        }
         case MenuId::SafeAreaMenu: {
             loadedMenus[id] = std::make_unique<SafeAreaMenu>();
             break;
@@ -223,6 +261,7 @@ void MenuManager::changeMenu(MenuId id) {
         }
         }
     }
+    startSlide(lastMenu, id);
     currentMenu = id;
     builder.resetFocus();
     builder.dirty = true;
@@ -232,6 +271,38 @@ void MenuManager::unloadMenu(MenuId id) {
     if (loadedMenus.find(id) != loadedMenus.end()) {
         loadedMenus.erase(id);
     }
+}
+
+static void buildSlideStage(UI::Builder &b) {
+    const float pageHeight = b.safeHeight() - (MenuManager::canChangeTabs ? menuBarHeight : 0);
+    b.element({.flags = UI::Flag::ScrollY, .w = UI::Size::grow(), .h = UI::Size::grow(), .id = stageScrollId}, [&] {
+        for (const MenuId id : {slide.upper, slide.lower}) {
+            b.element({.w = UI::Size::grow(), .h = UI::Size::fixed(static_cast<int>(pageHeight)), .childDirection = UI::ChildDir::UpDown}, [&] {
+                MenuManager::loadedMenus[id]->build(b);
+            });
+        }
+    });
+}
+
+static void animateSlide() {
+    const float t = std::min(1.0f, static_cast<float>(nowMs() - slide.startMs) / slideMs);
+    const float eased = t * t * (3.0f - 2.0f * t);
+    const float position = slide.towardsLower ? eased : 1.0f - eased;
+    if (UI::ScrollState *state = MenuManager::elements->findOrCreateScroll(stageScrollId)) {
+        state->y = static_cast<int16_t>(std::lround(position * (state->extentH / 2)));
+        MenuManager::elements->resolveScroll();
+    }
+    if (t >= 1.0f) {
+        slide.active = false;
+        MenuManager::builder.dirty = true;
+    }
+}
+
+MenuId MenuManager::activeTab() {
+    const auto it = loadedMenus.find(currentMenu);
+    if (it == loadedMenus.end()) return currentMenu;
+    const MenuId parent = it->second->parentTab();
+    return parent == MenuId::None ? currentMenu : parent;
 }
 
 void MenuManager::render() {
@@ -270,7 +341,8 @@ void MenuManager::render() {
                                                     .color = {118, 75, 114, 255},
                                                 },
                                                 [&] {
-                                                    menu->build(builder);
+                                                    if (slide.active) buildSlideStage(builder);
+                                                    else menu->build(builder);
                                                 });
                                 if (canChangeTabs)
                                     buildMenuBar(builder);
@@ -284,19 +356,21 @@ void MenuManager::render() {
         builder.layout();
     }
     menu->callback(builder);
+    if (slide.active) animateSlide();
 
     constexpr int tabCount = 3;
 
     if (canChangeTabs && !builder.isEditingText()) {
         const bool tabPressed = !Keyboard::isOpen() && Input::keyHeldDuration["tab"] == 1;
         const bool shiftHeld = Input::keyHeldDuration["shift"] > 0;
+        const uint8_t tab = static_cast<uint8_t>(activeTab());
         if (Input::keyHeldDuration["r"] == 1 || (tabPressed && !shiftHeld))
-            changeMenu(static_cast<MenuId>((static_cast<uint8_t>(currentMenu) % tabCount) + 1));
+            changeMenu(static_cast<MenuId>((tab % tabCount) + 1));
         else if (Input::keyHeldDuration["l"] == 1 || (tabPressed && shiftHeld))
-            changeMenu(static_cast<MenuId>(((static_cast<uint8_t>(currentMenu) + 1) % tabCount) + 1));
+            changeMenu(static_cast<MenuId>(((tab + 1) % tabCount) + 1));
     }
 
-    builder.input();
+    if (!slide.active) builder.input();
     UI::Painter::render(elements.get());
 
     static bool oldCanChangeTabs = false;
@@ -328,7 +402,7 @@ void MenuManager::buildMenuBar(UI::Builder &b) {
               },
               [&] {
                   auto tab = [&](const std::string &imagePath, MenuId menu, std::function<void()> onClickFn) -> void {
-                      const bool pressed = currentMenu == menu;
+                      const bool pressed = activeTab() == menu;
                       const uint8_t flags = (pressed || b.isNavMode()) ? 0 : UI::Flag::Focusable;
 
                       b.element({
