@@ -20,6 +20,12 @@ SE_EXPORT nonstd::expected<void, std::string> createDirectory(const std::string 
 SE_EXPORT void renameFile(const std::string &originalPath, const std::string &newPath);
 
 /**
+ * Deletes a single file. Does nothing if it doesn't exist.
+ * @param path The path of the file to delete.
+ */
+SE_EXPORT void removeFile(const std::string &path);
+
+/**
  * Remove a directory recursively.
  * @param path The path of the directory to remove.
  */

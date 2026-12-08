@@ -40,7 +40,7 @@ void Painter::render(const Pool *pool) {
             drawText(*pool, e, bounds);
             break;
         case ElementKind::Image:
-            drawImage(*pool, e, bounds);
+            drawImage(*pool, e, bounds, clip);
             break;
         }
     }
@@ -167,7 +167,7 @@ void Painter::drawText(const Pool &pool, const Element &e, const Rect &bounds) {
     text->render(cx, cy);
 }
 
-void Painter::drawImage(const Pool &pool, const Element &e, const Rect &bounds) {
+void Painter::drawImage(const Pool &pool, const Element &e, const Rect &bounds, const Rect &clip) {
     const ImageProps &props = pool.images[e.payloadId];
 
     const auto it = pool.imageData.find(props.imagePath);
@@ -175,23 +175,40 @@ void Painter::drawImage(const Pool &pool, const Element &e, const Rect &bounds) 
 
     float scale = props.scale;
     float centerX = static_cast<float>(bounds.x) + static_cast<float>(bounds.w) / 2.0f;
+    float centerY = static_cast<float>(bounds.y) + static_cast<float>(bounds.h) / 2.0f;
+    Rect square;
     if (props.fitBox) {
         Image *image = it->second.get();
         if (image->getWidth() <= 0 || image->getHeight() <= 0 || bounds.w <= 0 || bounds.h <= 0) return;
-        scale = std::min(static_cast<float>(bounds.w) / static_cast<float>(image->getWidth()), static_cast<float>(bounds.h) / static_cast<float>(image->getHeight()));
-        const float drawnWidth = static_cast<float>(image->getWidth()) * scale;
-        if (props.hAlign == Align::Start) centerX = static_cast<float>(bounds.x) + drawnWidth / 2.0f;
-        else if (props.hAlign == Align::End) centerX = static_cast<float>(bounds.x + bounds.w) - drawnWidth / 2.0f;
+        const int side = std::min<int>(bounds.w, bounds.h);
+        square.w = square.h = static_cast<int16_t>(side);
+        square.x = static_cast<int16_t>(props.hAlign == Align::Start ? bounds.x : props.hAlign == Align::End ? bounds.x + bounds.w - side
+                                                                                                             : bounds.x + (bounds.w - side) / 2);
+        square.y = static_cast<int16_t>(bounds.y + (bounds.h - side) / 2);
+        scale = std::max(static_cast<float>(side) / static_cast<float>(image->getWidth()), static_cast<float>(side) / static_cast<float>(image->getHeight()));
+        centerX = static_cast<float>(square.x) + static_cast<float>(side) / 2.0f;
+        centerY = static_cast<float>(square.y) + static_cast<float>(side) / 2.0f;
     }
 
     ImageRenderParams params = {
         .x = centerX,
-        .y = static_cast<float>(bounds.y) + static_cast<float>(bounds.h) / 2.0f + props.anim.bobPx * wave(props.anim.bobHz),
+        .y = centerY + props.anim.bobPx * wave(props.anim.bobHz),
         .scale = scale * (1.0f + props.anim.pulse * wave(props.anim.pulseHz)),
         .centered = true,
     };
     if (props.anim.active()) params.rotation = 0.001f;
+
+    if (!props.fitBox) {
+        it->second->render(params);
+        return;
+    }
+
+    const Rect visible = square.intersect(clip);
+    if (visible.w <= 0 || visible.h <= 0) return;
+    Renderer *renderer = Render::getGlobalRenderer();
+    renderer->setClip(visible.x, visible.y, visible.w, visible.h);
     it->second->render(params);
+    renderer->setClip(clip.x, clip.y, clip.w, clip.h);
 }
 
 void Painter::drawScrollbars(Renderer *renderer, const Pool &pool) {

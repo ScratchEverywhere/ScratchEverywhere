@@ -36,6 +36,7 @@
   "ui.groups.none": "No Group",
   "ui.groups.new": "New Group",
   "ui.groups.move": "Move to Group",
+  "ui.settings.clearIcon": "Clear Cached Icon",
   "ui.groups.choose": "Choose a Group",
   "ui.groups.enterName": "Enter a name for the group",
   "ui.groups.empty": "This group is empty.",

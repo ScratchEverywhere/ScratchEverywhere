@@ -401,6 +401,7 @@ bool MenuManager::loadProject() {
         return false;
     }
     isProjectLoaded = true;
+    Unzip::cacheProjectIcon();
     return true;
 }
 

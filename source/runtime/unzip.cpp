@@ -470,27 +470,110 @@ std::string Unzip::sanitizeGroupName(const std::string &name) {
     return out;
 }
 
-std::string Unzip::findProjectIcon(const std::string &projectPath) {
-    static constexpr const char *extensions[] = {
+static constexpr const char *iconExtensions[] = {
 #ifdef ENABLE_BITMAP
-        "png",
-        "jpg",
-        "jpeg",
-        "bmp",
-        "gif",
-        "tga",
+    "png",
+    "jpg",
+    "jpeg",
+    "bmp",
+    "gif",
+    "tga",
 #endif
 #ifdef ENABLE_SVG
-        "svg",
+    "svg",
 #endif
-    };
+};
+
+static bool isIconExtension(const std::string &extension) {
+    for (const char *supported : iconExtensions)
+        if (extension == supported) return true;
+    return false;
+}
+
+static std::string cachedIconStem(const std::string &projectPath) {
+    return Unzip::unpackedFolderFor(projectPath) + ".icon.";
+}
+
+std::string Unzip::findExternalIcon(const std::string &projectPath) {
     const size_t dot = projectPath.find_last_of('.');
     const std::string stem = OS::getScratchFolderLocation() + (dot == std::string::npos || dot < projectPath.find_last_of('/') + 1 ? projectPath : projectPath.substr(0, dot));
-    for (const char *extension : extensions) {
+    for (const char *extension : iconExtensions) {
         const std::string candidate = stem + "." + extension;
         if (FileSystem::fileExists(candidate)) return candidate;
     }
     return "";
+}
+
+std::string Unzip::findCachedIcon(const std::string &projectPath) {
+    const std::string stem = cachedIconStem(projectPath);
+    for (const char *extension : iconExtensions) {
+        const std::string candidate = stem + extension;
+        if (FileSystem::fileExists(candidate)) return candidate;
+    }
+    return "";
+}
+
+std::string Unzip::findProjectIcon(const std::string &projectPath) {
+    const std::string external = findExternalIcon(projectPath);
+    return external.empty() ? findCachedIcon(projectPath) : external;
+}
+
+void Unzip::clearCachedIcon(const std::string &projectPath) {
+    const std::string stem = cachedIconStem(projectPath);
+    for (const char *extension : iconExtensions)
+        FileSystem::removeFile(stem + extension);
+}
+
+void Unzip::cacheProjectIcon() {
+    const std::string root = OS::getScratchFolderLocation();
+    std::string path = filePath;
+    while (!path.empty() && path.back() == '/')
+        path.pop_back();
+    if (path.compare(0, root.size(), root) != 0) return;
+
+    const std::string cacheRoot = root + "cache/";
+    std::string projectPath;
+    if (path.compare(0, cacheRoot.size(), cacheRoot) == 0) {
+        projectPath = path.substr(cacheRoot.size()) + ".sb3";
+    } else {
+        projectPath = path.substr(root.size());
+    }
+
+    if (!findProjectIcon(projectPath).empty()) return;
+
+    const Costume *costume = nullptr;
+    for (const Sprite *sprite : Scratch::sprites) {
+        if (!sprite->isClone && !sprite->isStage && sprite->name == "_icon" && !sprite->costumes.empty()) {
+            costume = &sprite->costumes.front();
+            break;
+        }
+    }
+    if (!costume && Scratch::stageSprite) {
+        for (const Costume &candidate : Scratch::stageSprite->costumes) {
+            if (candidate.name == "_icon") {
+                costume = &candidate;
+                break;
+            }
+        }
+    }
+    if (!costume) return;
+
+    std::string extension = costume->dataFormat;
+    std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) { return std::tolower(c); });
+    if (!isIconExtension(extension)) return;
+
+    size_t size = 0;
+    void *data = getFileInSB3(costume->fullName, &size);
+    if (!data) return;
+
+    const std::string target = cachedIconStem(projectPath) + extension;
+    if (const std::string parent = FileSystem::parentPath(target); !parent.empty()) FileSystem::createDirectory(parent);
+    std::ofstream out(target, std::ios::binary);
+    if (out) {
+        out.write(static_cast<const char *>(data), static_cast<std::streamsize>(size));
+        Log::log("Cached project icon: " + target);
+    }
+    std::free(data);
 }
 
 bool Unzip::moveProject(const std::string &oldPath, const std::string &newPath, std::string &error) {
@@ -522,11 +605,18 @@ bool Unzip::moveProject(const std::string &oldPath, const std::string &newPath, 
     };
     if (FileSystem::fileExists(settingsFor(oldPath))) FileSystem::renameFile(settingsFor(oldPath), settingsFor(newPath));
 
-    const std::string icon = findProjectIcon(oldPath);
+    const std::string icon = findExternalIcon(oldPath);
     if (!icon.empty()) {
         const size_t dot = newPath.find_last_of('.');
         const std::string newStem = dot == std::string::npos ? newPath : newPath.substr(0, dot);
         FileSystem::renameFile(icon, root + newStem + icon.substr(icon.find_last_of('.')));
+    }
+
+    const std::string cachedIcon = findCachedIcon(oldPath);
+    if (!cachedIcon.empty()) {
+        const std::string target = cachedIconStem(newPath) + cachedIcon.substr(cachedIcon.find_last_of('.') + 1);
+        if (const std::string parent = FileSystem::parentPath(target); !parent.empty()) FileSystem::createDirectory(parent);
+        FileSystem::renameFile(cachedIcon, target);
     }
 
     const std::string oldUnpacked = unpackedFolderFor(oldPath);

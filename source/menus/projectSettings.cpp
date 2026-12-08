@@ -36,6 +36,8 @@ ProjectSettingsMenu::ProjectSettingsMenu(const std::string &projectPath) {
     this->projectPath = projectPath;
     fileSize = FileSystem::formatFilesize(FileSystem::getFileSize(OS::getScratchFolderLocation() + projectPath));
 
+    hasCachedIcon = !Unzip::findCachedIcon(projectPath).empty();
+
     const std::string unpackedPath = Unzip::unpackedFolderFor(projectPath);
     hasUnpackedCopy = FileSystem::fileExists(unpackedPath) &&
                       !FileSystem::fileExists(unpackedPath + "/.unpacking") &&
@@ -186,6 +188,13 @@ void ProjectSettingsMenu::build(UI::Builder &b) {
                                         MenuManager::loadedMenus[MenuId::GroupPickerMenu] = std::make_unique<GroupPickerMenu>(projectPath);
                                         MenuManager::changeMenu(MenuId::GroupPickerMenu);
                                     });
+
+                                    if (hasCachedIcon) {
+                                        button(b, "ui.settings.clearIcon", [this] {
+                                            Unzip::clearCachedIcon(projectPath);
+                                            hasCachedIcon = false;
+                                        });
+                                    }
 
                                     section(b, "ui.menu.projectSettings"); // no double title
                                 }

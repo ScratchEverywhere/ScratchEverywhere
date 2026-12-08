@@ -114,6 +114,17 @@ void FileSystem::renameFile(const std::string &originalPath, const std::string &
 #endif
 }
 
+void FileSystem::removeFile(const std::string &path) {
+#if defined(__XBOX__)
+    std::string norm = path;
+    for (char &c : norm)
+        if (c == '/') c = '\\';
+    DeleteFileA(norm.c_str());
+#else
+    std::remove(path.c_str());
+#endif
+}
+
 nonstd::expected<void, std::string> FileSystem::removeDirectory(const std::string &path) {
 #if defined(__XBOX__)
     std::string norm = path;
