@@ -62,13 +62,14 @@ void drawSprite(Canvas &canvas, Sprite *sprite) {
     Image *image = found->second.get();
 
     ImageData data = image->getPixels();
+    const bool ownsBuffers = Render::currentRenderer == Renderers::Citro2D || Render::currentRenderer == Renderers::GL2D;
     bool restored = false;
     if (!data.pixels) {
-        if (!image->ensureColorData()) return;
+        if (ownsBuffers || !image->ensureColorData()) return;
         restored = true;
         data = image->getPixels();
     }
-    const PixelsGuard guard{image, data, Render::currentRenderer == Renderers::Citro2D || Render::currentRenderer == Renderers::GL2D, restored};
+    const PixelsGuard guard{image, data, ownsBuffers, restored};
     if (!data.pixels || data.format != IMAGE_FORMAT_RGBA32 || data.width <= 0 || data.height <= 0) return;
 
     const float imageW = image->getExactWidth(), imageH = image->getExactHeight();
