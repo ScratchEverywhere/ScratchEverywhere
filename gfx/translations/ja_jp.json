@@ -77,5 +77,16 @@
   "ui.popup.ok": "Ok",
   "ui.popup.allowAll": "全てを許可",
   "ui.popup.deny": "拒否",
-  "ui.popup.alwaysAllowAll": "常時全てを許可"
+  "ui.popup.alwaysAllowAll": "常時全てを許可",
+  "splash.christmas": "メリースウィズルマス！",
+  "ui.settings.projectDefaults": "デフォルトのプロジェクト設定",
+  "ui.menu.recentlyPlayed": "最近のプレイ",
+  "ui.action.cancel": "キャンセル",
+  "ui.search.placeholder": "検索...",
+  "ui.search.noResults": "プロジェクトが検索にヒットしませんでした。",
+  "ui.sort.label": "ソート",
+  "ui.sort.az": "A-Z",
+  "ui.sort.za": "Z-A",
+  "ui.sort.recentlyPlayed": "最近プレイした",
+  "ui.sort.oldestPlayed": "一番昔にプレイ"
 }
