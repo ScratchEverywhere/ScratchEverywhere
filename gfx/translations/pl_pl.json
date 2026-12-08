@@ -97,5 +97,7 @@
   "ui.sort.label": "Sortuj",
   "ui.settings.clearIcon": "Usuń ikonę zbuforowaną",
   "ui.sort.largest": "Największe",
-  "ui.sort.smallest": "Najmniejsze"
+  "ui.sort.smallest": "Najmniejsze",
+  "ui.settings.svg": "Wysoka jakość SVG",
+  "ui.settings.seasonal": "Funkcje sezonalne"
 }
