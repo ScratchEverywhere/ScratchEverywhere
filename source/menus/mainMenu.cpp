@@ -104,6 +104,7 @@ void MainMenu::build(UI::Builder &b) {
                                                    .color = {225, 225, 235, 255},
                                                    .style = UI::StyleId::ProjectButton,
                                                    .onClick = [project] {
+                                                       SettingsManager::addRecentProject(project);
                                                        Unzip::filePath = OS::getScratchFolderLocation() + project;
                                                        MenuManager::projectPendingLoad = true;
                                                    }},

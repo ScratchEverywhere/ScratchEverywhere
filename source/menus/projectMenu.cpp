@@ -7,12 +7,88 @@
 #include "theme.hpp"
 #include "types.hpp"
 #include <algorithm>
+#include <cctype>
 #include <log.hpp>
 #include <memory>
+#include <settings.hpp>
 #include <translation.hpp>
+#include <unordered_map>
 #include <unzip.hpp>
 
+ProjectMenu::Sort ProjectMenu::sortMode = ProjectMenu::Sort::NameAZ;
+bool ProjectMenu::sortLoaded = false;
+
+static const char *const sortIds[] = {"az", "za", "played", "oldplayed", "modified", "oldmodified", "largest", "smallest"};
+static const char *const sortKeys[] = {"ui.sort.az", "ui.sort.za", "ui.sort.recentlyPlayed", "ui.sort.oldestPlayed", "ui.sort.recentlyModified", "ui.sort.oldestModified", "ui.sort.largest", "ui.sort.smallest"};
+
+void ProjectMenu::sortProjects() {
+    if (sortMode == Sort::NameAZ) return;
+
+    const auto lower = [](const std::string &a, const std::string &b) {
+        return std::lexicographical_compare(a.begin(), a.end(), b.begin(), b.end(), [](char x, char y) { return std::tolower(x) < std::tolower(y); });
+    };
+
+    struct Entry {
+        std::string file;
+        long key = 0;
+        bool hasKey = true;
+    };
+    std::vector<Entry> entries;
+    entries.reserve(projectFiles.size());
+
+    const bool byPlayed = sortMode == Sort::RecentlyPlayed || sortMode == Sort::OldestPlayed;
+    const auto played = byPlayed ? SettingsManager::getPlayedTimes() : std::unordered_map<std::string, long>{};
+    for (auto &file : projectFiles) {
+        Entry e{file};
+        const std::string path = OS::getScratchFolderLocation() + currentFolder + file;
+        switch (sortMode) {
+        case Sort::RecentlyPlayed:
+        case Sort::OldestPlayed: {
+            auto it = played.find(currentFolder + file);
+            e.hasKey = it != played.end();
+            if (e.hasKey) e.key = it->second;
+            break;
+        }
+        case Sort::RecentlyModified:
+        case Sort::OldestModified:
+            e.key = FileSystem::fileModifiedTime(path);
+            break;
+        case Sort::Largest:
+        case Sort::Smallest:
+            e.key = FileSystem::getFileSize(path);
+            break;
+        default:
+            break;
+        }
+        entries.push_back(std::move(e));
+    }
+
+    const bool descending = sortMode == Sort::NameZA || sortMode == Sort::RecentlyPlayed || sortMode == Sort::RecentlyModified || sortMode == Sort::Largest;
+    std::stable_sort(entries.begin(), entries.end(), [&](const Entry &a, const Entry &b) {
+        if (sortMode == Sort::NameZA) return lower(b.file, a.file);
+        if (a.hasKey != b.hasKey) return a.hasKey;
+        if (a.key != b.key) return descending ? a.key > b.key : a.key < b.key;
+        return lower(a.file, b.file);
+    });
+
+    for (size_t i = 0; i < entries.size(); i++)
+        projectFiles[i] = std::move(entries[i].file);
+}
+
+void ProjectMenu::cycleSort() {
+    sortMode = static_cast<Sort>((static_cast<int>(sortMode) + 1) % static_cast<int>(Sort::Count));
+    SettingsManager::setProjectSort(sortIds[static_cast<int>(sortMode)]);
+    page = 0;
+    sortProjects();
+}
+
 ProjectMenu::ProjectMenu() {
+    if (!sortLoaded) {
+        sortLoaded = true;
+        const std::string saved = SettingsManager::getProjectSort();
+        for (int i = 0; i < static_cast<int>(Sort::Count); i++)
+            if (saved == sortIds[i]) sortMode = static_cast<Sort>(i);
+    }
     Unzip::migrateLegacyUnpacked();
     loadFolder("");
 }
@@ -25,6 +101,7 @@ void ProjectMenu::loadFolder(const std::string &folder) {
     currentFolder = folder;
     projectFiles = Unzip::getProjectFiles(OS::getScratchFolderLocation() + folder);
     folders = Unzip::getProjectFolders(OS::getScratchFolderLocation() + folder);
+    sortProjects();
     page = 0;
     maxPages = std::max(1, (entryCount() + projectsPerPage - 1) / projectsPerPage);
 }
@@ -81,17 +158,31 @@ void ProjectMenu::buildProjects(UI::Builder &b) {
                   });
     };
 
-    if (currentFolder.empty()) {
-        actionButton("ui.groups.new", [this] {
-            const std::string name = Unzip::sanitizeGroupName(Input::openSoftwareKeyboard(TranslationManager::getTranslation("ui.groups.enterName").c_str()));
-            if (name.empty()) return;
-            FileSystem::createDirectory(OS::getScratchFolderLocation() + name + "/");
-            loadFolder("");
-        });
-    } else if (entryCount() == 1) {
+    const bool groupIsEmpty = !currentFolder.empty() && entryCount() == 1;
+    if (groupIsEmpty)
         b.text({.text = TranslationManager::getTranslation("ui.groups.empty"), .fontId = 1, .scale = 0.85, .color = {255, 255, 255, 255}, .hAlign = UI::Align::Center});
-        actionButton("ui.groups.delete", [this] { deleteCurrentGroup(); });
-    }
+
+    b.element({.w = UI::Size::grow(),
+               .h = UI::Size::fit(),
+               .childDirection = UI::ChildDir::LeftRight,
+               .childGap = 10,
+               .hAlign = UI::Align::Center,
+               .vAlign = UI::Align::Center},
+              [&] {
+                  if (projectFiles.size() > 1)
+                      actionButton(TranslationManager::getTranslation("ui.sort.label") + ": " + TranslationManager::getTranslation(sortKeys[static_cast<int>(sortMode)]), [this] { cycleSort(); });
+
+                  if (currentFolder.empty()) {
+                      actionButton("ui.groups.new", [this] {
+                          const std::string name = Unzip::sanitizeGroupName(Input::openSoftwareKeyboard(TranslationManager::getTranslation("ui.groups.enterName").c_str()));
+                          if (name.empty()) return;
+                          FileSystem::createDirectory(OS::getScratchFolderLocation() + name + "/");
+                          loadFolder("");
+                      });
+                  } else if (groupIsEmpty) {
+                      actionButton("ui.groups.delete", [this] { deleteCurrentGroup(); });
+                  }
+              });
 
     b.element({.flags = UI::Flag::ScrollY | UI::Flag::EqualRowHeight,
                .w = UI::Size::grow(),

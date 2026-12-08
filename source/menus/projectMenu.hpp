@@ -10,6 +10,12 @@ class SE_EXPORT ProjectMenu : public Menu {
     uint8_t maxPages = 1;
     static constexpr int projectsPerPage = 90;
 
+    enum class Sort { NameAZ, NameZA, RecentlyPlayed, OldestPlayed, RecentlyModified, OldestModified, Largest, Smallest, Count };
+    static Sort sortMode;
+    static bool sortLoaded;
+
+    void sortProjects();
+    void cycleSort();
     void deleteCurrentGroup();
     void loadFolder(const std::string &folder);
     int entryCount() const;
