@@ -138,6 +138,7 @@ class SE_EXPORT Image {
 
     // Color sensing needs CPU pixels even when a renderer keeps only GPU data.
     virtual bool ensureColorData();
+    void releaseColorData() { discardColorData(); }
 
     virtual ImageData getPixels(ImageSubrect rect);
     inline ImageData getPixels() {

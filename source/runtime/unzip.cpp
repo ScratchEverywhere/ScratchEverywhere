@@ -13,6 +13,7 @@
 #include <extension_assets.hpp>
 #include <filesystem.hpp>
 #include <fstream>
+#include <icon_snapshot.hpp>
 #include <image.hpp>
 #include <istream>
 #include <log.hpp>
@@ -556,24 +557,32 @@ void Unzip::cacheProjectIcon() {
             }
         }
     }
-    if (!costume) return;
+    const auto saveCostume = [&] {
+        if (!costume) return false;
 
-    std::string extension = costume->dataFormat;
-    std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) { return std::tolower(c); });
-    if (!isIconExtension(extension)) return;
+        std::string extension = costume->dataFormat;
+        std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) { return std::tolower(c); });
+        if (!isIconExtension(extension)) return false;
 
-    size_t size = 0;
-    void *data = getFileInSB3(costume->fullName, &size);
-    if (!data) return;
+        size_t size = 0;
+        void *data = getFileInSB3(costume->fullName, &size);
+        if (!data) return false;
 
-    const std::string target = cachedIconStem(projectPath) + extension;
+        const std::string target = cachedIconStem(projectPath) + extension;
+        if (const std::string parent = FileSystem::parentPath(target); !parent.empty()) FileSystem::createDirectory(parent);
+        std::ofstream out(target, std::ios::binary);
+        const bool saved = static_cast<bool>(out.write(static_cast<const char *>(data), static_cast<std::streamsize>(size)));
+        std::free(data);
+        if (saved) Log::log("Cached project icon: " + target);
+        return saved;
+    };
+    if (saveCostume()) return;
+
+#if defined(ENABLE_BITMAP) && !defined(__NDS__)
+    const std::string target = cachedIconStem(projectPath) + "png";
     if (const std::string parent = FileSystem::parentPath(target); !parent.empty()) FileSystem::createDirectory(parent);
-    std::ofstream out(target, std::ios::binary);
-    if (out) {
-        out.write(static_cast<const char *>(data), static_cast<std::streamsize>(size));
-        Log::log("Cached project icon: " + target);
-    }
-    std::free(data);
+    if (IconSnapshot::save(target)) Log::log("Cached project icon from its first frame: " + target);
+#endif
 }
 
 bool Unzip::moveProject(const std::string &oldPath, const std::string &newPath, std::string &error) {
