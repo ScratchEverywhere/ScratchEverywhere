@@ -16,6 +16,9 @@
 #ifdef AUDIO_WINMM
 #include "audio_winmm.hpp"
 #endif
+#ifdef AUDIO_COREAUDIO
+#include "audio_coreaudio.hpp"
+#endif
 #ifdef AUDIO_3DS
 #include "audio_3ds.hpp"
 #endif
@@ -64,6 +67,9 @@ const std::vector<std::string> SoundPlayer::getAvailableAudioBackends() {
 #endif
 #ifdef AUDIO_WINMM
     add(AudioBackends::WinMM);
+#endif
+#ifdef AUDIO_COREAUDIO
+    add(AudioBackends::CoreAudio);
 #endif
 #ifdef AUDIO_3DS
     add(AudioBackends::N3DS);
@@ -157,6 +163,15 @@ bool SoundPlayer::init() {
 #ifdef AUDIO_WINMM
             currentSoundBackend = AudioBackends::WinMM;
             globalSoundDevice = new SoundDevice_Winmm;
+            break;
+#else
+            continue;
+#endif
+        }
+        case AudioBackends::CoreAudio: {
+#ifdef AUDIO_COREAUDIO
+            currentSoundBackend = AudioBackends::CoreAudio;
+            globalSoundDevice = new SoundDevice_CoreAudio;
             break;
 #else
             continue;

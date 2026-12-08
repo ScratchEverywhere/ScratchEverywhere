@@ -43,6 +43,8 @@ on:
       - source/renderers/opengl/**
       - cmake/renderers/opengl_core.cmake
       - source/renderers/opengl_core/**
+      - cmake/renderers/metal.cmake
+      - source/renderers/metal/**
       - cmake/renderers/sdl1.cmake
       - source/renderers/sdl1/**
       - cmake/renderers/sdl2.cmake
@@ -61,6 +63,8 @@ on:
       - source/windowing/sdl3/**
       - cmake/windowing/win32.cmake
       - source/windowing/win32/**
+      - cmake/windowing/cocoa.cmake
+      - source/windowing/cocoa/**
       - cmake/audio/headless.cmake
       - source/audio/headless/**
       - cmake/audio/libpulse.cmake
@@ -73,6 +77,8 @@ on:
       - source/audio/sdl3/**
       - cmake/audio/winmm.cmake
       - source/audio/winmm/**
+      - cmake/audio/coreaudio.cmake
+      - source/audio/coreaudio/**
       - gfx/linux/**
       - gfx/windows/**
       - gfx/macOS/**

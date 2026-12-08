@@ -368,6 +368,8 @@ int main(int argc, char **argv) {
             Render::currentRenderer = Renderers::OpenGL;
         } else if (arg == "--d3d9") {
             Render::currentRenderer = Renderers::D3D9;
+        } else if (arg == "--metal") {
+            Render::currentRenderer = Renderers::Metal;
         } else if (arg == "--gdi") {
             Render::currentRenderer = Renderers::GDI;
         } else if (arg == "--headless") {

@@ -81,6 +81,9 @@ static bool hasSVGExtension(const std::string &path) {
 #if defined(RENDERER_D3D9)
 #include <image_d3d9.hpp>
 #endif
+#if defined(RENDERER_METAL)
+#include <image_metal.hpp>
+#endif
 
 #ifdef RENDERER_XBOX360
 #include <image_xbox360.hpp>
@@ -248,6 +251,11 @@ nonstd::expected<std::shared_ptr<Image>, std::string> createImageFromFile(std::s
         rawImg = new Image_D3D9(filePath, fromScratchProject, bitmapHalfQuality, scale);
         break;
 #endif
+#if defined(RENDERER_METAL)
+    case Renderers::Metal:
+        rawImg = new Image_Metal(filePath, fromScratchProject, bitmapHalfQuality, scale);
+        break;
+#endif
 #if defined(RENDERER_HEADLESS)
     case Renderers::Headless:
         rawImg = new Image_Headless(filePath, fromScratchProject, bitmapHalfQuality, scale);
@@ -351,6 +359,11 @@ nonstd::expected<std::shared_ptr<Image>, std::string> createImageFromZip(std::st
 #if defined(RENDERER_D3D9)
     case Renderers::D3D9:
         rawImg = new Image_D3D9(filePath, zip, bitmapHalfQuality, scale);
+        break;
+#endif
+#if defined(RENDERER_METAL)
+    case Renderers::Metal:
+        rawImg = new Image_Metal(filePath, zip, bitmapHalfQuality, scale);
         break;
 #endif
 #if defined(RENDERER_HEADLESS)
