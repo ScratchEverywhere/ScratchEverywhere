@@ -65,8 +65,7 @@ UnpackMenu::UnpackMenu(const std::string &projectPath) {
     MenuManager::canChangeTabs = false;
     this->projectPath = projectPath;
 
-    const std::string projectName = projectPath.substr(0, projectPath.size() - 4);
-    unpackedPath = OS::getScratchFolderLocation() + "cache/" + projectName;
+    unpackedPath = Unzip::unpackedFolderFor(projectPath);
 
     task.sb3Path = OS::getScratchFolderLocation() + projectPath;
     task.unpackedPath = unpackedPath;
@@ -144,7 +143,7 @@ void UnpackMenu::build(UI::Builder &b) {
               },
               [&] {
                   b.text({
-                      .text = TranslationManager::getTranslation("ui.unpack.wait"),
+                      .translation = "ui.unpack.wait",
                       .color = {255, 255, 255, 255},
                       .hAlign = UI::Align::Center,
                   });
@@ -174,7 +173,7 @@ void UnpackMenu::build(UI::Builder &b) {
                       });
                   }
                   b.text({
-                      .text = TranslationManager::getTranslation("ui.unpack.warning"),
+                      .translation = "ui.unpack.warning",
                       .color = {255, 255, 255, 255},
                       .hAlign = UI::Align::Center,
                   });
@@ -191,7 +190,7 @@ void UnpackMenu::build(UI::Builder &b) {
                             },
                             [&] {
                                 b.text({
-                                    .text = TranslationManager::getTranslation("ui.action.cancel"),
+                                    .translation = "ui.action.cancel",
                                     .color = {255, 255, 255, 255},
                                     .hAlign = UI::Align::Center,
                                 });

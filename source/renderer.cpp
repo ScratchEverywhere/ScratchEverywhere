@@ -47,6 +47,9 @@
 #ifdef RENDERER_D3D9
 #include "renderer_d3d9.hpp"
 #endif
+#ifdef RENDERER_METAL
+#include "renderer_metal.hpp"
+#endif
 #ifdef RENDERER_HEADLESS
 #include "renderer_headless.hpp"
 #endif
@@ -86,6 +89,9 @@ const std::vector<std::string> Render::getAvailableRenderers() {
 #endif
 #ifdef RENDERER_D3D9
     add(Renderers::D3D9);
+#endif
+#if defined(RENDERER_METAL) && defined(WINDOWING_COCOA)
+    add(Renderers::Metal);
 #endif
 #ifdef RENDERER_XBOX
     add(Renderers::Xbox);
@@ -174,6 +180,15 @@ bool Render::init() {
 #ifdef RENDERER_OPENGL
             Render::currentRenderer = Renderers::OpenGL;
             globalRenderer = new Renderer_GL;
+            break;
+#else
+            continue;
+#endif
+        }
+        case Renderers::Metal: {
+#if defined(RENDERER_METAL) && defined(WINDOWING_COCOA)
+            Render::currentRenderer = Renderers::Metal;
+            globalRenderer = new Renderer_Metal;
             break;
 #else
             continue;

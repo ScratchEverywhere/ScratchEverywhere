@@ -32,6 +32,10 @@ void Emitter::emitNative(const BytecodeInstruction &instr, NativeShape shape) {
             const lir::Int right = readF(b, lir::FR1);
             lir::emitFOp2(c_, op, left, 0, left, 0, right, 0);
         }
+        if (nanToZeroFollows(currentPc_)) {
+            nanToZero(left);
+            nanFusedPc_ = currentPc_ + 1;
+        }
         commitF(a, left);
         state_.numbers -= 1;
         break;

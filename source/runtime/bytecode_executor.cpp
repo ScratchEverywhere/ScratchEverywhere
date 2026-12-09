@@ -806,6 +806,8 @@ double mathOpApply(BytecodeMathOp op, double value) {
         return std::exp(value);
     case BytecodeMathOp::Pow10:
         return std::pow(10, value);
+    case BytecodeMathOp::NanToZero:
+        return std::isnan(value) ? 0.0 : value;
     }
     return 0;
 }

@@ -8,6 +8,7 @@
 enum class SE_EXPORT AudioBackends : uint8_t {
     Libpulse,
     WinMM,
+    CoreAudio,
     N3DS,
     NDS,
     WiiU,
@@ -26,6 +27,7 @@ enum class SE_EXPORT AudioBackends : uint8_t {
 constexpr std::array AudioBackendNames = {
     "Libpulse",
     "Windows Native (WinMM)",
+    "CoreAudio",
     "3DS",
     "NDS",
     "Wii U",

@@ -21,6 +21,7 @@
 #include <renderers/sdl2/renderer_sdl2.hpp>
 #endif
 #include <algorithm>
+#include <optional>
 #include <utf8.hpp>
 #ifdef __UBUNTUTOUCH__
 #include <platforms/ut/swkbd_ut.hpp>
@@ -39,6 +40,9 @@ SDL_Point touchPosition;
 
 WindowSDL2::WindowSDL2(int width, int height, const std::string &title) {
     Input::setGlobalInputDevice(new InputDevice_SDL2);
+#ifndef SDL2_NO_TEXT_INPUT
+    Input::textEventsNative = true;
+#endif
 #if defined(VITA)
     SDL_setenv("VITA_DISABLE_TOUCH_BACK", "1", 1);
 #elif defined(__UT1604__)
@@ -170,6 +174,30 @@ WindowSDL2::WindowSDL2(int width, int height, const std::string &title) {
     Log::log("SDL v" + std::to_string(ver.major) + "." + std::to_string(ver.minor) + "." + std::to_string(ver.patch));
 }
 
+#ifndef SDL2_NO_TEXT_INPUT
+static std::optional<TextKey> textKeyFromSDL(SDL_Scancode scancode) {
+    switch (scancode) {
+    case SDL_SCANCODE_LEFT: return TextKey::Left;
+    case SDL_SCANCODE_RIGHT: return TextKey::Right;
+    case SDL_SCANCODE_UP: return TextKey::Up;
+    case SDL_SCANCODE_DOWN: return TextKey::Down;
+    case SDL_SCANCODE_HOME: return TextKey::Home;
+    case SDL_SCANCODE_END: return TextKey::End;
+    case SDL_SCANCODE_BACKSPACE: return TextKey::Backspace;
+    case SDL_SCANCODE_DELETE: return TextKey::Delete;
+    case SDL_SCANCODE_RETURN:
+    case SDL_SCANCODE_KP_ENTER: return TextKey::Enter;
+    case SDL_SCANCODE_ESCAPE: return TextKey::Escape;
+    case SDL_SCANCODE_TAB: return TextKey::Tab;
+    case SDL_SCANCODE_A: return TextKey::A;
+    case SDL_SCANCODE_C: return TextKey::C;
+    case SDL_SCANCODE_V: return TextKey::V;
+    case SDL_SCANCODE_X: return TextKey::X;
+    default: return std::nullopt;
+    }
+}
+#endif
+
 void WindowSDL2::cleanup() {
 #ifdef PLATFORM_HAS_CONTROLLER
     if (controller) SDL_GameControllerClose(controller);
@@ -276,10 +304,23 @@ void WindowSDL2::pollEvents() {
 #endif
 #ifndef SDL2_NO_TEXT_INPUT
         case SDL_TEXTINPUT:
-            Input::inputText += event.text.text;
+            if (!Input::sendTypedText(event.text.text)) Input::inputText += event.text.text;
             break;
         case SDL_KEYDOWN:
             if (!Input::isTextInputActive()) break;
+            if (Input::textEditorActive) {
+                if (const std::optional<TextKey> key = textKeyFromSDL(event.key.keysym.scancode)) {
+#ifdef __APPLE__
+                    const bool shortcut = (event.key.keysym.mod & KMOD_GUI) != 0;
+                    const bool word = (event.key.keysym.mod & KMOD_ALT) != 0;
+#else
+                    const bool shortcut = (event.key.keysym.mod & KMOD_CTRL) != 0;
+                    const bool word = shortcut;
+#endif
+                    Input::sendTextKey(*key, ((event.key.keysym.mod & KMOD_SHIFT) ? TextMod::Shift : 0) | (shortcut ? TextMod::Shortcut : 0) | (word ? TextMod::Word : 0));
+                }
+                break;
+            }
             switch (event.key.keysym.scancode) {
             case SDL_SCANCODE_RETURN:
             case SDL_SCANCODE_KP_ENTER:

@@ -47,6 +47,9 @@
 #if defined(RENDERER_D3D9)
 #include <renderers/d3d9/text_d3d9.hpp>
 #endif
+#ifdef RENDERER_METAL
+#include <renderers/metal/text_metal.hpp>
+#endif
 #ifdef RENDERER_HEADLESS
 #include <renderers/headless/text_headless.hpp>
 #endif
@@ -110,6 +113,10 @@ std::unique_ptr<TextObject> createTextObject(std::string txt, double posX, doubl
     case Renderers::D3D9:
         return std::make_unique<TextObjectD3D9>(txt, posX, posY, fontPath);
 #endif
+#ifdef RENDERER_METAL
+    case Renderers::Metal:
+        return std::make_unique<TextObjectMetal>(txt, posX, posY, fontPath);
+#endif
 #ifdef RENDERER_HEADLESS
     case Renderers::Headless:
         return std::make_unique<TextObjectHeadless>(txt, posX, posY, fontPath);
@@ -135,6 +142,46 @@ std::string TextObject::wrap(int maxWidth) {
     std::string currentLine;
     std::string currentWord;
 
+    const auto breakLongLine = [&] {
+        while (getStringSize(currentLine)[0] > maxWidth) {
+            std::vector<size_t> boundaries;
+            for (size_t i = 1; i < currentLine.size(); i++)
+                if ((static_cast<unsigned char>(currentLine[i]) & 0xC0) != 0x80) boundaries.push_back(i);
+            if (boundaries.empty()) return;
+
+            size_t lo = 0, hi = boundaries.size() - 1;
+            while (lo < hi) {
+                const size_t mid = (lo + hi + 1) / 2;
+                if (getStringSize(currentLine.substr(0, boundaries[mid]))[0] <= maxWidth) lo = mid;
+                else hi = mid - 1;
+            }
+            size_t cut = getStringSize(currentLine.substr(0, boundaries[lo]))[0] <= maxWidth ? boundaries[lo] : boundaries[0];
+            for (size_t i = cut; i > cut / 2 && i > 0; i--) {
+                if (std::string(".-_/").find(currentLine[i - 1]) != std::string::npos) {
+                    cut = i;
+                    break;
+                }
+            }
+            result += currentLine.substr(0, cut) + "\n";
+            currentLine = currentLine.substr(cut);
+        }
+    };
+
+    const auto addWord = [&] {
+        const std::string line = currentLine.empty() ? currentWord : currentLine + " " + currentWord;
+
+        if (getStringSize(line)[0] <= maxWidth) {
+            currentLine = line;
+        } else {
+            if (!currentLine.empty()) {
+                result += currentLine + "\n";
+            }
+            currentLine = currentWord;
+            breakLongLine();
+        }
+        currentWord.clear();
+    };
+
     for (char c : text) {
         if (c == '\n') {
             if (!currentWord.empty()) {
@@ -147,42 +194,14 @@ std::string TextObject::wrap(int maxWidth) {
             } else {
                 result += "\n";
             }
-        } else if (c == ' ') { // add new line at space to wrap cleanly (without splitting words in half)
-            if (!currentWord.empty()) {
-                std::string line = currentLine.empty() ? currentWord : currentLine + " " + currentWord;
-
-                float width = getStringSize(line)[0];
-
-                if (width <= maxWidth) {
-                    currentLine = line;
-                } else {
-                    if (!currentLine.empty()) {
-                        result += currentLine + "\n";
-                    }
-                    currentLine = currentWord;
-                }
-                currentWord.clear();
-            }
+        } else if (c == ' ') {
+            if (!currentWord.empty()) addWord();
         } else {
             currentWord += c;
         }
     }
 
-    // Handle the last word
-    if (!currentWord.empty()) {
-        std::string line = currentLine.empty() ? currentWord : currentLine + " " + currentWord;
-
-        float width = getStringSize(line)[0];
-
-        if (width <= maxWidth) {
-            currentLine = line;
-        } else {
-            if (!currentLine.empty()) {
-                result += currentLine + "\n";
-            }
-            currentLine = currentWord;
-        }
-    }
+    if (!currentWord.empty()) addWord();
 
     if (!currentLine.empty()) {
         result += currentLine;

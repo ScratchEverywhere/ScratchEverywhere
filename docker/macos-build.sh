@@ -11,8 +11,9 @@ mkdir build && cd build
 	-DCMAKE_OSX_DEPLOYMENT_TARGET="$MACOSX_DEPLOYMENT_TARGET" \
 	-DSE_CLOUDVARS=ON \
 	-DSE_DOWNLOAD=ON \
-	-DSE_AUDIO_ENGINE=sdl2 \
-	-DSE_WINDOWING=sdl2 \
+	-DSE_AUDIO_ENGINE=coreaudio,sdl2 \
+	-DSE_WINDOWING=cocoa,glfw,sdl2 \
+	-DSE_RENDERER=metal,sdl2,opengl_core \
 	-DCMAKE_BUILD_TYPE=Release \
 	"${DISCORD_ARGS[@]}" \
 	..

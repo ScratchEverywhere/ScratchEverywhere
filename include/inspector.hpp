@@ -16,6 +16,7 @@ SE_EXPORT void print(const std::string &text);
 /** Reports watched variables that changed. Called once per frame, and right after a forced step. */
 SE_EXPORT void pollWatches();
 
+SE_EXPORT extern bool active;
 SE_EXPORT extern bool paused;
 SE_EXPORT extern int stepsRemaining;
 } // namespace Inspector

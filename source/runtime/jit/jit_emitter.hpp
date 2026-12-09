@@ -649,6 +649,12 @@ class Emitter {
     bool emitInlineListAdd(const ListOpDescriptor &op, const AbsValue &item);
     bool emitConstantMod(const BytecodeInstruction &instr, double divisor);
     BytecodeIndex currentPc_ = 0;
+    BytecodeIndex nanFusedPc_ = invalidBytecodeIndex;
+    bool nanToZeroFollows(BytecodeIndex pc) const {
+        if (pc + 1 >= chunk_.instructions.size() || analysis_.isBlockStart(pc + 1)) return false;
+        const BytecodeInstruction &next = chunk_.instructions[pc + 1];
+        return next.op == BytecodeOp::MathOp && next.b == static_cast<BytecodeIndex>(BytecodeMathOp::NanToZero);
+    }
     ExitDescriptor &makeExit(BytecodeIndex pc, uint32_t result, const AbsState &state);
     uint32_t promoted(BytecodeIndex variable) const { return static_cast<uint32_t>(promotedIndex_[variable]); }
     double constantNumber(BytecodeIndex index) const { return chunk_.constants[index].get<double>(); }

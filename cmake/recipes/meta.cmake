@@ -13,5 +13,6 @@ set(CATALOG_RECIPES
     cafeglsl:cafeglsl.cmake
     nxaudio:nxaudio.cmake
     sljit:sljit.cmake
+    metal-cpp:metal-cpp.cmake
     replxx:replxx.cmake
 )

@@ -94,6 +94,11 @@ void Theme::load() {
         .pressed = {.color = {100, 200, 255, 255}},
         .has = StateFlag::Pressed | StateFlag::Focused,
     };
+    styles[StyleId::TextField] = {
+        .normal = {.color = {92, 60, 90, 255}, .round = CornerRadii::all(8)},
+        .focused = {.color = {104, 68, 102, 255}, .round = CornerRadii::all(8), .borderColor = {164, 114, 160, 255}, .borderThickness = 6},
+        .has = StateFlag::Focused,
+    };
     const Color monitorBorder = {194, 204, 217, 255};
     styles[StyleId::MonitorPanel] = {.normal = {.color = {229, 240, 255, 255}, .round = CornerRadii::all(5), .borderColor = monitorBorder, .borderThickness = 2}};
     styles[StyleId::MonitorLarge] = {.normal = {.color = {0, 0, 0, 255}, .round = CornerRadii::all(5), .borderColor = monitorBorder, .borderThickness = 2}, .tint = true};

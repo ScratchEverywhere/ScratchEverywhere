@@ -32,6 +32,7 @@
 namespace Inspector {
 
 bool paused = false;
+bool active = false;
 int stepsRemaining = 0;
 
 struct WatchEntry {
@@ -399,6 +400,7 @@ static void loop(void *) {
 
 void init() {
     if (S) return;
+    active = true;
     S = new State(); // intentionally leaked, see State
     S->queueMutex.init();
     S->snapshotMutex.init();

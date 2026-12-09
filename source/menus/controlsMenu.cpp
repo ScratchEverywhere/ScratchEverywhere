@@ -35,7 +35,7 @@ void ControlsMenu::build(UI::Builder &b) {
                   .vAlign = UI::Align::Center,
               },
               [&] {
-                  b.text({.text = TranslationManager::getTranslation("ui.menu.controls"), .scale = 1.15, .color = {255, 255, 255, 255}, .hAlign = UI::Align::Center});
+                  b.text({.translation = "ui.menu.controls", .scale = 1.15, .color = {255, 255, 255, 255}, .hAlign = UI::Align::Center});
 
                   if (controls.empty()) buildNoControls(b);
                   else buildControls(b);
@@ -43,7 +43,7 @@ void ControlsMenu::build(UI::Builder &b) {
 }
 
 void ControlsMenu::buildNoControls(UI::Builder &b) {
-    b.text({.text = TranslationManager::getTranslation("ui.controls.none"), .color = {255, 255, 255, 255}});
+    b.text({.translation = "ui.controls.none", .color = {255, 255, 255, 255}});
     button(b, "ui.action.back", [&] {
         MenuManager::changeMenu(MenuId::ProjectSettingsMenu);
         MenuManager::canChangeTabs = true;

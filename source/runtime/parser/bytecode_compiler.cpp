@@ -6,6 +6,8 @@
 #include "runtime.hpp"
 #include "types.hpp"
 #include <algorithm>
+#include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <memory>
 #include <unordered_set>
@@ -382,6 +384,7 @@ void emitCallNative(BytecodeCompiler &compiler, BytecodeIndex opSlot, BytecodeIn
 }
 
 void compileReporter(BytecodeCompiler &compiler, Block *block, BytecodeStackKind wanted);
+void compileReporterInner(BytecodeCompiler &compiler, Block *block, BytecodeStackKind wanted);
 
 bool tryCompileArgumentReporter(BytecodeCompiler &compiler, Block *block, BytecodeStackKind wanted) {
     if (compiler.currentArgumentNames() == nullptr) return false;
@@ -409,7 +412,7 @@ bool tryCompileUnresolvedArgumentReporter(BytecodeCompiler &compiler, Block *blo
     return true;
 }
 
-void compileReporter(BytecodeCompiler &compiler, Block *block, BytecodeStackKind wanted) {
+void compileReporterInner(BytecodeCompiler &compiler, Block *block, BytecodeStackKind wanted) {
     if (tryCompileArgumentReporter(compiler, block, wanted)) return;
     if (tryCompileUnresolvedArgumentReporter(compiler, block, wanted)) return;
 
@@ -451,6 +454,78 @@ void compileReporter(BytecodeCompiler &compiler, Block *block, BytecodeStackKind
     emitCallNative(compiler, opSlot, static_cast<BytecodeIndex>(sigIt->second.size()), nativeKind);
 
     compiler.convertIfNeeded(nativeKind, wanted);
+}
+
+bool isFiniteConstant(const ParsedInput *input, bool nonZero) {
+    if (input == nullptr) return false;
+    if (input->inputType == ParsedInput::BLOCK) return !nonZero && input->block != nullptr && input->block->blockFunction.type == Type::Boolean;
+    if (input->inputType != ParsedInput::VALUE) return false;
+    const double d = input->value.get<double>();
+    return std::isfinite(d) && (!nonZero || d != 0.0);
+}
+
+bool sameLeaf(const ParsedInput *a, const ParsedInput *b) {
+    if (a == nullptr || b == nullptr || a->inputType != b->inputType) return false;
+    switch (a->inputType) {
+    case ParsedInput::VARIABLE:
+        return !a->list && !b->list && a->variableId == b->variableId;
+    case ParsedInput::BLOCK:
+        return a->block != nullptr && b->block != nullptr && a->block->opcode == "argument_reporter_string_number" && b->block->opcode == "argument_reporter_string_number" && Scratch::getFieldValue(*a->block, "VALUE") == Scratch::getFieldValue(*b->block, "VALUE");
+    default:
+        return false;
+    }
+}
+
+bool isSquare(Block *block) {
+    return block->opcode == "operator_multiply" && sameLeaf(Scratch::getInput(block, "NUM1"), Scratch::getInput(block, "NUM2"));
+}
+
+bool isNonNegative(const ParsedInput *input) {
+    if (input == nullptr) return true;
+    if (input->inputType == ParsedInput::VALUE) return input->value.get<double>() >= 0.0;
+    if (input->inputType != ParsedInput::BLOCK || input->block == nullptr) return false;
+    Block *block = input->block;
+    const std::string &opcode = block->opcode;
+    if (isSquare(block)) return true;
+    if (opcode == "operator_add" || opcode == "operator_multiply") return isNonNegative(Scratch::getInput(block, "NUM1")) && isNonNegative(Scratch::getInput(block, "NUM2"));
+    if (opcode == "operator_round") return isNonNegative(Scratch::getInput(block, "NUM"));
+    if (opcode == "operator_mathop") {
+        const std::string &operation = Scratch::getFieldValue(*block, "OPERATOR");
+        if (operation == "abs" || operation == "sqrt") return true;
+        if (operation == "floor" || operation == "ceiling") return isNonNegative(Scratch::getInput(block, "NUM"));
+    }
+    return false;
+}
+
+bool mayProduceNaN(Block *block) {
+    const std::string &opcode = block->opcode;
+    if (opcode == "operator_add") {
+        const ParsedInput *a = Scratch::getInput(block, "NUM1"), *b = Scratch::getInput(block, "NUM2");
+        return !isFiniteConstant(a, false) && !isFiniteConstant(b, false) && !(isNonNegative(a) && isNonNegative(b));
+    }
+    if (opcode == "operator_subtract") {
+        return !isFiniteConstant(Scratch::getInput(block, "NUM1"), false) && !isFiniteConstant(Scratch::getInput(block, "NUM2"), false);
+    }
+    if (opcode == "operator_multiply" || opcode == "operator_divide") {
+        return !isFiniteConstant(Scratch::getInput(block, "NUM1"), true) && !isFiniteConstant(Scratch::getInput(block, "NUM2"), true) && !isSquare(block);
+    }
+    if (opcode == "operator_mod") return true;
+    if (opcode == "operator_mathop") {
+        const std::string &operation = Scratch::getFieldValue(*block, "OPERATOR");
+        if (operation == "sqrt" || operation == "ln" || operation == "log") return !isNonNegative(Scratch::getInput(block, "NUM"));
+        return operation == "sin" || operation == "cos" || operation == "tan" || operation == "asin" || operation == "acos";
+    }
+    return false;
+}
+
+bool isNumberTyped(const Block *block) { return stackKindForType(block->blockFunction.type) == BytecodeStackKind::Number; }
+
+void compileReporter(BytecodeCompiler &compiler, Block *block, BytecodeStackKind wanted) {
+    const bool keepNaN = compiler.takeKeepNaN();
+    compileReporterInner(compiler, block, wanted);
+    if (wanted == BytecodeStackKind::Number && !keepNaN && isNumberTyped(block) && mayProduceNaN(block)) {
+        compiler.emit(BytecodeOp::MathOp, invalidBytecodeIndex, static_cast<BytecodeIndex>(BytecodeMathOp::NanToZero));
+    }
 }
 
 } // namespace
@@ -513,6 +588,12 @@ void BytecodeCompiler::compileOperand(const ParsedInput *input, BytecodeStackKin
 
 void BytecodeCompiler::compileInput(Block *block, const std::string &inputName, BytecodeStackKind wanted) {
     compileSignatureParam(*this, block, inputName, wanted);
+}
+
+void BytecodeCompiler::compileInputKeepNaN(Block *block, const std::string &inputName, BytecodeStackKind wanted) {
+    keepNaN_ = true;
+    compileSignatureParam(*this, block, inputName, wanted);
+    keepNaN_ = false;
 }
 
 BytecodeIndex BytecodeCompiler::compileConditionalJump(Block *block, const std::string &inputName, bool jumpIfTrue) {

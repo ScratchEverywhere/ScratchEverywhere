@@ -232,6 +232,10 @@ bool hasdeps() {
     return in_path;
 }
 
+#ifdef SE_ASAN_BUILD
+extern "C" const char *__asan_default_options() { return "detect_container_overflow=0"; }
+#endif
+
 #if defined(WINDOWING_SDL1) || defined(WINDOWING_SDL2)
 #include <SDL.h>
 
@@ -367,6 +371,8 @@ int main(int argc, char **argv) {
             Render::currentRenderer = Renderers::OpenGL;
         } else if (arg == "--d3d9") {
             Render::currentRenderer = Renderers::D3D9;
+        } else if (arg == "--metal") {
+            Render::currentRenderer = Renderers::Metal;
         } else if (arg == "--gdi") {
             Render::currentRenderer = Renderers::GDI;
         } else if (arg == "--headless") {

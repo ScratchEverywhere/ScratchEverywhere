@@ -40,6 +40,9 @@
 #ifdef WINDOWING_WIN32
 #include <window_win32.hpp>
 #endif
+#ifdef WINDOWING_COCOA
+#include <window_cocoa.hpp>
+#endif
 #ifdef WINDOWING_FLATLAND
 #include <window_flatland.hpp>
 #endif
@@ -110,6 +113,9 @@ WindowSE *createWindow(int width, int height, const std::string &title, Windowin
         case Renderers::GDI:
             b = WindowingBackends::Win32;
             break;
+        case Renderers::Metal:
+            b = WindowingBackends::Cocoa;
+            break;
         case Renderers::OpenGL:
         case Renderers::OpenGLCore:
 // priority order
@@ -135,6 +141,10 @@ WindowSE *createWindow(int width, int height, const std::string &title, Windowin
 #endif
 #ifdef WINDOWING_SDL1
             b = WindowingBackends::SDL1;
+            break;
+#endif
+#ifdef WINDOWING_COCOA
+            b = WindowingBackends::Cocoa;
             break;
 #endif
             b = WindowingBackends::Headless;
@@ -226,6 +236,14 @@ WindowSE *createWindow(int width, int height, const std::string &title, Windowin
 #endif
         break;
     }
+    case WindowingBackends::Cocoa: {
+#ifdef WINDOWING_COCOA
+        WindowSE::currentWindowingBackend = WindowingBackends::Cocoa;
+        window = new WindowCocoa(width, height, title);
+        break;
+#endif
+        break;
+    }
     case WindowingBackends::Libretro: {
 #ifdef WINDOWING_LIBRETRO
         WindowSE::currentWindowingBackend = WindowingBackends::Libretro;
@@ -294,6 +312,9 @@ const std::vector<std::string> WindowSE::getAvailableWindowingBackends() {
 #endif
 #ifdef WINDOWING_WIN32
     add(WindowingBackends::Win32);
+#endif
+#ifdef WINDOWING_COCOA
+    add(WindowingBackends::Cocoa);
 #endif
 #ifdef WINDOWING_LIBRETRO
     add(WindowingBackends::Libretro);

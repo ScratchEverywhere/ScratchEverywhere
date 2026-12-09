@@ -34,12 +34,13 @@ void Painter::render(const Pool *pool) {
         switch (e.kind) {
         case ElementKind::Box:
             drawBox(renderer, e, bounds);
+            if (e.fieldId != NONE) drawField(*pool, renderer, e, bounds, clip);
             break;
         case ElementKind::Text:
             drawText(*pool, e, bounds);
             break;
         case ElementKind::Image:
-            drawImage(*pool, e, bounds);
+            drawImage(*pool, e, bounds, clip);
             break;
         }
     }
@@ -102,6 +103,47 @@ void Painter::drawBox(Renderer *renderer, const Element &e, const Rect &bounds) 
     if (color.a > 0) fillBox(renderer, bounds, 0, color, style.round);
 }
 
+void Painter::drawField(const Pool &pool, Renderer *renderer, const Element &e, const Rect &bounds, const Rect &clip) {
+    const FieldBinding &field = pool.fields[e.fieldId];
+    const TextEdit &edit = *field.edit;
+    const std::string &value = *field.value;
+
+    const Rect inner = {
+        static_cast<int16_t>(bounds.x + e.padding.left), static_cast<int16_t>(bounds.y + e.padding.up),
+        static_cast<int16_t>(std::max(0, bounds.w - e.padding.left - e.padding.right)),
+        static_cast<int16_t>(std::max(0, bounds.h - e.padding.up - e.padding.down))};
+    const Rect visible = inner.intersect(clip);
+    if (visible.w <= 0 || visible.h <= 0) return;
+    renderer->setClip(visible.x, visible.y, visible.w, visible.h);
+
+    const int textHeight = static_cast<int>(std::lround(field.hintText->getStringSize("Ag")[1]));
+    const int textY = inner.y + (inner.h - textHeight) / 2;
+    const int textX = inner.x - static_cast<int>(std::lround(edit.scrollX));
+
+    if (value.empty()) {
+        field.hintText->render(inner.x, textY);
+    } else {
+        if (field.active && edit.hasSelection()) {
+            const int from = textX + static_cast<int>(std::lround(field.widthTo(edit.selStart())));
+            const int to = textX + static_cast<int>(std::lround(field.widthTo(edit.selEnd())));
+            const Color &c = field.selectionColor;
+            renderer->drawBox(to - from, textHeight, (from + to) / 2, textY + textHeight / 2, c.r, c.g, c.b, c.a);
+        }
+        field.valueText->render(textX, textY);
+    }
+
+    const uint32_t now = static_cast<uint32_t>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+    constexpr uint32_t BLINK_MS = 530;
+    if (field.active && !edit.hasSelection() && ((now - edit.lastActivityMs) / BLINK_MS) % 2 == 0) {
+        const int caretWidth = std::max(1, textHeight / 14);
+        const int caretX = textX + static_cast<int>(std::lround(field.widthTo(edit.cursor)));
+        const Color &c = field.caretColor;
+        renderer->drawBox(caretWidth, textHeight, caretX + caretWidth / 2, textY + textHeight / 2, c.r, c.g, c.b, c.a);
+    }
+
+    renderer->setClip(clip.x, clip.y, clip.w, clip.h);
+}
+
 void Painter::drawText(const Pool &pool, const Element &e, const Rect &bounds) {
     const auto &text = pool.texts[e.payloadId];
     const Anim &anim = pool.textAnims[e.payloadId];
@@ -125,20 +167,48 @@ void Painter::drawText(const Pool &pool, const Element &e, const Rect &bounds) {
     text->render(cx, cy);
 }
 
-void Painter::drawImage(const Pool &pool, const Element &e, const Rect &bounds) {
+void Painter::drawImage(const Pool &pool, const Element &e, const Rect &bounds, const Rect &clip) {
     const ImageProps &props = pool.images[e.payloadId];
 
     const auto it = pool.imageData.find(props.imagePath);
     if (it == pool.imageData.end()) return;
 
+    float scale = props.scale;
+    float centerX = static_cast<float>(bounds.x) + static_cast<float>(bounds.w) / 2.0f;
+    float centerY = static_cast<float>(bounds.y) + static_cast<float>(bounds.h) / 2.0f;
+    Rect square;
+    if (props.fitBox) {
+        Image *image = it->second.get();
+        if (image->getWidth() <= 0 || image->getHeight() <= 0 || bounds.w <= 0 || bounds.h <= 0) return;
+        const int side = std::min<int>(bounds.w, bounds.h);
+        square.w = square.h = static_cast<int16_t>(side);
+        square.x = static_cast<int16_t>(props.hAlign == Align::Start ? bounds.x : props.hAlign == Align::End ? bounds.x + bounds.w - side
+                                                                                                             : bounds.x + (bounds.w - side) / 2);
+        square.y = static_cast<int16_t>(bounds.y + (bounds.h - side) / 2);
+        scale = std::max(static_cast<float>(side) / static_cast<float>(image->getWidth()), static_cast<float>(side) / static_cast<float>(image->getHeight()));
+        centerX = static_cast<float>(square.x) + static_cast<float>(side) / 2.0f;
+        centerY = static_cast<float>(square.y) + static_cast<float>(side) / 2.0f;
+    }
+
     ImageRenderParams params = {
-        .x = static_cast<float>(bounds.x) + static_cast<float>(bounds.w) / 2.0f,
-        .y = static_cast<float>(bounds.y) + static_cast<float>(bounds.h) / 2.0f + props.anim.bobPx * wave(props.anim.bobHz),
-        .scale = props.scale * (1.0f + props.anim.pulse * wave(props.anim.pulseHz)),
+        .x = centerX,
+        .y = centerY + props.anim.bobPx * wave(props.anim.bobHz),
+        .scale = scale * (1.0f + props.anim.pulse * wave(props.anim.pulseHz)),
         .centered = true,
     };
     if (props.anim.active()) params.rotation = 0.001f;
+
+    if (!props.fitBox) {
+        it->second->render(params);
+        return;
+    }
+
+    const Rect visible = square.intersect(clip);
+    if (visible.w <= 0 || visible.h <= 0) return;
+    Renderer *renderer = Render::getGlobalRenderer();
+    renderer->setClip(visible.x, visible.y, visible.w, visible.h);
     it->second->render(params);
+    renderer->setClip(clip.x, clip.y, clip.w, clip.h);
 }
 
 void Painter::drawScrollbars(Renderer *renderer, const Pool &pool) {

@@ -327,6 +327,19 @@ void InputDevice_SDL3::setClipboardText(const std::string &text) {
 #endif
 }
 
+bool InputDevice_SDL3::getClipboardText(std::string &out) {
+#if defined(__PC__)
+    out.clear();
+    if (!SDL_HasClipboardText()) return true;
+    if (char *clipboard = SDL_GetClipboardText()) {
+        out = clipboard;
+        SDL_free(clipboard);
+        return true;
+    }
+#endif
+    return false;
+}
+
 static bool sdlTextInputUsable() {
 #if defined(SDL3_NO_TEXT_INPUT)
     return false;

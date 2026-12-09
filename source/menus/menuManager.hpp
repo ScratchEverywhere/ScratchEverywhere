@@ -29,6 +29,7 @@ enum class MenuId : uint8_t {
     PopupMenu,
     TextInputMenu,
     SafeAreaMenu,
+    GroupPickerMenu,
 };
 
 namespace MenuManager {

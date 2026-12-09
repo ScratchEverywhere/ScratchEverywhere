@@ -123,6 +123,11 @@ void InputDevice_Win32::setClipboardText(const std::string &text) {
     CloseClipboard();
 }
 
+bool InputDevice_Win32::getClipboardText(std::string &out) {
+    out = win32ClipboardText(Render::getGlobalRenderer()->window->getHandle());
+    return true;
+}
+
 static bool g_textInputActive = false;
 
 void InputDevice_Win32::startTextInput(const std::string &, bool) { g_textInputActive = true; }

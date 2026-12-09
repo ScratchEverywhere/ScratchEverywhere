@@ -86,13 +86,13 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
             });
             return;
         }
+        const bool finiteConstant = pc >= 1 && !analysis_.isBlockStart(pc) && chunk_.instructions[pc - 1].op == BytecodeOp::PushConstNumber && std::isfinite(chunk_.numberConstants[chunk_.instructions[pc - 1].a]);
         const lir::Int variable = readF(variableSlot(k), lir::FR0);
         const lir::Int amount = readF(numberSlot(state_.numbers - 1), lir::FR1);
         lir::emitFOp2(c_, lir::ADD_F64, variable, 0, variable, 0, amount, 0);
         commitF(variableSlot(k), variable);
         lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::S0), dirtyOffset(k), lir::IMM, 1);
         state_.numbers--;
-        const bool finiteConstant = pc >= 1 && !analysis_.isBlockStart(pc) && chunk_.instructions[pc - 1].op == BytecodeOp::PushConstNumber && std::isfinite(chunk_.numberConstants[chunk_.instructions[pc - 1].a]);
         if (!finiteConstant) guardNanWrite(variable, pc + 1, k);
         return;
     }
@@ -942,6 +942,28 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
             const lir::Int reg = readF(slot, lir::FR0);
             lir::emitFOp1(c_, lir::ABS_F64, destF(slot, lir::FR0), 0, reg, 0);
             commitF(slot, destF(slot, lir::FR0));
+            return;
+        }
+        case BytecodeMathOp::NanToZero: {
+            if (nanFusedPc_ == pc) {
+                nanFusedPc_ = invalidBytecodeIndex;
+                return;
+            }
+            const lir::Int reg = readF(slot, lir::FR0);
+            lir::Jump *nan = lir::emitFCmp(c_, lir::UNORDERED, reg, 0, reg, 0);
+            lir::Label *back = lir::emitLabel(c_);
+            const int pin = pinOf(slot);
+            const lir::Word offset = pin >= 0 ? 0 : slotOffset(slot);
+            addCold([this, nan, back, pin, offset]() {
+                lir::setLabel(nan, lir::emitLabel(c_));
+                if (pin >= 0) {
+                    lir::emitFSet64(c_, lir::FR(pin), 0.0);
+                } else {
+                    lir::emitFSet64(c_, lir::FR0, 0.0);
+                    lir::emitFOp1(c_, lir::MOV_F64, lir::MEM1(lir::S0), offset, lir::FR0, 0);
+                }
+                lir::setLabel(lir::emitJump(c_, lir::JUMP), back);
+            });
             return;
         }
         case BytecodeMathOp::Floor:
