@@ -838,9 +838,18 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
     }
     case BytecodeOp::LetterOf: {
         if (fusedStringToValue_ == pc) {
-            StringOp &op = newStringOp(StringOp::LetterOfString);
-            op.a = state_.strings.back();
-            op.aPosition = static_cast<uint32_t>(state_.strings.size()) - 1;
+            const bool joined = fusedJoinPc_ == pc;
+            StringOp &op = newStringOp(joined ? StringOp::LetterOfJoin : StringOp::LetterOfString);
+            if (joined) {
+                op.a = pendingJoinA_;
+                op.aPosition = pendingJoinAPosition_;
+                op.b = pendingJoinB_;
+                op.bPosition = pendingJoinBPosition_;
+                fusedJoinPc_ = invalidBytecodeIndex;
+            } else {
+                op.a = state_.strings.back();
+                op.aPosition = static_cast<uint32_t>(state_.strings.size()) - 1;
+            }
             op.numberIn = numberSlot(state_.numbers - 1);
             state_.strings.pop_back();
             op.outPosition = static_cast<uint32_t>(state_.strings.size());

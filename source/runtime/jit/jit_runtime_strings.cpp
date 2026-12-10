@@ -412,6 +412,39 @@ void LIR_FUNC jitStringOp(Context *ctx, const StringOp *op) {
         else letter.clear();
         return;
     }
+    case StringOp::LetterOfJoin: {
+        const std::string &x = stringOf(ctx, op->a, op->aPosition);
+        const std::string &y = stringOf(ctx, op->b, op->bPosition);
+        const double index = letterIndex(number(op->numberIn));
+        std::string letter;
+        bool done = index < 0;
+        if (!done) {
+            if (index < static_cast<double>(x.size())) {
+                const size_t at = static_cast<size_t>(index);
+                if (allAscii(x.data(), at + 1)) {
+                    letter.push_back(x[at]);
+                    done = true;
+                }
+            } else if (allAscii(x)) {
+                const double inY = index - static_cast<double>(x.size());
+                if (inY < static_cast<double>(y.size())) {
+                    const size_t at = static_cast<size_t>(inY);
+                    if (allAscii(y.data(), at + 1)) {
+                        letter.push_back(y[at]);
+                        done = true;
+                    }
+                } else if (allAscii(y)) {
+                    done = true;
+                }
+            }
+        }
+        if (!done) {
+            const std::string text = x + y;
+            if (index < static_cast<double>(Math::utf16Length(std::string_view(text)))) letter = Math::utf16CharAt(std::string_view(text), static_cast<size_t>(index));
+        }
+        setString(ctx, op->outPosition, std::move(letter));
+        return;
+    }
     case StringOp::LetterOfString: {
         const std::string &text = stringOf(ctx, op->a, op->aPosition);
         const double index = letterIndex(number(op->numberIn));

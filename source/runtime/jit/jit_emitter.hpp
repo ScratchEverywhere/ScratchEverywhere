@@ -134,6 +134,9 @@ class Emitter {
     std::vector<bool> stringWritten_;
     std::vector<bool> fused_;
     BytecodeIndex fusedStringToValue_ = invalidBytecodeIndex;
+    BytecodeIndex fusedJoinPc_ = invalidBytecodeIndex;
+    StrEntry pendingJoinA_, pendingJoinB_;
+    uint32_t pendingJoinAPosition_ = 0, pendingJoinBPosition_ = 0;
     BytecodeIndex fuseEnd_ = 0;
 
     AbsState state_;

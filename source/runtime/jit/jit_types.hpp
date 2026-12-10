@@ -94,7 +94,8 @@ struct StringOp {
                           LetterOfString,
                           LengthOfString,
                           ValueToString,
-                          StringToValue };
+                          StringToValue,
+                          LetterOfJoin };
     Kind kind = PushVariable;
     BytecodeCompareKind compare = BytecodeCompareKind::Equals;
     void *fn = nullptr;

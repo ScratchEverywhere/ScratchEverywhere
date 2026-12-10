@@ -189,13 +189,30 @@ void Emitter::emitNative(const BytecodeInstruction &instr, NativeShape shape) {
     }
     case NativeShape::StringStringString: {
         const uint32_t n = static_cast<uint32_t>(state_.strings.size());
-        StringOp &op = newStringOp(StringOp::CallStringString);
-        op.fn = reinterpret_cast<void *>(fn.ss_s);
+        bool isJoin;
         {
             const auto &handlers = BlockExecutor::getPositionalHandlers();
             const auto joinHandler = handlers.find("operator_join");
-            op.join = joinHandler != handlers.end() && joinHandler->second.ss_s == fn.ss_s;
+            isJoin = joinHandler != handlers.end() && joinHandler->second.ss_s == fn.ss_s;
         }
+        if (isJoin) {
+            const BytecodeIndex pc = currentPc_;
+            const auto &code = chunk_.instructions;
+            if (pc + 2 < code.size() && code[pc + 1].op == BytecodeOp::ConvertStringToValue && code[pc + 2].op == BytecodeOp::LetterOf &&
+                plan_.supported[pc + 1] && plan_.supported[pc + 2] && !analysis_.isBlockStart(pc + 1) && !analysis_.isBlockStart(pc + 2) && plan_.entryOf[pc + 1] < 0 && plan_.entryOf[pc + 2] < 0) {
+                pendingJoinA_ = state_.strings[n - 2];
+                pendingJoinB_ = state_.strings[n - 1];
+                pendingJoinAPosition_ = n - 2;
+                pendingJoinBPosition_ = n - 1;
+                fusedJoinPc_ = pc + 2;
+                state_.strings.pop_back();
+                state_.strings.back().kind = StrEntry::Temp;
+                break;
+            }
+        }
+        StringOp &op = newStringOp(StringOp::CallStringString);
+        op.fn = reinterpret_cast<void *>(fn.ss_s);
+        op.join = isJoin;
         op.a = state_.strings[n - 2];
         op.aPosition = n - 2;
         op.b = state_.strings[n - 1];
