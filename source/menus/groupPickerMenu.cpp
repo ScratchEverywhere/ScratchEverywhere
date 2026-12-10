@@ -18,7 +18,7 @@ GroupPickerMenu::~GroupPickerMenu() {
 }
 
 void GroupPickerMenu::callback(UI::Builder &b) {
-    if (Input::keyHeldDuration["b"] == 1) MenuManager::changeMenu(MenuId::ProjectSettingsMenu);
+    if (MenuManager::backPressed()) MenuManager::changeMenu(MenuId::ProjectSettingsMenu);
 }
 
 void GroupPickerMenu::moveTo(const std::string &group) {
@@ -63,7 +63,7 @@ void GroupPickerMenu::build(UI::Builder &b) {
                                 .childDirection = UI::ChildDir::UpDown,
                                 .childGap = 10,
                                 .hAlign = UI::Align::Start,
-                            },
+                                .id = 0xF023},
                             [&] {
                                 button(b, "ui.groups.new", [this] {
                                     const std::string name = Unzip::sanitizeGroupName(Input::openSoftwareKeyboard(TranslationManager::getTranslation("ui.groups.enterName").c_str()));

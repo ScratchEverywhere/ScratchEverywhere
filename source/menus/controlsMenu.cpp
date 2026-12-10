@@ -85,7 +85,7 @@ void ControlsMenu::buildControls(UI::Builder &b) {
                   .childDirection = UI::ChildDir::UpDown,
                   .childGap = 20,
                   .hAlign = UI::Align::Start,
-              },
+                  .id = 0xF024},
               [&] {
                   for (const std::string &control : controls) {
                       std::string controllerControl;

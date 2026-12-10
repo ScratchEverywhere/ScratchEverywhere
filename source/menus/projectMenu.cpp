@@ -215,7 +215,7 @@ void ProjectMenu::goUp() {
 }
 
 void ProjectMenu::callback(UI::Builder &b) {
-    if (!currentFolder.empty() && !b.isEditingText() && Input::keyHeldDuration["b"] == 1) {
+    if (!currentFolder.empty() && !b.isEditingText() && MenuManager::backPressed()) {
         goUp();
         b.dirty = true;
     }
@@ -291,7 +291,7 @@ void ProjectMenu::buildProjects(UI::Builder &b) {
                .h = UI::Size::grow(),
                .childDirection = UI::ChildDir::Grid,
                .childGap = 20,
-               .padding = {8, 8, 12, 12},
+               .padding = UI::Padding::axis(4, 12),
                .hAlign = UI::Align::Center,
                .vAlign = UI::Align::Center,
                .id = 1},

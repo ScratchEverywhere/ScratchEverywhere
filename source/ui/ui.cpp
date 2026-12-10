@@ -120,7 +120,11 @@ uint16_t Builder::append(const Element &e) {
 
     const uint16_t id = pool->count++;
     Element &el = pool->elements[id];
-    const bool carryFade = el.hasShown && el.id == e.id && (e.id != 0 || el.style == e.style);
+    bool carryFade = el.hasShown && el.id == e.id;
+    if (carryFade && e.id == 0) {
+        const bool sameColor = el.color.r == e.color.r && el.color.g == e.color.g && el.color.b == e.color.b && el.color.a == e.color.a;
+        carryFade = e.style != StyleId::None && el.style == e.style && (!Theme::get(e.style).tint || sameColor);
+    }
     const Color prevColor = el.shownColor, prevBorder = el.shownBorder;
     const uint32_t prevAt = el.shownAtMs;
     el = e;
@@ -204,6 +208,7 @@ uint16_t Builder::text(const TextProps &props) {
     e.payloadId = pool->textCount;
     pool->textAnims[pool->textCount] = props.anim;
     pool->textBaseScale[pool->textCount] = props.scale * scale;
+    pool->textFont[pool->textCount] = static_cast<uint8_t>(fontId);
     pool->texts[pool->textCount++] = std::move(textObject);
 
     return leaf(e);
@@ -351,7 +356,19 @@ void Builder::measureText(Element &e) {
     if (e.parent == NONE) wrapWidth = pool->safeArea.w;
     else if (!(pool->elements[e.parent].flags & Flag::ScrollY)) wrapWidth = parentContentWidth(e);
 
-    if (wrapWidth > 0) text->setText(text->wrap(wrapWidth));
+    if (wrapWidth > 0) {
+        constexpr size_t MAX_WRAP_CACHE = 2048;
+        const std::string content = text->getText();
+        const std::string key = std::to_string(pool->textFont[e.payloadId]) + '|' + std::to_string(wrapWidth) + '|' + std::to_string(std::lround(text->getScale() * 1000.0f)) + '|' + content;
+        const auto cached = pool->wrapCache.find(key);
+        if (cached != pool->wrapCache.end()) {
+            text->setText(cached->second);
+        } else {
+            std::string wrapped = text->wrap(wrapWidth);
+            if (pool->wrapCache.size() >= MAX_WRAP_CACHE) pool->wrapCache.clear();
+            text->setText(pool->wrapCache.emplace(key, std::move(wrapped)).first->second);
+        }
+    }
 
     const std::vector<float> textSize = text->getSize();
 

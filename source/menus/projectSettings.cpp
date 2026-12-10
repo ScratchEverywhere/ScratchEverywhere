@@ -72,11 +72,13 @@ void ProjectSettingsMenu::info(UI::Builder &b, const std::string &text) {
     });
 }
 
+void ProjectSettingsMenu::goBack() {
+    if (editingDefaults) saveDefaults();
+    MenuManager::changeMenu(parent());
+}
+
 void ProjectSettingsMenu::callback(UI::Builder &b) {
-    if (Input::keyHeldDuration["b"] == 1) {
-        if (editingDefaults) saveDefaults();
-        MenuManager::changeMenu(MenuManager::lastMenu);
-    }
+    if (MenuManager::backPressed()) goBack();
 }
 
 void ProjectSettingsMenu::build(UI::Builder &b) {
@@ -124,6 +126,7 @@ void ProjectSettingsMenu::build(UI::Builder &b) {
               },
               [&] {
                   b.text({.translation = editingDefaults ? "ui.settings.projectDefaults" : "ui.menu.project", .scale = 1.15, .color = {255, 255, 255, 255}, .hAlign = UI::Align::Center});
+                  button(b, "ui.action.back", [this] { goBack(); });
 
                   b.element({
                                 .flags = UI::Flag::ScrollY,
@@ -132,7 +135,7 @@ void ProjectSettingsMenu::build(UI::Builder &b) {
                                 .childDirection = UI::ChildDir::UpDown,
                                 .childGap = 20,
                                 .hAlign = UI::Align::Start,
-                            },
+                                .id = 0xF022},
                             [&] {
                                 if (!editingDefaults) {
                                     b.element({

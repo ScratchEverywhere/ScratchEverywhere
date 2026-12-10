@@ -16,4 +16,5 @@ class SE_EXPORT GroupPickerMenu : public SettingsMenu {
     ~GroupPickerMenu() override;
     void build(UI::Builder &b) override;
     void callback(UI::Builder &b) override;
+    MenuId parent() const override { return MenuId::ProjectSettingsMenu; }
 };

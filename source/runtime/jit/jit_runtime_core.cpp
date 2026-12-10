@@ -88,7 +88,12 @@ const ListLayout &listLayout() {
         const char *capacity = *reinterpret_cast<const char *const *>(base + 2 * sizeof(void *));
         const char *second = begin + l.valueSize;
         const char *third = begin + 2 * l.valueSize;
-        l.ok = begin == reinterpret_cast<const char *>(probe.items.data()) && end == begin + 3 * l.valueSize && capacity == begin + 8 * l.valueSize &&
+        const bool pointerLayout = end == begin + 3 * l.valueSize && capacity == begin + 8 * l.valueSize;
+        const bool sizeLayout = reinterpret_cast<uintptr_t>(end) == 3 && reinterpret_cast<uintptr_t>(capacity) == 8;
+        l.sizeBased = !pointerLayout && sizeLayout;
+        while ((static_cast<BytecodeJitLir::Word>(1) << l.valueShift) < l.valueSize)
+            l.valueShift++;
+        l.ok = begin == reinterpret_cast<const char *>(probe.items.data()) && (pointerLayout || sizeLayout) && (static_cast<BytecodeJitLir::Word>(1) << l.valueShift) == l.valueSize &&
                static_cast<uint8_t>(begin[l.tag]) == l.numberTag && *reinterpret_cast<const double *>(begin + l.number) == 3.5 &&
                static_cast<uint8_t>(second[l.tag]) == l.numberTag && *reinterpret_cast<const double *>(second + l.number) == -1.25 &&
                static_cast<uint8_t>(third[l.tag]) == l.booleanTag && *reinterpret_cast<const bool *>(third + l.number) == true && l.typedFlags != 0;
@@ -245,6 +250,11 @@ void loadFrame(Context *ctx, const EntryDescriptor &entry) {
     }
 
     ctx->warp = thread.withoutScreenRefresh ? 1 : 0;
+}
+
+BytecodeJitLir::Word LIR_FUNC jitDeclineEntry(Context *ctx, BytecodeJitLir::Word) {
+    ctx->thread->jitSuppressOnce = true;
+    return static_cast<BytecodeJitLir::Word>(BytecodeJit::Result::Interpret);
 }
 
 BytecodeJitLir::Word LIR_FUNC jitEnter(Context *ctx, BytecodeJitLir::Word entryId) {

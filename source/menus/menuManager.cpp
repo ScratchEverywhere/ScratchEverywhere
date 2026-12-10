@@ -1,10 +1,12 @@
 #include "menuManager.hpp"
 #include "ingameMenu.hpp"
+#include "input.hpp"
 #include "inputHandler.hpp"
 #include "keyboard.hpp"
 #include "languageMenu.hpp"
 #include "loadingMenu.hpp"
 #include "mainMenu.hpp"
+#include "newsMenu.hpp"
 #include "pauseMenu.hpp"
 #include "projectMenu.hpp"
 #include "projectSettings.hpp"
@@ -14,8 +16,10 @@
 #include "settingsMenu.hpp"
 #include "theme.hpp"
 #include "types.hpp"
+#include <algorithm>
 #include <audio.hpp>
 #include <audiostack.hpp>
+#include <cmath>
 #include <cstdio>
 #include <downloader.hpp>
 #include <filesystem.hpp>
@@ -23,6 +27,7 @@
 #include <memory>
 #include <os.hpp>
 #include <seasonal.hpp>
+#include <timer.hpp>
 #include <unzip.hpp>
 
 bool MenuManager::isProjectLoaded = false;
@@ -46,6 +51,86 @@ static const std::string defaultMusicPath = "gfx/menu/mm_splash.ogg";
 #define SE_SEASONAL_MUSIC
 static const std::string seasonalMusicUrl = "https://odysea.us.to/assets/audio/se_mm_seasonal.ogg";
 #endif
+
+constexpr uint32_t slideMs = 350;
+constexpr uint16_t stageScrollId = 0xF001;
+constexpr float menuBarHeight = 50;
+
+static struct {
+    enum class Kind : uint8_t { Vertical,
+                                Horizontal,
+                                Sheet };
+    bool active = false;
+    bool started = false;
+    Kind kind = Kind::Vertical;
+    MenuId first = MenuId::None;
+    MenuId second = MenuId::None;
+    bool forwards = false;
+    Timer timer{false};
+} slide;
+
+bool MenuManager::backPressed() {
+    return Input::keyHeldDuration["b"] == 1 || Input::keyHeldDuration["escape"] == 1;
+}
+
+static Menu *loaded(MenuId id) {
+    const auto it = MenuManager::loadedMenus.find(id);
+    return it == MenuManager::loadedMenus.end() ? nullptr : it->second.get();
+}
+
+static MenuId rootOf(MenuId id) {
+    for (int depth = 0; depth < 8; depth++) {
+        const Menu *menu = loaded(id);
+        if (!menu) return depth == 0 ? MenuId::None : id;
+        const MenuId parent = menu->parent();
+        if (parent == MenuId::None) return id;
+        id = parent;
+    }
+    return id;
+}
+
+static bool isTab(MenuId id) {
+    return id == MenuId::MainMenu || id == MenuId::ProjectMenu || id == MenuId::GlobalSettingsMenu;
+}
+
+static MenuId lastPageOfTab[4] = {};
+
+static void startSlide(MenuId from, MenuId to) {
+    slide.active = false;
+    const Menu *fromMenu = loaded(from), *toMenu = loaded(to);
+    if (!fromMenu || !toMenu) return;
+
+    MenuId child = MenuId::None, base = MenuId::None;
+    bool opening = false;
+    Presentation presentation = Presentation::None;
+    if (fromMenu->parent() == to) {
+        child = from, base = to, presentation = fromMenu->presentation();
+    } else if (toMenu->parent() == from) {
+        child = to, base = from, opening = true, presentation = toMenu->presentation();
+    }
+
+    if (presentation == Presentation::Sheet) {
+        slide.kind = decltype(slide.kind)::Sheet;
+        slide.first = base;
+        slide.second = child;
+        slide.forwards = opening;
+    } else if (presentation == Presentation::Push) {
+        slide.kind = decltype(slide.kind)::Vertical;
+        slide.first = base;
+        slide.second = child;
+        slide.forwards = opening;
+    } else if (child == MenuId::None && MenuManager::canChangeTabs) {
+        const MenuId fromTab = rootOf(from), toTab = rootOf(to);
+        if (!isTab(fromTab) || !isTab(toTab) || fromTab == toTab) return;
+        slide.kind = decltype(slide.kind)::Horizontal;
+        slide.forwards = fromTab < toTab;
+        slide.first = slide.forwards ? from : to;
+        slide.second = slide.forwards ? to : from;
+    } else return;
+
+    slide.active = true;
+    slide.started = false;
+}
 
 static std::string musicPath = defaultMusicPath;
 static bool musicOnDisk = false;
@@ -213,6 +298,14 @@ void MenuManager::changeMenu(MenuId id) {
             loadedMenus[id] = std::make_unique<LoadingMenu>();
             break;
         }
+        case MenuId::NewsPostMenu: {
+            loadedMenus[id] = std::make_unique<NewsPostMenu>();
+            break;
+        }
+        case MenuId::NewsMenu: {
+            loadedMenus[id] = std::make_unique<NewsMenu>();
+            break;
+        }
         case MenuId::SafeAreaMenu: {
             loadedMenus[id] = std::make_unique<SafeAreaMenu>();
             break;
@@ -223,15 +316,117 @@ void MenuManager::changeMenu(MenuId id) {
         }
         }
     }
+    startSlide(lastMenu, id);
     currentMenu = id;
     builder.resetFocus();
     builder.dirty = true;
+}
+
+void MenuManager::switchTab(MenuId tab) {
+    const MenuId fromTab = activeTab();
+    if (fromTab == tab) {
+        lastPageOfTab[static_cast<size_t>(tab)] = MenuId::None;
+        if (currentMenu != tab) changeMenu(tab);
+        return;
+    }
+
+    if (isTab(fromTab)) lastPageOfTab[static_cast<size_t>(fromTab)] = currentMenu;
+
+    MenuId target = tab;
+    const MenuId remembered = lastPageOfTab[static_cast<size_t>(tab)];
+    if (remembered != MenuId::None && loaded(remembered) && rootOf(remembered) == tab) target = remembered;
+    changeMenu(target);
 }
 
 void MenuManager::unloadMenu(MenuId id) {
     if (loadedMenus.find(id) != loadedMenus.end()) {
         loadedMenus.erase(id);
     }
+}
+
+static void buildSlidePage(UI::Builder &b, MenuId id, UI::Size width, int height, const UI::Color &color = {0, 0, 0, 0}) {
+    b.element({.w = width, .h = UI::Size::fixed(height), .childDirection = UI::ChildDir::UpDown, .color = color}, [&] {
+        if (Menu *menu = loaded(id)) menu->build(b);
+    });
+}
+
+static void buildSlideStage(UI::Builder &b) {
+    const int pageHeight = static_cast<int>(b.safeHeight() - (MenuManager::canChangeTabs ? menuBarHeight : 0));
+    const int pageWidth = static_cast<int>(b.safeWidth());
+
+    if (slide.kind == decltype(slide.kind)::Sheet) {
+        const UI::Rect &safe = MenuManager::elements->safeArea;
+        b.element({.w = UI::Size::grow(), .h = UI::Size::grow(), .childDirection = UI::ChildDir::UpDown}, [&] {
+            buildSlidePage(b, slide.first, UI::Size::grow(), pageHeight);
+            b.element({.flags = UI::Flag::Floating | UI::Flag::ScrollY,
+                       .w = UI::Size::fixed(pageWidth),
+                       .h = UI::Size::fixed(pageHeight),
+                       .x = static_cast<int16_t>(std::lround(safe.x / b.scale)),
+                       .y = static_cast<int16_t>(std::lround(safe.y / b.scale)),
+                       .id = stageScrollId},
+                      [&] {
+                          buildSlidePage(b, slide.second, UI::Size::fixed(pageWidth), pageHeight, {118, 75, 114, 255});
+                      });
+        });
+        return;
+    }
+
+    const bool horizontal = slide.kind == decltype(slide.kind)::Horizontal;
+    const UI::Size width = horizontal ? UI::Size::fixed(pageWidth) : UI::Size::grow();
+    b.element({.flags = UI::Flag::ScrollY,
+               .w = UI::Size::grow(),
+               .h = UI::Size::grow(),
+               .childDirection = horizontal ? UI::ChildDir::LeftRight : UI::ChildDir::UpDown,
+               .id = stageScrollId},
+              [&] {
+                  buildSlidePage(b, slide.first, width, pageHeight);
+                  buildSlidePage(b, slide.second, width, pageHeight);
+              });
+}
+
+static float stagePageWidth() {
+    const UI::Pool &pool = *MenuManager::elements;
+    for (uint16_t i = 0; i < pool.count; i++) {
+        const UI::Element &e = pool.elements[i];
+        if ((e.flags & UI::Flag::ScrollY) && e.id == stageScrollId && e.firstChild != UI::NONE) return pool.elements[e.firstChild].rect.w;
+    }
+    return pool.safeArea.w;
+}
+
+static void animateSlide() {
+    if (!slide.started) {
+        slide.started = true;
+        slide.timer.start();
+    }
+    const float t = std::min(1.0f, static_cast<float>(slide.timer.getTimeMs()) / slideMs);
+    const float eased = t * t * (3.0f - 2.0f * t);
+    const float progress = slide.forwards ? eased : 1.0f - eased;
+    if (UI::ScrollState *state = MenuManager::elements->findOrCreateScroll(stageScrollId)) {
+        switch (slide.kind) {
+        case decltype(slide.kind)::Horizontal:
+            state->x = static_cast<int16_t>(std::lround(progress * stagePageWidth()));
+            state->y = 0;
+            break;
+        case decltype(slide.kind)::Vertical:
+            state->x = 0;
+            state->y = static_cast<int16_t>(std::lround(progress * (state->extentH / 2.0f)));
+            break;
+        case decltype(slide.kind)::Sheet:
+            state->x = 0;
+            state->y = static_cast<int16_t>(-std::lround((1.0f - progress) * state->extentH));
+            break;
+        }
+        MenuManager::elements->resolveScroll();
+    }
+    if (t >= 1.0f) {
+        slide.active = false;
+        MenuManager::builder.dirty = true;
+    }
+}
+
+MenuId MenuManager::activeTab() {
+    const MenuId root = rootOf(currentMenu);
+    return root == MenuId::None ? currentMenu : root;
 }
 
 void MenuManager::render() {
@@ -270,7 +465,8 @@ void MenuManager::render() {
                                                     .color = {118, 75, 114, 255},
                                                 },
                                                 [&] {
-                                                    menu->build(builder);
+                                                    if (slide.active) buildSlideStage(builder);
+                                                    else menu->build(builder);
                                                 });
                                 if (canChangeTabs)
                                     buildMenuBar(builder);
@@ -284,19 +480,21 @@ void MenuManager::render() {
         builder.layout();
     }
     menu->callback(builder);
+    if (slide.active) animateSlide();
 
     constexpr int tabCount = 3;
 
     if (canChangeTabs && !builder.isEditingText()) {
         const bool tabPressed = !Keyboard::isOpen() && Input::keyHeldDuration["tab"] == 1;
         const bool shiftHeld = Input::keyHeldDuration["shift"] > 0;
+        const uint8_t tab = static_cast<uint8_t>(activeTab());
         if (Input::keyHeldDuration["r"] == 1 || (tabPressed && !shiftHeld))
-            changeMenu(static_cast<MenuId>((static_cast<uint8_t>(currentMenu) % tabCount) + 1));
+            switchTab(static_cast<MenuId>((tab % tabCount) + 1));
         else if (Input::keyHeldDuration["l"] == 1 || (tabPressed && shiftHeld))
-            changeMenu(static_cast<MenuId>(((static_cast<uint8_t>(currentMenu) + 1) % tabCount) + 1));
+            switchTab(static_cast<MenuId>(((tab + 1) % tabCount) + 1));
     }
 
-    builder.input();
+    if (!slide.active) builder.input();
     UI::Painter::render(elements.get());
 
     static bool oldCanChangeTabs = false;
@@ -328,7 +526,7 @@ void MenuManager::buildMenuBar(UI::Builder &b) {
               },
               [&] {
                   auto tab = [&](const std::string &imagePath, MenuId menu, std::function<void()> onClickFn) -> void {
-                      const bool pressed = currentMenu == menu;
+                      const bool pressed = activeTab() == menu;
                       const uint8_t flags = (pressed || b.isNavMode()) ? 0 : UI::Flag::Focusable;
 
                       b.element({
@@ -375,13 +573,13 @@ void MenuManager::buildMenuBar(UI::Builder &b) {
                   tooltip(UI::InputHandler::Tooltip::l());
 
                   tab("gfx/menu/home.svg", MenuId::MainMenu, []() {
-                      MenuManager::changeMenu(MenuId::MainMenu);
+                      MenuManager::switchTab(MenuId::MainMenu);
                   });
                   tab("gfx/menu/projects.svg", MenuId::ProjectMenu, []() {
-                      MenuManager::changeMenu(MenuId::ProjectMenu);
+                      MenuManager::switchTab(MenuId::ProjectMenu);
                   });
                   tab("gfx/menu/settings.svg", MenuId::GlobalSettingsMenu, []() {
-                      MenuManager::changeMenu(MenuId::GlobalSettingsMenu);
+                      MenuManager::switchTab(MenuId::GlobalSettingsMenu);
                   });
 
                   tooltip(UI::InputHandler::Tooltip::r());

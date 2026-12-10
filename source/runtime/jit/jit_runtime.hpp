@@ -29,6 +29,8 @@ namespace BytecodeJitInternal::Runtime {
 
 struct ListLayout {
     bool ok = false;
+    bool sizeBased = false;
+    int valueShift = 0;
     BytecodeJitLir::Word items = 0;
     BytecodeJitLir::Word valueSize = 0;
     BytecodeJitLir::Word tag = 0, flags = 0, number = 0;
@@ -176,6 +178,7 @@ void refreshDepthLimit(Context *ctx);
 void refreshSave(Context *ctx);
 void loadFrame(Context *ctx, const EntryDescriptor &entry);
 BytecodeJitLir::Word LIR_FUNC jitEnter(Context *ctx, BytecodeJitLir::Word entryId);
+BytecodeJitLir::Word LIR_FUNC jitDeclineEntry(Context *ctx, BytecodeJitLir::Word entryId);
 void syncStacks(Context *ctx, const ExitDescriptor *state);
 void commitVariables(Context *ctx, bool keepStrings = false);
 void materializeLazyFrames(Context *ctx);

@@ -9,6 +9,10 @@ LanguageMenu::LanguageMenu() {
 LanguageMenu::~LanguageMenu() {
 }
 
+void LanguageMenu::callback(UI::Builder &b) {
+    if (MenuManager::canChangeTabs && MenuManager::backPressed()) MenuManager::changeMenu(MenuId::GlobalSettingsMenu);
+}
+
 void LanguageMenu::build(UI::Builder &b) {
     b.element({
                   .w = UI::Size::grow(),
@@ -20,6 +24,7 @@ void LanguageMenu::build(UI::Builder &b) {
               },
               [&] {
                   b.text({.translation = "ui.settings.language", .scale = 1.15, .color = {255, 255, 255, 255}, .hAlign = UI::Align::Center});
+                  if (MenuManager::canChangeTabs) button(b, "ui.action.back", [] { MenuManager::changeMenu(MenuId::GlobalSettingsMenu); });
 
                   b.element({
                                 .flags = UI::Flag::ScrollY,
@@ -28,7 +33,7 @@ void LanguageMenu::build(UI::Builder &b) {
                                 .childDirection = UI::ChildDir::UpDown,
                                 .childGap = 20,
                                 .hAlign = UI::Align::Start,
-                            },
+                                .id = 0xF021},
                             [&] {
                                 for (auto &lang : languages) {
                                     button(b, lang.name, [&] {

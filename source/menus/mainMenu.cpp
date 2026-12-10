@@ -1,8 +1,10 @@
 #include "mainMenu.hpp"
-#include "projectTile.hpp"
 #include "filesystem.hpp"
 #include "menuManager.hpp"
+#include "news.hpp"
+#include "newsMenu.hpp"
 #include "os.hpp"
+#include "projectTile.hpp"
 #include "settings.hpp"
 #include "types.hpp"
 #include <translation.hpp>
@@ -35,15 +37,22 @@ static std::string getVersion() {
 }
 
 MainMenu::MainMenu() : splash(TranslationManager::getSplashText()), version(getVersion()) {
+    for (const auto &name : SettingsManager::getRecentProjects()) {
+        if (name.size() > 4 && FileSystem::fileExists(OS::getScratchFolderLocation() + name)) recentProjects.push_back({name, Unzip::findProjectIcon(name)});
+        if (recentProjects.size() >= 3) break;
+    }
     MenuManager::canChangeTabs = true;
+    News::refresh();
+}
+
+void MainMenu::callback(UI::Builder &b) {
+    if (News::tick()) b.dirty = true;
 }
 
 MainMenu::~MainMenu() {
 }
 
 void MainMenu::build(UI::Builder &b) {
-
-    // the svg logo takes really long to decode, so lower end devices get png version
 #if defined(__NDS__) || defined(__PSP__) || defined(GAMECUBE) || defined(__3DS__)
     const std::string logoPath = "gfx/menu/logo.png";
 #else
@@ -59,8 +68,10 @@ void MainMenu::build(UI::Builder &b) {
                   .padding = UI::Padding::all(20),
                   .hAlign = UI::Align::Center,
                   .vAlign = UI::Align::Center,
+                  .id = 0xF010,
               },
               [&] {
+                  NewsUI::updateBanner(b);
                   b.element({.padding = {24, 24, 0, 10}, .hAlign = UI::Align::Center}, [&] {
                       b.image({
                           .imagePath = logoPath,
@@ -79,12 +90,7 @@ void MainMenu::build(UI::Builder &b) {
                       });
                   });
 
-                  std::vector<std::string> recent;
-                  for (const auto &name : SettingsManager::getRecentProjects()) {
-                      if (name.size() > 4 && FileSystem::fileExists(OS::getScratchFolderLocation() + name)) recent.push_back(name);
-                      if (recent.size() >= 3) break;
-                  }
-                  if (!recent.empty()) {
+                  if (!recentProjects.empty()) {
                       b.text({.translation = "ui.menu.recentlyPlayed", .fontId = 0, .scale = 0.9f, .color = {255, 255, 255, 255}, .hAlign = UI::Align::Center});
                       b.element({.flags = UI::Flag::EqualRowHeight,
                                  .w = UI::Size::grow(),
@@ -95,10 +101,12 @@ void MainMenu::build(UI::Builder &b) {
                                  .hAlign = UI::Align::Center,
                                  .vAlign = UI::Align::Center},
                                 [&] {
-                                    for (const auto &project : recent) {
+                                    for (const auto &entry : recentProjects) {
+                                        const std::string project = entry.first;
+                                        const auto &iconPath = entry.second;
                                         const size_t slash = project.find_last_of('/');
                                         const std::string shown = project.substr(slash == std::string::npos ? 0 : slash + 1);
-                                        ProjectTile::build(b, shown.substr(0, shown.size() - 4), Unzip::findProjectIcon(project), [project] {
+                                        ProjectTile::build(b, shown.substr(0, shown.size() - 4), iconPath, [project] {
                                             SettingsManager::addRecentProject(project);
                                             Unzip::filePath = OS::getScratchFolderLocation() + project;
                                             MenuManager::projectPendingLoad = true;
@@ -107,6 +115,13 @@ void MainMenu::build(UI::Builder &b) {
                                 });
                   }
               });
+    if (!News::items().empty()) {
+        b.element({.w = UI::Size::grow(), .hAlign = UI::Align::Center}, [&] {
+            NewsUI::chevronButton(b, true, TranslationManager::getTranslation("ui.menu.news"), [] {
+                MenuManager::changeMenu(MenuId::NewsMenu);
+            });
+        });
+    }
     b.element({.padding = UI::Padding::axis(10, 3), .hAlign = UI::Align::End}, [&] {
         b.text({.text = version, .fontId = 1, .scale = 0.75, .color = {255, 255, 255, 255}, .hAlign = UI::Align::End});
     });

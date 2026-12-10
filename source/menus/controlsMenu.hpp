@@ -17,4 +17,5 @@ class SE_EXPORT ControlsMenu : public SettingsMenu {
 
     void build(UI::Builder &b) override;
     void callback(UI::Builder &b) override;
+    MenuId parent() const override { return MenuId::ProjectSettingsMenu; }
 };
