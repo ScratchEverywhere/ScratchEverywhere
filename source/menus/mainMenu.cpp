@@ -101,7 +101,9 @@ void MainMenu::build(UI::Builder &b) {
                                  .hAlign = UI::Align::Center,
                                  .vAlign = UI::Align::Center},
                                 [&] {
-                                    for (const auto &[project, iconPath] : recentProjects) {
+                                    for (const auto &entry : recentProjects) {
+                                        const std::string project = entry.first;
+                                        const auto &iconPath = entry.second;
                                         const size_t slash = project.find_last_of('/');
                                         const std::string shown = project.substr(slash == std::string::npos ? 0 : slash + 1);
                                         ProjectTile::build(b, shown.substr(0, shown.size() - 4), iconPath, [project] {
