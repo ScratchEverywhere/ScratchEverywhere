@@ -29,10 +29,15 @@ void LIR_FUNC jitListItem(Context *ctx, const ListOpDescriptor *op) {
         const size_t position = listPosition(ctx->slots[ctx->code->slotValues + op->indexPosition], list->items.size());
         if (position < list->items.size()) source = &list->items[position];
     }
+    ctx->tempHigh = std::max(ctx->tempHigh, op->indexPosition + 1);
+    if (source->isRealNumber()) {
+        ctx->slots[ctx->code->slotValues + op->indexPosition] = source->numberRaw();
+        tempLazy[op->indexPosition] = 1;
+        return;
+    }
     item = *source;
     ctx->slots[ctx->code->slotValues + op->indexPosition] = item.numberRaw();
     tempLazy[op->indexPosition] = 0;
-    ctx->tempHigh = std::max(ctx->tempHigh, op->indexPosition + 1);
 }
 
 void LIR_FUNC jitListReplaceAny(Context *ctx, const ListOpDescriptor *op) {
