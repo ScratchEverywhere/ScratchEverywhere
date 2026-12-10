@@ -69,3 +69,6 @@ std::string OS::getUsername() {
     nn::act::GetMiiName(miiName);
     return std::string(miiName, miiName + sizeof(miiName) / sizeof(miiName[0]));
 }
+bool OS::getMemoryStats(MemoryStats &) {
+    return false;
+}

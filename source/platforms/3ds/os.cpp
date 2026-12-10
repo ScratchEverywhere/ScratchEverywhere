@@ -117,3 +117,7 @@ std::string OS::getUsername() {
         return username;
     }
 }
+
+bool OS::getMemoryStats(MemoryStats &) {
+    return false;
+}

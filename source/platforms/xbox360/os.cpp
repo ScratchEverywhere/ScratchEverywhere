@@ -110,3 +110,7 @@ extern "C" int mbedtls_hardware_poll(void *data, unsigned char *output, size_t l
     if (olen) *olen = len;
     return 0;
 }
+
+bool OS::getMemoryStats(MemoryStats &) {
+    return false;
+}

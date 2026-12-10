@@ -1,4 +1,5 @@
 #pragma once
+#include <cstddef>
 #include <se_export.hpp>
 #include <settings.hpp>
 #include <string>
@@ -116,6 +117,17 @@ SE_EXPORT void deInitWifi();
  * Gets the device's nickname, or the user's custom username if set.
  */
 SE_EXPORT std::string getUsername();
+
+struct MemoryStats {
+    size_t totalBytes = 0;       // total bytes we can use (system RAM, heap size, etc.)
+    size_t availableBytes = 0;   // available memory
+    size_t processBytes = 0;     // used bytes by the entire app (all threads)
+    size_t largestFreeBlock = 0; // largest single allocation that would succeed (fragmentation)
+    size_t secondaryTotal = 0;   // separate pool such as 3DS linear memory (0 if none)
+    size_t secondaryAvailable = 0;
+};
+
+SE_EXPORT bool getMemoryStats(MemoryStats &out);
 } // namespace OS
 
 #ifdef __XBOX__

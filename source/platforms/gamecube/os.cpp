@@ -65,3 +65,6 @@ void OS::deInitWifi() {
 std::string OS::getUsername() {
     return "Player";
 }
+bool OS::getMemoryStats(MemoryStats &) {
+    return false;
+}

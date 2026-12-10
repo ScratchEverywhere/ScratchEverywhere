@@ -205,3 +205,7 @@ extern "C" FILE *xbox_fopen(const char *filename, const char *mode) {
     }
     return fopen(fixed_filename, mode);
 }
+
+bool OS::getMemoryStats(MemoryStats &) {
+    return false;
+}

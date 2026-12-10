@@ -2,6 +2,7 @@
 #include "audiostack.hpp"
 #include "blockExecutor.hpp"
 #include "bytecode_executor.hpp"
+#include <memory_monitor.hpp>
 #include "bytecode_jit.hpp"
 #include "collision.hpp"
 #include "discord.hpp"
@@ -130,6 +131,7 @@ bool Scratch::initializeRuntime() {
     // Logging is already cleared on boot in OS::init on the Xbox.
     Log::deleteLogFile();
 #endif
+    MemoryMonitor::logStats("startup");
     TranslationManager::loadLanguage();
 #ifndef LIBRETRO
     if (!Render::init()) {
