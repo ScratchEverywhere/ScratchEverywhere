@@ -412,7 +412,7 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
         {
             static const bool disabled = !nativeFrames || std::getenv("SE_JIT_NOFASTCALL") != nullptr;
             const std::vector<AbsValue> &values = state_.values;
-            call.nativeChecks = !disabled && call.leanKinds && call.values <= 16 && call.numbers <= 16 && call.booleans <= 16;
+            call.nativeChecks = !disabled && call.leanKinds && call.values <= 40 && call.numbers <= 16 && call.booleans <= 16;
             for (const CallCheck &check : call.checks) {
                 if (check.kind == ValueEntry::Argument && check.constant >= Runtime::maxTypedArguments) call.nativeChecks = false;
                 if (check.kind == ValueEntry::VarValue && check.constant >= code_.promoted.size()) call.nativeChecks = false;
