@@ -1,4 +1,5 @@
 #include <fat.h>
+#include <malloc.h>
 #include <ogc/consol.h>
 #include <ogc/exi.h>
 #include <ogc/system.h>
@@ -65,6 +66,17 @@ void OS::deInitWifi() {
 std::string OS::getUsername() {
     return "Player";
 }
-bool OS::getMemoryStats(MemoryStats &) {
-    return false;
+bool OS::getMemoryStats(MemoryStats &out) {
+    const size_t arenaLo = reinterpret_cast<size_t>(SYS_GetArena1Lo());
+    const size_t arenaHi = reinterpret_cast<size_t>(SYS_GetArena1Hi());
+    if (arenaHi < arenaLo) return false;
+    size_t remaining = arenaHi - arenaLo;
+    struct mallinfo mi = mallinfo();
+    MemoryStats s;
+    s.processBytes = static_cast<size_t>(mi.uordblks);
+    s.availableBytes = remaining + static_cast<size_t>(mi.fordblks);
+    s.totalBytes = s.processBytes + s.availableBytes;
+    s.largestFreeBlock = remaining;
+    out = s;
+    return true;
 }

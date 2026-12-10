@@ -1,6 +1,7 @@
 #include <fat.h>
 #include <gccore.h>
 #include <log.hpp>
+#include <malloc.h>
 #include <network.h>
 #include <ogc/conf.h>
 #include <os.hpp>
@@ -96,6 +97,22 @@ std::string OS::getUsername() {
     return "Player";
 }
 
-bool OS::getMemoryStats(MemoryStats &) {
-    return false;
+bool OS::getMemoryStats(MemoryStats &out) {
+    const size_t arenaLo = reinterpret_cast<size_t>(SYS_GetArena1Lo());
+    const size_t arenaHi = reinterpret_cast<size_t>(SYS_GetArena1Hi());
+    if (arenaHi < arenaLo) return false;
+    size_t remaining = arenaHi - arenaLo;
+#ifdef WII
+    const size_t arena2Lo = reinterpret_cast<size_t>(SYS_GetArena2Lo());
+    const size_t arena2Hi = reinterpret_cast<size_t>(SYS_GetArena2Hi());
+    if (arena2Hi > arena2Lo) remaining += arena2Hi - arena2Lo;
+#endif
+    struct mallinfo mi = mallinfo();
+    MemoryStats s;
+    s.processBytes = static_cast<size_t>(mi.uordblks);
+    s.availableBytes = remaining + static_cast<size_t>(mi.fordblks);
+    s.totalBytes = s.processBytes + s.availableBytes;
+    s.largestFreeBlock = remaining;
+    out = s;
+    return true;
 }

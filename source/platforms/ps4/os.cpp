@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <stddef.h>
 
 #if defined(ENABLE_DOWNLOAD) || defined(ENABLE_CLOUDVARS)
@@ -91,6 +92,14 @@ std::string OS::getUsername() {
     return "Player";
 }
 
-bool OS::getMemoryStats(MemoryStats &) {
-    return false;
+bool OS::getMemoryStats(MemoryStats &out) {
+    size_t available = 0;
+    if (sceKernelAvailableFlexibleMemorySize(&available) != 0) return false;
+    static size_t baseline = 0;
+    baseline = std::max(baseline, available);
+    MemoryStats s;
+    s.totalBytes = baseline;
+    s.availableBytes = available;
+    out = s;
+    return true;
 }

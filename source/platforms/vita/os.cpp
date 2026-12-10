@@ -1,7 +1,10 @@
+#include <algorithm>
 #include <log.hpp>
+#include <malloc.h>
 #include <os.hpp>
 #include <psp2/apputil.h>
 #include <psp2/io/fcntl.h>
+#include <psp2/kernel/sysmem.h>
 #include <psp2/net/http.h>
 #include <psp2/net/net.h>
 #include <psp2/net/netctl.h>
@@ -109,6 +112,23 @@ std::string OS::getUsername() {
     return "Player";
 }
 
-bool OS::getMemoryStats(MemoryStats &) {
-    return false;
+extern unsigned int _newlib_heap_size_user __attribute__((weak));
+bool OS::getMemoryStats(MemoryStats &out) {
+    const size_t heapSize = (&_newlib_heap_size_user != nullptr) ? _newlib_heap_size_user : 128 * 1024 * 1024;
+    struct mallinfo mi = mallinfo();
+    MemoryStats s;
+    s.totalBytes = heapSize;
+    s.processBytes = static_cast<size_t>(mi.uordblks);
+    s.availableBytes = heapSize > s.processBytes ? heapSize - s.processBytes : 0;
+
+    SceKernelFreeMemorySizeInfo info;
+    info.size = sizeof(info);
+    if (sceKernelGetFreeMemorySize(&info) >= 0 && info.size_cdram >= 0) {
+        static size_t cdramBaseline = 0;
+        cdramBaseline = std::max(cdramBaseline, static_cast<size_t>(info.size_cdram));
+        s.secondaryTotal = cdramBaseline;
+        s.secondaryAvailable = static_cast<size_t>(info.size_cdram);
+    }
+    out = s;
+    return true;
 }

@@ -4,13 +4,14 @@
 #include <os.hpp>
 
 #if defined(_WIN32) || defined(_WIN64)
+#include <windows.h>
+
 #include <direct.h>
 #include <io.h>
 #include <lmcons.h>
 #include <psapi.h>
 #include <shlobj.h>
 #include <shlwapi.h>
-#include <windows.h>
 #else
 #include <dirent.h>
 #include <pwd.h>

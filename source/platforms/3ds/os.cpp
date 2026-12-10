@@ -118,6 +118,21 @@ std::string OS::getUsername() {
     }
 }
 
-bool OS::getMemoryStats(MemoryStats &) {
-    return false;
+extern "C" u32 __ctru_heap_size;
+extern "C" u32 __ctru_linear_heap_size;
+bool OS::getMemoryStats(MemoryStats &out) {
+    const u32 heapSize = envGetHeapSize();
+    if (heapSize == 0) return false;
+    struct mallinfo mi = mallinfo();
+    MemoryStats s;
+    s.totalBytes = heapSize;
+    s.processBytes = static_cast<size_t>(mi.uordblks);
+    s.availableBytes = s.totalBytes > s.processBytes ? s.totalBytes - s.processBytes : 0;
+    const u32 linearSize = envGetLinearHeapSize();
+    if (linearSize != 0) {
+        s.secondaryTotal = linearSize;
+        s.secondaryAvailable = linearSpaceFree();
+    }
+    out = s;
+    return true;
 }

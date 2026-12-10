@@ -117,6 +117,15 @@ std::string OS::getUsername() {
     return "Player";
 }
 
-bool OS::getMemoryStats(MemoryStats &) {
-    return false;
+bool OS::getMemoryStats(MemoryStats &out) {
+    u64 total = 0, used = 0;
+    if (R_FAILED(svcGetInfo(&total, InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0))) return false;
+    if (R_FAILED(svcGetInfo(&used, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0))) return false;
+    if (total == 0) return false;
+    MemoryStats s;
+    s.totalBytes = static_cast<size_t>(total);
+    s.processBytes = static_cast<size_t>(used);
+    s.availableBytes = used < total ? static_cast<size_t>(total - used) : 0;
+    out = s;
+    return true;
 }

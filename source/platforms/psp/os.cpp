@@ -169,6 +169,7 @@ std::string OS::getUsername() {
     return "Player";
 }
 
+// TODO: not implemented yet.
 bool OS::getMemoryStats(MemoryStats &) {
     return false;
 }
