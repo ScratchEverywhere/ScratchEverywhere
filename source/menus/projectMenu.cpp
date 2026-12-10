@@ -291,7 +291,7 @@ void ProjectMenu::buildProjects(UI::Builder &b) {
                .h = UI::Size::grow(),
                .childDirection = UI::ChildDir::Grid,
                .childGap = 20,
-               .padding = {8, 8, 12, 12},
+               .padding = UI::Padding::axis(4, 12),
                .hAlign = UI::Align::Center,
                .vAlign = UI::Align::Center,
                .id = 1},
