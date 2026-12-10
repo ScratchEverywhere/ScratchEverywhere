@@ -100,5 +100,7 @@
   "ui.sort.smallest": "Najmniejsze",
   "ui.settings.svg": "Wysoka jakość SVG",
   "ui.settings.seasonal": "Funkcje sezonalne",
-  "ui.menu.recentlyPlayed": "Niedawno grane"
+  "ui.menu.recentlyPlayed": "Niedawno grane",
+  "ui.news.loading": "Ładowanie...",
+  "ui.menu.updateAvailable": "Aktualizacja dostępna:"
 }
