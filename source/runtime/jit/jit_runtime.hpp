@@ -87,6 +87,14 @@ inline size_t listPosition(double index, size_t size) {
     return static_cast<size_t>(position);
 }
 
+inline const Value *listItemValue(const BytecodeThread &thread, uint32_t list, double index) {
+    static const Value empty;
+    const List *source = listAt(thread, list);
+    if (source == nullptr || source->items.empty()) return &empty;
+    const size_t position = listPosition(index, source->items.size());
+    return position < source->items.size() ? &source->items[position] : &empty;
+}
+
 inline double fromBits(int64_t bits) {
     double d;
     std::memcpy(&d, &bits, sizeof d);
@@ -124,6 +132,8 @@ inline Value materializeEntry(Context *ctx, const ValueEntry &entry, uint32_t po
     case ValueEntry::Temp:
         if (tempLazy[position] == 1) return Value(ctx->slots[ctx->code->slotValues + position]);
         return temps[position];
+    case ValueEntry::ListItem:
+        return *listItemValue(*ctx->thread, entry.constant, ctx->slots[ctx->code->slotValues + position]);
     case ValueEntry::Boolean: {
         const double d = ctx->slots[ctx->code->slotValues + position];
         return Value(bitsOf(d) != 0);

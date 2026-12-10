@@ -121,6 +121,8 @@ static const Value *entryValue(Context *ctx, const ValueEntry &entry, uint32_t p
         return &ctx->chunk->constants[entry.constant];
     case ValueEntry::Temp:
         return tempLazy[position] == 0 ? &temps[position] : nullptr;
+    case ValueEntry::ListItem:
+        return listItemValue(*ctx->thread, entry.constant, ctx->slots[ctx->code->slotValues + position]);
     case ValueEntry::VarValue: {
         const uint32_t k = entry.constant;
         const int64_t kind = ctx->dirty[k];

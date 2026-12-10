@@ -301,7 +301,7 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
                                                                                                                                                : BytecodeCompareKind::Greater;
         BytecodeAbstractState s;
         analysis_.stateBefore(pc, s);
-        const bool bothNumeric = s.values.size() >= 2 && Planner::numericLike(s.values[s.values.size() - 1]) && Planner::numericLike(s.values[s.values.size() - 2]) && !strictVarOperand(pc);
+        const bool bothNumeric = s.values.size() >= 2 && Planner::numericLike(s.values[s.values.size() - 1]) && Planner::numericLike(s.values[s.values.size() - 2]) && !strictVarOperand(pc) && state_.values[depth - 1].kind != ValueEntry::ListItem && state_.values[depth - 2].kind != ValueEntry::ListItem;
         if (bothNumeric) {
             if (bool jumpIfTrue; fusableBranch(pc, jumpIfTrue, fuseEnd_)) {
                 state_.values.pop_back();
@@ -523,6 +523,16 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
         if (plan_.topValuesAreNumeric(pc, 1)) {
             Operand source;
             const bool fed = indexFed(pc, state_.numbers, source);
+            if (listItemConsumedByCompare(pc)) {
+                if (fed) {
+                    loadOperand(lir::FR0, source);
+                    storeF(valueSlot(depth - 1), lir::FR0);
+                }
+                code_.listOps.pop_back();
+                state_.values.back().kind = ValueEntry::ListItem;
+                state_.values.back().constant = instr.a;
+                return;
+            }
             if (emitInlineListItem(op, {}, nullptr, fed ? &source : nullptr, convertCarries(pc + 1))) fr0ItemPc_ = pc;
             else callListHelper(reinterpret_cast<void *>(&Runtime::jitListItem), op, LIR_ARGS2V(P, P));
         } else {

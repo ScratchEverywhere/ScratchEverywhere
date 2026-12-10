@@ -66,7 +66,8 @@ struct ValueEntry {
                           VarValue,
                           Argument,
                           Temp,
-                          Boolean
+                          Boolean,
+                          ListItem
     };
     Kind kind = Opaque;
     uint32_t constant = 0;
