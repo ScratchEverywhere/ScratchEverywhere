@@ -339,7 +339,7 @@ if(SE_WINDOWING_VALID_OPTIONS)
     list(REMOVE_DUPLICATES SE_WINDOWING_VALID_OPTIONS)
 endif()
 
-set(SE_WINDOWING_PRIORITY "all" "glfw" "xbox" "sdl3" "sdl2" "sdl1" "win32" "3ds" "nds" "wiiu" "headless" "libretro")
+set(SE_WINDOWING_PRIORITY "all" "xbox" "cocoa" "win32" "glfw" "sdl3" "sdl2" "sdl1" "3ds" "nds" "wiiu" "headless" "libretro")
 set_preferred_cache_var(SE_WINDOWING "${SE_WINDOWING_PRIORITY}" "${SE_WINDOWING_VALID_OPTIONS}" "Select the desired windowing backend." ALLOW_LIST)
 
 add_library(windowing_interface INTERFACE)
