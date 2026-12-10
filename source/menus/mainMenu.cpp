@@ -1,8 +1,8 @@
 #include "mainMenu.hpp"
-#include "projectTile.hpp"
 #include "filesystem.hpp"
 #include "menuManager.hpp"
 #include "os.hpp"
+#include "projectTile.hpp"
 #include "settings.hpp"
 #include "types.hpp"
 #include <translation.hpp>
@@ -35,6 +35,10 @@ static std::string getVersion() {
 }
 
 MainMenu::MainMenu() : splash(TranslationManager::getSplashText()), version(getVersion()) {
+    for (const auto &name : SettingsManager::getRecentProjects()) {
+        if (name.size() > 4 && FileSystem::fileExists(OS::getScratchFolderLocation() + name)) recentProjects.push_back({name, Unzip::findProjectIcon(name)});
+        if (recentProjects.size() >= 3) break;
+    }
     MenuManager::canChangeTabs = true;
 }
 
@@ -79,12 +83,7 @@ void MainMenu::build(UI::Builder &b) {
                       });
                   });
 
-                  std::vector<std::string> recent;
-                  for (const auto &name : SettingsManager::getRecentProjects()) {
-                      if (name.size() > 4 && FileSystem::fileExists(OS::getScratchFolderLocation() + name)) recent.push_back(name);
-                      if (recent.size() >= 3) break;
-                  }
-                  if (!recent.empty()) {
+                  if (!recentProjects.empty()) {
                       b.text({.translation = "ui.menu.recentlyPlayed", .fontId = 0, .scale = 0.9f, .color = {255, 255, 255, 255}, .hAlign = UI::Align::Center});
                       b.element({.flags = UI::Flag::EqualRowHeight,
                                  .w = UI::Size::grow(),
@@ -95,10 +94,10 @@ void MainMenu::build(UI::Builder &b) {
                                  .hAlign = UI::Align::Center,
                                  .vAlign = UI::Align::Center},
                                 [&] {
-                                    for (const auto &project : recent) {
+                                    for (const auto &[project, iconPath] : recentProjects) {
                                         const size_t slash = project.find_last_of('/');
                                         const std::string shown = project.substr(slash == std::string::npos ? 0 : slash + 1);
-                                        ProjectTile::build(b, shown.substr(0, shown.size() - 4), Unzip::findProjectIcon(project), [project] {
+                                        ProjectTile::build(b, shown.substr(0, shown.size() - 4), iconPath, [project] {
                                             SettingsManager::addRecentProject(project);
                                             Unzip::filePath = OS::getScratchFolderLocation() + project;
                                             MenuManager::projectPendingLoad = true;

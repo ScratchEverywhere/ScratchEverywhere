@@ -5,6 +5,7 @@ class SE_EXPORT MainMenu : public Menu {
   private:
     const std::string splash;
     const std::string version;
+    std::vector<std::pair<std::string, std::string>> recentProjects; // first = project path, second = ico npath
 
   public:
     MainMenu();
