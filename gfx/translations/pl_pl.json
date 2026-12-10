@@ -102,5 +102,8 @@
   "ui.settings.seasonal": "Funkcje sezonalne",
   "ui.menu.recentlyPlayed": "Niedawno grane",
   "ui.news.loading": "Ładowanie...",
-  "ui.menu.updateAvailable": "Aktualizacja dostępna:"
+  "ui.menu.updateAvailable": "Aktualizacja dostępna:",
+  "ui.menu.news": "Wiadomości",
+  "ui.sort.oldestModified": "Najstarszej modyfikowane",
+  "ui.sort.oldestPlayed": "Najstarszej grane"
 }
