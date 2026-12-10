@@ -1,7 +1,9 @@
 #include "pauseMenu.hpp"
 #include "menuManager.hpp"
 #include "translation.hpp"
+#include <algorithm>
 #include <audiostack.hpp>
+#include <cmath>
 #include <runtime.hpp>
 
 PauseMenu::PauseMenu() {
@@ -44,61 +46,74 @@ void PauseMenu::pauseToggle(UI::Builder &b, const std::string &name, bool &value
               });
 }
 
+void PauseMenu::callback(UI::Builder &b) {
+    if (slideDone) return;
+    if (!slideStarted) {
+        slideStarted = true;
+        slideTimer.start();
+    }
+    const float t = std::min(1.0f, static_cast<float>(slideTimer.getTimeMs()) / SLIDE_MS);
+    const float eased = 1.0f - (1.0f - t) * (1.0f - t) * (1.0f - t);
+    if (UI::ScrollState *state = MenuManager::elements->findOrCreateScroll(SIDEBAR_SCROLL_ID)) {
+        state->x = static_cast<int16_t>(std::lround((1.0f - eased) * SIDEBAR_WIDTH * b.scale));
+        MenuManager::elements->resolveScroll();
+    }
+    if (t >= 1.0f) slideDone = true;
+}
+
 void PauseMenu::build(UI::Builder &b) {
     b.element({
                   .w = UI::Size::grow(),
                   .h = UI::Size::grow(),
                   .childDirection = UI::ChildDir::LeftRight,
+                  .color = {0, 0, 0, 110},
               },
               [&] {
-                  b.element({
-                                .w = UI::Size::fixed(SIDEBAR_WIDTH),
-                                .h = UI::Size::grow(),
-                                .childDirection = UI::ChildDir::UpDown,
-                                .childGap = 15,
-                                .padding = {10, 10, 15, 0},
-                                .hAlign = UI::Align::Center,
-                                .color = {118, 75, 114, 240},
-                            },
-                            [&] {
-                                b.text({.translation = "ui.menu.paused", .scale = 1.15, .color = {255, 255, 255, 255}, .hAlign = UI::Align::Center});
+                  b.element({.flags = UI::Flag::ScrollY, .w = UI::Size::fixed(SIDEBAR_WIDTH), .h = UI::Size::grow(), .id = SIDEBAR_SCROLL_ID}, [&] {
+                      b.element({
+                                    .w = UI::Size::fixed(SIDEBAR_WIDTH),
+                                    .h = UI::Size::grow(),
+                                    .childDirection = UI::ChildDir::UpDown,
+                                    .childGap = 15,
+                                    .padding = {10, 10, 15, 0},
+                                    .hAlign = UI::Align::Center,
+                                    .color = {118, 75, 114, 240},
+                                },
+                                [&] {
+                                    b.text({.translation = "ui.menu.paused", .scale = 1.15, .color = {255, 255, 255, 255}, .hAlign = UI::Align::Center});
 
-                                b.element({
-                                              .flags = UI::Flag::ScrollY,
-                                              .w = UI::Size::grow(),
-                                              .h = UI::Size::grow(),
-                                              .childDirection = UI::ChildDir::UpDown,
-                                              .childGap = 15,
-                                          },
-                                          [&] {
-                                              button(
-                                                  b, "ui.pause.unpause", [&] { shouldUnpause = true; }, true);
-                                              button(
-                                                  b, "ui.pause.flag", [&] {
-                                                      Scratch::greenFlagClicked();
-                                                      shouldUnpause = true;
-                                                  },
-                                                  true);
-                                              button(
-                                                  b, "ui.pause.stop", [&] {
-                                                      Scratch::stopClicked();
-                                                      shouldUnpause = true;
-                                                  },
-                                                  true);
-                                              pauseToggle(b, "ui.pause.turbo", Scratch::turbo);
-                                              button(
-                                                  b, "ui.pause.exit", [&] {
-                                                      Scratch::shouldStop = true;
-                                                      shouldUnpause = true;
-                                                  },
-                                                  true);
-                                          });
-                            });
-
-                  b.element({
-                      .w = UI::Size::grow(),
-                      .h = UI::Size::grow(),
-                      .color = {0, 0, 0, 110},
+                                    b.element({
+                                                  .flags = UI::Flag::ScrollY,
+                                                  .w = UI::Size::grow(),
+                                                  .h = UI::Size::grow(),
+                                                  .childDirection = UI::ChildDir::UpDown,
+                                                  .childGap = 15,
+                                                  .id = 0xF031,
+                                              },
+                                              [&] {
+                                                  button(
+                                                      b, "ui.pause.unpause", [&] { shouldUnpause = true; }, true);
+                                                  button(
+                                                      b, "ui.pause.flag", [&] {
+                                                          Scratch::greenFlagClicked();
+                                                          shouldUnpause = true;
+                                                      },
+                                                      true);
+                                                  button(
+                                                      b, "ui.pause.stop", [&] {
+                                                          Scratch::stopClicked();
+                                                          shouldUnpause = true;
+                                                      },
+                                                      true);
+                                                  pauseToggle(b, "ui.pause.turbo", Scratch::turbo);
+                                                  button(
+                                                      b, "ui.pause.exit", [&] {
+                                                          Scratch::shouldStop = true;
+                                                          shouldUnpause = true;
+                                                      },
+                                                      true);
+                                              });
+                                });
                   });
               });
 }

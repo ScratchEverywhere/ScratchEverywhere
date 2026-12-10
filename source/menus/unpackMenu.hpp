@@ -29,5 +29,6 @@ class SE_EXPORT UnpackMenu : public Menu {
     ~UnpackMenu() override;
     void build(UI::Builder &b) override;
     void callback(UI::Builder &b) override;
+    MenuId parent() const override { return MenuId::ProjectMenu; }
     void requestCancel();
 };

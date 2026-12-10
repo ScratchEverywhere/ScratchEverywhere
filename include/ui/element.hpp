@@ -172,6 +172,9 @@ struct Pool {
 
     std::array<Anim, MAX_TEXT_ELEMENTS> textAnims;
     std::array<float, MAX_TEXT_ELEMENTS> textBaseScale;
+    std::array<uint8_t, MAX_TEXT_ELEMENTS> textFont;
+
+    std::unordered_map<std::string, std::string> wrapCache;
 
     std::array<ImageProps, MAX_IMAGE_ELEMENTS> images;
     uint16_t imageCount = 0;

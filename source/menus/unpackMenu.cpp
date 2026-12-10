@@ -92,7 +92,7 @@ void UnpackMenu::requestCancel() {
 }
 
 void UnpackMenu::callback(UI::Builder &b) {
-    if (Input::keyHeldDuration["b"] == 1) requestCancel();
+    if (MenuManager::backPressed()) requestCancel();
 
     task.mtx.lock();
     const bool done = task.done;

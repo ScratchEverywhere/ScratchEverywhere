@@ -12,4 +12,7 @@ class SE_EXPORT LanguageMenu : public SettingsMenu {
     LanguageMenu();
     ~LanguageMenu() override;
     void build(UI::Builder &b) override;
+    void callback(UI::Builder &b) override;
+    MenuId parent() const override { return MenuId::GlobalSettingsMenu; }
+    Presentation presentation() const override { return Presentation::Sheet; }
 };

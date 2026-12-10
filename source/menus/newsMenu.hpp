@@ -13,8 +13,8 @@ class SE_EXPORT NewsMenu : public Menu {
     NewsMenu();
     void build(UI::Builder &b) override;
     void callback(UI::Builder &b) override;
-    int slideIndex() const override { return 2; }
-    MenuId parentTab() const override { return MenuId::MainMenu; }
+    MenuId parent() const override { return MenuId::MainMenu; }
+    Presentation presentation() const override { return Presentation::Push; }
 };
 
 class SE_EXPORT NewsPostMenu : public Menu {
@@ -22,6 +22,6 @@ class SE_EXPORT NewsPostMenu : public Menu {
     NewsPostMenu();
     void build(UI::Builder &b) override;
     void callback(UI::Builder &b) override;
-    int slideIndex() const override { return 0; }
-    MenuId parentTab() const override { return MenuId::MainMenu; }
+    MenuId parent() const override { return MenuId::NewsMenu; }
+    Presentation presentation() const override { return Presentation::Sheet; }
 };

@@ -215,7 +215,7 @@ void ProjectMenu::goUp() {
 }
 
 void ProjectMenu::callback(UI::Builder &b) {
-    if (!currentFolder.empty() && !b.isEditingText() && Input::keyHeldDuration["b"] == 1) {
+    if (!currentFolder.empty() && !b.isEditingText() && MenuManager::backPressed()) {
         goUp();
         b.dirty = true;
     }

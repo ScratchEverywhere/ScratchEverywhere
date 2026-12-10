@@ -43,6 +43,7 @@ NewsMenu::NewsMenu() {
 }
 
 void NewsMenu::callback(UI::Builder &b) {
+    if (MenuManager::backPressed()) MenuManager::changeMenu(MenuId::MainMenu);
     if (News::tick()) b.dirty = true;
 }
 
@@ -100,6 +101,7 @@ NewsPostMenu::NewsPostMenu() {
 }
 
 void NewsPostMenu::callback(UI::Builder &b) {
+    if (MenuManager::backPressed()) MenuManager::changeMenu(MenuId::NewsMenu);
     if (News::tick()) b.dirty = true;
 }
 

@@ -14,6 +14,7 @@ class SE_EXPORT ProjectSettingsMenu : public SettingsMenu {
     sejson::Mut userDefaults;
 
     void saveDefaults();
+    void goBack();
     bool fallbackBool(const std::string &key, bool builtIn);
     std::string fallbackString(const std::string &key, const std::string &builtIn);
 
@@ -24,4 +25,6 @@ class SE_EXPORT ProjectSettingsMenu : public SettingsMenu {
     void info(UI::Builder &b, const std::string &text);
     void build(UI::Builder &b) override;
     void callback(UI::Builder &b) override;
+    MenuId parent() const override { return editingDefaults ? MenuId::GlobalSettingsMenu : MenuId::ProjectMenu; }
+    Presentation presentation() const override { return Presentation::Sheet; }
 };

@@ -24,16 +24,20 @@ enum class MenuId : uint8_t {
     NewsPostMenu,
 };
 
+enum class Presentation : uint8_t {
+    None,  // no animation
+    Push,  // slides in from below, pushing the parent up and out of the way
+    Sheet, // slides up over the parent, which stays still
+};
+
 class SE_EXPORT Menu {
   public:
     // only gets called when UI needs to rebuild.
     virtual void build(UI::Builder &b) = 0;
     // gets called every frame. shouldn't be used to build UI unless you really have to.
     virtual void callback(UI::Builder &b) {};
-    // menus with a non-negative index slide vertically, in index order, when switching between each other. (this is primarily for the main and news menus)
-    virtual int slideIndex() const { return -1; }
-    // the tab this menu is shown under when it isn't a tab itself.
-    virtual MenuId parentTab() const { return MenuId::None; }
+    virtual MenuId parent() const { return MenuId::None; }
+    virtual Presentation presentation() const { return Presentation::None; }
     Menu() = default;
     virtual ~Menu() = default;
 };
@@ -49,11 +53,13 @@ extern bool isProjectLoaded;
 extern bool projectPendingLoad;
 extern bool canChangeTabs;
 extern bool menuMusicFailed;
+bool backPressed();
 MenuId activeTab();
 bool initMainMenu();
 void render();
 void buildMenuBar(UI::Builder &b);
 void changeMenu(MenuId id);
+void switchTab(MenuId tab);
 void unloadMenu(MenuId id);
 bool loadProject();
 void initMenuMusic();
