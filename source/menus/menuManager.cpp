@@ -18,7 +18,6 @@
 #include <algorithm>
 #include <audio.hpp>
 #include <audiostack.hpp>
-#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <downloader.hpp>
@@ -27,6 +26,7 @@
 #include <memory>
 #include <os.hpp>
 #include <seasonal.hpp>
+#include <timer.hpp>
 #include <unzip.hpp>
 
 bool MenuManager::isProjectLoaded = false;
@@ -59,12 +59,8 @@ static struct {
     bool active = false;
     MenuId upper = MenuId::None, lower = MenuId::None;
     bool towardsLower = false;
-    uint32_t startMs = 0;
+    Timer timer{false};
 } slide;
-
-static uint32_t nowMs() {
-    return static_cast<uint32_t>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
-}
 
 static int slideIndexOf(MenuId id) {
     const auto it = MenuManager::loadedMenus.find(id);
@@ -78,7 +74,7 @@ static void startSlide(MenuId from, MenuId to) {
     slide.towardsLower = toIndex > fromIndex;
     slide.upper = slide.towardsLower ? from : to;
     slide.lower = slide.towardsLower ? to : from;
-    slide.startMs = nowMs();
+    slide.timer.start();
 }
 
 static std::string musicPath = defaultMusicPath;
@@ -289,7 +285,7 @@ static void buildSlideStage(UI::Builder &b) {
 }
 
 static void animateSlide() {
-    const float t = std::min(1.0f, static_cast<float>(nowMs() - slide.startMs) / slideMs);
+    const float t = std::min(1.0f, static_cast<float>(slide.timer.getTimeMs()) / slideMs);
     const float eased = t * t * (3.0f - 2.0f * t);
     const float position = slide.towardsLower ? eased : 1.0f - eased;
     if (UI::ScrollState *state = MenuManager::elements->findOrCreateScroll(stageScrollId)) {
