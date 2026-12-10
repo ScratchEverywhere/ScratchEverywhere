@@ -62,6 +62,7 @@ class Builder {
     uint16_t textField(const TextFieldProps &props);
 
     bool isEditingText() const { return inputHandler.isEditingText(); }
+    float safeHeight() const { return pool ? static_cast<float>(pool->safeArea.h) / scale : 0.0f; }
     uint16_t image(const ImageProps &props);
 
     struct Insets {

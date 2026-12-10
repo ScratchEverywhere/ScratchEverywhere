@@ -1,6 +1,8 @@
 #include "mainMenu.hpp"
 #include "filesystem.hpp"
 #include "menuManager.hpp"
+#include "news.hpp"
+#include "newsMenu.hpp"
 #include "os.hpp"
 #include "projectTile.hpp"
 #include "settings.hpp"
@@ -40,14 +42,17 @@ MainMenu::MainMenu() : splash(TranslationManager::getSplashText()), version(getV
         if (recentProjects.size() >= 3) break;
     }
     MenuManager::canChangeTabs = true;
+    News::refresh();
+}
+
+void MainMenu::callback(UI::Builder &b) {
+    if (News::tick()) b.dirty = true;
 }
 
 MainMenu::~MainMenu() {
 }
 
 void MainMenu::build(UI::Builder &b) {
-
-    // the svg logo takes really long to decode, so lower end devices get png version
 #if defined(__NDS__) || defined(__PSP__) || defined(GAMECUBE) || defined(__3DS__)
     const std::string logoPath = "gfx/menu/logo.png";
 #else
@@ -63,8 +68,10 @@ void MainMenu::build(UI::Builder &b) {
                   .padding = UI::Padding::all(20),
                   .hAlign = UI::Align::Center,
                   .vAlign = UI::Align::Center,
+                  .id = 0xF010,
               },
               [&] {
+                  NewsUI::updateBanner(b);
                   b.element({.padding = {24, 24, 0, 10}, .hAlign = UI::Align::Center}, [&] {
                       b.image({
                           .imagePath = logoPath,
@@ -106,6 +113,13 @@ void MainMenu::build(UI::Builder &b) {
                                 });
                   }
               });
+    if (!News::items().empty()) {
+        b.element({.w = UI::Size::grow(), .hAlign = UI::Align::Center}, [&] {
+            NewsUI::chevronButton(b, true, TranslationManager::getTranslation("ui.menu.news"), [] {
+                MenuManager::changeMenu(MenuId::NewsMenu);
+            });
+        });
+    }
     b.element({.padding = UI::Padding::axis(10, 3), .hAlign = UI::Align::End}, [&] {
         b.text({.text = version, .fontId = 1, .scale = 0.75, .color = {255, 255, 255, 255}, .hAlign = UI::Align::End});
     });
