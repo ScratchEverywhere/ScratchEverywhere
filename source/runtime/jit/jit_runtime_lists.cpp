@@ -75,7 +75,22 @@ void LIR_FUNC jitListItemAny(Context *ctx, const ListOpDescriptor *op) {
 }
 
 void LIR_FUNC jitStoreShadow(Context *ctx, const ShadowDescriptor *shadow) {
-    shadowValues[shadow->variable] = materializeEntry(ctx, shadow->entry, shadow->position);
+    const Value *source = nullptr;
+    switch (shadow->entry.kind) {
+    case ValueEntry::Argument:
+        source = peekArgumentInPlace(ctx, shadow->entry);
+        break;
+    case ValueEntry::Constant:
+        source = &ctx->chunk->constants[shadow->entry.constant];
+        break;
+    case ValueEntry::Temp:
+        if (tempLazy[shadow->position] != 1) source = &temps[shadow->position];
+        break;
+    default:
+        break;
+    }
+    if (source != nullptr) shadowValues[shadow->variable] = *source;
+    else shadowValues[shadow->variable] = materializeEntry(ctx, shadow->entry, shadow->position);
     ctx->numericTagged[shadow->variable] = shadowValues[shadow->variable].isDouble() && !shadowValues[shadow->variable].isNaN() ? 1 : 0;
     ctx->shadowUsed[shadow->variable >> 6] |= uint64_t(1) << (shadow->variable & 63);
 }
