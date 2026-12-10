@@ -156,6 +156,14 @@ class Emitter {
         }
         return -1;
     }
+    void emitListEnd(lir::Int dst, const Runtime::ListLayout &layout) {
+        const lir::Word pointer = static_cast<lir::Word>(sizeof(void *));
+        lir::emitOp1(c_, lir::MOV, dst, 0, lir::MEM1(lir::R0), layout.items + pointer);
+        if (!layout.sizeBased) return;
+        lir::emitOp2(c_, lir::SHL, dst, 0, dst, 0, lir::IMM, layout.valueShift);
+        lir::emitOp2(c_, lir::ADD, dst, 0, dst, 0, lir::MEM1(lir::R0), layout.items);
+    }
+
     void emitHoistLoad() {
         if (active_ == nullptr || active_->hoistList < 0) return;
         const Runtime::ListLayout &layout = Runtime::listLayout();
@@ -163,7 +171,7 @@ class Emitter {
         lir::Jump *none = lir::emitCmp(c_, lir::EQUAL, lir::R0, 0, lir::IMM, 0);
         lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::MEM1(lir::R0), static_cast<lir::Word>(active_->hoistList) * static_cast<lir::Word>(sizeof(void *)));
         lir::Jump *missing = lir::emitCmp(c_, lir::EQUAL, lir::R0, 0, lir::IMM, 0);
-        lir::emitOp1(c_, lir::MOV, lir::S5, 0, lir::MEM1(lir::R0), layout.items + static_cast<lir::Word>(sizeof(void *)));
+        emitListEnd(lir::S5, layout);
         lir::emitOp1(c_, lir::MOV, lir::S4, 0, lir::MEM1(lir::R0), layout.items);
         lir::Jump *loaded = lir::emitJump(c_, lir::JUMP);
         lir::Label *zero = lir::emitLabel(c_);

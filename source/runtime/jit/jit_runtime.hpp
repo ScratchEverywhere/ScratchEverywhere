@@ -29,6 +29,8 @@ namespace BytecodeJitInternal::Runtime {
 
 struct ListLayout {
     bool ok = false;
+    bool sizeBased = false;
+    int valueShift = 0;
     BytecodeJitLir::Word items = 0;
     BytecodeJitLir::Word valueSize = 0;
     BytecodeJitLir::Word tag = 0, flags = 0, number = 0;
