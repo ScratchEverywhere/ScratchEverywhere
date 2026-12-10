@@ -55,6 +55,9 @@
 #endif
 
 static void exitApp() {
+#ifdef ENABLE_INSPECTOR
+    Inspector::shutdown();
+#endif
     MenuManager::cleanup();
     Discord::shutdown();
 #ifdef ENABLE_AUDIO

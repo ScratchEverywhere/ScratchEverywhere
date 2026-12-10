@@ -1,5 +1,6 @@
 #include "renderer_headless.hpp"
 #include "window.hpp"
+#include <os.hpp>
 
 Renderer_Headless::Renderer_Headless() {
     window = createWindow(0, 0, "", WindowingBackends::Headless);
@@ -67,7 +68,7 @@ void Renderer_Headless::clearClip() {
 }
 
 bool Renderer_Headless::appShouldRun() {
-    return true;
+    return !OS::toExit;
 }
 
 void Renderer_Headless::penMoveFast(double x1, double y1, double x2, double y2, Sprite *sprite) {
