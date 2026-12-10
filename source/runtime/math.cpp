@@ -231,7 +231,8 @@ nonstd::expected<double, std::string> Math::parseNumber(std::string_view str) {
 
     if (!str.empty() && str.front() == '+') {
         str.remove_prefix(1);
-        if (!str.empty() && (str.front() == '+' || str.front() == '-')) {
+        if (str.empty()) return nonstd::make_unexpected("Invalid Argument");
+        if (str.front() == '+' || str.front() == '-') {
             return nonstd::make_unexpected("Invalid Argument");
         }
     }

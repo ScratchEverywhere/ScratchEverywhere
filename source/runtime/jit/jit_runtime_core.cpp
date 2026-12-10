@@ -247,6 +247,11 @@ void loadFrame(Context *ctx, const EntryDescriptor &entry) {
     ctx->warp = thread.withoutScreenRefresh ? 1 : 0;
 }
 
+BytecodeJitLir::Word LIR_FUNC jitDeclineEntry(Context *ctx, BytecodeJitLir::Word) {
+    ctx->thread->jitSuppressOnce = true;
+    return static_cast<BytecodeJitLir::Word>(BytecodeJit::Result::Interpret);
+}
+
 BytecodeJitLir::Word LIR_FUNC jitEnter(Context *ctx, BytecodeJitLir::Word entryId) {
     BytecodeThread &thread = *ctx->thread;
     const Code &code = *ctx->code;

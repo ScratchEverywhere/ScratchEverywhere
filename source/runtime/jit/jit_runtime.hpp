@@ -176,6 +176,7 @@ void refreshDepthLimit(Context *ctx);
 void refreshSave(Context *ctx);
 void loadFrame(Context *ctx, const EntryDescriptor &entry);
 BytecodeJitLir::Word LIR_FUNC jitEnter(Context *ctx, BytecodeJitLir::Word entryId);
+BytecodeJitLir::Word LIR_FUNC jitDeclineEntry(Context *ctx, BytecodeJitLir::Word entryId);
 void syncStacks(Context *ctx, const ExitDescriptor *state);
 void commitVariables(Context *ctx, bool keepStrings = false);
 void materializeLazyFrames(Context *ctx);

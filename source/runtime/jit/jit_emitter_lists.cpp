@@ -33,7 +33,11 @@ void Emitter::emitListItemAddress(uint32_t slot, const Operand &index, std::vect
 
 bool Emitter::emitInlineListItem(const ListOpDescriptor &op, const std::vector<lir::Jump *> &notPlain, void *helper, const Operand *index, bool carry) {
     const Runtime::ListLayout &layout = Runtime::listLayout();
-    if (!layout.ok) return false;
+    if (!layout.ok) {
+        for (lir::Jump *jump : notPlain)
+            lir::setLabel(jump, lir::emitLabel(c_));
+        return false;
+    }
     if (helper == nullptr) helper = reinterpret_cast<void *>(&Runtime::jitListItem);
     const uint32_t out = valueSlot(op.indexPosition);
     std::vector<lir::Jump *> slow = notPlain;

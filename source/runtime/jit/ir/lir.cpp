@@ -37,6 +37,8 @@ const BackendOps &baselineOps() {
     return sljitOps;
 #elif defined(JIT_BACKEND_ASMJIT)
     return asmjitOps;
+#elif defined(JIT_BACKEND_WASM)
+    return wasmOps;
 #else
     return llvmOps;
 #endif
