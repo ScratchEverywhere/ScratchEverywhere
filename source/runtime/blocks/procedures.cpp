@@ -117,7 +117,15 @@ SCRATCH_BYTECODE_BLOCK(procedures, call) {
         }
     }
 
-    BytecodeIndex argCount = static_cast<BytecodeIndex>(block->argumentIDs.size());
+    const size_t declaredArgs = block->MyBlockDefinitionID->argumentIDs.size();
+    for (size_t i = block->argumentIDs.size(); i < declaredArgs; i++) {
+        BytecodeIndex idx = static_cast<BytecodeIndex>(compiler.chunk().constants.size());
+        compiler.chunk().constants.push_back(Value());
+        compiler.emit(BytecodeOp::PushConstValue, idx);
+    }
+    for (size_t i = declaredArgs; i < block->argumentIDs.size(); i++) compiler.emit(BytecodeOp::PopValue);
+
+    BytecodeIndex argCount = static_cast<BytecodeIndex>(declaredArgs);
     const BytecodeIndex callPc = compiler.emit(compiler.inStatementContext() ? BytecodeOp::CallProcedure : BytecodeOp::CallProcedureValue, procSlot, argCount);
     if (compiler.blockDepth() > 0) compiler.recordCallSite(callPc);
     return true;

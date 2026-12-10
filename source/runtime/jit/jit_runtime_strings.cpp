@@ -343,7 +343,16 @@ void LIR_FUNC jitStringOp(Context *ctx, const StringOp *op) {
         Value value;
         const bool constantTexts = op->a.kind == StrEntry::Const && op->b.kind == StrEntry::Const;
         if (constantTexts && op->sensingEpoch == Scratch::spritesEpoch && op->sensingVariable != nullptr && static_cast<Sprite *>(op->sensingSprite)->variables.size() == op->sensingCount) {
-            value = sensingOfVariableValue(*static_cast<Variable *>(op->sensingVariable));
+            const Variable &variable = *static_cast<Variable *>(op->sensingVariable);
+            if (const Value *v = std::get_if<Value>(&variable.value); v != nullptr && !v->isString()) {
+                Value &out = temps[op->outPosition];
+                out = *v;
+                ctx->slots[code.slotValues + op->outPosition] = out.numberRaw();
+                tempLazy[op->outPosition] = 0;
+                ctx->tempHigh = std::max(ctx->tempHigh, op->outPosition + 1);
+                return;
+            }
+            value = sensingOfVariableValue(variable);
         } else {
             if (constantTexts) {
                 Sprite *target = nullptr;
