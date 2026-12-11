@@ -197,5 +197,6 @@ void Renderer_GL2D::clearClip() {
 }
 
 bool Renderer_GL2D::appShouldRun() {
+    if (OS::toExit) return false;
     return true;
 }

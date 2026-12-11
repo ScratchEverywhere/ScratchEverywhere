@@ -251,10 +251,11 @@ bool MenuManager::initMainMenu() {
 #endif
 
     loadedMenus[MenuId::MainMenu] = std::make_unique<MainMenu>();
+    loadedMenus[MenuId::ProjectMenu] = std::make_unique<ProjectMenu>();
+    loadedMenus[MenuId::GlobalSettingsMenu] = std::make_unique<GlobalSettingsMenu>();
 
     // go to language menu for first time startup
     if (SettingsManager::getConfigSettings().empty()) {
-        loadedMenus[MenuId::GlobalSettingsMenu] = std::make_unique<GlobalSettingsMenu>();
         changeMenu(MenuId::LanguageMenu);
         canChangeTabs = false;
     } else {
