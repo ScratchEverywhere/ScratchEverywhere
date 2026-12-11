@@ -94,6 +94,15 @@ const std::string &stringOfVariable(Context *ctx, uint32_t k, uint32_t position)
     return strs[position];
 }
 
+__attribute__((noinline)) const std::string &stringOfValueRef(Context *ctx, const StrEntry &entry, uint32_t position) {
+    ValueEntry value;
+    value.kind = static_cast<ValueEntry::Kind>(entry.valueKind);
+    value.constant = entry.constant;
+    Value scratch;
+    setString(ctx, position, peekEntry(ctx, value, entry.valuePosition, scratch).asString());
+    return strs[position];
+}
+
 const std::string &stringOf(Context *ctx, const StrEntry &entry, uint32_t position) {
     switch (entry.kind) {
     case StrEntry::Const:
@@ -102,6 +111,8 @@ const std::string &stringOf(Context *ctx, const StrEntry &entry, uint32_t positi
         return strs[position];
     case StrEntry::Variable:
         return stringOfVariable(ctx, entry.constant, position);
+    case StrEntry::ValueRef:
+        return stringOfValueRef(ctx, entry, position);
     default:
         return ctx->thread->stringStack[ctx->stringBase + position];
     }
@@ -281,6 +292,56 @@ bool allAscii(const char *data, size_t n) {
 bool allAscii(const std::string &text) { return allAscii(text.data(), text.size()); }
 } // namespace
 
+__attribute__((noinline)) static void letterOfJoin(Context *ctx, const StringOp *op) {
+    const auto number = [&](uint32_t slot) { return ctx->slots[slot]; };
+        Value valueScratch;
+        std::string textScratch;
+        const std::string *xp;
+        uint32_t xId = 0;
+        if (op->a.kind == StrEntry::ValueRef) {
+            const Value &v = peekEntry(ctx, op->value, op->valuePosition, valueScratch);
+            if (v.isString()) {
+                xId = v.stringId();
+                xp = &StringPool::get(xId);
+            } else {
+                textScratch = v.asString();
+                xp = &textScratch;
+            }
+        } else {
+            xp = &stringOf(ctx, op->a, op->aPosition);
+        }
+        const std::string &x = *xp;
+        const std::string &y = stringOf(ctx, op->b, op->bPosition);
+        const double index = letterIndex(number(op->numberIn));
+        std::string letter;
+        bool done = index < 0;
+        if (!done) {
+            if (index < static_cast<double>(x.size())) {
+                const size_t at = static_cast<size_t>(index);
+                if (xId != 0 ? StringPool::isAscii(xId) : allAscii(x.data(), at + 1)) {
+                    letter.push_back(x[at]);
+                    done = true;
+                }
+            } else if (xId != 0 ? StringPool::isAscii(xId) : allAscii(x)) {
+                const double inY = index - static_cast<double>(x.size());
+                if (inY < static_cast<double>(y.size())) {
+                    const size_t at = static_cast<size_t>(inY);
+                    if (allAscii(y.data(), at + 1)) {
+                        letter.push_back(y[at]);
+                        done = true;
+                    }
+                } else if (allAscii(y)) {
+                    done = true;
+                }
+            }
+        }
+        if (!done) {
+            const std::string text = x + y;
+            if (index < static_cast<double>(Math::utf16Length(std::string_view(text)))) letter = Math::utf16CharAt(std::string_view(text), static_cast<size_t>(index));
+        }
+        setString(ctx, op->outPosition, std::move(letter));
+}
+
 void LIR_FUNC jitStringOp(Context *ctx, const StringOp *op) {
     const Code &code = *ctx->code;
     Sprite *sprite = static_cast<Sprite *>(ctx->sprite);
@@ -415,39 +476,9 @@ void LIR_FUNC jitStringOp(Context *ctx, const StringOp *op) {
         else letter.clear();
         return;
     }
-    case StringOp::LetterOfJoin: {
-        const std::string &x = stringOf(ctx, op->a, op->aPosition);
-        const std::string &y = stringOf(ctx, op->b, op->bPosition);
-        const double index = letterIndex(number(op->numberIn));
-        std::string letter;
-        bool done = index < 0;
-        if (!done) {
-            if (index < static_cast<double>(x.size())) {
-                const size_t at = static_cast<size_t>(index);
-                if (allAscii(x.data(), at + 1)) {
-                    letter.push_back(x[at]);
-                    done = true;
-                }
-            } else if (allAscii(x)) {
-                const double inY = index - static_cast<double>(x.size());
-                if (inY < static_cast<double>(y.size())) {
-                    const size_t at = static_cast<size_t>(inY);
-                    if (allAscii(y.data(), at + 1)) {
-                        letter.push_back(y[at]);
-                        done = true;
-                    }
-                } else if (allAscii(y)) {
-                    done = true;
-                }
-            }
-        }
-        if (!done) {
-            const std::string text = x + y;
-            if (index < static_cast<double>(Math::utf16Length(std::string_view(text)))) letter = Math::utf16CharAt(std::string_view(text), static_cast<size_t>(index));
-        }
-        setString(ctx, op->outPosition, std::move(letter));
+    case StringOp::LetterOfJoin:
+        letterOfJoin(ctx, op);
         return;
-    }
     case StringOp::LetterOfString: {
         const std::string &text = stringOf(ctx, op->a, op->aPosition);
         const double index = letterIndex(number(op->numberIn));

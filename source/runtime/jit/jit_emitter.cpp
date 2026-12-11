@@ -328,6 +328,18 @@ bool Emitter::emit() {
     }
     code_.ops = &ops_;
     code_.fn = reinterpret_cast<lir::Word (*)(Context *, lir::Word)>(code_.machine);
+    if (profPcs_ && ops_.labelAddress != nullptr) {
+        if (const char *dump = std::getenv("SE_LIR_DUMP")) {
+            char name[512];
+            std::snprintf(name, sizeof name, "%s.pcs.%lx", dump, static_cast<unsigned long>(reinterpret_cast<uintptr_t>(code_.machine)));
+            if (FILE *out = std::fopen(name, "w")) {
+                std::fprintf(out, "# %zu\n", chunk_.instructions.size());
+                for (const auto &entry : pcLabels_)
+                    std::fprintf(out, "%u %lx\n", entry.first, static_cast<unsigned long>(ops_.labelAddress(entry.second)));
+                std::fclose(out);
+            }
+        }
+    }
     for (size_t i = 0; i < plan_.entryPcs.size(); i++) {
         code_.entryTable[i] = ops_.labelAddress != nullptr ? reinterpret_cast<void *>(ops_.labelAddress(c_->entryLabels[i])) : nullptr;
     }

@@ -23,6 +23,7 @@ namespace BytecodeJitInternal {
 
 void Emitter::emitInstruction(BytecodeIndex pc) {
     currentPc_ = pc;
+    if (profPcs_) pcLabels_.push_back({pc, lir::emitLabel(c_)});
     const BytecodeInstruction &instr = chunk_.instructions[pc];
     if (uncheckedNumbers_ != 0 && !allowedWhileUnchecked(instr)) flushUncheckedNumbers();
     switch (instr.op) {
@@ -857,6 +858,11 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
             StringOp &op = newStringOp(joined ? StringOp::LetterOfJoin : StringOp::LetterOfString);
             if (joined) {
                 op.a = pendingJoinA_;
+                if (op.a.kind == StrEntry::ValueRef) {
+                    op.value.kind = static_cast<ValueEntry::Kind>(op.a.valueKind);
+                    op.value.constant = op.a.constant;
+                    op.valuePosition = op.a.valuePosition;
+                }
                 op.aPosition = pendingJoinAPosition_;
                 op.b = pendingJoinB_;
                 op.bPosition = pendingJoinBPosition_;
@@ -892,6 +898,16 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
     }
     case BytecodeOp::ConvertValueToString: {
         const uint32_t depth = static_cast<uint32_t>(state_.values.size());
+        if (valueToStringFeedsLetterOfJoin(pc)) {
+            StrEntry entry;
+            entry.kind = StrEntry::ValueRef;
+            entry.valueKind = static_cast<uint8_t>(state_.values[depth - 1].kind);
+            entry.constant = state_.values[depth - 1].constant;
+            entry.valuePosition = depth - 1;
+            state_.values.pop_back();
+            state_.strings.push_back(entry);
+            return;
+        }
         StringOp &op = newStringOp(StringOp::ValueToString);
         op.value = describe(state_.values[depth - 1]);
         op.valuePosition = depth - 1;
@@ -1232,3 +1248,19 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
 } // namespace BytecodeJitInternal
 
 #endif
+
+namespace BytecodeJitInternal {
+bool Emitter::valueToStringFeedsLetterOfJoin(BytecodeIndex pc) const {
+    const auto &code = chunk_.instructions;
+    if (pc + 4 >= code.size() || state_.values.empty()) return false;
+    if (code[pc + 1].op != BytecodeOp::PushConstString || code[pc + 2].op != BytecodeOp::CallNativeString || code[pc + 3].op != BytecodeOp::ConvertStringToValue || code[pc + 4].op != BytecodeOp::LetterOf) return false;
+    for (BytecodeIndex q = pc + 1; q <= pc + 4; q++) {
+        if (!plan_.supported[q] || analysis_.isBlockStart(q) || plan_.entryOf[q] >= 0 || fused_[q]) return false;
+    }
+    const auto &handlers = BlockExecutor::getPositionalHandlers();
+    const auto joinHandler = handlers.find("operator_join");
+    if (joinHandler == handlers.end()) return false;
+    const BytecodePositionalFn &fn = link_.positional[code[pc + 2].a];
+    return plan_.nativeShape(code[pc + 2]) == NativeShape::StringStringString && joinHandler->second.ss_s == fn.ss_s;
+}
+} // namespace BytecodeJitInternal

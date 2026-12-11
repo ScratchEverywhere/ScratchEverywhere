@@ -156,6 +156,13 @@ void StringPool::computeNumeric(Entry &e) {
     e.hasDot = e.data.find('.') != std::string::npos;
 }
 
+bool StringPool::isAscii(uint32_t id) {
+    auto &pool = storageRef();
+    Entry &e = pool[id < pool.size() ? id : 0];
+    ensureUtf16(e);
+    return e.utf16State == Entry::Utf16State::ASCII;
+}
+
 bool StringPool::isNumeric(uint32_t id, bool &hasDot) {
     auto &pool = storageRef();
     Entry &e = pool[id < pool.size() ? id : 0];

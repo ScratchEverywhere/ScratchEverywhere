@@ -44,9 +44,12 @@ struct StrEntry {
     enum Kind : uint8_t { Opaque,
                           Const,
                           Temp,
-                          Variable };
+                          Variable,
+                          ValueRef };
     Kind kind = Opaque;
     uint32_t constant = 0;
+    uint8_t valueKind = 0;
+    uint32_t valuePosition = 0;
 };
 
 struct EntryDescriptor {

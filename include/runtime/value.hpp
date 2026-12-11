@@ -104,6 +104,7 @@ class SE_EXPORT StringPool {
     static std::string utf16CharAt(uint32_t id, size_t index);
     static uint32_t utf16CharId(uint32_t id, size_t index);
 
+    static bool isAscii(uint32_t id);
     static bool isNumeric(uint32_t id, bool &hasDot);
     static double toNumber(uint32_t id);
     static void resetAll();

@@ -330,12 +330,16 @@ class Emitter {
         lir::setLabel(done, lir::emitLabel(c_));
     }
 
+    bool profPcs_ = std::getenv("SE_PROF_PCS") != nullptr;
+    std::vector<std::pair<BytecodeIndex, lir::Label *>> pcLabels_;
     void addCold(std::function<void()> fn) {
         const Region *region = active_;
         InlineInstance *inlined = inline_;
-        cold_.push_back([this, region, inlined, fn = std::move(fn)]() {
+        const BytecodeIndex coldPc = currentPc_;
+        cold_.push_back([this, region, inlined, coldPc, fn = std::move(fn)]() {
             active_ = region;
             inline_ = inlined;
+            if (profPcs_) pcLabels_.push_back({coldPc, lir::emitLabel(c_)});
             fn();
             active_ = nullptr;
             inline_ = nullptr;
@@ -638,9 +642,10 @@ class Emitter {
     void emitInlineMod(const BytecodeInstruction &instr);
     bool guardPlainNumber(const AbsValue &entry, uint32_t position, std::vector<lir::Jump *> &notPlain);
     void emitListItemAddress(uint32_t slot, const Operand &index, std::vector<lir::Jump *> &slow);
+    bool valueToStringFeedsLetterOfJoin(BytecodeIndex pc) const;
     bool listItemConsumedByCompare(BytecodeIndex item) const {
         const auto &code = chunk_.instructions;
-        if (item + 2 >= code.size() || code[item + 1].op != BytecodeOp::PushConstValue) return false;
+        if (item + 2 >= code.size() || (code[item + 1].op != BytecodeOp::PushConstValue && code[item + 1].op != BytecodeOp::PushVarValue)) return false;
         const BytecodeOp consumer = code[item + 2].op;
         if (consumer != BytecodeOp::ValueEquals && consumer != BytecodeOp::ValueLess && consumer != BytecodeOp::ValueGreater) return false;
         for (BytecodeIndex q = item + 1; q <= item + 2; q++) {

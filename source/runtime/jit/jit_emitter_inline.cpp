@@ -230,7 +230,7 @@ bool Emitter::emitInlineCall(BytecodeIndex pc, const BytecodeInstruction &instr,
 
     const bool outermost = inline_ == nullptr;
     const lir::Mark mark = lir::mark(c_);
-    const size_t pendingMark = pending_.size(), exitMark = exitJumps_.size(), leaveMark = leaveJumps_.size(), coldMark = cold_.size(), bodyMark = pendingBody_.size(), labelMark = blockLabels_.size(), slowMark = slow.size();
+    const size_t pendingMark = pending_.size(), exitMark = exitJumps_.size(), leaveMark = leaveJumps_.size(), coldMark = cold_.size(), bodyMark = pendingBody_.size(), labelMark = blockLabels_.size(), slowMark = slow.size(), pcLabelMark = pcLabels_.size();
     const AbsState caller = state_;
 
     for (uint32_t j = 0; j < argc; j++) {
@@ -296,6 +296,7 @@ bool Emitter::emitInlineCall(BytecodeIndex pc, const BytecodeInstruction &instr,
         exitJumps_.resize(exitMark);
         leaveJumps_.resize(leaveMark);
         cold_.resize(coldMark);
+        pcLabels_.resize(pcLabelMark);
         pendingBody_.resize(bodyMark);
         blockLabels_.resize(labelMark);
         slow.resize(slowMark);
