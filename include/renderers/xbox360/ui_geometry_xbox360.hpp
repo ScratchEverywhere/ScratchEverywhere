@@ -4,7 +4,6 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <stdexcept>
 #include <vector>
 
 namespace xbox360_ui {
@@ -20,10 +19,10 @@ static_assert(sizeof(Vertex) == 32 && offsetof(Vertex, r) == 16, "Xbox 360 UI ve
 // Clockwise convex outline, in window pixels. Angles match the shared text API.
 inline std::vector<Point> outline(float w, float h, float x, float y, std::array<float, 4> radii, float degrees = 0) {
     if (!std::isfinite(w) || !std::isfinite(h) || !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(degrees))
-        throw std::invalid_argument("Non-finite Xbox 360 UI geometry");
+        return {};
     if (w <= 0 || h <= 0) return {};
     for (float &radius : radii) {
-        if (!std::isfinite(radius)) throw std::invalid_argument("Non-finite Xbox 360 UI radius");
+        if (!std::isfinite(radius)) return {};
         radius = std::max(0.0f, radius);
     }
     float factor = 1;
@@ -70,7 +69,7 @@ inline std::vector<Point> outline(float w, float h, float x, float y, std::array
 // Non-overlapping fill and a one-pixel coverage fringe. No target/MSAA changes.
 inline std::vector<Vertex> mesh(const std::vector<Point> &points, int sw, int sh,
                                 uint8_t r, uint8_t g, uint8_t b, uint8_t a, bool smooth) {
-    if (sw <= 0 || sh <= 0) throw std::invalid_argument("Invalid Xbox 360 UI target dimensions");
+    if (sw <= 0 || sh <= 0) return {};
     if (points.size() < 3 || a == 0) return {};
     std::vector<Point> inner = points, outer = points;
     std::vector<Point> offsets(points.size());
@@ -79,11 +78,11 @@ inline std::vector<Vertex> mesh(const std::vector<Point> &points, int sw, int sh
         if (!smooth) continue;
         const Point prev = points[(i + points.size() - 1) % points.size()], next = points[(i + 1) % points.size()];
         const float l0 = std::hypot(p.x - prev.x, p.y - prev.y), l1 = std::hypot(next.x - p.x, next.y - p.y);
-        if (l0 <= 0 || l1 <= 0) throw std::invalid_argument("Degenerate Xbox 360 UI outline");
+        if (l0 <= 0 || l1 <= 0) return {};
         const Point n0{(p.y - prev.y) / l0, -(p.x - prev.x) / l0};
         const Point n1{(next.y - p.y) / l1, -(next.x - p.x) / l1};
         const float denom = 1 + n0.x * n1.x + n0.y * n1.y;
-        if (denom <= 0.0001f) throw std::invalid_argument("Non-convex Xbox 360 UI outline");
+        if (denom <= 0.0001f) return {};
         offsets[i] = {(n0.x + n1.x) / denom, (n0.y + n1.y) / denom};
     }
     float inset = 0.5f;

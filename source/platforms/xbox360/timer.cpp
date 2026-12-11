@@ -4,7 +4,7 @@
 
 static uint64_t monotonicNs() {
     timespec now{};
-    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) throw std::runtime_error("Xbox 360 CLOCK_MONOTONIC failed");
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) return 0;
     return static_cast<uint64_t>(now.tv_sec) * 1000000000ULL + static_cast<uint64_t>(now.tv_nsec);
 }
 Timer::Timer(bool autoStart) : startTime(0) {

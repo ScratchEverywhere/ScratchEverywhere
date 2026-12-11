@@ -237,7 +237,10 @@ void Renderer_Xbox360::endFrame(bool) {
     hasFrameBegan = false;
 }
 void Renderer_Xbox360::fillRect(int x, int y, int w, int h, uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
-    if (!hasFrameBegan) throw std::logic_error("Xbox 360 drawBox requires beginFrame");
+    if (!hasFrameBegan) {
+        Log::logError("Xbox 360 drawBox requires beginFrame");
+        return;
+    }
     if (w <= 0 || h <= 0 || a == 0) return;
     int left = std::max(0, x), top = std::max(0, y);
     int right = int(std::min<int64_t>(getWidth(), int64_t(x) + w));
@@ -285,43 +288,44 @@ void Renderer_Xbox360::clearClip() {
     clipEnabled_ = false;
     applyClip();
 }
-void Renderer_Xbox360::initUi() {
-    if (uiVertices_) return;
-    try {
-        if (!NT_SUCCESS(xsdk_shader_load(&uiVert_, pen_vert.container, pen_vert.container_bytes)) ||
-            !NT_SUCCESS(xsdk_shader_load(&uiFrag_, pen_frag.container, pen_frag.container_bytes)))
-            throw std::runtime_error("Xbox 360 UI shader load failed");
-        XsdkVertexElement layout[2]{};
-        layout[0].usage = XSDK_USAGE_POSITION;
-        layout[0].format = XSDK_VERTEX_FLOAT4;
-        layout[1].usage = XSDK_USAGE_COLOR;
-        layout[1].format = XSDK_VERTEX_FLOAT4;
-        layout[1].offset_bytes = 16;
-        const uint32_t stride = sizeof(xbox360_ui::Vertex);
-        if (!NT_SUCCESS(xsdk_shader_set_vertex_layout(&uiVert_, layout, 2, &stride)))
-            throw std::runtime_error("Xbox 360 UI vertex layout failed");
-        XsdkBlend blend{};
-        blend.color_source = XSDK_BLEND_SRC_ALPHA;
-        blend.color_dest = XSDK_BLEND_ONE_MINUS_SRC_ALPHA;
-        blend.alpha_source = XSDK_BLEND_ONE;
-        blend.alpha_dest = XSDK_BLEND_ONE_MINUS_SRC_ALPHA;
-        blend.color_op = blend.alpha_op = XSDK_BLEND_OP_ADD;
-        blend.write_mask = XSDK_WRITE_ALL;
-        xsdk_gpu_blend_state(&uiBlend_, &blend);
-        XsdkDepthStencil depth{};
-        xsdk_gpu_depth_stencil_state(&uiDepth_, &depth);
-        XsdkRaster raster{};
-        raster.cull = XSDK_CULL_NONE;
-        xsdk_gpu_raster_state(&uiRaster_, &raster);
-        uiVertices_ = xsdk_gpu_alloc(kUiSlots * kUiMaxVertices * stride);
-        if (!uiVertices_) throw std::bad_alloc();
-    } catch (...) {
+bool Renderer_Xbox360::initUi() {
+    if (uiVertices_) return true;
+    auto fail = [this](const char *message) {
+        Log::logError(message);
         xsdk_gpu_free(uiVertices_);
         uiVertices_ = nullptr;
         xsdk_shader_free(&uiFrag_);
         xsdk_shader_free(&uiVert_);
-        throw;
-    }
+        return false;
+    };
+    if (!NT_SUCCESS(xsdk_shader_load(&uiVert_, pen_vert.container, pen_vert.container_bytes)) ||
+        !NT_SUCCESS(xsdk_shader_load(&uiFrag_, pen_frag.container, pen_frag.container_bytes)))
+        return fail("Xbox 360 UI shader load failed");
+    XsdkVertexElement layout[2]{};
+    layout[0].usage = XSDK_USAGE_POSITION;
+    layout[0].format = XSDK_VERTEX_FLOAT4;
+    layout[1].usage = XSDK_USAGE_COLOR;
+    layout[1].format = XSDK_VERTEX_FLOAT4;
+    layout[1].offset_bytes = 16;
+    const uint32_t stride = sizeof(xbox360_ui::Vertex);
+    if (!NT_SUCCESS(xsdk_shader_set_vertex_layout(&uiVert_, layout, 2, &stride)))
+        return fail("Xbox 360 UI vertex layout failed");
+    XsdkBlend blend{};
+    blend.color_source = XSDK_BLEND_SRC_ALPHA;
+    blend.color_dest = XSDK_BLEND_ONE_MINUS_SRC_ALPHA;
+    blend.alpha_source = XSDK_BLEND_ONE;
+    blend.alpha_dest = XSDK_BLEND_ONE_MINUS_SRC_ALPHA;
+    blend.color_op = blend.alpha_op = XSDK_BLEND_OP_ADD;
+    blend.write_mask = XSDK_WRITE_ALL;
+    xsdk_gpu_blend_state(&uiBlend_, &blend);
+    XsdkDepthStencil depth{};
+    xsdk_gpu_depth_stencil_state(&uiDepth_, &depth);
+    XsdkRaster raster{};
+    raster.cull = XSDK_CULL_NONE;
+    xsdk_gpu_raster_state(&uiRaster_, &raster);
+    uiVertices_ = xsdk_gpu_alloc(kUiSlots * kUiMaxVertices * stride);
+    if (!uiVertices_) return fail("Xbox 360 UI vertex allocation failed");
+    return true;
 }
 void Renderer_Xbox360::releaseUi() {
     if (!uiVertices_) return;
@@ -336,12 +340,20 @@ void Renderer_Xbox360::releaseUi() {
     xsdk_shader_free(&uiVert_);
 }
 void Renderer_Xbox360::drawUiMesh(const std::vector<xbox360_ui::Vertex> &vertices) {
-    if (!hasFrameBegan) throw std::logic_error("Xbox 360 UI drawing requires beginFrame");
+    if (!hasFrameBegan) {
+        Log::logError("Xbox 360 UI drawing requires beginFrame");
+        return;
+    }
     if (vertices.empty()) return;
-    if (vertices.size() > kUiMaxVertices) throw std::length_error("Xbox 360 UI mesh exceeds vertex capacity");
-    initUi();
-    if (uiUsed_[uiSlot_] && !xsdk_gpu_fence_done(uiFences_[uiSlot_]) && !NT_SUCCESS(timedGpuWait(uiFences_[uiSlot_], 5000)))
-        throw std::runtime_error("Xbox 360 UI vertex ring fence timed out");
+    if (vertices.size() > kUiMaxVertices) {
+        Log::logError("Xbox 360 UI mesh exceeds vertex capacity");
+        return;
+    }
+    if (!initUi()) return;
+    if (uiUsed_[uiSlot_] && !xsdk_gpu_fence_done(uiFences_[uiSlot_]) && !NT_SUCCESS(timedGpuWait(uiFences_[uiSlot_], 5000))) {
+        Log::logError("Xbox 360 UI vertex ring fence timed out");
+        return;
+    }
     const size_t bytes = vertices.size() * sizeof(xbox360_ui::Vertex);
     volatile uint32_t *slot = uiVertices_ + uiSlot_ * kUiMaxVertices * (sizeof(xbox360_ui::Vertex) / 4);
     for (size_t i = 0; i < bytes / 4; ++i) {
@@ -535,7 +547,8 @@ void Renderer_Xbox360::setRenderTarget(void *renderTarget, int width, int height
         return;
     }
     if (width <= 0 || height <= 0 || width > int(XSDK_TEXTURE_MAX_SIZE) || height > int(XSDK_TEXTURE_MAX_SIZE)) {
-        throw std::invalid_argument("Invalid Xbox 360 render target dimensions");
+        Log::logError("Invalid Xbox 360 render target dimensions");
+        return;
     }
     overrideTarget_ = static_cast<XsdkTexture *>(renderTarget);
     targetWidth_ = width;
@@ -627,11 +640,16 @@ void Renderer_Xbox360::renderSprites() {
     for (auto it = Scratch::sprites.rbegin(); it != Scratch::sprites.rend(); ++it) {
         Sprite *sprite = *it;
         if (!sprite || !sprite->visible) continue;
-        if (sprite->currentCostume < 0 || size_t(sprite->currentCostume) >= sprite->costumes.size())
-            throw std::runtime_error("Invalid Sprite costume index");
+        if (sprite->currentCostume < 0 || size_t(sprite->currentCostume) >= sprite->costumes.size()) {
+            Log::logError("Invalid Sprite costume index");
+            continue;
+        }
         const auto &costume = sprite->costumes[sprite->currentCostume];
         auto found = Scratch::costumeImages.find(costume.fullName);
-        if (found == Scratch::costumeImages.end() || !found->second) throw std::runtime_error("Missing Sprite costume: " + costume.fullName);
+        if (found == Scratch::costumeImages.end() || !found->second) {
+            Log::logError("Missing Sprite costume: " + costume.fullName);
+            continue;
+        }
         auto &image = *found->second;
         sprite->spriteWidth = image.getWidth();
         sprite->spriteHeight = image.getHeight();

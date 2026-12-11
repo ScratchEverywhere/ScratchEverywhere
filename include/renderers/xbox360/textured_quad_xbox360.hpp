@@ -1,5 +1,8 @@
 #pragma once
 #include <image.hpp>
+#include <memory>
+#include <nonstd/expected.hpp>
+#include <string>
 #include <xsdk/gpu.h>
 #include <xsdk/shader.h>
 #include <xsdk/texture.h>
@@ -24,13 +27,15 @@ class TexturedQuadXbox360 {
     uint32_t batchFences_[fenceBatchCount_]{};
     bool batchUsed_[fenceBatchCount_]{};
     bool shadersAcquired_ = false;
+    nonstd::expected<void, std::string> init(const ImageData &image, bool linear);
     void release();
     void render();
 
   public:
     void setSmooth(bool linear);
     void renderRegion(const ImageRenderParams &params, float width, float height, int screenWidth, int screenHeight, float u0, float v0, float u1, float v1);
-    TexturedQuadXbox360(const ImageData &image, int screenWidth, int screenHeight, bool linear = false);
+    TexturedQuadXbox360() = default;
+    static nonstd::expected<std::unique_ptr<TexturedQuadXbox360>, std::string> create(const ImageData &image, bool linear = false);
     ~TexturedQuadXbox360();
     TexturedQuadXbox360(const TexturedQuadXbox360 &) = delete;
     TexturedQuadXbox360 &operator=(const TexturedQuadXbox360 &) = delete;

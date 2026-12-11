@@ -3,7 +3,7 @@
 #include <cmath>
 #include <memory>
 #include <renderer.hpp>
-#include <stdexcept>
+#include <log.hpp>
 #include <text.hpp>
 #include <textured_quad_xbox360.hpp>
 
@@ -41,7 +41,10 @@ class TextObjectXbox360 final : public TextObjectBase {
         const int width = int(std::ceil(maxX)) - originX_ + 1;
         const int height = int(std::ceil(maxY)) - originY_ + 1;
         if (width <= 0 || height <= 0 || width > XSDK_TEXTURE_MAX_SIZE || height > XSDK_TEXTURE_MAX_SIZE)
-            throw std::runtime_error("Xbox 360 text exceeds native texture bounds");
+        {
+            Log::logError("Xbox 360 text exceeds native texture bounds");
+            return;
+        }
         const uint32_t rgbaColor = uint32_t(color);
         std::vector<uint8_t> rgba(size_t(width) * height * 4);
         for (size_t i = 0; i < rgba.size(); i += 4) {
@@ -82,8 +85,12 @@ class TextObjectXbox360 final : public TextObjectBase {
         data.pitch = width * 4;
         data.format = IMAGE_FORMAT_RGBA32;
         data.pixels = rgba.data();
-        auto replacement = std::make_unique<TexturedQuadXbox360>(data, Render::getWidth(), Render::getHeight(), true);
-        texture_ = std::move(replacement);
+        auto replacement = TexturedQuadXbox360::create(data, true);
+        if (!replacement) {
+            Log::logError("Xbox 360 text texture failed: " + replacement.error());
+            return;
+        }
+        texture_ = std::move(*replacement);
         width_ = width;
         height_ = height;
         cachedText_ = text;
@@ -104,6 +111,7 @@ class TextObjectXbox360 final : public TextObjectBase {
         syncLayout();
         FontGeneration &gen = touchGeneration();
         if (!texture_ || cachedText_ != text || cachedBucket_ != fontBucket || cachedPack_ != gen.packVersion || cachedColor_ != uint32_t(color)) uploadAtlas(gen);
+        if (!texture_) return;
         ImageRenderParams p;
         p.centered = false;
         p.scale = glyphScale;
