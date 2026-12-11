@@ -277,6 +277,7 @@ struct Code {
     std::deque<ShadowDescriptor> shadows;
     std::vector<uint8_t> constantIsNumber;
     std::vector<uint8_t> constantNumberKind;
+    std::vector<uint8_t> constantNotNumeric;
     std::deque<StringOp> stringOps;
     std::deque<double> doubles;
     std::deque<CompareDescriptor> compares;

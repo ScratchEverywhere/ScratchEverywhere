@@ -36,6 +36,7 @@ struct ListLayout {
     BytecodeJitLir::Word tag = 0, flags = 0, number = 0;
     BytecodeJitLir::Word numberTag = 0, stringTag = 0, booleanTag = 0;
     uint8_t typedFlags = 0;
+    uint8_t numericMask = 0, nonNumericFlags = 0;
 };
 
 inline constexpr uint32_t maxTemps = 256;
@@ -216,6 +217,7 @@ void LIR_FUNC jitListReplaceAny(Context *ctx, const ListOpDescriptor *op);
 void LIR_FUNC jitListInsertAny(Context *ctx, const ListOpDescriptor *op);
 void LIR_FUNC jitListDeleteAny(Context *ctx, const ListOpDescriptor *op);
 void LIR_FUNC jitListItemAny(Context *ctx, const ListOpDescriptor *op);
+void LIR_FUNC jitResolveListIndex(Context *ctx, const ListOpDescriptor *op);
 void LIR_FUNC jitStoreShadow(Context *ctx, const ShadowDescriptor *shadow);
 void LIR_FUNC jitSetNaN(Context *ctx, BytecodeJitLir::Word k);
 void LIR_FUNC jitStoreBoolean(Context *ctx, BytecodeJitLir::Word k, BytecodeJitLir::Word value);

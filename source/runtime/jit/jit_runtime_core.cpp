@@ -73,6 +73,8 @@ const ListLayout &listLayout() {
         l.numberTag = v.numberTag;
         l.stringTag = v.stringTag;
         l.booleanTag = v.booleanTag;
+        l.numericMask = static_cast<uint8_t>(v.numericComputedFlag | v.numericFlag);
+        l.nonNumericFlags = v.numericComputedFlag;
 
         const Value typed = Value::stringTypedNumber(1.0);
         l.typedFlags = reinterpret_cast<const uint8_t *>(&typed)[l.flags];

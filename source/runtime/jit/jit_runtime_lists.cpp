@@ -74,6 +74,17 @@ void LIR_FUNC jitListItemAny(Context *ctx, const ListOpDescriptor *op) {
     ctx->tempHigh = std::max(ctx->tempHigh, op->indexPosition + 1);
 }
 
+void LIR_FUNC jitResolveListIndex(Context *ctx, const ListOpDescriptor *op) {
+    const List *list = listAt(*ctx->thread, op->list);
+    const Value index = materializeEntry(ctx, op->item, op->itemPosition);
+    double stored = 0.0;
+    if (list != nullptr && !list->items.empty()) {
+        const size_t position = bytecodeResolveListIndex(index, list->items.size());
+        if (position < list->items.size()) stored = static_cast<double>(position + 1);
+    }
+    ctx->slots[ctx->code->slotValues + op->indexPosition] = stored;
+}
+
 void LIR_FUNC jitStoreShadow(Context *ctx, const ShadowDescriptor *shadow) {
     const Value *source = nullptr;
     switch (shadow->entry.kind) {
@@ -91,7 +102,9 @@ void LIR_FUNC jitStoreShadow(Context *ctx, const ShadowDescriptor *shadow) {
     }
     if (source != nullptr) shadowValues[shadow->variable] = *source;
     else shadowValues[shadow->variable] = materializeEntry(ctx, shadow->entry, shadow->position);
-    ctx->numericTagged[shadow->variable] = shadowValues[shadow->variable].isDouble() && !shadowValues[shadow->variable].isNaN() ? 1 : 0;
+    const Value &stored = shadowValues[shadow->variable];
+    if (stored.isString()) (void)stored.isNumeric();
+    ctx->numericTagged[shadow->variable] = stored.isDouble() && !stored.isNaN() ? 1 : 0;
     ctx->shadowUsed[shadow->variable >> 6] |= uint64_t(1) << (shadow->variable & 63);
 }
 
@@ -158,7 +171,7 @@ static const Value *entryValue(Context *ctx, const ValueEntry &entry, uint32_t p
     }
 }
 
-static bool entryNumber(Context *ctx, const ValueEntry &entry, uint32_t position, double &out) {
+static bool entryNumber(Context *ctx, const ValueEntry &entry, uint32_t position, double &out, const Value **seen = nullptr) {
     switch (entry.kind) {
     case ValueEntry::Number:
         out = ctx->slots[ctx->code->slotValues + position];
@@ -199,7 +212,10 @@ static bool entryNumber(Context *ctx, const ValueEntry &entry, uint32_t position
     default:
         break;
     }
-    if (const Value *value = entryValue(ctx, entry, position)) return value->plainNumber(out);
+    if (const Value *value = entryValue(ctx, entry, position)) {
+        if (seen != nullptr) *seen = value;
+        return value->plainNumber(out);
+    }
     if (entry.kind == ValueEntry::VarValue && ctx->dirty[entry.constant] == Dirty::Untouched) {
         const Variable *var = variableAt(*ctx->thread, ctx->code->promoted[entry.constant]);
         if (var != nullptr) {
@@ -221,7 +237,8 @@ static const Value &compareOperand(Context *ctx, const ValueEntry &entry, uint32
 }
 
 BytecodeJitLir::Word LIR_FUNC jitCompareValues(Context *ctx, const CompareDescriptor *compare) {
-    if (double x, y; entryNumber(ctx, compare->a, compare->aPosition, x) && entryNumber(ctx, compare->b, compare->bPosition, y) && x == x && y == y) {
+    const Value *seenA = nullptr, *seenB = nullptr;
+    if (double x, y; entryNumber(ctx, compare->a, compare->aPosition, x, &seenA) && entryNumber(ctx, compare->b, compare->bPosition, y, &seenB) && x == x && y == y) {
         switch (compare->kind) {
         case BytecodeCompareKind::Equals:
             return x == y;
@@ -229,6 +246,14 @@ BytecodeJitLir::Word LIR_FUNC jitCompareValues(Context *ctx, const CompareDescri
             return x < y;
         default:
             return x > y;
+        }
+    }
+    if (compare->kind == BytecodeCompareKind::Equals) {
+        const Value *pa = seenA != nullptr ? seenA : entryValue(ctx, compare->a, compare->aPosition);
+        const Value *pb = pa == nullptr ? nullptr : seenB != nullptr ? seenB : entryValue(ctx, compare->b, compare->bPosition);
+        if (pb != nullptr) {
+            if (pa->isString() && pb->isString() && compare->memoValid && compare->memoA.stringId() == pa->stringId() && compare->memoB.stringId() == pb->stringId()) return compare->memoResult;
+            return *pa == *pb;
         }
     }
     Value scratchA, scratchB;
