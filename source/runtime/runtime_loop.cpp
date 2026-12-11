@@ -1,13 +1,13 @@
 #ifdef ENABLE_JS_EXTENSIONS
-#include <memory_monitor.hpp>
-#include <memoryWarning.hpp>
 #include <jsext/manager.hpp>
 #endif
 #include "audiostack.hpp"
 #include "blockExecutor.hpp"
 #include "bytecode_executor.hpp"
+#include "memoryWarning.hpp"
 #include "menuManager.hpp"
 #include "parser/parser.hpp"
+#include <memory_monitor.hpp>
 #include "replay.hpp"
 #include "runtime.hpp"
 #include "translation.hpp"
