@@ -315,7 +315,7 @@ bool Unzip::load() {
 #if defined(ENABLE_LOADSCREEN) && defined(ENABLE_MENU)
 
     SE_Thread projectThread;
-    constexpr size_t loaderStackSize = 0x262144;
+    constexpr size_t loaderStackSize = 0x40000;
     mainThreadServesPrompts = true;
     if (projectThread.create(projectLoaderThread, nullptr, loaderStackSize, 0, -1, "ProjectLoader")) {
         MenuManager::changeMenu(MenuId::LoadingMenu);
