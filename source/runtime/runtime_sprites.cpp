@@ -387,8 +387,13 @@ size_t chunkBytes(const BytecodeChunk &c) {
     return bytes;
 }
 
-size_t linkBytes(const BytecodeLinkTable &l) {
-    return vectorBytes(l.opcodes) + vectorBytes(l.positional) + vectorBytes(l.variables) + vectorBytes(l.lists) + vectorBytes(l.escapeBlocks) + vectorBytes(l.scriptBlocks);
+template <typename T>
+size_t sharedBytes(const SharedVector<T> &v, std::unordered_set<const void *> &seen) {
+    return seen.insert(v.storage()).second ? v.capacity() * sizeof(T) : 0;
+}
+
+size_t linkBytes(const BytecodeLinkTable &l, std::unordered_set<const void *> &seenShared) {
+    return sharedBytes(l.opcodes, seenShared) + sharedBytes(l.positional, seenShared) + sharedBytes(l.escapeBlocks, seenShared) + sharedBytes(l.scriptBlocks, seenShared) + vectorBytes(l.variables) + vectorBytes(l.lists);
 }
 
 size_t blockBytes(Block *root, std::unordered_set<const Block *> &seen) {
@@ -422,6 +427,7 @@ size_t blockBytes(Block *root, std::unordered_set<const Block *> &seen) {
 size_t Scratch::projectMemoryBytes() {
     size_t bytes = vectorBytes(sprites);
     std::unordered_set<const Block *> seenBlocks;
+    std::unordered_set<const void *> seenShared;
     std::unordered_set<const CollisionMask *> masks;
     for (const Sprite *sprite : sprites) {
         bytes += sizeof(Sprite) + heapBytes(sprite->name);
@@ -466,7 +472,7 @@ size_t Scratch::projectMemoryBytes() {
             bytes += blockBytes(hat, seenBlocks);
 
         if (sprite->bytecode) bytes += chunkBytes(*sprite->bytecode);
-        if (sprite->bytecodeLink) bytes += linkBytes(*sprite->bytecodeLink);
+        if (sprite->bytecodeLink) bytes += linkBytes(*sprite->bytecodeLink, seenShared);
     }
     bytes += StringPool::memoryBytes();
     bytes += Unzip::zipBuffer.capacity();

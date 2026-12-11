@@ -141,28 +141,34 @@ std::shared_ptr<CollisionMask> collision::generateCollisionMask(Sprite *sprite, 
     return mask;
 }
 
+static bool isMaskStale(const CollisionMask &mask, const Costume &costume) {
+    const auto it = Scratch::costumeImages.find(costume.fullName);
+    if (it == Scratch::costumeImages.end()) return false;
+    return it->second.get() != mask.cachedImagePtr || it->second->getScale() != mask.sourceScale;
+}
+
 static std::shared_ptr<CollisionMask> getValidCollisionMask(Sprite *sprite, bool restoreColorData = false) {
     auto &costume = sprite->costumes[sprite->currentCostume];
     std::shared_ptr<CollisionMask> mask = costume.collisionMask;
+    if (mask && isMaskStale(*mask, costume)) mask = nullptr;
 
-    bool stale = false;
-    if (mask) {
-        const auto it = Scratch::costumeImages.find(costume.fullName);
-        if (it != Scratch::costumeImages.end()) {
-            if (it->second.get() != mask->cachedImagePtr) stale = true;
-            else if (it->second->getScale() != mask->sourceScale) stale = true;
-        }
+    Costume *shared = nullptr;
+    if (sprite->isClone && sprite->cloneOriginal && static_cast<size_t>(sprite->currentCostume) < sprite->cloneOriginal->costumes.size()) {
+        Costume &originalCostume = sprite->cloneOriginal->costumes[sprite->currentCostume];
+        if (originalCostume.fullName == costume.fullName) shared = &originalCostume;
     }
+    if (mask == nullptr && shared && shared->collisionMask && !isMaskStale(*shared->collisionMask, costume)) mask = shared->collisionMask;
 
-    if (mask == nullptr || stale) {
+    if (mask == nullptr) {
         if (restoreColorData) {
             auto image = Scratch::costumeImages.find(costume.fullName);
             if (image != Scratch::costumeImages.end()) image->second->ensureColorData();
         }
         mask = collision::generateCollisionMask(sprite);
         if (mask == nullptr) return nullptr;
-        costume.collisionMask = mask;
+        if (shared && (!shared->collisionMask || isMaskStale(*shared->collisionMask, *shared))) shared->collisionMask = mask;
     }
+    costume.collisionMask = mask;
     return mask;
 }
 
