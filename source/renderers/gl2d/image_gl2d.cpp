@@ -42,6 +42,10 @@ nonstd::expected<void, std::string> Image_GL2D::setInitialTexture(bool fromScrat
     return {};
 }
 
+size_t Image_GL2D::gpuBytes() const {
+    return static_cast<size_t>(Math::next_pow2(imgData.width)) * Math::next_pow2(imgData.height) + 256 * 2;
+}
+
 nonstd::expected<void, std::string> Image_GL2D::refreshTexture() {
     glDeleteTextures(1, &textureID);
     return setInitialTexture(true);

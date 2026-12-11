@@ -1,5 +1,6 @@
 #include "runtime.hpp"
 #include "unzip.hpp"
+#include <extension_assets.hpp>
 #include <algorithm>
 #include <cmath>
 #include <image.hpp>
@@ -217,9 +218,9 @@ void Scratch::flushCostumeImages() {
     }
 }
 
-void Scratch::freeUnusedCostumeImages(const Image *keep) {
+void Scratch::freeUnusedCostumeImages(const Image *keep, bool evictHidden) {
 #ifdef __XBOX__
-    if (!s_costumeCacheDirty && keep == nullptr) return;
+    if (!s_costumeCacheDirty && keep == nullptr && !evictHidden) return;
 #endif
     std::unordered_set<std::string> activeCostumes;
     activeCostumes.reserve(sprites.size() + 1);
@@ -232,6 +233,7 @@ void Scratch::freeUnusedCostumeImages(const Image *keep) {
         }
     }
     for (Sprite *sprite : sprites) {
+        if (evictHidden && !sprite->visible && !sprite->isStage) continue;
         if (sprite->currentCostume >= 0 && (size_t)sprite->currentCostume < sprite->costumes.size()) {
             activeCostumes.insert(sprite->costumes[sprite->currentCostume].fullName);
         }
@@ -264,4 +266,35 @@ void Scratch::freeUnusedCostumeImages(const Image *keep) {
 #ifdef __XBOX__
     s_costumeCacheDirty = false;
 #endif
+}
+
+bool Scratch::releaseProjectArchive() {
+    if (!sb3InRam || !Unzip::zipArchive || projectType == ProjectType::EMBEDDED || Unzip::filePath.empty()) return false;
+
+    const size_t bytes = Unzip::zipBuffer.capacity();
+    ExtensionAssets::forgetArchive();
+    Unzip::zipArchive.reset();
+    Unzip::zipBuffer.clear();
+    Unzip::zipBuffer.shrink_to_fit();
+    sb3InRam = false;
+    Log::log("Released the in-RAM project archive (" + std::to_string(bytes / 1024) + " KB); assets now load from the file.");
+    return true;
+}
+
+void Scratch::reclaimMemory(bool hard) {
+    std::unordered_set<std::string> currentCostumes;
+    currentCostumes.reserve(sprites.size() + 1);
+    for (Sprite *sprite : sprites) {
+        if (sprite->currentCostume >= 0 && (size_t)sprite->currentCostume < sprite->costumes.size()) {
+            currentCostumes.insert(sprite->costumes[sprite->currentCostume].fullName);
+        }
+    }
+    constexpr unsigned int softFreeTimer = 60;
+    for (auto &[id, img] : costumeImages) {
+        if (id == "SE__Missingno" || currentCostumes.count(id)) continue;
+        if (img->freeTimer > softFreeTimer) img->freeTimer = softFreeTimer;
+        img->releaseColorData();
+    }
+
+    if (hard) freeUnusedCostumeImages(nullptr, true);
 }

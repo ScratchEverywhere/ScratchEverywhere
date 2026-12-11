@@ -7,6 +7,7 @@
 #include "types.hpp"
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <limits>
 #include <log.hpp>
 
@@ -31,7 +32,12 @@ std::shared_ptr<CollisionMask> collision::generateCollisionMask(Sprite *sprite, 
 #ifdef __XBOX__
     constexpr bool alphaOnly = true;
 #else
-    const bool alphaOnly = imgFind->second->getPixels().pixels == nullptr && imgFind->second->hasAlphaData();
+    bool alphaOnly;
+    {
+        ImageData probe = imgFind->second->getPixels();
+        alphaOnly = probe.pixels == nullptr && imgFind->second->hasAlphaData();
+        if (probe.pixels && (Render::currentRenderer == Renderers::Citro2D || Render::currentRenderer == Renderers::GL2D)) free(probe.pixels);
+    }
 #endif
     if (alphaOnly) {
         const std::shared_ptr<Image> &image = imgFind->second;

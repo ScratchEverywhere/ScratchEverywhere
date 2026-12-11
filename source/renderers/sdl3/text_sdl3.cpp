@@ -11,6 +11,7 @@ TextObjectSDL3::TextObjectSDL3(std::string txt, double posX, double posY, std::s
 TextObjectSDL3::~TextObjectSDL3() = default;
 
 void TextObjectSDL3::uploadAtlas(FontGeneration &gen) {
+    gen.gpuBitsPerPixel = 32;
     if (!renderer && Render::getGlobalRenderer()) {
         renderer = static_cast<Renderer_SDL3 *>(Render::getGlobalRenderer())->Sdlrenderer;
     }

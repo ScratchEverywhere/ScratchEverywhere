@@ -4,8 +4,10 @@
 #include "audiostack.hpp"
 #include "blockExecutor.hpp"
 #include "bytecode_executor.hpp"
+#include "memoryWarning.hpp"
 #include "menuManager.hpp"
 #include "parser/parser.hpp"
+#include <memory_monitor.hpp>
 #include "replay.hpp"
 #include "runtime.hpp"
 #include "translation.hpp"
@@ -246,6 +248,8 @@ std::pair<bool, bool> Scratch::stepScratchProject(ScriptThread &monitorDisplayTh
             Render::renderSprites();
             MenuManager::builder.dirty = true; // TODO: way of not having to do this every frame
             Scratch::flushCostumeImages();
+            MemoryMonitor::update();
+            if (MemoryMonitor::takePendingWarning() && MemoryWarning::show()) shouldStop = true;
 
             if (debugVars) stageSprite->variables["SE!__FPS"].value = Value(std::to_string(std::clamp(static_cast<int>(currentFPS), 0, FPS)));
 

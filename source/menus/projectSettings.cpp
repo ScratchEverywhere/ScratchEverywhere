@@ -94,9 +94,11 @@ void ProjectSettingsMenu::build(UI::Builder &b) {
     const bool unpackHard = false;
 #endif
 #if defined(__NDS__) || defined(GAMECUBE) || defined(__PSP__) || defined(__XBOX__)
-    constexpr bool ramHard = false;
+    const bool ramHard = false;
+#elif defined(__3DS__)
+    const bool ramHard = OS::isEnhancedPlatform();
 #else
-    constexpr bool ramHard = true;
+    const bool ramHard = true;
 #endif
 
 #if defined(__NDS__) || defined(GAMECUBE) || defined(__PSP__)
@@ -128,14 +130,13 @@ void ProjectSettingsMenu::build(UI::Builder &b) {
                   b.text({.translation = editingDefaults ? "ui.settings.projectDefaults" : "ui.menu.project", .scale = 1.15, .color = {255, 255, 255, 255}, .hAlign = UI::Align::Center});
                   button(b, "ui.action.back", [this] { goBack(); });
 
-                  b.element({
-                                .flags = UI::Flag::ScrollY,
-                                .w = UI::Size::grow(),
-                                .h = UI::Size::grow(),
-                                .childDirection = UI::ChildDir::UpDown,
-                                .childGap = 20,
-                                .hAlign = UI::Align::Start,
-                                .id = 0xF022},
+                  b.element({.flags = UI::Flag::ScrollY,
+                             .w = UI::Size::grow(),
+                             .h = UI::Size::grow(),
+                             .childDirection = UI::ChildDir::UpDown,
+                             .childGap = 20,
+                             .hAlign = UI::Align::Start,
+                             .id = 0xF022},
                             [&] {
                                 if (!editingDefaults) {
                                     b.element({

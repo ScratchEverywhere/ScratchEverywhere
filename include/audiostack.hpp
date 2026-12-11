@@ -149,6 +149,7 @@ class SE_EXPORT Mixer {
     static void *sf2_buffer;
     static int sf2_seq;
     static std::unordered_map<std::string, SoundStream *> streams;
+    static size_t memoryBytes();
     static std::unordered_map<int, float> notes;
     static std::unordered_map<std::string, SoundConfig> configs;
     static bool musicInitialized;

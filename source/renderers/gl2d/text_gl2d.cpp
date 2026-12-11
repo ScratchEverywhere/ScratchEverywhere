@@ -10,6 +10,7 @@ TextObjectGL2D::TextObjectGL2D(std::string txt, double posX, double posY, std::s
 
 // fixed 4-color (2bpp) palette, index 0 transparent, 1-3 shades of white tinted via glColor()
 void TextObjectGL2D::uploadAtlas(FontGeneration &gen) {
+    gen.gpuBitsPerPixel = 2;
     const int w = gen.atlasWidth;
     const int h = gen.atlasHeight;
 

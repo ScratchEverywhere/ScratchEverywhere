@@ -110,7 +110,11 @@ class SE_EXPORT Scratch {
     static std::set<std::string> failedCostumeImages;
     static void loadCurrentCostumeImage(Sprite *sprite);
     static void flushCostumeImages();
-    static void freeUnusedCostumeImages(const Image *keep = nullptr);
+    static void freeUnusedCostumeImages(const Image *keep = nullptr, bool evictHidden = false);
+    static void reclaimMemory(bool hard);
+
+    static bool releaseProjectArchive();
+    static size_t projectMemoryBytes();
 
     static void createDebugMonitor(const std::string &name, int x, int y);
     static void toggleDebugVars(const bool enabled);

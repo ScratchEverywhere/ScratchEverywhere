@@ -1,4 +1,5 @@
 #pragma once
+#include <cstddef>
 #include <se_export.hpp>
 #include <settings.hpp>
 #include <string>
@@ -116,6 +117,21 @@ SE_EXPORT void deInitWifi();
  * Gets the device's nickname, or the user's custom username if set.
  */
 SE_EXPORT std::string getUsername();
+
+struct MemoryStats {
+    size_t totalBytes = 0;       // total bytes we can use (system RAM, heap size, etc.)
+    size_t availableBytes = 0;   // available memory
+    size_t processBytes = 0;     // used bytes by the entire app (all threads)
+    size_t largestFreeBlock = 0; // largest single allocation that would succeed (fragmentation)
+    size_t secondaryTotal = 0;   // separate pool such as 3DS linear memory (0 if none)
+    size_t secondaryAvailable = 0;
+    const char *secondaryName = nullptr; // what the separate pool is called: "linear" (3DS), "cdram" (Vita)
+    size_t heapInUse = 0;     // malloc'd bytes the app holds (0 if unknown).
+    size_t graphicsBytes = 0; // memory the OS says the process holds for graphics, textures included (0 if it can't say)
+    size_t heapReserved = 0;  // bytes the allocator has taken from the OS, including freed ones it hasn't returned
+};
+
+SE_EXPORT bool getMemoryStats(MemoryStats &out);
 } // namespace OS
 
 #ifdef __XBOX__

@@ -1,4 +1,5 @@
 #include "languageMenu.hpp"
+#include "memoryWarning.hpp"
 #include "menuManager.hpp"
 #include "translation.hpp"
 
@@ -57,6 +58,7 @@ void LanguageMenu::build(UI::Builder &b) {
                                             MenuManager::changeMenu(MenuId::GlobalSettingsMenu);
                                         }
                                         TranslationManager::loadLanguage(lang.key);
+                                        MemoryWarning::languageChanged();
                                         json["Language"] = lang.key;
                                         return;
                                     });

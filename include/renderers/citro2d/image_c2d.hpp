@@ -25,6 +25,7 @@ class SE_EXPORT Image_C2D : public Image {
     ImageData getPixels(ImageSubrect rect) override;
 
     void *getNativeTexture() override;
+    size_t gpuBytes() const override { return texture.tex ? static_cast<size_t>(texture.tex->width) * texture.tex->height * 4 : 0; }
 
     nonstd::expected<void, std::string> refreshTexture() override;
     bool setSmooth(bool on) override;

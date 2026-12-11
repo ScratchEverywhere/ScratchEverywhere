@@ -35,6 +35,7 @@ class SE_EXPORT Image_GL2D : public Image {
     void renderNineslice(double xPos, double yPos, double width, double height, double padding, bool centered = false) override;
 
     void *getNativeTexture() override;
+    size_t gpuBytes() const override;
 
     nonstd::expected<void, std::string> refreshTexture() override;
 };

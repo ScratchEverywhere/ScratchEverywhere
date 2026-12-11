@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <image.hpp>
+#include <memory_monitor.hpp>
 #include <renderer.hpp>
 #include <string>
 #include <unzip.hpp>
@@ -85,6 +86,7 @@ void LoadingMenu::build(UI::Builder &b) {
 }
 
 void LoadingMenu::callback(UI::Builder &b) {
+    MemoryMonitor::update(false);
     if (hasBlocks) {
         float delta = deltaTime.getTimeMs() / 1000.0f;
         if (delta <= 0.001f) delta = 1.0f / 60.0f;

@@ -1,3 +1,5 @@
+#include <emscripten/heap.h>
+#include <malloc.h>
 #include <os.hpp>
 
 namespace OS {
@@ -57,4 +59,17 @@ void OS::deInitWifi() {
 
 std::string OS::getUsername() {
     return "Player";
+}
+
+bool OS::getMemoryStats(MemoryStats &out) {
+    const size_t heapMax = emscripten_get_heap_max();
+    if (heapMax == 0) return false;
+    struct mallinfo mi = mallinfo();
+    MemoryStats s;
+    s.totalBytes = heapMax;
+    s.processBytes = emscripten_get_heap_size();
+    const size_t used = static_cast<size_t>(mi.uordblks);
+    s.availableBytes = heapMax > used ? heapMax - used : 0;
+    out = s;
+    return true;
 }

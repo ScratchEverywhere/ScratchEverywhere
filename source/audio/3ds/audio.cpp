@@ -97,6 +97,10 @@ SoundDevice_3DS::SoundDevice_3DS() {
     error = "Audio not enabled.";
 }
 
+size_t SoundDevice_3DS::secondaryMemoryBytes() const {
+    return audioBuffer ? BUFFER_SIZE_BYTES * 2 : 0;
+}
+
 int SoundDevice_3DS::getLoudness() {
 #ifdef ENABLE_AUDIO
     if (!micTried) {

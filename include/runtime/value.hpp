@@ -78,6 +78,18 @@ class SE_EXPORT StringPool {
             chunks_[chunk][size_ & (chunkSize - 1)] = std::move(e);
             ++size_;
         }
+        size_t memoryBytes() const {
+            size_t bytes = chunks_.capacity() * sizeof(chunks_[0]) + chunks_.size() * chunkSize * sizeof(Entry);
+            for (size_t i = 0; i < size_; ++i) {
+                const Entry &e = chunks_[i >> chunkBits][i & (chunkSize - 1)];
+                const char *object = reinterpret_cast<const char *>(&e.data);
+                const bool inlineText = e.data.data() >= object && e.data.data() < object + sizeof(e.data);
+                if (!inlineText) bytes += e.data.capacity() + 1;
+                bytes += e.utf16Offsets.capacity() * sizeof(uint32_t);
+            }
+            return bytes;
+        }
+
         void clear() {
             for (size_t i = 0; i < size_; ++i)
                 (*this)[i] = Entry{};
@@ -108,6 +120,8 @@ class SE_EXPORT StringPool {
     static bool isNumeric(uint32_t id, bool &hasDot);
     static double toNumber(uint32_t id);
     static void resetAll();
+
+    static size_t memoryBytes();
 
     static void ensureConstructed();
 };

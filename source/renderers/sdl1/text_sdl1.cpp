@@ -16,6 +16,7 @@ void TextObjectSDL1::setRenderer(void *r) {
 }
 
 void TextObjectSDL1::uploadAtlas(FontGeneration &gen) {
+    gen.gpuBitsPerPixel = 32;
     gen.dirty = false;
 }
 

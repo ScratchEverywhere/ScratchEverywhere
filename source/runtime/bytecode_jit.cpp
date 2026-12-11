@@ -341,6 +341,10 @@ Background &background() {
 
 namespace BytecodeJit {
 
+size_t codeBytes() {
+    return BytecodeJitInternal::liveCodeBytes().load(std::memory_order_relaxed);
+}
+
 bool enabled() {
     static const char *env = std::getenv("SE_JIT");
     const bool requested = env != nullptr ? std::string(env) != "0" : Scratch::useJit;

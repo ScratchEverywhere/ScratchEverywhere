@@ -6,6 +6,7 @@
 #include "languageMenu.hpp"
 #include "loadingMenu.hpp"
 #include "mainMenu.hpp"
+#include "memoryWarning.hpp"
 #include "newsMenu.hpp"
 #include "pauseMenu.hpp"
 #include "projectMenu.hpp"
@@ -253,6 +254,10 @@ bool MenuManager::initMainMenu() {
     loadedMenus[MenuId::MainMenu] = std::make_unique<MainMenu>();
     loadedMenus[MenuId::ProjectMenu] = std::make_unique<ProjectMenu>();
     loadedMenus[MenuId::GlobalSettingsMenu] = std::make_unique<GlobalSettingsMenu>();
+
+    if (const auto prepared = MemoryWarning::prepare(); !prepared.has_value()) {
+        Log::logWarning("Memory warning unavailable: " + prepared.error());
+    }
 
     // go to language menu for first time startup
     if (SettingsManager::getConfigSettings().empty()) {

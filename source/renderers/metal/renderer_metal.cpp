@@ -73,6 +73,11 @@ Renderer_Metal::Renderer_Metal() {
 void Renderer_Metal::redrawForLiveResize() {
     if (hasFrameBegan) return;
 
+    if (overlayRedraw) {
+        overlayRedraw();
+        return;
+    }
+
     if (!Scratch::sprites.empty()) {
         renderSprites();
         return;

@@ -1,5 +1,6 @@
 #pragma once
 #include "bytecode_jit.hpp"
+#include <atomic>
 
 #ifdef SE_JIT
 
@@ -205,6 +206,11 @@ struct ReturnDescriptor {
     uint32_t resultPosition = 0;
 };
 
+inline std::atomic<size_t> &liveCodeBytes() {
+    static std::atomic<size_t> bytes{0};
+    return bytes;
+}
+
 struct Code;
 
 inline constexpr uint32_t constantPoolSize = 64;
@@ -285,8 +291,11 @@ struct Code {
     uint32_t slotValues = 0;
     uint32_t slotVariables = 0;
 
+    size_t machineBytes = 0;
+
     ~Code() {
         if (machine != nullptr && ops != nullptr) BytecodeJitLir::freeMachine(*ops, machine);
+        liveCodeBytes().fetch_sub(machineBytes, std::memory_order_relaxed);
     }
 };
 

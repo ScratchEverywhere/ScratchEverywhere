@@ -57,6 +57,8 @@ class SE_EXPORT SoundDevice {
     std::optional<std::string> error;
 
     virtual int getLoudness() { return -1; }
+
+    virtual size_t secondaryMemoryBytes() const { return 0; }
 };
 
 extern SoundDevice *globalSoundDevice;

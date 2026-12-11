@@ -11,6 +11,7 @@ TextObjectGX2::TextObjectGX2(std::string txt, double posX, double posY, std::str
 }
 
 void TextObjectGX2::uploadAtlas(FontGeneration &gen) {
+    gen.gpuBitsPerPixel = 8;
     GX2Gfx::Texture *texture = static_cast<GX2Gfx::Texture *>(gen.backendHandle);
     if (!texture) {
         texture = new GX2Gfx::Texture();

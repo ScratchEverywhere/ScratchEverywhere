@@ -1,3 +1,4 @@
+#include <cstdio>
 #include <os.hpp>
 #include <pwd.h>
 #include <unistd.h>
@@ -62,4 +63,29 @@ std::string OS::getUsername() {
     if (pw) return std::string(pw->pw_name);
 
     return "Player";
+}
+
+bool OS::getMemoryStats(MemoryStats &out) {
+    FILE *f = fopen("/proc/meminfo", "r");
+    if (!f) return false;
+    char line[256];
+    unsigned long long totalKb = 0, availKb = 0;
+    bool haveAvail = false;
+    while (fgets(line, sizeof(line), f)) {
+        if (sscanf(line, "MemTotal: %llu kB", &totalKb) == 1) continue;
+        if (sscanf(line, "MemAvailable: %llu kB", &availKb) == 1) haveAvail = true;
+    }
+    fclose(f);
+    if (totalKb == 0 || !haveAvail) return false;
+    MemoryStats s;
+    s.totalBytes = static_cast<size_t>(totalKb * 1024ULL);
+    s.availableBytes = static_cast<size_t>(availKb * 1024ULL);
+
+    if (FILE *statm = fopen("/proc/self/statm", "r")) {
+        unsigned long long size = 0, resident = 0;
+        if (fscanf(statm, "%llu %llu", &size, &resident) == 2) s.processBytes = static_cast<size_t>(resident * static_cast<unsigned long long>(sysconf(_SC_PAGESIZE)));
+        fclose(statm);
+    }
+    out = s;
+    return true;
 }

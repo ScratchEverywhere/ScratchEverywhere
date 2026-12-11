@@ -32,6 +32,7 @@ class TexturedQuadXbox360 {
     void render();
 
   public:
+    size_t gpuBytes() const { return static_cast<size_t>(texWidth_) * texHeight_ * 4; }
     void setSmooth(bool linear);
     void renderRegion(const ImageRenderParams &params, float width, float height, int screenWidth, int screenHeight, float u0, float v0, float u1, float v1);
     TexturedQuadXbox360() = default;
