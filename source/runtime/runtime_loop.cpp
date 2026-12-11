@@ -1,4 +1,5 @@
 #ifdef ENABLE_JS_EXTENSIONS
+#include <memory_monitor.hpp>
 #include <jsext/manager.hpp>
 #endif
 #include "audiostack.hpp"
@@ -246,6 +247,7 @@ std::pair<bool, bool> Scratch::stepScratchProject(ScriptThread &monitorDisplayTh
             Render::renderSprites();
             MenuManager::builder.dirty = true; // TODO: way of not having to do this every frame
             Scratch::flushCostumeImages();
+            MemoryMonitor::update();
 
             if (debugVars) stageSprite->variables["SE!__FPS"].value = Value(std::to_string(std::clamp(static_cast<int>(currentFPS), 0, FPS)));
 

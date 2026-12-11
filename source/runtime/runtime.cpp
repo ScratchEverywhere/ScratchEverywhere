@@ -132,6 +132,10 @@ bool Scratch::initializeRuntime() {
     Log::deleteLogFile();
 #endif
     MemoryMonitor::logStats("startup");
+    MemoryMonitor::registerReclaimer("costume images", [](MemoryMonitor::ReclaimLevel level) { Scratch::reclaimMemory(level == MemoryMonitor::ReclaimLevel::Hard); });
+#ifdef ENABLE_AUDIO
+    MemoryMonitor::registerReclaimer("sound file cache", [](MemoryMonitor::ReclaimLevel) { SoundStream::clearFileCache(); });
+#endif
     TranslationManager::loadLanguage();
 #ifndef LIBRETRO
     if (!Render::init()) {

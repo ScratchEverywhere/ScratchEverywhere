@@ -2,6 +2,10 @@
 #include <cstdio>
 #include <log.hpp>
 #include <memory_monitor.hpp>
+#include <timer.hpp>
+#if defined(__GLIBC__)
+#include <malloc.h>
+#endif
 
 namespace MemoryMonitor {
 
@@ -24,9 +28,10 @@ Pressure evaluate(const OS::MemoryStats &s, const Thresholds &t) {
     const size_t avail = std::min(s.availableBytes, s.totalBytes);
     const float usedRatio = 1.0f - static_cast<float>(avail) / static_cast<float>(s.totalBytes);
 
-    Pressure result = Pressure::Ok;
-    if (usedRatio >= t.criticalRatio || (t.criticalFreeBytes && avail <= t.criticalFreeBytes)) result = Pressure::Critical;
-    else if (usedRatio >= t.lowRatio || (t.lowFreeBytes && avail <= t.lowFreeBytes)) result = Pressure::Low;
+    const bool critical = t.criticalFreeBytes ? avail <= t.criticalFreeBytes : usedRatio >= t.criticalRatio;
+    const bool low = t.lowFreeBytes ? avail <= t.lowFreeBytes : usedRatio >= t.lowRatio;
+    Pressure result = critical ? Pressure::Critical : low ? Pressure::Low
+                                                          : Pressure::Ok;
 
     if (result != Pressure::Critical && s.secondaryTotal) {
         OS::MemoryStats secondary;
@@ -79,6 +84,112 @@ void logStats(const char *reason) {
         return;
     }
     Log::log(std::string("Memory (") + reason + "): " + describe(last));
+}
+
+namespace {
+struct Reclaimer {
+    const char *name;
+    ReclaimFn fn;
+};
+constexpr size_t maxReclaimers = 8;
+Reclaimer reclaimers[maxReclaimers];
+size_t reclaimerCount = 0;
+} // namespace
+
+void registerReclaimer(const char *name, ReclaimFn fn) {
+    if (reclaimerCount >= maxReclaimers) {
+        Log::logWarning(std::string("Too many memory reclaimers, ignoring ") + name);
+        return;
+    }
+    reclaimers[reclaimerCount++] = {name, fn};
+}
+
+void reclaim(ReclaimLevel level) {
+    for (size_t i = 0; i < reclaimerCount; i++)
+        reclaimers[i].fn(level);
+#if defined(__GLIBC__)
+    malloc_trim(0);
+#endif
+}
+
+Action Controller::step(Pressure pressure, uint64_t nowMs) {
+    switch (pressure) {
+    case Pressure::Ok:
+        warned = false;
+        return Action::None;
+    case Pressure::Low:
+        if (!hasSoft || nowMs - lastSoftMs >= timing.softIntervalMs) {
+            hasSoft = true;
+            lastSoftMs = nowMs;
+            return Action::ReclaimSoft;
+        }
+        return Action::None;
+    case Pressure::Critical:
+        if (!hasHard || nowMs - lastHardMs >= timing.hardIntervalMs) {
+            hasHard = true;
+            lastHardMs = nowMs;
+            hasSoft = true;
+            lastSoftMs = nowMs;
+            return Action::ReclaimHard;
+        }
+        if (!warned) {
+            warned = true;
+            return Action::Warn;
+        }
+        return Action::None;
+    }
+    return Action::None;
+}
+
+Action Controller::afterHardReclaim(Pressure pressure) {
+    if (pressure == Pressure::Critical && !warned) {
+        warned = true;
+        return Action::Warn;
+    }
+    return Action::None;
+}
+
+namespace {
+Controller controller;
+Pressure lastPressure = Pressure::Ok;
+bool warningPending = false;
+bool polledOnce = false;
+} // namespace
+
+Pressure update() {
+    static Timer clock;
+    static Timer pollTimer;
+    if (polledOnce && !pollTimer.hasElapsedAndRestart(1000)) return lastPressure;
+    polledOnce = true;
+    pollTimer.start();
+
+    Pressure pressure = refresh();
+    if (!supported) return lastPressure = Pressure::Ok;
+
+    const uint64_t now = clock.getTimeMs();
+    Action action = controller.step(pressure, now);
+
+    if (action == Action::ReclaimSoft || action == Action::ReclaimHard) {
+        const bool hard = action == Action::ReclaimHard;
+        const std::string before = describe(last);
+        reclaim(ReclaimLevel::Soft);
+        if (hard) reclaim(ReclaimLevel::Hard);
+        pressure = refresh();
+        Log::log(std::string("Memory reclaim (") + (hard ? "hard" : "soft") + "): " + before + " -> " + describe(last));
+        if (hard) action = controller.afterHardReclaim(pressure);
+    }
+
+    if (action == Action::Warn) {
+        warningPending = true;
+        Log::logWarning("Memory is critically low: " + describe(last));
+    }
+    return lastPressure = pressure;
+}
+
+bool takePendingWarning() {
+    const bool pending = warningPending;
+    warningPending = false;
+    return pending;
 }
 
 } // namespace MemoryMonitor
