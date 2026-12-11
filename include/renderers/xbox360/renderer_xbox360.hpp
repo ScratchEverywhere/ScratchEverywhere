@@ -33,7 +33,7 @@ class SE_EXPORT Renderer_Xbox360 final : public Renderer {
     uint32_t uiFences_[kUiSlots]{};
     bool uiUsed_[kUiSlots]{};
     size_t uiSlot_ = 0;
-    void initUi();
+    bool initUi();
     void releaseUi();
     void drawUiMesh(const std::vector<xbox360_ui::Vertex> &vertices);
 

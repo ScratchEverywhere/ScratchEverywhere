@@ -7,12 +7,13 @@
 #include <cmath>
 #include <cstring>
 #include <log.hpp>
-#include <stdexcept>
+#include <new>
 #include <textured_quad_xbox360.hpp>
 #include <time.h>
 
-static void checked(NTSTATUS status, const char *operation) {
-    if (!NT_SUCCESS(status)) throw std::runtime_error(std::string(operation) + ": " + std::to_string(uint32_t(status)));
+static nonstd::expected<void, std::string> checked(NTSTATUS status, const char *operation) {
+    if (!NT_SUCCESS(status)) return nonstd::make_unexpected(std::string(operation) + ": " + std::to_string(uint32_t(status)));
+    return {};
 }
 
 static uint64_t monotonicUs() {
@@ -37,34 +38,38 @@ XsdkShader sharedQuadPixelFull{};
 XsdkShader sharedQuadPixelFast{};
 unsigned sharedQuadShaderRefs = 0;
 
-void acquireQuadShaders() {
+nonstd::expected<void, std::string> acquireQuadShaders() {
     if (sharedQuadShaderRefs == 0) {
-        bool vertLoaded = false;
-        bool fullLoaded = false;
-        bool fastLoaded = false;
-        try {
-            checked(xsdk_shader_load(&sharedQuadVertex, texture_vertex_shader, sizeof texture_vertex_shader), "vertex shader");
-            vertLoaded = true;
-            checked(xsdk_shader_load(&sharedQuadPixelFull, costume_frag.container, costume_frag.container_bytes), "full pixel shader");
-            fullLoaded = true;
-            checked(xsdk_shader_load(&sharedQuadPixelFast, costume_fast_frag.container, costume_fast_frag.container_bytes), "fast pixel shader");
-            fastLoaded = true;
-            XsdkVertexElement layout[2]{};
-            layout[0].usage = XSDK_USAGE_POSITION;
-            layout[0].format = XSDK_VERTEX_FLOAT4;
-            layout[1].usage = XSDK_USAGE_TEXCOORD;
-            layout[1].format = XSDK_VERTEX_FLOAT2;
-            layout[1].offset_bytes = 16;
-            const uint32_t stride = 24;
-            checked(xsdk_shader_set_vertex_layout(&sharedQuadVertex, layout, 2, &stride), "vertex layout");
-        } catch (...) {
-            if (fastLoaded) xsdk_shader_free(&sharedQuadPixelFast);
-            if (fullLoaded) xsdk_shader_free(&sharedQuadPixelFull);
-            if (vertLoaded) xsdk_shader_free(&sharedQuadVertex);
-            throw;
+        auto result = checked(xsdk_shader_load(&sharedQuadVertex, texture_vertex_shader, sizeof texture_vertex_shader), "vertex shader");
+        if (!result) return result;
+        result = checked(xsdk_shader_load(&sharedQuadPixelFull, costume_frag.container, costume_frag.container_bytes), "full pixel shader");
+        if (!result) {
+            xsdk_shader_free(&sharedQuadVertex);
+            return result;
+        }
+        result = checked(xsdk_shader_load(&sharedQuadPixelFast, costume_fast_frag.container, costume_fast_frag.container_bytes), "fast pixel shader");
+        if (!result) {
+            xsdk_shader_free(&sharedQuadPixelFull);
+            xsdk_shader_free(&sharedQuadVertex);
+            return result;
+        }
+        XsdkVertexElement layout[2]{};
+        layout[0].usage = XSDK_USAGE_POSITION;
+        layout[0].format = XSDK_VERTEX_FLOAT4;
+        layout[1].usage = XSDK_USAGE_TEXCOORD;
+        layout[1].format = XSDK_VERTEX_FLOAT2;
+        layout[1].offset_bytes = 16;
+        const uint32_t stride = 24;
+        result = checked(xsdk_shader_set_vertex_layout(&sharedQuadVertex, layout, 2, &stride), "vertex layout");
+        if (!result) {
+            xsdk_shader_free(&sharedQuadPixelFast);
+            xsdk_shader_free(&sharedQuadPixelFull);
+            xsdk_shader_free(&sharedQuadVertex);
+            return result;
         }
     }
     ++sharedQuadShaderRefs;
+    return {};
 }
 
 void releaseQuadShaders() {
@@ -79,47 +84,56 @@ void releaseQuadShaders() {
 }
 } // namespace
 
-TexturedQuadXbox360::TexturedQuadXbox360(const ImageData &image, int, int, bool linear)
-    : texWidth_(image.width), texHeight_(image.height) {
+nonstd::expected<std::unique_ptr<TexturedQuadXbox360>, std::string> TexturedQuadXbox360::create(const ImageData &image, bool linear) {
+    std::unique_ptr<TexturedQuadXbox360> quad(new (std::nothrow) TexturedQuadXbox360());
+    if (!quad) return nonstd::make_unexpected(std::string("Out of memory"));
+    auto result = quad->init(image, linear);
+    if (!result) return nonstd::make_unexpected(result.error());
+    return quad;
+}
+
+nonstd::expected<void, std::string> TexturedQuadXbox360::init(const ImageData &image, bool linear) {
+    texWidth_ = image.width;
+    texHeight_ = image.height;
     if (!image.pixels || image.width <= 0 || image.height <= 0 || image.width > XSDK_TEXTURE_MAX_SIZE || image.height > XSDK_TEXTURE_MAX_SIZE || image.format != IMAGE_FORMAT_RGBA32 || int64_t(image.pitch) < int64_t(image.width) * 4)
-        throw std::invalid_argument("Invalid RGBA32 texture data/dimensions/pitch");
-    try {
-        checked(xsdk_texture_create(&texture_, XSDK_FORMAT_R8G8B8A8, image.width, image.height, 1, false), "texture_create");
-        // This SDK format explicitly consumes R,G,B,A bytes, not host-native packed words.
-        xsdk_texture_upload(&texture_, 0, image.pixels, image.pitch);
-        xbox360GpuStateCache().invalidateTexture(&texture_);
-        ++xbox360GpuStats().textureUploads;
-        acquireQuadShaders();
-        shadersAcquired_ = true;
-        setSmooth(linear);
-        XsdkBlend blend{};
-        blend.color_source = XSDK_BLEND_SRC_ALPHA;
-        blend.color_dest = XSDK_BLEND_ONE_MINUS_SRC_ALPHA;
-        blend.alpha_source = XSDK_BLEND_ONE;
-        blend.alpha_dest = XSDK_BLEND_ONE_MINUS_SRC_ALPHA;
-        blend.color_op = blend.alpha_op = XSDK_BLEND_OP_ADD;
-        blend.write_mask = XSDK_WRITE_ALL;
-        xsdk_gpu_blend_state(&blend_, &blend);
-        XsdkBlend blendOpaque{};
-        blendOpaque.color_source = XSDK_BLEND_ONE;
-        blendOpaque.color_dest = XSDK_BLEND_ZERO;
-        blendOpaque.alpha_source = XSDK_BLEND_ONE;
-        blendOpaque.alpha_dest = XSDK_BLEND_ZERO;
-        blendOpaque.color_op = blendOpaque.alpha_op = XSDK_BLEND_OP_ADD;
-        blendOpaque.write_mask = XSDK_WRITE_ALL;
-        xsdk_gpu_blend_state(&blendOpaque_, &blendOpaque);
-        XsdkDepthStencil depth{};
-        xsdk_gpu_depth_stencil_state(&depth_, &depth);
-        XsdkRaster raster{};
-        raster.cull = XSDK_CULL_NONE;
-        xsdk_gpu_raster_state(&raster_, &raster);
-        constexpr uint32_t vertexBytes = 6 * 6 * sizeof(float);
-        vertices_ = xsdk_gpu_alloc(vertexBytes * vertexSlots_);
-        if (!vertices_) throw std::bad_alloc();
-    } catch (...) {
-        release();
-        throw;
-    }
+        return nonstd::make_unexpected(std::string("Invalid RGBA32 texture data/dimensions/pitch"));
+    // On failure the destructor (run when create() drops the object) releases partial state.
+    auto fail = [](std::string message) {
+        return nonstd::make_unexpected(std::move(message));
+    };
+    if (auto r = checked(xsdk_texture_create(&texture_, XSDK_FORMAT_R8G8B8A8, image.width, image.height, 1, false), "texture_create"); !r) return fail(r.error());
+    // This SDK format explicitly consumes R,G,B,A bytes, not host-native packed words.
+    xsdk_texture_upload(&texture_, 0, image.pixels, image.pitch);
+    xbox360GpuStateCache().invalidateTexture(&texture_);
+    ++xbox360GpuStats().textureUploads;
+    if (auto r = acquireQuadShaders(); !r) return fail(r.error());
+    shadersAcquired_ = true;
+    setSmooth(linear);
+    XsdkBlend blend{};
+    blend.color_source = XSDK_BLEND_SRC_ALPHA;
+    blend.color_dest = XSDK_BLEND_ONE_MINUS_SRC_ALPHA;
+    blend.alpha_source = XSDK_BLEND_ONE;
+    blend.alpha_dest = XSDK_BLEND_ONE_MINUS_SRC_ALPHA;
+    blend.color_op = blend.alpha_op = XSDK_BLEND_OP_ADD;
+    blend.write_mask = XSDK_WRITE_ALL;
+    xsdk_gpu_blend_state(&blend_, &blend);
+    XsdkBlend blendOpaque{};
+    blendOpaque.color_source = XSDK_BLEND_ONE;
+    blendOpaque.color_dest = XSDK_BLEND_ZERO;
+    blendOpaque.alpha_source = XSDK_BLEND_ONE;
+    blendOpaque.alpha_dest = XSDK_BLEND_ZERO;
+    blendOpaque.color_op = blendOpaque.alpha_op = XSDK_BLEND_OP_ADD;
+    blendOpaque.write_mask = XSDK_WRITE_ALL;
+    xsdk_gpu_blend_state(&blendOpaque_, &blendOpaque);
+    XsdkDepthStencil depth{};
+    xsdk_gpu_depth_stencil_state(&depth_, &depth);
+    XsdkRaster raster{};
+    raster.cull = XSDK_CULL_NONE;
+    xsdk_gpu_raster_state(&raster_, &raster);
+    constexpr uint32_t vertexBytes = 6 * 6 * sizeof(float);
+    vertices_ = xsdk_gpu_alloc(vertexBytes * vertexSlots_);
+    if (!vertices_) return fail("GPU vertex allocation failed");
+    return {};
 }
 void TexturedQuadXbox360::render() {
     auto &stats = xbox360GpuStats();
@@ -197,11 +211,11 @@ void TexturedQuadXbox360::render(const ImageRenderParams &p, int iw, int ih, int
 }
 void TexturedQuadXbox360::renderRegion(const ImageRenderParams &p, float w, float h, int sw, int sh, float u0, float v0, float u1, float v1) {
     if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.scale) || !std::isfinite(p.rotation) || !std::isfinite(w) || !std::isfinite(h))
-        throw std::invalid_argument("Non-finite image transform");
+        return;
     if (p.scale == 0 || w == 0 || h == 0 || p.opacity <= 0) return;
     if (!std::isfinite(p.opacity) || !std::isfinite(p.colorEffect) || !std::isfinite(p.mosaicEffect) ||
         !std::isfinite(p.pixelateEffect) || !std::isfinite(p.whirlEffect) || !std::isfinite(p.fisheyeEffect))
-        throw std::invalid_argument("Non-finite costume effect");
+        return;
     blendEnabled_ = p.blend;
     opacity_ = std::clamp(p.opacity, 0.0f, 1.0f);
     brightness_ = std::clamp(p.brightness, -100, 100) / 100.0f;

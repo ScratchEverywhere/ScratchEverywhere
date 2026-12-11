@@ -628,25 +628,8 @@ constexpr uint8_t kBlockShadow = 1 << 1;
 constexpr uint8_t kBlockWarp = 1 << 2;
 constexpr uint8_t kBlockReturn = 1 << 3;
 
-bool sameHandler(const BlockFunc &a, const BlockFunc &b) {
-    if (a.type != b.type) return false;
-    switch (a.type) {
-    case Type::Number:
-        return a.func.number == b.func.number;
-    case Type::String:
-        return a.func.string == b.func.string;
-    case Type::Boolean:
-        return a.func.boolean == b.func.boolean;
-    case Type::Color:
-        return a.func.color == b.func.color;
-    case Type::Value: {
-        using Raw = BlockResult (*)(Block *, ScriptThread *, Sprite *, Value *);
-        const Raw *pa = a.func.value.target<Raw>();
-        const Raw *pb = b.func.value.target<Raw>();
-        return pa != nullptr && pb != nullptr && *pa == *pb;
-    }
-    }
-    return false;
+bool isPrototypeHandler(const BlockFunc &func) {
+    return func.type == Type::Value && static_cast<bool>(func.func.value);
 }
 
 std::string buildSnapshot(Sprite *sprite, uint32_t base, uint32_t end) {
@@ -830,12 +813,10 @@ std::string buildSnapshot(Sprite *sprite, uint32_t base, uint32_t end) {
         }
     }
 
-    auto &handlers = BlockExecutor::getHandlers();
-    const auto prototype = handlers.find("procedures_prototype");
     writeU32(out, static_cast<uint32_t>(definitions.size()));
     for (const auto &[proccode, definition] : definitions) {
         writeString(out, proccode);
-        writeBool(out, prototype != handlers.end() && sameHandler(definition->blockFunction, prototype->second));
+        writeBool(out, isPrototypeHandler(definition->blockFunction));
         writeBool(out, definition->MyBlockWithoutScreenRefresh);
         writeStringVec(out, definition->argumentIDs);
         writeStringVec(out, definition->argumentNames);

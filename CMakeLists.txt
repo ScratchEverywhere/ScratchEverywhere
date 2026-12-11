@@ -601,6 +601,14 @@ if(SE_LIBRARY)
 endif()
 
 add_library(se-interface INTERFACE)
+
+# Force no exceptions or rtti
+target_compile_options(se-interface INTERFACE
+  $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-fno-exceptions -fno-rtti>
+  $<$<CXX_COMPILER_ID:MSVC>:/EHs-c- /GR->
+)
+target_compile_definitions(se-interface INTERFACE nsel_CONFIG_NO_EXCEPTIONS=1)
+
 if(SE_EXECUTABLE)
     if(LIBRETRO)
         add_library(scratch-everywhere SHARED ${SOURCE_FILES})

@@ -61,20 +61,16 @@ devoptab_to_whb_log(struct _reent *,
                     void *,
                     const char *buf,
                     size_t len) noexcept {
-    try {
-        // Note: WHBLogWrite expects a null-terminated string.
-        std::string msg(buf, len);
+    // Note: WHBLogWrite expects a null-terminated string.
+    std::string msg(buf, len);
 
-        if (whb_log_mutex) {
-            std::lock_guard guard{*whb_log_mutex};
-            WHBLogWrite(msg.data());
-        } else {
-            WHBLogWrite(msg.data());
-        }
-        return len;
-    } catch (...) {
-        return -1;
+    if (whb_log_mutex) {
+        std::lock_guard guard{*whb_log_mutex};
+        WHBLogWrite(msg.data());
+    } else {
+        WHBLogWrite(msg.data());
     }
+    return len;
 }
 
 __attribute__((__constructor__(102))) void
