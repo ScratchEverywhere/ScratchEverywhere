@@ -540,6 +540,9 @@ class Emitter {
         lir::Label *back = lir::emitLabel(c_);
         addCold([this, holdsString, back, k]() {
             lir::setLabel(holdsString, lir::emitLabel(c_));
+            lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::IMM, reinterpret_cast<lir::Word>(&Runtime::stringNumberValid[k]));
+            lir::emitOp1(c_, lir::MOV_U8, lir::R0, 0, lir::MEM1(lir::R0), 0);
+            lir::setLabel(lir::emitCmp(c_, lir::NOT_EQUAL, lir::R0, 0, lir::IMM, 0), back);
             lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::S0, 0);
             lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::IMM, k);
             callHelper(reinterpret_cast<void *>(&Runtime::jitEnsureStringNumber), LIR_ARGS2V(P, W));
@@ -564,7 +567,9 @@ class Emitter {
         bool immediate = false;
         uint32_t slot = 0;
         double value = 0;
+        int reg = -1;
     };
+    void guardListItemNumber(const AbsValue &entry, uint32_t position, std::vector<lir::Jump *> &notPlain);
     void loadOperand(lir::Int reg, const Operand &operand);
     void emitCompareBranch(BytecodeCompareKind kind, bool jumpIfTrue, BytecodeIndex target, bool backEdge, Operand a, Operand b, const AbsState &atTarget);
     void emitCompareBranchFloat(BytecodeCompareKind kind, bool jumpIfTrue, BytecodeIndex target, bool backEdge, Operand a, Operand b, const AbsState &atTarget);
@@ -639,10 +644,12 @@ class Emitter {
         const BytecodeOp consumer = code[item + 2].op;
         if (consumer != BytecodeOp::ValueEquals && consumer != BytecodeOp::ValueLess && consumer != BytecodeOp::ValueGreater) return false;
         for (BytecodeIndex q = item + 1; q <= item + 2; q++) {
-            if (!plan_.supported[q] || analysis_.isBlockStart(q) || plan_.entryOf[q] >= 0 || fused_[q]) return false;
+            if (!plan_.supported[q] || analysis_.isBlockStart(q) || plan_.entryOf[q] >= 0) return false;
+            if (fused_[q] && leafCompare_ != item + 2) return false;
         }
         return true;
     }
+    BytecodeIndex leafCompare_ = invalidBytecodeIndex;
 
     bool indexFed(BytecodeIndex item, uint32_t numbersAtItem, Operand &source) const {
         if (item < 1 || !Runtime::listLayout().ok || chunk_.instructions[item].op != BytecodeOp::ItemOfList || !plan_.supported[item] || analysis_.isBlockStart(item) || plan_.entryOf[item] >= 0) return false;

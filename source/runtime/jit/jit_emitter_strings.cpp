@@ -48,6 +48,8 @@ bool Emitter::emitInlineAppend(StringOp &op) {
     lir::setLabel(notAscii, lir::emitLabel(c_));
     lir::emitOp1(c_, lir::MOV, lir::R2, 0, lir::IMM, reinterpret_cast<lir::Word>(&Runtime::stringChar[k]));
     lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::R2), 0, lir::IMM, -1);
+    lir::emitOp1(c_, lir::MOV, lir::R2, 0, lir::IMM, reinterpret_cast<lir::Word>(&Runtime::stringNumberValid[k]));
+    lir::emitOp1(c_, lir::MOV_U8, lir::MEM1(lir::R2), 0, lir::IMM, 0);
     lir::Label *done = lir::emitLabel(c_);
 
     addCold([this, slow, done, &op]() {

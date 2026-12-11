@@ -242,7 +242,13 @@ bool Emitter::emitInlineCall(BytecodeIndex pc, const BytecodeInstruction &instr,
         } else if (arg.kind == ValueEntry::VarValue) {
             lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::MEM1(lir::S0), dirtyOffset(arg.constant));
             lir::emitOp2(c_, lir::SUB, lir::R0, 0, lir::R0, 0, lir::IMM, 1);
-            slow.push_back(lir::emitCmp(c_, lir::GREATER, lir::R0, 0, lir::IMM, 1));
+            lir::Jump *numeric = lir::emitCmp(c_, lir::LESS_EQUAL, lir::R0, 0, lir::IMM, 1);
+            slow.push_back(lir::emitCmp(c_, lir::SIG_LESS, lir::R0, 0, lir::IMM, 4));
+            lir::emitOp2(c_, lir::SUB, lir::R0, 0, lir::R0, 0, lir::IMM, 4);
+            lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::IMM, reinterpret_cast<lir::Word>(code_.constantNumberKind.data()));
+            lir::emitOp1(c_, lir::MOV_U8, lir::R0, 0, lir::MEM2(lir::R1, lir::R0), 0);
+            slow.push_back(lir::emitCmp(c_, lir::NOT_EQUAL, lir::R0, 0, lir::IMM, 0));
+            lir::setLabel(numeric, lir::emitLabel(c_));
         }
     }
 

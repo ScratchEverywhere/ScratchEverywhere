@@ -133,6 +133,7 @@ void setString(Context *ctx, uint32_t position, std::string &&value) {
 void setStringVariable(Context *ctx, uint32_t k, std::string &&value) {
     stringVariables[k] = std::move(value);
     stringAscii[k] = -1;
+    stringNumberValid[k] = 0;
     refreshStringChar(k);
     ctx->stringVariableUsed[k >> 6] |= uint64_t(1) << (k & 63);
     ctx->dirty[k] = 4;
@@ -141,6 +142,7 @@ void setStringVariable(Context *ctx, uint32_t k, std::string &&value) {
 void LIR_FUNC jitEnsureStringNumber(Context *ctx, BytecodeJitLir::Word k) {
     const double number = Conversions::stringToNumber(stringVariables[k]);
     ctx->slots[ctx->code->slotVariables + k] = number == number ? number : 0.0;
+    stringNumberValid[k] = 1;
 }
 
 void LIR_FUNC jitStringCompare(Context *ctx, const StringOp *op) {
@@ -177,6 +179,7 @@ void LIR_FUNC jitStringAppend(Context *ctx, const StringOp *op) {
         std::string &text = stringVariables[k];
         const bool wasEmpty = text.empty();
         text += suffix;
+        stringNumberValid[k] = 0;
         if (!suffix.empty()) {
             if (stringAscii[k] == 1) stringAscii[k] = -1;
             if (wasEmpty) refreshStringChar(k);

@@ -55,6 +55,10 @@ void Emitter::emitCompareJump(const BytecodeInstruction &instr, BytecodeIndex pc
 }
 
 void Emitter::loadOperand(lir::Int reg, const Operand &operand) {
+    if (operand.reg >= 0) {
+        if (operand.reg != reg) lir::emitFOp1(c_, lir::MOV_F64, reg, 0, operand.reg, 0);
+        return;
+    }
     if (operand.immediate) lir::emitFSet64(c_, reg, operand.value);
     else loadF(reg, operand.slot);
 }
@@ -419,6 +423,8 @@ bool Emitter::guardable(const AbsValue &entry, const Code &code, const BytecodeC
         return true;
     case ValueEntry::VarValue:
         return entry.constant < code.promoted.size();
+    case ValueEntry::ListItem:
+        return Runtime::listLayout().ok;
     case ValueEntry::Argument:
         return entry.constant < Runtime::maxTypedArguments;
     case ValueEntry::Constant: {
@@ -432,8 +438,10 @@ bool Emitter::guardable(const AbsValue &entry, const Code &code, const BytecodeC
 }
 
 void Emitter::emitLeaf(const CondTree &, const CondNode &node, const CondTarget &target, bool jumpIfTrue) {
+    leafCompare_ = node.compare;
     for (BytecodeIndex pc = node.rangeStart; pc < node.compare; pc++)
         emitInstruction(pc);
+    leafCompare_ = invalidBytecodeIndex;
     const BytecodeOp op = chunk_.instructions[node.compare].op;
     const bool numeric = op == BytecodeOp::NumEquals || op == BytecodeOp::NumLess || op == BytecodeOp::NumGreater;
     const BytecodeCompareKind kind = (op == BytecodeOp::NumEquals || op == BytecodeOp::ValueEquals) ? BytecodeCompareKind::Equals : (op == BytecodeOp::NumLess || op == BytecodeOp::ValueLess) ? BytecodeCompareKind::Less
@@ -454,7 +462,7 @@ void Emitter::emitLeaf(const CondTree &, const CondNode &node, const CondTarget 
                 a = {false, valueSlot(depth - 2), 0};
                 b = {false, valueSlot(depth - 1), 0};
             }
-        } else if (guardable(state_.values[depth - 2], code_, chunk_) && guardable(state_.values[depth - 1], code_, chunk_)) {
+        } else if (guardable(state_.values[depth - 2], code_, chunk_) && guardable(state_.values[depth - 1], code_, chunk_) && !(state_.values[depth - 2].kind == ValueEntry::ListItem && state_.values[depth - 1].kind == ValueEntry::ListItem)) {
             CompareDescriptor &compare = code_.compares.emplace_back();
             compare.kind = kind;
             compare.a = describe(state_.values[depth - 2]);
@@ -462,8 +470,18 @@ void Emitter::emitLeaf(const CondTree &, const CondNode &node, const CondTarget 
             compare.b = describe(state_.values[depth - 1]);
             compare.bPosition = depth - 1;
             std::vector<lir::Jump *> notPlain;
-            guardPlainNumber(state_.values[depth - 2], depth - 2, notPlain);
-            guardPlainNumber(state_.values[depth - 1], depth - 1, notPlain);
+            if (state_.values[depth - 2].kind == ValueEntry::ListItem) {
+                guardPlainNumber(state_.values[depth - 1], depth - 1, notPlain);
+                guardListItemNumber(state_.values[depth - 2], depth - 2, notPlain);
+                a.reg = lir::FR3;
+            } else if (state_.values[depth - 1].kind == ValueEntry::ListItem) {
+                guardPlainNumber(state_.values[depth - 2], depth - 2, notPlain);
+                guardListItemNumber(state_.values[depth - 1], depth - 1, notPlain);
+                b.reg = lir::FR3;
+            } else {
+                guardPlainNumber(state_.values[depth - 2], depth - 2, notPlain);
+                guardPlainNumber(state_.values[depth - 1], depth - 1, notPlain);
+            }
             state_.values.pop_back();
             state_.values.pop_back();
             emitLeafTest(kind, jumpIfTrue, a, b, target, notPlain, &compare);
@@ -538,6 +556,14 @@ void Emitter::emitCondition(const CondTree &tree, BytecodeIndex start) {
     else emitCond(tree, tree.root, CondTarget{}, target, true);
 }
 
+void Emitter::guardListItemNumber(const AbsValue &entry, uint32_t position, std::vector<lir::Jump *> &notPlain) {
+    const Runtime::ListLayout &layout = Runtime::listLayout();
+    emitListItemAddress(entry.constant, Operand{false, valueSlot(position), 0}, notPlain);
+    lir::emitOp1(c_, lir::MOV_U16, lir::R2, 0, lir::MEM1(lir::R1), layout.tag);
+    notPlain.push_back(lir::emitCmp(c_, lir::NOT_EQUAL, lir::R2, 0, lir::IMM, layout.numberTag));
+    lir::emitFOp1(c_, lir::MOV_F64, lir::FR3, 0, lir::MEM1(lir::R1), layout.number);
+}
+
 bool Emitter::guardPlainNumber(const AbsValue &entry, uint32_t position, std::vector<lir::Jump *> &notPlain) {
     switch (entry.kind) {
     case ValueEntry::Number:
@@ -569,6 +595,18 @@ bool Emitter::guardPlainNumber(const AbsValue &entry, uint32_t position, std::ve
         lir::Label *usable = lir::emitLabel(c_);
         lir::setLabel(plain, usable);
         lir::setLabel(tagged, usable);
+        return true;
+    }
+    case ValueEntry::ListItem: {
+        const Runtime::ListLayout &layout = Runtime::listLayout();
+        const uint16_t endianProbe = 1;
+        const bool little = *reinterpret_cast<const uint8_t *>(&endianProbe) == 1;
+        if (!layout.ok || layout.flags != layout.tag + 1 || !little) return false;
+        emitListItemAddress(entry.constant, Operand{false, valueSlot(position), 0}, notPlain);
+        lir::emitOp1(c_, lir::MOV_U16, lir::R2, 0, lir::MEM1(lir::R1), layout.tag);
+        notPlain.push_back(lir::emitCmp(c_, lir::NOT_EQUAL, lir::R2, 0, lir::IMM, layout.numberTag));
+        lir::emitFOp1(c_, lir::MOV_F64, lir::FR0, 0, lir::MEM1(lir::R1), layout.number);
+        storeF(valueSlot(position), lir::FR0);
         return true;
     }
     case ValueEntry::Argument: {

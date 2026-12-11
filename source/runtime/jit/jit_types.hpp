@@ -127,6 +127,7 @@ struct CompareDescriptor {
     uint32_t aPosition = 0, bPosition = 0;
     mutable Value memoA, memoB;
     mutable bool memoValid = false, memoResult = false;
+    mutable uint16_t memoMisses = 0;
 };
 
 struct ValueCallDescriptor {
@@ -255,6 +256,7 @@ struct Code {
     std::deque<ValueCallDescriptor> valueCalls;
     std::deque<ShadowDescriptor> shadows;
     std::vector<uint8_t> constantIsNumber;
+    std::vector<uint8_t> constantNumberKind;
     std::deque<StringOp> stringOps;
     std::deque<double> doubles;
     std::deque<CompareDescriptor> compares;

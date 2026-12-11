@@ -335,7 +335,11 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
             };
 
             std::vector<lir::Jump *> notPlain;
-            const bool inlinable = guardPlainNumber(state_.values[depth - 2], depth - 2, notPlain) && guardPlainNumber(state_.values[depth - 1], depth - 1, notPlain);
+            const bool aItem = state_.values[depth - 2].kind == ValueEntry::ListItem, bItem = state_.values[depth - 1].kind == ValueEntry::ListItem;
+            bool inlinable;
+            if (aItem && bItem) inlinable = false;
+            else if (aItem) inlinable = guardPlainNumber(state_.values[depth - 1], depth - 1, notPlain) && guardPlainNumber(state_.values[depth - 2], depth - 2, notPlain);
+            else inlinable = guardPlainNumber(state_.values[depth - 2], depth - 2, notPlain) && guardPlainNumber(state_.values[depth - 1], depth - 1, notPlain);
             if (inlinable) {
                 emitCompareValue(kind, valueSlot(depth - 2), valueSlot(depth - 1));
                 lir::Label *compared = lir::emitLabel(c_);

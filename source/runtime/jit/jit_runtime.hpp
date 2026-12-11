@@ -61,6 +61,7 @@ inline std::string strs[maxStrs];
 inline std::string stringVariables[maxPromoted];
 inline int8_t stringAscii[maxPromoted];
 inline BytecodeJitLir::Word stringChar[maxPromoted];
+inline uint8_t stringNumberValid[maxPromoted];
 
 inline int64_t bitsOf(double d) {
     int64_t bits;

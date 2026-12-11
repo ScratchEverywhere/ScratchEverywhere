@@ -245,12 +245,18 @@ BytecodeJitLir::Word LIR_FUNC jitCompareValues(Context *ctx, const CompareDescri
         }
     };
     if (a.isString() && b.isString()) {
-        if (compare->memoValid && compare->memoA.stringId() == a.stringId() && compare->memoB.stringId() == b.stringId()) return compare->memoResult;
+        if (compare->memoValid && compare->memoA.stringId() == a.stringId() && compare->memoB.stringId() == b.stringId()) {
+            compare->memoMisses = 0;
+            return compare->memoResult;
+        }
         const bool result = compute();
-        compare->memoA = a;
-        compare->memoB = b;
-        compare->memoResult = result;
-        compare->memoValid = true;
+        if (compare->memoMisses < 8) {
+            compare->memoMisses++;
+            compare->memoA = a;
+            compare->memoB = b;
+            compare->memoResult = result;
+            compare->memoValid = true;
+        }
         return result;
     }
     return compute();
