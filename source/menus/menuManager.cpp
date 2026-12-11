@@ -255,7 +255,9 @@ bool MenuManager::initMainMenu() {
     loadedMenus[MenuId::ProjectMenu] = std::make_unique<ProjectMenu>();
     loadedMenus[MenuId::GlobalSettingsMenu] = std::make_unique<GlobalSettingsMenu>();
 
-    MemoryWarning::prepare();
+    if (const auto prepared = MemoryWarning::prepare(); !prepared.has_value()) {
+        Log::logWarning("Memory warning unavailable: " + prepared.error());
+    }
 
     // go to language menu for first time startup
     if (SettingsManager::getConfigSettings().empty()) {

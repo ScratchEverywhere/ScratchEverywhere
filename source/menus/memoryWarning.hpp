@@ -1,8 +1,10 @@
 #pragma once
+#include "nonstd/expected.hpp"
 #include <se_export.hpp>
+#include <string>
 
 namespace MemoryWarning {
-SE_EXPORT bool prepare();
+SE_EXPORT nonstd::expected<void, std::string> prepare();
 
 SE_EXPORT void languageChanged();
 

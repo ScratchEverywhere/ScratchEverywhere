@@ -1,9 +1,9 @@
 #include "memoryWarning.hpp"
 #include <algorithm>
 #include <audiostack.hpp>
-#include <exception>
 #include <log.hpp>
 #include <memory_monitor.hpp>
+#include <new>
 #include <settings.hpp>
 #include <string>
 #ifdef ENABLE_MENU
@@ -203,7 +203,7 @@ class WarningMenu : public SettingsMenu {
 };
 
 struct Resident {
-    std::unique_ptr<UI::Pool> pool = std::make_unique<UI::Pool>();
+    std::unique_ptr<UI::Pool> pool{new (std::nothrow) UI::Pool()};
     UI::Builder builder;
     WarningMenu menu;
     bool useMenuFont = false;
@@ -321,57 +321,51 @@ void MemoryWarning::setShowFreeHeap(bool show) {
     showFreeHeap = show;
 }
 
-bool MemoryWarning::prepare() {
+nonstd::expected<void, std::string> MemoryWarning::prepare() {
     refreshSettings();
 #ifdef ENABLE_MENU
-    if (resident) return true;
-    try {
-        auto used = [] {
-            OS::MemoryStats s;
-            return OS::getMemoryStats(s) ? s.processBytes : size_t(0);
-        };
-        auto delta = [](size_t from, size_t to) { return to > from ? to - from : size_t(0); };
+    if (resident) return {};
 
-        const size_t m0 = used();
-        resident = std::make_unique<Resident>();
-        const size_t m1 = used();
-        buildForLanguage();
-        const size_t m2 = used();
+    auto used = [] {
+        OS::MemoryStats s;
+        return OS::getMemoryStats(s) ? s.processBytes : size_t(0);
+    };
+    auto delta = [](size_t from, size_t to) { return to > from ? to - from : size_t(0); };
 
-        size_t textCost = 0;
-        {
-            const auto savedFonts = UI::Theme::fonts;
-            resident->loadFonts();
-            const std::string warningFont = UI::Theme::fonts[0];
-            UI::Theme::fonts = savedFonts;
-            auto extra = createTextObject(warmupText(), 0, 0, warningFont);
-            extra->setScale(resident->builder.scale);
-            textCost = delta(m2, used());
-        }
-
-        if (m0 != 0) {
-            Log::log("Memory warning menu: pool " + std::to_string(delta(m0, m1) / 1024) + " KiB, built " + std::to_string(delta(m1, m2) / 1024) + " KiB (font + text), one more text object " + std::to_string(textCost / 1024) + " KiB");
-            MemoryMonitor::setWarningCost(textCost * 2);
-        }
-        return true;
-    } catch (const std::exception &) {
+    const size_t m0 = used();
+    resident.reset(new (std::nothrow) Resident());
+    if (!resident || !resident->pool) {
         resident.reset();
-        Log::logWarning("Couldn't build the memory warning menu.");
-        return false;
+        return nonstd::make_unexpected("not enough memory to build the memory warning menu");
     }
+    const size_t m1 = used();
+    buildForLanguage();
+    const size_t m2 = used();
+
+    size_t textCost = 0;
+    {
+        const auto savedFonts = UI::Theme::fonts;
+        resident->loadFonts();
+        const std::string warningFont = UI::Theme::fonts[0];
+        UI::Theme::fonts = savedFonts;
+        auto extra = createTextObject(warmupText(), 0, 0, warningFont);
+        extra->setScale(resident->builder.scale);
+        textCost = delta(m2, used());
+    }
+
+    if (m0 != 0) {
+        Log::log("Memory warning menu: pool " + std::to_string(delta(m0, m1) / 1024) + " KiB, built " + std::to_string(delta(m1, m2) / 1024) + " KiB (font + text), one more text object " + std::to_string(textCost / 1024) + " KiB");
+        MemoryMonitor::setWarningCost(textCost * 2);
+    }
+    return {};
 #else
-    return false;
+    return nonstd::make_unexpected("menus are disabled in this build");
 #endif
 }
 
 void MemoryWarning::languageChanged() {
 #ifdef ENABLE_MENU
-    if (!resident) return;
-    try {
-        buildForLanguage();
-    } catch (const std::exception &) {
-        Log::logWarning("Couldn't rebuild the memory warning menu for the new language.");
-    }
+    if (resident) buildForLanguage();
 #endif
 }
 
@@ -381,56 +375,47 @@ bool MemoryWarning::show() {
 
     releaseReserve();
 
-    try {
-        const std::string usage = describe(lastStats());
 #ifdef ENABLE_MENU
-        if (resident) {
-            resident->menu.usage = usageText(lastStats());
-            resident->menu.breakdown = MemoryMonitor::breakdown(lastStats(), showFreeHeap);
-            resident->menu.answer = -1;
-            resident->rebuild();
+    if (resident) {
+        resident->menu.usage = usageText(lastStats());
+        resident->menu.breakdown = MemoryMonitor::breakdown(lastStats(), showFreeHeap);
+        resident->menu.answer = -1;
+        resident->rebuild();
 
-            struct Paused {
+        struct Paused {
 #ifdef ENABLE_AUDIO
-                bool wasPaused = Mixer::musicPaused.load(std::memory_order_relaxed);
-                Paused() { Mixer::setAllStreamsPaused(true); }
-                ~Paused() {
-                    if (!wasPaused) Mixer::setAllStreamsPaused(false);
-                }
-#endif
-            } paused;
-
-            auto drawFrame = [] {
-                Render::beginFrame(1, 0, 0, 0);
-                UI::Painter::render(resident->pool.get());
-                Render::endFrame();
-            };
-            Renderer *renderer = Render::getGlobalRenderer();
-            if (renderer) renderer->overlayRedraw = drawFrame;
-            struct Release {
-                Renderer *renderer;
-                ~Release() {
-                    if (renderer) renderer->overlayRedraw = nullptr;
-                }
-            } release{renderer};
-
-            while (Render::appShouldRun() && resident->menu.answer == -1) {
-                Input::getInput();
-                if (resident->builder.shouldRebuild()) resident->rebuild();
-                resident->builder.input();
-                drawFrame();
+            bool wasPaused = Mixer::musicPaused.load(std::memory_order_relaxed);
+            Paused() { Mixer::setAllStreamsPaused(true); }
+            ~Paused() {
+                if (!wasPaused) Mixer::setAllStreamsPaused(false);
             }
-            MenuManager::builder.dirty = true;
-            return resident->menu.answer == 0;
-        }
 #endif
-        Log::logCritical("Memory is almost full: " + usage, false);
-        return false;
-    } catch (const std::exception &) {
-        try {
-            Log::logCritical("Memory is almost full. The project may crash or run badly.", false);
-        } catch (...) {
+        } paused;
+
+        auto drawFrame = [] {
+            Render::beginFrame(1, 0, 0, 0);
+            UI::Painter::render(resident->pool.get());
+            Render::endFrame();
+        };
+        Renderer *renderer = Render::getGlobalRenderer();
+        if (renderer) renderer->overlayRedraw = drawFrame;
+        struct Release {
+            Renderer *renderer;
+            ~Release() {
+                if (renderer) renderer->overlayRedraw = nullptr;
+            }
+        } release{renderer};
+
+        while (Render::appShouldRun() && resident->menu.answer == -1) {
+            Input::getInput();
+            if (resident->builder.shouldRebuild()) resident->rebuild();
+            resident->builder.input();
+            drawFrame();
         }
-        return false;
+        MenuManager::builder.dirty = true;
+        return resident->menu.answer == 0;
     }
+#endif
+    Log::logCritical("Memory is almost full: " + describe(lastStats()), false);
+    return false;
 }
