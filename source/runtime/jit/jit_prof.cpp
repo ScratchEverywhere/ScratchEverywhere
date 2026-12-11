@@ -1,5 +1,5 @@
-// linux only rn
-#if defined(SE_JIT) && defined(__linux__)
+// linux x86-64 only rn
+#if defined(SE_JIT) && defined(__linux__) && defined(__x86_64__)
 #include <algorithm>
 #include <atomic>
 #include <chrono>

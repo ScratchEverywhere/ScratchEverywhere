@@ -3,6 +3,7 @@
 #endif
 #include "bytecode_jit.hpp"
 #include "bytecode_disassembler.hpp"
+#include <fstream>
 
 #ifdef SE_JIT
 
@@ -359,6 +360,10 @@ void compile(const BytecodeChunk &chunk, const BytecodeLinkTable &link) {
     if (chunk.jitTried) return;
     chunk.jitTried = true;
     if (chunk.instructions.empty()) return;
+    if (const char *dump = std::getenv("SE_DUMP_BC"); dump != nullptr) {
+        static int dumped = 0;
+        std::ofstream(std::string(dump) + "." + std::to_string(dumped++) + ".bc") << BytecodeDisassembler::disassemble(chunk, &link);
+    }
     Timer compileTimer;
 
     std::shared_ptr<void> analysisOwner;

@@ -118,6 +118,7 @@ enum : uint8_t {
     OP_I64_EXTEND_I32_S = 0xac,
     OP_I64_EXTEND_I32_U = 0xad,
     OP_F64_ABS = 0x99,
+    OP_F64_SQRT = 0x9f,
     OP_F64_ADD = 0xa0,
     OP_F64_SUB = 0xa1,
     OP_F64_MUL = 0xa2,
@@ -771,6 +772,12 @@ class Translator {
             storeFloat(i.dst, i.dstw, [&]() {
                 pushFloat(i.src1, i.src1w);
                 op(OP_F64_ABS);
+            });
+            break;
+        case SQRT_F64:
+            storeFloat(i.dst, i.dstw, [&]() {
+                pushFloat(i.src1, i.src1w);
+                op(OP_F64_SQRT);
             });
             break;
         case CMP_F64:

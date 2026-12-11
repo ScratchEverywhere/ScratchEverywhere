@@ -118,7 +118,7 @@ const Value *peekArgumentInPlace(Context *ctx, const ValueEntry &entry);
 
 inline Value materializeVariable(Context *ctx, uint32_t k) {
     const int64_t kind = ctx->dirty[k];
-    if (kind == 1 || kind == 2) return Value(ctx->slots[ctx->code->slotVariables + k]);
+    if (Dirty::plainNumber(kind)) return Value(ctx->slots[ctx->code->slotVariables + k]);
     return materializeVariableSlow(ctx, k);
 }
 

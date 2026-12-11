@@ -131,7 +131,7 @@ bool Emitter::emitInlineListReplace(const ListOpDescriptor &op, const AbsValue &
     emitListItemAddress(op.list, Operand{false, valueSlot(op.indexPosition), 0}, slow);
     if (variable) {
         lir::emitOp1(c_, lir::MOV, lir::R2, 0, lir::MEM1(lir::S0), dirtyOffset(item.constant));
-        lir::emitOp2(c_, lir::SUB, lir::R2, 0, lir::R2, 0, lir::IMM, 1);
+        lir::emitOp2(c_, lir::SUB, lir::R2, 0, lir::R2, 0, lir::IMM, Dirty::RawNumber);
         slow.push_back(lir::emitCmp(c_, lir::GREATER, lir::R2, 0, lir::IMM, 1));
     }
     if (temporary) {
@@ -180,7 +180,7 @@ bool Emitter::emitInlineListAdd(const ListOpDescriptor &op, const AbsValue &item
     std::vector<lir::Jump *> slow;
     if (variable) {
         lir::emitOp1(c_, lir::MOV, lir::R2, 0, lir::MEM1(lir::S0), dirtyOffset(item.constant));
-        lir::emitOp2(c_, lir::SUB, lir::R2, 0, lir::R2, 0, lir::IMM, 1);
+        lir::emitOp2(c_, lir::SUB, lir::R2, 0, lir::R2, 0, lir::IMM, Dirty::RawNumber);
         slow.push_back(lir::emitCmp(c_, lir::GREATER, lir::R2, 0, lir::IMM, 1));
     }
     if (temporary) {

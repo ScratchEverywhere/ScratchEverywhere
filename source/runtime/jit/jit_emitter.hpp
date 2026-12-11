@@ -540,7 +540,7 @@ class Emitter {
     void ensureVariableNumber(BytecodeIndex variable) {
         if (!stringWritten_[variable]) return;
         const uint32_t k = promoted(variable);
-        lir::Jump *holdsString = lir::emitCmp(c_, lir::EQUAL, lir::MEM1(lir::S0), dirtyOffset(k), lir::IMM, 4);
+        lir::Jump *holdsString = lir::emitCmp(c_, lir::EQUAL, lir::MEM1(lir::S0), dirtyOffset(k), lir::IMM, Dirty::String);
         lir::Label *back = lir::emitLabel(c_);
         addCold([this, holdsString, back, k]() {
             lir::setLabel(holdsString, lir::emitLabel(c_));
@@ -572,6 +572,7 @@ class Emitter {
         uint32_t slot = 0;
         double value = 0;
         int reg = -1;
+        bool ordered = false;
     };
     void guardListItemNumber(const AbsValue &entry, uint32_t position, std::vector<lir::Jump *> &notPlain);
     void loadOperand(lir::Int reg, const Operand &operand);
@@ -655,6 +656,9 @@ class Emitter {
         return true;
     }
     BytecodeIndex leafCompare_ = invalidBytecodeIndex;
+    BytecodeIndex leafDirect_ = invalidBytecodeIndex;
+    bool leafDirectOperands(BytecodeIndex compare, BytecodeIndex rangeStart) const;
+    bool skipLeafPush(BytecodeIndex pc) const { return leafDirect_ != invalidBytecodeIndex && (pc + 1 == leafDirect_ || pc + 2 == leafDirect_); }
 
     bool indexFed(BytecodeIndex item, uint32_t numbersAtItem, Operand &source) const {
         if (item < 1 || !Runtime::listLayout().ok || chunk_.instructions[item].op != BytecodeOp::ItemOfList || !plan_.supported[item] || analysis_.isBlockStart(item) || plan_.entryOf[item] >= 0) return false;

@@ -98,13 +98,13 @@ void Emitter::emitNativeCall(const CallDescriptor &call, BytecodeIndex target, s
             lir::emitOp2(c_, lir::OR, lir::R3, 0, lir::R3, 0, lir::R0, 0);
         } else if (check.kind == ValueEntry::VarValue) {
             lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::MEM1(lir::S0), dirtyOffset(check.constant));
-            lir::emitOp2(c_, lir::SUB, lir::R0, 0, lir::R0, 0, lir::IMM, 1);
+            lir::emitOp2(c_, lir::SUB, lir::R0, 0, lir::R0, 0, lir::IMM, Dirty::RawNumber);
             if (check.index < kept) {
                 lir::Jump *notPlain = lir::emitCmp(c_, lir::GREATER, lir::R0, 0, lir::IMM, 1);
                 lir::Jump *plainKind = lir::emitJump(c_, lir::JUMP);
                 lir::setLabel(notPlain, lir::emitLabel(c_));
-                lir::Jump *notConstant = lir::emitCmp(c_, lir::SIG_LESS, lir::R0, 0, lir::IMM, 4);
-                lir::emitOp2(c_, lir::SUB, lir::R0, 0, lir::R0, 0, lir::IMM, 4);
+                lir::Jump *notConstant = lir::emitCmp(c_, lir::SIG_LESS, lir::R0, 0, lir::IMM, Dirty::Constant - Dirty::RawNumber);
+                lir::emitOp2(c_, lir::SUB, lir::R0, 0, lir::R0, 0, lir::IMM, Dirty::Constant - Dirty::RawNumber);
                 lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::IMM, reinterpret_cast<lir::Word>(code_.constantNumberKind.data()));
                 lir::emitOp1(c_, lir::MOV_U8, lir::R0, 0, lir::MEM2(lir::R1, lir::R0), 0);
                 slow.push_back(lir::emitCmp(c_, lir::NOT_EQUAL, lir::R0, 0, lir::IMM, 0));
@@ -116,14 +116,14 @@ void Emitter::emitNativeCall(const CallDescriptor &call, BytecodeIndex target, s
                 lir::setLabel(constantDone, usable);
             } else {
                 lir::Jump *plain = lir::emitCmp(c_, lir::LESS_EQUAL, lir::R0, 0, lir::IMM, 1);
-                lir::Jump *constantKind = lir::emitCmp(c_, lir::SIG_GREATER_EQUAL, lir::R0, 0, lir::IMM, 4);
-                slow.push_back(lir::emitCmp(c_, lir::NOT_EQUAL, lir::R0, 0, lir::IMM, -1));
+                lir::Jump *constantKind = lir::emitCmp(c_, lir::SIG_GREATER_EQUAL, lir::R0, 0, lir::IMM, Dirty::Constant - Dirty::RawNumber);
+                slow.push_back(lir::emitCmp(c_, lir::NOT_EQUAL, lir::R0, 0, lir::IMM, Dirty::Untouched - Dirty::RawNumber));
                 lir::emitOp1(c_, lir::MOV_U8, lir::R0, 0, lir::MEM1(lir::S0), static_cast<lir::Word>(offsetof(Context, numericTagged)) + static_cast<lir::Word>(check.constant));
                 slow.push_back(lir::emitCmp(c_, lir::NOT_EQUAL, lir::R0, 0, lir::IMM, 1));
                 lir::emitOp2(c_, lir::OR, lir::R3, 0, lir::R3, 0, lir::IMM, 1 << (check.index - kept));
                 lir::Jump *taggedDone = lir::emitJump(c_, lir::JUMP);
                 lir::setLabel(constantKind, lir::emitLabel(c_));
-                lir::emitOp2(c_, lir::SUB, lir::R0, 0, lir::R0, 0, lir::IMM, 4);
+                lir::emitOp2(c_, lir::SUB, lir::R0, 0, lir::R0, 0, lir::IMM, Dirty::Constant - Dirty::RawNumber);
                 lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::IMM, reinterpret_cast<lir::Word>(code_.constantNumberKind.data()));
                 lir::emitOp1(c_, lir::MOV_U8, lir::R0, 0, lir::MEM2(lir::R1, lir::R0), 0);
                 slow.push_back(lir::emitCmp(c_, lir::GREATER_EQUAL, lir::R0, 0, lir::IMM, 2));

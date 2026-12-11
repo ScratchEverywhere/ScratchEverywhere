@@ -209,6 +209,17 @@ struct Code;
 
 inline constexpr uint32_t constantPoolSize = 64;
 
+namespace Dirty {
+inline constexpr int64_t Untouched = 0;
+inline constexpr int64_t Shadow = 1;
+inline constexpr int64_t String = 2;
+inline constexpr int64_t RawNumber = 3;
+inline constexpr int64_t ValueNumber = 4;
+inline constexpr int64_t Constant = 5;
+inline constexpr bool numeric(int64_t kind) { return kind >= RawNumber; }
+inline constexpr bool plainNumber(int64_t kind) { return kind == RawNumber || kind == ValueNumber; }
+} // namespace Dirty
+
 struct alignas(64) Context {
     BytecodeThread *thread = nullptr;
     const BytecodeChunk *chunk = nullptr;

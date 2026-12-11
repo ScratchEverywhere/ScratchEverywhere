@@ -104,7 +104,7 @@ void LIR_FUNC jitStoreBoolean(Context *ctx, BytecodeJitLir::Word k, BytecodeJitL
     ctx->numericTagged[k] = 0;
     shadowValues[k] = Value(value != 0);
     ctx->shadowUsed[k >> 6] |= uint64_t(1) << (k & 63);
-    ctx->dirty[k] = 3;
+    ctx->dirty[k] = Dirty::Shadow;
 }
 
 void LIR_FUNC jitSetNaN(Context *ctx, BytecodeJitLir::Word k) {
@@ -112,7 +112,7 @@ void LIR_FUNC jitSetNaN(Context *ctx, BytecodeJitLir::Word k) {
     ctx->numericTagged[k] = 0;
     shadowValues[k] = Value(std::numeric_limits<double>::quiet_NaN());
     ctx->shadowUsed[k >> 6] |= uint64_t(1) << (k & 63);
-    ctx->dirty[k] = 3;
+    ctx->dirty[k] = Dirty::Shadow;
 }
 
 static const Value *entryValue(Context *ctx, const ValueEntry &entry, uint32_t position) {
@@ -126,9 +126,9 @@ static const Value *entryValue(Context *ctx, const ValueEntry &entry, uint32_t p
     case ValueEntry::VarValue: {
         const uint32_t k = entry.constant;
         const int64_t kind = ctx->dirty[k];
-        if (kind == 3) return &shadowValues[k];
-        if (kind >= 5) return &ctx->chunk->constants[kind - 5];
-        if (kind != 0) return nullptr;
+        if (kind == Dirty::Shadow) return &shadowValues[k];
+        if (kind >= Dirty::Constant) return &ctx->chunk->constants[kind - Dirty::Constant];
+        if (kind != Dirty::Untouched) return nullptr;
         const Variable *var = variableAt(*ctx->thread, ctx->code->promoted[k]);
         return var != nullptr ? std::get_if<Value>(&var->value) : nullptr;
     }
@@ -166,11 +166,11 @@ static bool entryNumber(Context *ctx, const ValueEntry &entry, uint32_t position
     case ValueEntry::VarValue: {
         const uint32_t k = entry.constant;
         const int64_t kind = ctx->dirty[k];
-        if (kind == 1 || kind == 2) {
+        if (Dirty::plainNumber(kind)) {
             out = ctx->slots[ctx->code->slotVariables + k];
             return true;
         }
-        if ((kind == 0 || kind == 3) && ctx->numericTagged[k]) {
+        if ((kind == Dirty::Untouched || kind == Dirty::Shadow) && ctx->numericTagged[k]) {
             out = ctx->slots[ctx->code->slotVariables + k];
             return true;
         }
@@ -200,7 +200,7 @@ static bool entryNumber(Context *ctx, const ValueEntry &entry, uint32_t position
         break;
     }
     if (const Value *value = entryValue(ctx, entry, position)) return value->plainNumber(out);
-    if (entry.kind == ValueEntry::VarValue && ctx->dirty[entry.constant] == 0) {
+    if (entry.kind == ValueEntry::VarValue && ctx->dirty[entry.constant] == Dirty::Untouched) {
         const Variable *var = variableAt(*ctx->thread, ctx->code->promoted[entry.constant]);
         if (var != nullptr) {
             if (const double *number = std::get_if<double>(&var->value)) {
@@ -214,7 +214,7 @@ static bool entryNumber(Context *ctx, const ValueEntry &entry, uint32_t position
 
 static const Value &compareOperand(Context *ctx, const ValueEntry &entry, uint32_t position, Value &scratch) {
     if (const Value *stored = entryValue(ctx, entry, position)) return *stored;
-    if (entry.kind == ValueEntry::VarValue && ctx->dirty[entry.constant] == 0 && ctx->numericTagged[entry.constant] != 1) {
+    if (entry.kind == ValueEntry::VarValue && ctx->dirty[entry.constant] == Dirty::Untouched && ctx->numericTagged[entry.constant] != 1) {
         if (const Value *text = untouchedTextValue(ctx, entry.constant)) return *text;
     }
     return peekEntry(ctx, entry, position, scratch);

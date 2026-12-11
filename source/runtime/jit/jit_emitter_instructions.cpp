@@ -62,7 +62,7 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
     case BytecodeOp::StoreVarNumber: {
         const uint32_t k = promoted(instr.a);
         const lir::Int written = moveF(variableSlot(k), numberSlot(state_.numbers - 1));
-        lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::S0), dirtyOffset(k), lir::IMM, 1);
+        lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::S0), dirtyOffset(k), lir::IMM, Dirty::RawNumber);
         state_.numbers--;
         if (!topNumberNonNan(pc)) guardNanWrite(written, pc + 1, k);
         return;
@@ -78,7 +78,7 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
             lir::emitOp2(c_, lir::ADD, lir::S1, 0, lir::S1, 0, lir::IMM, static_cast<lir::Word>(amount));
             lir::emitFOp1(c_, lir::CONV_F64_FROM_SW, pin, 0, lir::S1, 0);
             lir::Label *stored = lir::emitLabel(c_);
-            lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::S0), dirtyOffset(k), lir::IMM, 1);
+            lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::S0), dirtyOffset(k), lir::IMM, Dirty::RawNumber);
             state_.numbers--;
             addCold([this, notInteger, stored, pin, amount]() {
                 lir::setLabel(notInteger, lir::emitLabel(c_));
@@ -93,7 +93,7 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
         const lir::Int amount = readF(numberSlot(state_.numbers - 1), lir::FR1);
         lir::emitFOp2(c_, lir::ADD_F64, variable, 0, variable, 0, amount, 0);
         commitF(variableSlot(k), variable);
-        lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::S0), dirtyOffset(k), lir::IMM, 1);
+        lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::S0), dirtyOffset(k), lir::IMM, Dirty::RawNumber);
         state_.numbers--;
         if (!finiteConstant) guardNanWrite(variable, pc + 1, k);
         return;
@@ -101,7 +101,7 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
 
     case BytecodeOp::PushConstValue: {
         const uint32_t depth = static_cast<uint32_t>(state_.values.size());
-        if (!feedsCompare(pc)) storeImmF(valueSlot(depth), chunk_.constants[instr.a].numberRaw());
+        if (!feedsCompare(pc) && !skipLeafPush(pc)) storeImmF(valueSlot(depth), chunk_.constants[instr.a].numberRaw());
         AbsValue v;
         v.kind = chunk_.constants[instr.a].isRealNumber() ? ValueEntry::Number : ValueEntry::Constant;
         v.constant = instr.a;
@@ -192,7 +192,7 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
         if (top.kind == ValueEntry::Constant) {
             const double number = constantNumber(top.constant);
             storeImmF(variableSlot(k), number == number ? number : 0.0);
-            lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::S0), dirtyOffset(k), lir::IMM, 5 + static_cast<lir::Word>(top.constant));
+            lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::S0), dirtyOffset(k), lir::IMM, Dirty::Constant + static_cast<lir::Word>(top.constant));
         } else if (top.kind == ValueEntry::Number) {
             lir::Int written;
             bool clean = false;
@@ -204,7 +204,7 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
                 storeF(variableSlot(k), lir::FR0);
                 written = lir::FR0;
             }
-            lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::S0), dirtyOffset(k), lir::IMM, 2);
+            lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::S0), dirtyOffset(k), lir::IMM, Dirty::ValueNumber);
             if (!clean) guardNanWrite(written, nextPc, k);
         } else {
             ShadowDescriptor &shadow = code_.shadows.emplace_back();
@@ -221,32 +221,19 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
                 lir::emitFSet64(c_, lir::FR0, 0.0);
                 lir::setLabel(ordered, lir::emitLabel(c_));
                 storeF(variableSlot(k), lir::FR0);
-                lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::S0), dirtyOffset(k), lir::IMM, 3);
+                lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::S0), dirtyOffset(k), lir::IMM, Dirty::Shadow);
             };
 
             if (top.kind == ValueEntry::VarValue && top.constant < code_.promoted.size()) {
                 const uint32_t source = top.constant;
                 lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::MEM1(lir::S0), dirtyOffset(source));
-                lir::emitOp2(c_, lir::SUB, lir::R0, 0, lir::R0, 0, lir::IMM, 1);
-                lir::Jump *other = lir::emitCmp(c_, lir::GREATER, lir::R0, 0, lir::IMM, 1);
+                lir::Jump *boxed = lir::emitCmp(c_, lir::SIG_LESS, lir::R0, 0, lir::IMM, Dirty::RawNumber);
                 moveF(variableSlot(k), variableSlot(source));
-                lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::S0), dirtyOffset(k), lir::IMM, 2);
+                lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::S0), dirtyOffset(k), lir::R0, 0);
                 lir::Label *done = lir::emitLabel(c_);
 
-                addCold([this, other, done, source, k, position, emitBoxed]() {
-                    lir::setLabel(other, lir::emitLabel(c_));
-                    lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::MEM1(lir::S0), dirtyOffset(source));
-                    lir::Jump *boxed0 = lir::emitCmp(c_, lir::EQUAL, lir::R0, 0, lir::IMM, 0);
-                    lir::Jump *boxed3 = lir::emitCmp(c_, lir::EQUAL, lir::R0, 0, lir::IMM, 3);
-                    lir::Jump *boxed4 = lir::emitCmp(c_, lir::EQUAL, lir::R0, 0, lir::IMM, 4);
-                    loadF(lir::FR0, variableSlot(source));
-                    storeF(variableSlot(k), lir::FR0);
-                    lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::S0), dirtyOffset(k), lir::R0, 0);
-                    lir::setLabel(lir::emitJump(c_, lir::JUMP), done);
-                    lir::Label *general = lir::emitLabel(c_);
-                    lir::setLabel(boxed0, general);
-                    lir::setLabel(boxed3, general);
-                    lir::setLabel(boxed4, general);
+                addCold([this, boxed, done, source, position, emitBoxed]() {
+                    lir::setLabel(boxed, lir::emitLabel(c_));
                     loadF(lir::FR0, variableSlot(source));
                     storeF(valueSlot(position), lir::FR0);
                     emitBoxed();
@@ -257,7 +244,7 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
                 lir::Jump *boxedTemp = lir::emitCmp(c_, lir::NOT_EQUAL, lir::R2, 0, lir::IMM, 1);
                 loadF(lir::FR0, valueSlot(position));
                 storeF(variableSlot(k), lir::FR0);
-                lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::S0), dirtyOffset(k), lir::IMM, 2);
+                lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::S0), dirtyOffset(k), lir::IMM, Dirty::ValueNumber);
                 guardNanWrite(lir::FR0, nextPc, k);
                 lir::Label *done = lir::emitLabel(c_);
                 addCold([this, boxedTemp, done, emitBoxed]() {
@@ -652,7 +639,7 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
         ensureVariableNumber(instr.a);
         const uint32_t k = promoted(instr.a);
         const uint32_t depth = static_cast<uint32_t>(state_.values.size());
-        if (!feedsCompare(pc) && !feedsIndex(pc) && !feedsVarStore(pc)) {
+        if (!feedsCompare(pc) && !feedsIndex(pc) && !feedsVarStore(pc) && !skipLeafPush(pc)) {
             loadF(lir::FR0, variableSlot(k));
             storeF(valueSlot(depth), lir::FR0);
         }
@@ -790,7 +777,7 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
         const int literal = literalChar(varFirst ? op.b : op.a);
         if (op.compare == BytecodeCompareKind::Equals && var.kind == StrEntry::Variable && literal >= 0) {
             const uint32_t k = var.constant;
-            lir::Jump *slow = lir::emitCmp(c_, lir::NOT_EQUAL, lir::MEM1(lir::S0), dirtyOffset(k), lir::IMM, 4);
+            lir::Jump *slow = lir::emitCmp(c_, lir::NOT_EQUAL, lir::MEM1(lir::S0), dirtyOffset(k), lir::IMM, Dirty::String);
             lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::IMM, reinterpret_cast<lir::Word>(&Runtime::stringChar[k]));
             lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::MEM1(lir::R0), 0);
             lir::emitOp2U(c_, lir::SUB | lir::SET_Z, lir::R0, 0, lir::IMM, literal);
@@ -963,7 +950,7 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
         lir::emitFOp2(c_, lir::ADD_F64, counterReg, 0, counterReg, 0, lir::MEM1(lir::S0), static_cast<lir::Word>(offsetof(Context, one)));
         commitF(counter, counterReg);
         storeF(variableSlot(k), counterReg);
-        lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::S0), dirtyOffset(k), lir::IMM, 1);
+        lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::S0), dirtyOffset(k), lir::IMM, Dirty::RawNumber);
         state_.values.back().kind = ValueEntry::Number;
         emitJumpTo(done, instr.a, exited, instr.a <= pc);
         return;
@@ -981,6 +968,16 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
         case BytecodeMathOp::Abs: {
             const lir::Int reg = readF(slot, lir::FR0);
             lir::emitFOp1(c_, lir::ABS_F64, destF(slot, lir::FR0), 0, reg, 0);
+            commitF(slot, destF(slot, lir::FR0));
+            return;
+        }
+        case BytecodeMathOp::Sqrt: {
+            if (!lir::hasSqrt) {
+                general();
+                return;
+            }
+            const lir::Int reg = readF(slot, lir::FR0);
+            lir::emitFOp1(c_, lir::SQRT_F64, destF(slot, lir::FR0), 0, reg, 0);
             commitF(slot, destF(slot, lir::FR0));
             return;
         }

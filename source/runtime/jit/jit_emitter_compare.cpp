@@ -375,9 +375,20 @@ void Emitter::emitLeafTest(BytecodeCompareKind kind, bool jumpIfTrue, Operand a,
 }
 
 void Emitter::emitLeafTestFloat(BytecodeCompareKind kind, bool jumpIfTrue, Operand a, Operand b, const CondTarget &target, const std::vector<lir::Jump *> &notPlain, const CompareDescriptor *general) {
-    loadOperand(lir::FR0, a);
-    loadOperand(lir::FR1, b);
-    lir::Jump *unordered = lir::emitFCmp(c_, lir::UNORDERED, lir::FR0, 0, lir::FR1, 0);
+    lir::Int left = lir::FR0, right = lir::FR1;
+    lir::Word rightOffset = 0;
+    if (a.reg < 0 && !a.immediate) left = readF(a.slot, lir::FR0);
+    else loadOperand(lir::FR0, a);
+    const int poolSlot = b.reg < 0 && b.immediate ? poolIndex(b.value) : -1;
+    if (poolSlot >= 0) {
+        right = lir::MEM1(lir::S0);
+        rightOffset = poolOffset(poolSlot);
+    } else if (b.reg < 0 && !b.immediate) {
+        right = readF(b.slot, lir::FR1);
+    } else {
+        loadOperand(lir::FR1, b);
+    }
+    lir::Jump *unordered = a.ordered && b.ordered ? nullptr : lir::emitFCmp(c_, lir::UNORDERED, left, 0, right, rightOffset);
 
     lir::Int type;
     switch (kind) {
@@ -391,16 +402,20 @@ void Emitter::emitLeafTestFloat(BytecodeCompareKind kind, bool jumpIfTrue, Opera
         type = jumpIfTrue ? lir::ORDERED_GREATER : lir::ORDERED_LESS_EQUAL;
         break;
     }
-    routeJump(lir::emitFCmp(c_, type, lir::FR0, 0, lir::FR1, 0), target);
+    routeJump(lir::emitFCmp(c_, type, left, 0, right, rightOffset), target);
     lir::Label *fall = lir::emitLabel(c_);
 
-    addCold([this, unordered, fall, kind, jumpIfTrue, target, notPlain, general]() {
-        lir::setLabel(unordered, lir::emitLabel(c_));
-        lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::IMM, static_cast<lir::Word>(kind));
-        callHelper(reinterpret_cast<void *>(&Runtime::jitCompareUnordered), LIR_ARGS3(W, F64, F64, W));
-        lir::Jump *no = lir::emitCmp(c_, jumpIfTrue ? lir::EQUAL : lir::NOT_EQUAL, lir::R0, 0, lir::IMM, 0);
-        routeUnconditional(target);
-        lir::setLabel(no, fall);
+    addCold([this, unordered, fall, kind, jumpIfTrue, target, notPlain, general, a, b]() {
+        if (unordered != nullptr) {
+            lir::setLabel(unordered, lir::emitLabel(c_));
+            loadOperand(lir::FR0, a);
+            loadOperand(lir::FR1, b);
+            lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::IMM, static_cast<lir::Word>(kind));
+            callHelper(reinterpret_cast<void *>(&Runtime::jitCompareUnordered), LIR_ARGS3(W, F64, F64, W));
+            lir::Jump *no = lir::emitCmp(c_, jumpIfTrue ? lir::EQUAL : lir::NOT_EQUAL, lir::R0, 0, lir::IMM, 0);
+            routeUnconditional(target);
+            lir::setLabel(no, fall);
+        }
 
         if (general != nullptr) {
             lir::Label *here = lir::emitLabel(c_);
@@ -437,11 +452,44 @@ bool Emitter::guardable(const AbsValue &entry, const Code &code, const BytecodeC
     }
 }
 
+bool Emitter::leafDirectOperands(BytecodeIndex compare, BytecodeIndex rangeStart) const {
+    static const bool disabled = std::getenv("SE_JIT_NOLEAFDIRECT") != nullptr;
+    if (disabled || compare < 2 || compare - 2 < rangeStart) return false;
+    const BytecodeOp op = chunk_.instructions[compare].op;
+    if (op != BytecodeOp::ValueEquals && op != BytecodeOp::ValueLess && op != BytecodeOp::ValueGreater) return false;
+    if (analysis_.isBlockStart(compare) || analysis_.isBlockStart(compare - 1)) return false;
+    for (BytecodeIndex q = compare - 2; q <= compare; q++) {
+        if (!plan_.supported[q] || (q > compare - 2 && plan_.entryOf[q] >= 0)) return false;
+    }
+    BytecodeAbstractState at;
+    if (analysis_.stateBefore(compare, at) && at.values.size() >= 2 && Planner::numericLike(at.values[at.values.size() - 1]) && Planner::numericLike(at.values[at.values.size() - 2]) && !strictVarOperand(compare)) return false;
+    int variables = 0;
+    for (BytecodeIndex q = compare - 2; q < compare; q++) {
+        const BytecodeInstruction &push = chunk_.instructions[q];
+        if (push.op == BytecodeOp::PushVarValue) {
+            if (push.a >= promotedIndex_.size() || promotedIndex_[push.a] < 0) return false;
+            variables++;
+        } else if (push.op == BytecodeOp::PushConstValue) {
+            if (push.a >= chunk_.constants.size()) return false;
+            const Value &constant = chunk_.constants[push.a];
+            if (constant.isString() || !(constant.isRealNumber() || constant.isStringTyped())) return false;
+            const double number = constant.numberRaw();
+            if (number != number) return false;
+        } else {
+            return false;
+        }
+    }
+    return variables > 0;
+}
+
 void Emitter::emitLeaf(const CondTree &, const CondNode &node, const CondTarget &target, bool jumpIfTrue) {
     leafCompare_ = node.compare;
+    const bool direct = leafDirectOperands(node.compare, node.rangeStart);
+    leafDirect_ = direct ? node.compare : invalidBytecodeIndex;
     for (BytecodeIndex pc = node.rangeStart; pc < node.compare; pc++)
         emitInstruction(pc);
     leafCompare_ = invalidBytecodeIndex;
+    leafDirect_ = invalidBytecodeIndex;
     const BytecodeOp op = chunk_.instructions[node.compare].op;
     const bool numeric = op == BytecodeOp::NumEquals || op == BytecodeOp::NumLess || op == BytecodeOp::NumGreater;
     const BytecodeCompareKind kind = (op == BytecodeOp::NumEquals || op == BytecodeOp::ValueEquals) ? BytecodeCompareKind::Equals : (op == BytecodeOp::NumLess || op == BytecodeOp::ValueLess) ? BytecodeCompareKind::Less
@@ -481,6 +529,20 @@ void Emitter::emitLeaf(const CondTree &, const CondNode &node, const CondTarget 
             } else {
                 guardPlainNumber(state_.values[depth - 2], depth - 2, notPlain);
                 guardPlainNumber(state_.values[depth - 1], depth - 1, notPlain);
+            }
+            if (direct) {
+                Operand *out[2] = {&a, &b};
+                for (int i = 0; i < 2; i++) {
+                    AbsValue &entry = state_.values[depth - 2 + i];
+                    if (entry.kind == ValueEntry::VarValue) {
+                        *out[i] = {false, variableSlot(entry.constant), 0, -1, true};
+                    } else {
+                        *out[i] = {true, 0, chunk_.constants[entry.constant].numberRaw(), -1, true};
+                        entry.kind = ValueEntry::Constant;
+                    }
+                }
+                compare.a = describe(state_.values[depth - 2]);
+                compare.b = describe(state_.values[depth - 1]);
             }
             state_.values.pop_back();
             state_.values.pop_back();
@@ -580,15 +642,15 @@ bool Emitter::guardPlainNumber(const AbsValue &entry, uint32_t position, std::ve
     case ValueEntry::VarValue: {
         if (entry.constant >= code_.promoted.size()) return false;
         lir::emitOp1(c_, lir::MOV, lir::R2, 0, lir::MEM1(lir::S0), dirtyOffset(entry.constant));
-        lir::emitOp2(c_, lir::SUB, lir::R2, 0, lir::R2, 0, lir::IMM, 1);
+        lir::emitOp2(c_, lir::SUB, lir::R2, 0, lir::R2, 0, lir::IMM, Dirty::RawNumber);
         lir::Jump *plain = lir::emitCmp(c_, lir::LESS_EQUAL, lir::R2, 0, lir::IMM, 1);
-        lir::Jump *constantKind = lir::emitCmp(c_, lir::SIG_GREATER_EQUAL, lir::R2, 0, lir::IMM, 4);
-        notPlain.push_back(lir::emitCmp(c_, lir::EQUAL, lir::R2, 0, lir::IMM, 3));
+        lir::Jump *constantKind = lir::emitCmp(c_, lir::SIG_GREATER_EQUAL, lir::R2, 0, lir::IMM, Dirty::Constant - Dirty::RawNumber);
+        notPlain.push_back(lir::emitCmp(c_, lir::EQUAL, lir::R2, 0, lir::IMM, Dirty::String - Dirty::RawNumber));
         lir::emitOp1(c_, lir::MOV_U8, lir::R2, 0, lir::MEM1(lir::S0), static_cast<lir::Word>(offsetof(Context, numericTagged)) + static_cast<lir::Word>(entry.constant));
         notPlain.push_back(lir::emitCmp(c_, lir::EQUAL, lir::R2, 0, lir::IMM, 0));
         lir::Jump *tagged = lir::emitJump(c_, lir::JUMP);
         lir::setLabel(constantKind, lir::emitLabel(c_));
-        lir::emitOp2(c_, lir::SUB, lir::R2, 0, lir::R2, 0, lir::IMM, 4);
+        lir::emitOp2(c_, lir::SUB, lir::R2, 0, lir::R2, 0, lir::IMM, Dirty::Constant - Dirty::RawNumber);
         lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::IMM, reinterpret_cast<lir::Word>(code_.constantIsNumber.data()));
         lir::emitOp1(c_, lir::MOV_U8, lir::R2, 0, lir::MEM2(lir::R0, lir::R2), 0);
         notPlain.push_back(lir::emitCmp(c_, lir::EQUAL, lir::R2, 0, lir::IMM, 0));
