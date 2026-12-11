@@ -1,5 +1,4 @@
 #pragma once
-#include <vector>
 #include <nonstd/expected.hpp>
 #include <se_export.hpp>
 #include <string>
@@ -59,7 +58,7 @@ SE_EXPORT nonstd::expected<std::vector<std::string>, std::string> listDirectory(
 SE_EXPORT bool isDirectory(const std::string &path);
 
 SE_EXPORT long getFileSize(const std::string &path);
-SE_EXPORT long getDirectorySize(const std::string &path);
+SE_EXPORT long getDirectorySize(const std::string &path, bool *cancel = nullptr);
 SE_EXPORT long fileModifiedTime(const std::string &path);
 SE_EXPORT std::string formatFilesize(long bytes);
 }; // namespace FileSystem

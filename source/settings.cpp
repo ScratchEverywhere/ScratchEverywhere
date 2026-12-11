@@ -11,31 +11,13 @@ static sejson::Mut readJson(std::istream &in) {
     return sejson::Mut::parse(text);
 }
 
-void SettingsManager::migrate() {
-    auto potentialError = FileSystem::createDirectory(OS::getConfigFolderLocation());
-    if (!potentialError.has_value()) {
-        Log::logCritical("Could not make config directory: " + potentialError.error(), false);
-        return;
-    }
-
-    if (OS::getScratchFolderLocation() != OS::getConfigFolderLocation() && FileSystem::fileExists(OS::getScratchFolderLocation() + "Settings.json")) {
-        FileSystem::renameFile(OS::getScratchFolderLocation() + "Settings.json", OS::getConfigFolderLocation() + "Settings.json");
-    }
-}
-
 sejson::Mut SettingsManager::getConfigSettings() {
-    migrate();
 
     sejson::Mut json = sejson::Mut::object();
 
     std::ifstream file(OS::getConfigFolderLocation() + "Settings.json");
     if (!file.good()) {
-#if defined(__XBOX__)
-        Log::logWarning("Failed to open Config file: " + OS::getConfigFolderLocation() + "Settings.json, creating default.");
-        saveConfigSettings(json);
-#else
         Log::logWarning("Failed to open Config file: " + OS::getConfigFolderLocation() + "Settings.json");
-#endif
         return json;
     }
 

@@ -540,7 +540,7 @@ bool Mixer::musicInitialized = false;
 std::atomic<bool> Mixer::musicPaused{false};
 
 namespace {
-#ifdef __NDS__
+#if defined(__NDS__) || defined(__3DS__) || defined(__PSP__) || defined(GAMECUBE)
 constexpr size_t MAX_MIXER_STREAMS = 32;
 constexpr int MIX_CHUNK_FRAMES = 512;
 #else

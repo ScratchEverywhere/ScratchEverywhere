@@ -1,7 +1,7 @@
-#include <utility>
 #include <extension_assets.hpp>
 #include <jsext/manager.hpp>
 #include <jsext/vm_host.hpp>
+#include <utility>
 
 #include <algorithm>
 #include <atomic>
@@ -18,10 +18,10 @@
 #include <log.hpp>
 #include <map>
 #include <memory>
-#include <se_json.hpp>
 #include <optional>
 #include <os.hpp>
 #include <parser/parser.hpp>
+#include <se_json.hpp>
 #include <settings.hpp>
 #include <thread.hpp>
 #include <timer.hpp>
@@ -960,7 +960,11 @@ bool jsext::loadFromUrl(const std::string &extensionId, const std::string &url) 
         options.timeoutMs = 20000;
         if (Http::get(url, body, response, options) && response.status >= 200 && response.status < 300 && !body.empty()) {
             source = std::move(body);
-            FileSystem::createDirectory(OS::getScratchFolderLocation() + "extensions/cache/");
+            const auto err = FileSystem::createDirectory(OS::getScratchFolderLocation() + "extensions/cache/");
+            if (!err.has_value()) {
+                Log::logError("Failed to create JS ext cache directory: " + err.error());
+                return false;
+            }
             std::ofstream out(cachePath, std::ios::binary | std::ios::trunc);
             out << *source;
         } else {
@@ -1038,7 +1042,8 @@ bool jsext::approveRemoteUrls(const std::vector<std::string> &urls) {
         for (const std::string &url : pending)
             remembered.insert(url);
         sejson::Mut remote = settings["JsExtensionPermissions"][projectKey()]["remote"].set_array();
-        for (const std::string &url : remembered) remote.push_back(url);
+        for (const std::string &url : remembered)
+            remote.push_back(url);
         SettingsManager::saveConfigSettings(settings);
     }
     return true;

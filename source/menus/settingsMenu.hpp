@@ -3,6 +3,7 @@
 #include "menuManager.hpp"
 #include "renderer.hpp"
 #include <se_json.hpp>
+#include <thread.hpp>
 
 class SE_EXPORT SettingsMenu : public Menu {
   public:
@@ -24,14 +25,26 @@ class SE_EXPORT GlobalSettingsMenu : public SettingsMenu {
     std::vector<std::string> rendererList;
     std::vector<std::string> windowingList;
     std::vector<std::string> audioEngineList;
-    std::string cacheSize;
     sejson::Mut loadedJson;
 
+    static void cacheScanThread(void *self);
+    void startCacheScan();
+    void stopCacheScan();
+
+    std::string cacheSize = "...";
+    bool cacheRequested = false;
+    bool threadStarted = false;
+    SE_Thread thread;
+    SE_Mutex mutex;
+    unsigned int cacheState = 0; // 0 idle, 1 running, 2 finished
+    bool cacheCancel = false;
+    long cacheBytes = 0;
+
     void changeProjectPath();
-    inline void updateCacheSize();
 
   public:
     GlobalSettingsMenu();
     ~GlobalSettingsMenu() override;
     void build(UI::Builder &b) override;
+    void callback(UI::Builder &b) override;
 };

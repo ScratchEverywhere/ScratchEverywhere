@@ -49,7 +49,10 @@ static void unpackWorker(void *arg) {
         if (success) {
             std::remove(marker.c_str());
         } else if (aborted) {
-            FileSystem::removeDirectory(task->unpackedPath);
+            const auto err = FileSystem::removeDirectory(task->unpackedPath);
+            if (!err.has_value()) {
+                Log::logError("Failed to delete unpacked project: " + err.error());
+            }
         }
     }
 

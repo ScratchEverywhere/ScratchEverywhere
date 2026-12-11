@@ -154,10 +154,6 @@ void SettingsMenu::section(UI::Builder &b, const std::string &name) {
               });
 }
 
-void GlobalSettingsMenu::updateCacheSize() {
-    cacheSize = FileSystem::formatFilesize(FileSystem::getDirectorySize(OS::getScratchFolderLocation() + "cache/"));
-}
-
 static bool isWindowingCompatible(const std::string &renderer, const std::string &windowing) {
     static const std::unordered_map<std::string, std::vector<std::string>> table = {
         {"Direct3D 9", {"Windows Native"}},
@@ -193,11 +189,41 @@ GlobalSettingsMenu::GlobalSettingsMenu() {
     removeHeadless(rendererList);
     removeHeadless(windowingList);
     removeHeadless(audioEngineList);
-    updateCacheSize();
 }
 
 GlobalSettingsMenu::~GlobalSettingsMenu() {
+    stopCacheScan();
     SettingsManager::saveConfigChanges(json, loadedJson);
+}
+
+void GlobalSettingsMenu::cacheScanThread(void *arg) {
+    auto *self = static_cast<GlobalSettingsMenu *>(arg);
+    self->cacheBytes = FileSystem::getDirectorySize(OS::getScratchFolderLocation() + "cache/", &self->cacheCancel);
+    self->mutex.lock();
+    self->cacheState = 2;
+    self->mutex.unlock();
+}
+
+void GlobalSettingsMenu::startCacheScan() {
+    stopCacheScan();
+    mutex.init();
+    cacheSize = "...";
+    cacheCancel = false;
+    cacheState = 1;
+    if (thread.create(cacheScanThread, this, 0x15000, 0, 1, "CacheSize")) {
+        threadStarted = true;
+    } else {
+        cacheState = 0;
+        cacheSize = FileSystem::formatFilesize(FileSystem::getDirectorySize(OS::getScratchFolderLocation() + "cache/"));
+    }
+}
+
+void GlobalSettingsMenu::stopCacheScan() {
+    if (!threadStarted) return;
+    cacheCancel = true;
+    thread.join();
+    threadStarted = false;
+    cacheState = 0;
 }
 
 void GlobalSettingsMenu::changeProjectPath() {
@@ -236,6 +262,22 @@ void GlobalSettingsMenu::changeProjectPath() {
     OS::loadedSettings = false;
 }
 
+void GlobalSettingsMenu::callback(UI::Builder &b) {
+    if (!cacheRequested) {
+        cacheRequested = true;
+        startCacheScan();
+    }
+    mutex.lock();
+    if (cacheState == 2) {
+        thread.join();
+        threadStarted = false;
+        cacheSize = FileSystem::formatFilesize(cacheBytes);
+        cacheState = 0;
+        b.dirty = true;
+    }
+    mutex.unlock();
+}
+
 void GlobalSettingsMenu::build(UI::Builder &b) {
     b.element({
                   .w = UI::Size::grow(),
@@ -246,14 +288,13 @@ void GlobalSettingsMenu::build(UI::Builder &b) {
               [&] {
                   b.text({.translation = "ui.menu.settings", .scale = 1.15, .color = {255, 255, 255, 255}, .hAlign = UI::Align::Center});
 
-                  b.element({
-                                .flags = UI::Flag::ScrollY,
-                                .w = UI::Size::grow(),
-                                .h = UI::Size::grow(),
-                                .childDirection = UI::ChildDir::UpDown,
-                                .childGap = 20,
-                                .hAlign = UI::Align::Start,
-                                .id = 0xF020},
+                  b.element({.flags = UI::Flag::ScrollY,
+                             .w = UI::Size::grow(),
+                             .h = UI::Size::grow(),
+                             .childDirection = UI::ChildDir::UpDown,
+                             .childGap = 20,
+                             .hAlign = UI::Align::Start,
+                             .id = 0xF020},
                             [&] {
                                 section(b, "ui.menu.menu");
 
@@ -307,10 +348,15 @@ void GlobalSettingsMenu::build(UI::Builder &b) {
                                               });
 
                                               button(b, "ui.settings.cache", [&] {
+                                                  stopCacheScan();
                                                   const auto rderr = FileSystem::removeDirectory(OS::getScratchFolderLocation() + "cache/");
                                                   const auto cderr = FileSystem::createDirectory(OS::getScratchFolderLocation() + "cache/");
-                                                  if (!rderr.has_value() || !cderr.has_value()) Log::logCritical("Failed to clear cache.", false);
-                                                  updateCacheSize();
+                                                  if (!rderr.has_value() || !cderr.has_value()) {
+                                                      Log::logCritical("Failed to clear cache.", false);
+                                                      startCacheScan();
+                                                  } else {
+                                                      cacheSize = FileSystem::formatFilesize(0);
+                                                  }
                                               });
                                           });
 

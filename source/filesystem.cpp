@@ -401,18 +401,11 @@ nonstd::expected<std::vector<std::string>, std::string> FileSystem::listDirector
 }
 
 long FileSystem::getFileSize(const std::string &path) {
-    long size;
-    FILE *fp = fopen(path.c_str(), "r");
-    if (!fp) return 0;
-    long current_pos = ftell(fp);
-    fseek(fp, 0L, SEEK_END);
-    size = ftell(fp);
-    fseek(fp, current_pos, SEEK_SET);
-    fclose(fp);
-    return size;
+    struct stat st;
+    return stat(path.c_str(), &st) == 0 ? static_cast<long>(st.st_size) : 0;
 }
 
-long FileSystem::getDirectorySize(const std::string &path) {
+long FileSystem::getDirectorySize(const std::string &path, bool *cancel) {
 #if defined(__XBOX__)
     std::string norm = path;
     for (char &c : norm) {
@@ -513,6 +506,7 @@ long FileSystem::getDirectorySize(const std::string &path) {
     long totalSize = 0;
     struct dirent *entry;
     while ((entry = readdir(dir)) != nullptr) {
+        if (cancel != nullptr && *cancel) break;
         if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) {
             continue;
         }

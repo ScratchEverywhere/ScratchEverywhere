@@ -7,7 +7,6 @@ class SE_EXPORT ProjectMenu : public Menu {
     std::vector<std::string> projectFiles;
     std::vector<std::string> folders;
     std::vector<std::string> shown;
-    std::vector<std::string> icons;
     std::string currentFolder;
     std::string searchText;
     UI::TextEdit searchEdit;
@@ -26,6 +25,17 @@ class SE_EXPORT ProjectMenu : public Menu {
                       Count };
     static Sort sortMode;
     static bool sortLoaded;
+
+    struct Meta {
+        std::vector<uint32_t> folded;
+        std::string lowered;
+        long size = -1, modified = -1;
+        std::string icon;
+        bool iconResolved = false;
+    };
+    std::unordered_map<std::string, Meta> meta;
+    Meta &metaFor(const std::string &path);
+    const std::string &iconFor(const std::string &path);
 
     bool isSearching() const;
     void collectMatches(const std::string &folder, std::vector<std::string> &out, int depth) const;

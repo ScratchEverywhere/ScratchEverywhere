@@ -195,7 +195,7 @@ class SE_EXPORT Image {
     float getExactHeight();
 
     inline float getScale() const { return imgData.scale; }
-    inline std::pair<float, float> getSVGViewOffset() const { return svgViewOffset; }
+    inline const std::pair<float, float> &getSVGViewOffset() const { return svgViewOffset; }
 
     nonstd::expected<void, std::string> resizeSVG(float scale);
 

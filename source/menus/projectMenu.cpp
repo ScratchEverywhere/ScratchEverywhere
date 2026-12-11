@@ -71,67 +71,78 @@ static std::string lowerCaseUtf8(const std::string &text) {
     return out;
 }
 
+ProjectMenu::Meta &ProjectMenu::metaFor(const std::string &path) {
+    auto [it, inserted] = meta.try_emplace(path);
+    if (inserted) {
+        const std::string name = baseName(path);
+        it->second.folded = foldString(name);
+        it->second.lowered = lowerCaseUtf8(name.substr(0, name.size() - 4));
+    }
+    return it->second;
+}
+
+const std::string &ProjectMenu::iconFor(const std::string &path) {
+#if defined(__NDS__)
+    static const std::string none;
+    return none;
+#else
+    Meta &m = metaFor(path);
+    if (!m.iconResolved) {
+        m.icon = Unzip::findProjectIcon(path);
+        m.iconResolved = true;
+    }
+    return m.icon;
+#endif
+}
+
 void ProjectMenu::sortProjects() {
-    const auto lower = [](const std::string &a, const std::string &b) {
-        const auto fa = foldString(a), fb = foldString(b);
-        return std::lexicographical_compare(fa.begin(), fa.end(), fb.begin(), fb.end());
-    };
-
-    struct Entry {
-        std::string path;
-        long key = 0;
-        bool hasKey = true;
-    };
-    std::vector<Entry> entries;
-    entries.reserve(shown.size());
-
+    const std::string root = OS::getScratchFolderLocation();
     const bool byPlayed = sortMode == Sort::RecentlyPlayed || sortMode == Sort::OldestPlayed;
     const auto played = byPlayed ? SettingsManager::getPlayedTimes() : std::unordered_map<std::string, long>{};
-    for (auto &path : shown) {
-        Entry e{path};
+
+    for (const auto &path : shown) {
+        Meta &m = metaFor(path);
+        if ((sortMode == Sort::RecentlyModified || sortMode == Sort::OldestModified) && m.modified < 0)
+            m.modified = FileSystem::fileModifiedTime(root + path);
+        if ((sortMode == Sort::Largest || sortMode == Sort::Smallest) && m.size < 0)
+            m.size = FileSystem::getFileSize(root + path);
+    }
+
+    const auto keyOf = [&](const std::string &p, bool &has) -> long {
+        has = true;
+        const Meta &m = meta.at(p);
         switch (sortMode) {
         case Sort::RecentlyPlayed:
         case Sort::OldestPlayed: {
-            auto it = played.find(path);
-            e.hasKey = it != played.end();
-            if (e.hasKey) e.key = it->second;
-            break;
+            const auto it = played.find(p);
+            has = it != played.end();
+            return has ? it->second : 0;
         }
         case Sort::RecentlyModified:
         case Sort::OldestModified:
-            e.key = FileSystem::fileModifiedTime(OS::getScratchFolderLocation() + path);
-            break;
+            return m.modified;
         case Sort::Largest:
         case Sort::Smallest:
-            e.key = FileSystem::getFileSize(OS::getScratchFolderLocation() + path);
-            break;
+            return m.size;
         default:
-            break;
+            return 0;
         }
-        entries.push_back(std::move(e));
-    }
+    };
+    const auto byName = [&](const std::string &a, const std::string &b) {
+        const auto &fa = meta.at(a).folded, &fb = meta.at(b).folded;
+        return std::lexicographical_compare(fa.begin(), fa.end(), fb.begin(), fb.end());
+    };
 
     const bool descending = sortMode == Sort::RecentlyPlayed || sortMode == Sort::RecentlyModified || sortMode == Sort::Largest;
-    std::stable_sort(entries.begin(), entries.end(), [&](const Entry &a, const Entry &b) {
-        const std::string nameA = baseName(a.path), nameB = baseName(b.path);
-        if (sortMode == Sort::NameAZ) return lower(nameA, nameB);
-        if (sortMode == Sort::NameZA) return lower(nameB, nameA);
-        if (a.hasKey != b.hasKey) return a.hasKey;
-        if (a.key != b.key) return descending ? a.key > b.key : a.key < b.key;
-        return lower(nameA, nameB);
+    std::stable_sort(shown.begin(), shown.end(), [&](const std::string &a, const std::string &b) {
+        if (sortMode == Sort::NameAZ) return byName(a, b);
+        if (sortMode == Sort::NameZA) return byName(b, a);
+        bool ha, hb;
+        const long ka = keyOf(a, ha), kb = keyOf(b, hb);
+        if (ha != hb) return ha;
+        if (ka != kb) return descending ? ka > kb : ka < kb;
+        return byName(a, b);
     });
-
-    for (size_t i = 0; i < entries.size(); i++)
-        shown[i] = std::move(entries[i].path);
-
-    icons.clear();
-    for (const auto &path : shown) {
-#ifdef __NDS__
-        icons.emplace_back();
-#else
-        icons.push_back(Unzip::findProjectIcon(path));
-#endif
-    }
 }
 
 void ProjectMenu::cycleSort() {
@@ -148,7 +159,6 @@ ProjectMenu::ProjectMenu() {
         for (int i = 0; i < static_cast<int>(Sort::Count); i++)
             if (saved == sortIds[i]) sortMode = static_cast<Sort>(i);
     }
-    Unzip::migrateLegacyUnpacked();
     loadFolder("");
 }
 
@@ -204,7 +214,10 @@ void ProjectMenu::deleteCurrentGroup() {
     if (currentFolder.empty() || !folders.empty() || !projectFiles.empty()) return;
     auto leftovers = FileSystem::listDirectory(OS::getScratchFolderLocation() + currentFolder);
     if (!leftovers.has_value() || !leftovers.value().empty()) return;
-    FileSystem::removeDirectory(OS::getScratchFolderLocation() + currentFolder);
+    const auto err = FileSystem::removeDirectory(OS::getScratchFolderLocation() + currentFolder);
+    if (!err.has_value()) {
+        Log::logError("Failed to delete group: " + err.error());
+    }
     goUp();
 }
 
@@ -278,7 +291,11 @@ void ProjectMenu::buildProjects(UI::Builder &b) {
                       actionButton("ui.groups.new", [this] {
                           const std::string name = Unzip::sanitizeGroupName(Input::openSoftwareKeyboard(TranslationManager::getTranslation("ui.groups.enterName").c_str()));
                           if (name.empty()) return;
-                          FileSystem::createDirectory(OS::getScratchFolderLocation() + name + "/");
+                          const auto err = FileSystem::createDirectory(OS::getScratchFolderLocation() + name + "/");
+                          if (!err.has_value()) {
+                              Log::logError("Failed to create group: " + err.error());
+                              return;
+                          }
                           loadFolder("");
                       });
                   } else if (groupIsEmpty) {
@@ -325,7 +342,7 @@ void ProjectMenu::buildProjects(UI::Builder &b) {
                       const std::string file = baseName(project);
                       std::string label = file.substr(0, file.size() - 4);
                       if (searching && project.size() > file.size()) label = project.substr(0, project.size() - file.size() - 1) + " / " + label;
-                      ProjectTile::build(b, label, icons[folderIndex - folderCount], [project] {
+                      ProjectTile::build(b, label, iconFor(project), [project] {
                           MenuManager::unloadMenu(MenuId::ProjectSettingsMenu);
                           MenuManager::loadedMenus[MenuId::ProjectSettingsMenu] = std::make_unique<ProjectSettingsMenu>(project);
                           MenuManager::changeMenu(MenuId::ProjectSettingsMenu);

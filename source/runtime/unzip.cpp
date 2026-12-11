@@ -515,6 +515,9 @@ std::string Unzip::findCachedIcon(const std::string &projectPath) {
 }
 
 std::string Unzip::findProjectIcon(const std::string &projectPath) {
+#if defined(__NDS__)
+    return "";
+#endif
     const std::string external = findExternalIcon(projectPath);
     return external.empty() ? findCachedIcon(projectPath) : external;
 }
@@ -526,6 +529,9 @@ void Unzip::clearCachedIcon(const std::string &projectPath) {
 }
 
 void Unzip::cacheProjectIcon() {
+#if defined(__NDS__)
+    return;
+#endif
     const std::string root = OS::getScratchFolderLocation();
     std::string path = filePath;
     while (!path.empty() && path.back() == '/')
@@ -569,7 +575,13 @@ void Unzip::cacheProjectIcon() {
         if (!data) return false;
 
         const std::string target = cachedIconStem(projectPath) + extension;
-        if (const std::string parent = FileSystem::parentPath(target); !parent.empty()) FileSystem::createDirectory(parent);
+        if (const std::string parent = FileSystem::parentPath(target); !parent.empty()) {
+            const auto err = FileSystem::createDirectory(parent);
+            if (!err.has_value()) {
+                Log::logError("Failed to create directory when caching project icon: " + err.error());
+                return false;
+            }
+        }
         std::ofstream out(target, std::ios::binary);
         const bool saved = static_cast<bool>(out.write(static_cast<const char *>(data), static_cast<std::streamsize>(size)));
         std::free(data);
@@ -580,7 +592,13 @@ void Unzip::cacheProjectIcon() {
 
 #if defined(ENABLE_BITMAP) && !defined(__NDS__)
     const std::string target = cachedIconStem(projectPath) + "png";
-    if (const std::string parent = FileSystem::parentPath(target); !parent.empty()) FileSystem::createDirectory(parent);
+    if (const std::string parent = FileSystem::parentPath(target); !parent.empty()) {
+        const auto err = FileSystem::createDirectory(parent);
+        if (!err.has_value()) {
+            Log::logError("Failed to create directory when taking project snapshot: " + err.error());
+            return;
+        }
+    }
     if (IconSnapshot::save(target)) Log::log("Cached project icon from its first frame: " + target);
 #endif
 }
@@ -624,7 +642,13 @@ bool Unzip::moveProject(const std::string &oldPath, const std::string &newPath, 
     const std::string cachedIcon = findCachedIcon(oldPath);
     if (!cachedIcon.empty()) {
         const std::string target = cachedIconStem(newPath) + cachedIcon.substr(cachedIcon.find_last_of('.') + 1);
-        if (const std::string parent = FileSystem::parentPath(target); !parent.empty()) FileSystem::createDirectory(parent);
+        if (const std::string parent = FileSystem::parentPath(target); !parent.empty()) {
+            const auto err = FileSystem::createDirectory(parent);
+            if (!err.has_value()) {
+                Log::logError("Failed to create directory when taking project snapshot: " + err.error());
+                return false;
+            }
+        }
         FileSystem::renameFile(cachedIcon, target);
     }
 
@@ -632,7 +656,13 @@ bool Unzip::moveProject(const std::string &oldPath, const std::string &newPath, 
     if (FileSystem::fileExists(oldUnpacked)) {
         const std::string newUnpacked = unpackedFolderFor(newPath);
         const std::string parent = FileSystem::parentPath(newUnpacked);
-        if (!parent.empty()) FileSystem::createDirectory(parent);
+        if (!parent.empty()) {
+            const auto err = FileSystem::createDirectory(parent);
+            if (!err.has_value()) {
+                Log::logError("Failed to create directory when taking project snapshot: " + err.error());
+                return false;
+            }
+        }
         FileSystem::renameFile(oldUnpacked, newUnpacked);
     }
 
@@ -664,7 +694,11 @@ void Unzip::migrateLegacyUnpacked() {
 
         const std::string target = unpackedFolderFor(name + ".sb3");
         if (!FileSystem::fileExists(target)) {
-            FileSystem::createDirectory(FileSystem::parentPath(target) + "/");
+            const auto err = FileSystem::createDirectory(FileSystem::parentPath(target) + "/");
+            if (!err.has_value()) {
+                Log::logError("Failed to create directory when taking project snapshot: " + err.error());
+                return;
+            }
             FileSystem::renameFile(root + name, target);
             if (FileSystem::fileExists(root + name)) {
                 Log::logWarning("Could not move unpacked project '" + name + "' into the cache.");
