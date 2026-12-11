@@ -1,5 +1,6 @@
 #include "runtime.hpp"
 #include "unzip.hpp"
+#include <extension_assets.hpp>
 #include <algorithm>
 #include <cmath>
 #include <image.hpp>
@@ -265,6 +266,19 @@ void Scratch::freeUnusedCostumeImages(const Image *keep, bool evictHidden) {
 #ifdef __XBOX__
     s_costumeCacheDirty = false;
 #endif
+}
+
+bool Scratch::releaseProjectArchive() {
+    if (!sb3InRam || !Unzip::zipArchive || projectType == ProjectType::EMBEDDED || Unzip::filePath.empty()) return false;
+
+    const size_t bytes = Unzip::zipBuffer.capacity();
+    ExtensionAssets::forgetArchive();
+    Unzip::zipArchive.reset();
+    Unzip::zipBuffer.clear();
+    Unzip::zipBuffer.shrink_to_fit();
+    sb3InRam = false;
+    Log::log("Released the in-RAM project archive (" + std::to_string(bytes / 1024) + " KB); assets now load from the file.");
+    return true;
 }
 
 void Scratch::reclaimMemory(bool hard) {

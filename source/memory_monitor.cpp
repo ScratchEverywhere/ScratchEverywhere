@@ -229,6 +229,7 @@ Pressure update(bool canReclaim) {
         warningPending = true;
         Log::logWarning("Memory is critically low: " + describe(last));
         Log::logWarning("Memory breakdown: " + describeBreakdown(breakdown(last)));
+        if (last.secondaryTotal) Log::logWarning(std::string("Memory breakdown, ") + (last.secondaryName ? last.secondaryName : "separate") + " pool: " + describeBreakdown(breakdownSecondary(last)));
     }
     return lastPressure = pressure;
 }
@@ -267,9 +268,18 @@ namespace {
 ReporterFn reporters[static_cast<size_t>(Category::Count)] = {};
 } // namespace
 
+namespace {
+ReporterFn secondaryReporters[static_cast<size_t>(Category::Count)] = {};
+} // namespace
+
 void registerReporter(Category category, ReporterFn fn) {
     if (category >= Category::FreeHeap) return;
     reporters[static_cast<size_t>(category)] = fn;
+}
+
+void registerSecondaryReporter(Category category, ReporterFn fn) {
+    if (category >= Category::FreeHeap) return;
+    secondaryReporters[static_cast<size_t>(category)] = fn;
 }
 
 namespace {
@@ -311,6 +321,26 @@ Breakdown breakdown(const OS::MemoryStats &polled, bool includeFreeHeap) {
     if (includeFreeHeap && slack) {
         out.segments[out.count++] = {Category::FreeHeap, slack};
         known += slack;
+    }
+    std::sort(out.segments, out.segments + out.count, [](const Segment &a, const Segment &b) { return a.bytes > b.bytes; });
+
+    out.total = std::max(inUse, known);
+    out.segments[out.count++] = {Category::Unknown, out.total - known};
+    return out;
+}
+
+Breakdown breakdownSecondary(const OS::MemoryStats &stats) {
+    Breakdown out;
+    if (stats.secondaryTotal == 0) return out;
+
+    const size_t inUse = stats.secondaryTotal - std::min(stats.secondaryAvailable, stats.secondaryTotal);
+    size_t known = 0;
+    for (size_t i = 0; i < static_cast<size_t>(Category::FreeHeap); i++) {
+        if (!secondaryReporters[i]) continue;
+        const size_t bytes = secondaryReporters[i]();
+        if (bytes == 0) continue;
+        out.segments[out.count++] = {static_cast<Category>(i), bytes};
+        known += bytes;
     }
     std::sort(out.segments, out.segments + out.count, [](const Segment &a, const Segment &b) { return a.bytes > b.bytes; });
 

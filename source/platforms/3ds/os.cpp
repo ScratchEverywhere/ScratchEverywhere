@@ -123,6 +123,12 @@ extern "C" u32 __ctru_linear_heap_size;
 bool OS::getMemoryStats(MemoryStats &out) {
     const u32 heapSize = envGetHeapSize();
     if (heapSize == 0) return false;
+
+    static bool firstCall = true;
+    if (firstCall) {
+        firstCall = false;
+        if (void *probe = linearAlloc(0x80)) linearFree(probe); // the probe doesn't work until linear mem is allocated
+    }
     struct mallinfo mi = mallinfo();
     MemoryStats s;
     s.totalBytes = heapSize;
@@ -131,6 +137,7 @@ bool OS::getMemoryStats(MemoryStats &out) {
     const u32 linearSize = envGetLinearHeapSize();
     if (linearSize != 0) {
         s.secondaryTotal = linearSize;
+        s.secondaryName = "linear";
         s.secondaryAvailable = linearSpaceFree();
     }
     out = s;

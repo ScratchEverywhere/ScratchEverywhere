@@ -184,6 +184,8 @@ bool ZipProjectLoader::load(std::istream *file) {
         if (setting.is_null()) {
 #if defined(__NDS__) || defined(__PSP__) || defined(GAMECUBE)
             keepInRam = false;
+#elif defined(__3DS__)
+            keepInRam = OS::isEnhancedPlatform();
 #else
             keepInRam = true;
 #endif
@@ -210,6 +212,22 @@ bool ZipProjectLoader::load(std::istream *file) {
             const std::streamoff budget = OS::isEnhancedPlatform() ? 24 * 1024 * 1024 : 6 * 1024 * 1024;
             if (xboxProjectSize <= 0 || xboxProjectSize > budget) {
                 Log::logWarning("sb3InRam disabled: project is " + std::to_string(xboxProjectSize / 1024) +
+                                " KB, over the " + std::to_string(budget / 1024) + " KB in-RAM budget.");
+                keepInRam = false;
+            }
+        }
+#endif
+
+#if !defined(__XBOX__)
+        OS::MemoryStats stats;
+        if (keepInRam && Scratch::projectType != ProjectType::EMBEDDED && OS::getMemoryStats(stats)) {
+            file->clear();
+            file->seekg(0, std::ios::end);
+            const std::streamoff archiveSize = file->tellg();
+
+            const size_t budget = stats.availableBytes / 3;
+            if (archiveSize > 0 && static_cast<size_t>(archiveSize) > budget) {
+                Log::logWarning("sb3InRam disabled: project is " + std::to_string(archiveSize / 1024) +
                                 " KB, over the " + std::to_string(budget / 1024) + " KB in-RAM budget.");
                 keepInRam = false;
             }

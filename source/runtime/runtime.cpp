@@ -167,6 +167,13 @@ void registerMemoryReporters() {
     MemoryMonitor::registerReporter(Category::Audio, [] { return Mixer::memoryBytes(); });
     MemoryMonitor::registerReporter(Category::Fonts, [] { return FontManager::memoryBytes() + (gpuIsInProcess() ? FontManager::gpuBytes() : 0); });
     MemoryMonitor::registerReporter(Category::Project, [] { return Scratch::projectMemoryBytes(); });
+    MemoryMonitor::registerSecondaryReporter(Category::Images, [] {
+        size_t bytes = 0;
+        forEachImage([&](const Image &image) { bytes += image.gpuBytes(); });
+        return bytes;
+    });
+    MemoryMonitor::registerSecondaryReporter(Category::Fonts, [] { return FontManager::gpuBytes(); });
+    MemoryMonitor::registerSecondaryReporter(Category::Audio, [] { return globalSoundDevice ? globalSoundDevice->secondaryMemoryBytes() : size_t(0); });
 #ifdef SE_JIT
     MemoryMonitor::registerReporter(Category::Code, [] { return BytecodeJit::codeBytes(); });
 #endif
@@ -184,6 +191,9 @@ bool Scratch::initializeRuntime() {
     MemoryMonitor::logStats("startup");
     MemoryMonitor::initReserve();
     registerMemoryReporters();
+    MemoryMonitor::registerReclaimer("project archive", [](MemoryMonitor::ReclaimLevel level) {
+        if (level == MemoryMonitor::ReclaimLevel::Hard) Scratch::releaseProjectArchive();
+    });
     MemoryMonitor::registerReclaimer("costume images", [](MemoryMonitor::ReclaimLevel level) { Scratch::reclaimMemory(level == MemoryMonitor::ReclaimLevel::Hard); });
 #ifdef ENABLE_AUDIO
     MemoryMonitor::registerReclaimer("sound file cache", [](MemoryMonitor::ReclaimLevel) { SoundStream::clearFileCache(); });

@@ -1,4 +1,5 @@
 #include "blockExecutor.hpp"
+#include <runtime/unzip.hpp>
 #include <unordered_set>
 #ifdef ENABLE_JS_EXTENSIONS
 #include <jsext/manager.hpp>
@@ -468,5 +469,6 @@ size_t Scratch::projectMemoryBytes() {
         if (sprite->bytecodeLink) bytes += linkBytes(*sprite->bytecodeLink);
     }
     bytes += StringPool::memoryBytes();
+    bytes += Unzip::zipBuffer.capacity();
     return bytes;
 }

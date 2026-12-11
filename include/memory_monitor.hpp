@@ -60,6 +60,7 @@ SE_EXPORT const char *categoryName(Category category);
 using ReporterFn = size_t (*)();
 
 SE_EXPORT void registerReporter(Category category, ReporterFn fn);
+SE_EXPORT void registerSecondaryReporter(Category category, ReporterFn fn);
 
 struct Segment {
     Category category = Category::Unknown;
@@ -73,6 +74,7 @@ struct Breakdown {
 };
 
 SE_EXPORT Breakdown breakdown(const OS::MemoryStats &stats, bool includeFreeHeap = false);
+SE_EXPORT Breakdown breakdownSecondary(const OS::MemoryStats &stats);
 
 SE_EXPORT std::string describeBreakdown(const Breakdown &breakdown);
 

@@ -127,6 +127,7 @@ bool OS::getMemoryStats(MemoryStats &out) {
         static size_t cdramBaseline = 0;
         cdramBaseline = std::max(cdramBaseline, static_cast<size_t>(info.size_cdram));
         s.secondaryTotal = cdramBaseline;
+        s.secondaryName = "cdram";
         s.secondaryAvailable = static_cast<size_t>(info.size_cdram);
     }
     out = s;

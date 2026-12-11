@@ -92,19 +92,29 @@ class WarningMenu : public SettingsMenu {
   public:
     std::string usage;
     MemoryMonitor::Breakdown breakdown;
+    MemoryMonitor::Breakdown secondary;
+    std::string mainTitle, secondaryTitle;
     int answer = -1; // 1 continue, 0 stop
 
-    void buildBreakdown(UI::Builder &b) {
+    void buildBar(UI::Builder &b, const MemoryMonitor::Breakdown &breakdown, const std::string &title) {
         if (breakdown.total == 0) return;
 
         b.element({
                       .w = UI::Size::grow(),
                       .h = UI::Size::fit(),
                       .childDirection = UI::ChildDir::UpDown,
-                      .childGap = 6,
-                      .padding = UI::Padding::axis(20, 4),
+                      .childGap = 4,
+                      .padding = UI::Padding::axis(20, 3),
                   },
                   [&] {
+                      if (!title.empty()) {
+                          b.text({
+                              .text = title,
+                              .fontId = 0,
+                              .scale = 0.6f,
+                              .color = {255, 255, 255, 255},
+                          });
+                      }
                       b.element({
                                     .w = UI::Size::grow(),
                                     .h = UI::Size::fixed(16),
@@ -183,7 +193,8 @@ class WarningMenu : public SettingsMenu {
                                     });
                                 });
 
-                      buildBreakdown(b);
+                      buildBar(b, breakdown, mainTitle);
+                      buildBar(b, secondary, secondaryTitle);
 
                       b.element({
                                     .w = UI::Size::grow(),
@@ -266,6 +277,15 @@ std::string usageText(const OS::MemoryStats &stats) {
                                                                        });
 }
 
+std::string poolTitle(const std::string &pool, size_t used, size_t total) {
+    std::string name = TranslationManager::getTranslation("ui.memory.pool." + pool);
+    return fill(TranslationManager::getTranslation("ui.memory.pool.title"), {
+                                                                                {"name", name},
+                                                                                {"used", MemoryMonitor::formatBytes(used)},
+                                                                                {"total", MemoryMonitor::formatBytes(total)},
+                                                                            });
+}
+
 std::string warmupText() {
     OS::MemoryStats sample;
     sample.totalBytes = 9876543210u;
@@ -274,6 +294,9 @@ std::string warmupText() {
     for (int c = 0; c < static_cast<int>(Category::Count); c++) {
         text += "\n" + segmentText({static_cast<Category>(c), 1234567890u}, 9876543210u);
     }
+    for (const char *pool : {"main", "linear", "cdram", "secondary"})
+        text += "\n" + TranslationManager::getTranslation(std::string("ui.memory.pool.") + pool);
+    text += "\n" + poolTitle("secondary", 1234567890u, 9876543210u);
     return text;
 }
 
@@ -379,6 +402,16 @@ bool MemoryWarning::show() {
     if (resident) {
         resident->menu.usage = usageText(lastStats());
         resident->menu.breakdown = MemoryMonitor::breakdown(lastStats(), showFreeHeap);
+        resident->menu.secondary = MemoryMonitor::breakdownSecondary(lastStats());
+        resident->menu.mainTitle.clear();
+        resident->menu.secondaryTitle.clear();
+        if (resident->menu.secondary.total != 0) {
+            const OS::MemoryStats &stats = lastStats();
+            const size_t mainUsed = stats.totalBytes - std::min(stats.availableBytes, stats.totalBytes);
+            const size_t secondaryUsed = stats.secondaryTotal - std::min(stats.secondaryAvailable, stats.secondaryTotal);
+            resident->menu.mainTitle = poolTitle("main", mainUsed, stats.totalBytes);
+            resident->menu.secondaryTitle = poolTitle(stats.secondaryName ? stats.secondaryName : "secondary", secondaryUsed, stats.secondaryTotal);
+        }
         resident->menu.answer = -1;
         resident->rebuild();
 
