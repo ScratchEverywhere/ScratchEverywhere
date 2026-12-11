@@ -13,6 +13,7 @@ TextObjectD3D9::~TextObjectD3D9() {
 }
 
 void TextObjectD3D9::uploadAtlas(FontGeneration &gen) {
+    gen.gpuBitsPerPixel = 32;
     D3DLOCKED_RECT locked;
     unsigned char *buffer = new unsigned char[gen.atlasWidth * gen.atlasHeight * 4];
     int i;

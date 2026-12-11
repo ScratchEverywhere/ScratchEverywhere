@@ -43,6 +43,39 @@ SE_EXPORT std::string formatBytes(size_t bytes);
 
 SE_EXPORT std::string describe(const OS::MemoryStats &stats);
 
+enum class Category : uint8_t {
+    Images, // costumes
+    Audio,
+    Fonts,
+    Project,
+    Code, // JIT
+    Graphics,
+    FreeHeap, // freed by the app but still held by the allocator
+    Unknown,
+    Count,
+};
+
+SE_EXPORT const char *categoryName(Category category);
+
+using ReporterFn = size_t (*)();
+
+SE_EXPORT void registerReporter(Category category, ReporterFn fn);
+
+struct Segment {
+    Category category = Category::Unknown;
+    size_t bytes = 0;
+};
+
+struct Breakdown {
+    Segment segments[static_cast<size_t>(Category::Count)];
+    size_t count = 0;
+    size_t total = 0;
+};
+
+SE_EXPORT Breakdown breakdown(const OS::MemoryStats &stats, bool includeFreeHeap = false);
+
+SE_EXPORT std::string describeBreakdown(const Breakdown &breakdown);
+
 SE_EXPORT void logStats(const char *reason);
 
 enum class ReclaimLevel {

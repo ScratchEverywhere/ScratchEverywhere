@@ -6,6 +6,10 @@ SE_EXPORT bool prepare();
 
 SE_EXPORT void languageChanged();
 
+SE_EXPORT void refreshSettings();
+
+SE_EXPORT void setShowFreeHeap(bool show);
+
 /**
  * @return `true` if the user chose to stop the project.
  */

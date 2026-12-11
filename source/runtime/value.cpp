@@ -221,6 +221,12 @@ const std::string &StringPool::get(uint32_t id) {
     return pool[id].data;
 }
 
+size_t StringPool::memoryBytes() {
+    const auto &lookup = lookupRef();
+    const size_t index = lookup.bucket_count() * sizeof(void *) + lookup.size() * (sizeof(std::pair<const Key, uint32_t>) + 2 * sizeof(void *));
+    return storageRef().memoryBytes() + index + freeListRef().capacity() * sizeof(uint32_t);
+}
+
 void StringPool::resetAll() {
     auto &pool = storageRef();
     auto &lookup = lookupRef();

@@ -24,6 +24,7 @@ class SE_EXPORT Image_SDL3 : public Image {
     void renderNineslice(double xPos, double yPos, double width, double height, double padding, bool centered = false) override;
 
     void *getNativeTexture() override;
+    size_t gpuBytes() const override { return texture ? static_cast<size_t>(texture->w) * texture->h * SDL_BYTESPERPIXEL(texture->format) : 0; }
 
     nonstd::expected<void, std::string> refreshTexture() override;
     bool setSmooth(bool on) override;

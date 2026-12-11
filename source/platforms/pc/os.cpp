@@ -85,6 +85,8 @@ bool OS::getMemoryStats(MemoryStats &out) {
     task_vm_info_data_t info;
     mach_msg_type_number_t infoCount = TASK_VM_INFO_COUNT;
     if (task_info(mach_task_self(), TASK_VM_INFO, reinterpret_cast<task_info_t>(&info), &infoCount) == KERN_SUCCESS) s.processBytes = static_cast<size_t>(info.phys_footprint);
+
+    s.graphicsBytes = static_cast<size_t>(std::max<int64_t>(0, info.ledger_tag_graphics_footprint) + std::max<int64_t>(0, info.ledger_tag_graphics_footprint_compressed));
 #elif defined(__linux__)
     FILE *f = fopen("/proc/meminfo", "r");
     if (!f) return false;

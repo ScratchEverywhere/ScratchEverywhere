@@ -80,6 +80,7 @@ TextObjectGLCore::TextObjectGLCore(std::string txt, double posX, double posY, st
 }
 
 void TextObjectGLCore::uploadAtlas(FontGeneration &gen) {
+    gen.gpuBitsPerPixel = 8;
     GLuint texId;
     if (gen.backendHandle) {
         texId = (GLuint)(uintptr_t)gen.backendHandle;

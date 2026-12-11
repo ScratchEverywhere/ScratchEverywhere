@@ -15,6 +15,7 @@ TextObjectGDI::~TextObjectGDI() {
 }
 
 void TextObjectGDI::uploadAtlas(FontGeneration &gen) {
+    gen.gpuBitsPerPixel = 32;
     int i;
 
     if (this->hBitmap != nullptr) DeleteObject(this->hBitmap);

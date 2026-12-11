@@ -7,6 +7,8 @@
 #include <timer.hpp>
 #if defined(__GLIBC__)
 #include <malloc.h>
+#elif defined(__APPLE__)
+#include <malloc/malloc.h>
 #endif
 
 namespace MemoryMonitor {
@@ -128,6 +130,8 @@ void reclaim(ReclaimLevel level) {
         reclaimers[i].fn(level);
 #if defined(__GLIBC__)
     malloc_trim(0);
+#elif defined(__APPLE__)
+    malloc_zone_pressure_relief(nullptr, 0);
 #endif
 }
 
@@ -224,6 +228,7 @@ Pressure update(bool canReclaim) {
     if (action == Action::Warn) {
         warningPending = true;
         Log::logWarning("Memory is critically low: " + describe(last));
+        Log::logWarning("Memory breakdown: " + describeBreakdown(breakdown(last)));
     }
     return lastPressure = pressure;
 }
@@ -232,6 +237,98 @@ bool takePendingWarning() {
     const bool pending = warningPending;
     warningPending = false;
     return pending;
+}
+
+const char *categoryName(Category category) {
+    switch (category) {
+    case Category::Images:
+        return "Costumes";
+    case Category::Audio:
+        return "Audio";
+    case Category::Fonts:
+        return "Fonts";
+    case Category::Project:
+        return "Project data";
+    case Category::Code:
+        return "JIT code";
+    case Category::Graphics:
+        return "Graphics";
+    case Category::FreeHeap:
+        return "Free heap";
+    case Category::Unknown:
+        return "Unknown";
+    case Category::Count:
+        break;
+    }
+    return "?";
+}
+
+namespace {
+ReporterFn reporters[static_cast<size_t>(Category::Count)] = {};
+} // namespace
+
+void registerReporter(Category category, ReporterFn fn) {
+    if (category >= Category::FreeHeap) return;
+    reporters[static_cast<size_t>(category)] = fn;
+}
+
+namespace {
+void fillHeapStats(OS::MemoryStats &s) {
+#if defined(__APPLE__)
+    malloc_statistics_t heap{};
+    malloc_zone_statistics(nullptr, &heap);
+    s.heapInUse = heap.size_in_use;
+    s.heapReserved = heap.size_allocated;
+#elif defined(__GLIBC__) && (__GLIBC__ > 2 || __GLIBC_MINOR__ >= 33)
+    const struct mallinfo2 heap = mallinfo2();
+    s.heapInUse = heap.uordblks;
+    s.heapReserved = static_cast<size_t>(heap.arena) + heap.hblkhd;
+#else
+    (void)s;
+#endif
+}
+} // namespace
+
+Breakdown breakdown(const OS::MemoryStats &polled, bool includeFreeHeap) {
+    OS::MemoryStats stats = polled;
+    if (stats.heapReserved == 0) fillHeapStats(stats);
+    Breakdown out;
+    const size_t avail = std::min(stats.availableBytes, stats.totalBytes);
+    size_t inUse = stats.processBytes ? stats.processBytes : stats.totalBytes - avail;
+    const size_t slack = stats.heapReserved > stats.heapInUse ? stats.heapReserved - stats.heapInUse : 0;
+    if (!includeFreeHeap) inUse -= std::min(inUse, slack);
+
+    size_t known = 0;
+    for (size_t i = 0; i < static_cast<size_t>(Category::FreeHeap); i++) {
+        if (!reporters[i]) continue;
+        const Category category = static_cast<Category>(i);
+        if (stats.secondaryTotal && category == Category::Graphics) continue;
+        const size_t bytes = reporters[i]();
+        if (bytes == 0) continue;
+        out.segments[out.count++] = {static_cast<Category>(i), bytes};
+        known += bytes;
+    }
+    if (includeFreeHeap && slack) {
+        out.segments[out.count++] = {Category::FreeHeap, slack};
+        known += slack;
+    }
+    std::sort(out.segments, out.segments + out.count, [](const Segment &a, const Segment &b) { return a.bytes > b.bytes; });
+
+    out.total = std::max(inUse, known);
+    out.segments[out.count++] = {Category::Unknown, out.total - known};
+    return out;
+}
+
+std::string describeBreakdown(const Breakdown &b) {
+    std::string out;
+    for (size_t i = 0; i < b.count; i++) {
+        const Segment &seg = b.segments[i];
+        char pct[16];
+        snprintf(pct, sizeof(pct), "%d%%", b.total ? static_cast<int>(100.0 * seg.bytes / b.total + 0.5) : 0);
+        if (!out.empty()) out += ", ";
+        out += std::string(categoryName(seg.category)) + " " + formatBytes(seg.bytes) + " (" + pct + ")";
+    }
+    return out;
 }
 
 } // namespace MemoryMonitor

@@ -1,4 +1,5 @@
 #include "settingsMenu.hpp"
+#include "memoryWarning.hpp"
 #include "discord.hpp"
 #include "menuManager.hpp"
 #include "os.hpp"
@@ -372,13 +373,16 @@ void GlobalSettingsMenu::build(UI::Builder &b) {
                                     dropdown(b, "Windowing", "ui.settings.windowing", compatibleWindowing, WindowingBackendNames[static_cast<uint8_t>(WindowSE::currentWindowingBackend)]);
                                     dropdown(b, "AudioEngine", "ui.settings.audioEngine", audioEngineList, AudioBackendNames[static_cast<uint8_t>(SoundPlayer::currentSoundBackend)]);
                                 }
-#ifdef ENABLE_DISCORD_RPC
                                 section(b, "ui.menu.other");
 
+#ifdef ENABLE_DISCORD_RPC
                                 toggle(b, "DiscordPresence", "ui.settings.discord", true, [](bool newState) {
                                     Discord::setEnabled(newState);
                                 });
 #endif
+                                toggle(b, "MemoryShowFreeHeap", "ui.settings.memoryFreeHeap", false, [](bool newState) {
+                                    MemoryWarning::setShowFreeHeap(newState);
+                                });
                             });
               });
 }

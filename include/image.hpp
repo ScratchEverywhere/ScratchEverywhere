@@ -150,6 +150,15 @@ class SE_EXPORT Image {
     int alphaMaskPitch = 0;
 #endif
 
+    inline size_t cpuBytes() const {
+        return (imgData.pixels ? static_cast<size_t>(imgData.pitch) * imgData.height : 0) + alpha8.capacity()
+#ifdef __XBOX__
+               + alphaMask.capacity()
+#endif
+            ;
+    }
+    virtual size_t gpuBytes() const { return 0; }
+
     inline int getPixelWidth() const { return imgData.width; }
     inline int getPixelHeight() const { return imgData.height; }
     inline bool hasAlphaData() const {

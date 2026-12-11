@@ -22,6 +22,7 @@
 #include <limits>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #if defined(ENABLE_AUDIO) && defined(ENABLE_SOUND_CACHE)
@@ -890,6 +891,29 @@ void Mixer::drainRetiredStreams() {
         }
         pending = next;
     }
+#endif
+}
+
+size_t Mixer::memoryBytes() {
+#ifdef ENABLE_AUDIO
+    std::unordered_set<const unsigned char *> counted;
+    size_t bytes = 0;
+#ifdef SE_SOUND_FILE_CACHE
+    {
+        std::lock_guard<std::mutex> lock(soundFileCacheMutex);
+        for (const auto &[path, entry] : soundFileCache) {
+            if (counted.insert(entry.first.get()).second) bytes += entry.second;
+        }
+    }
+#endif
+    Mixer::mutex.lock();
+    for (const auto &[name, stream] : Mixer::streams) {
+        if (stream && stream->buffer && counted.insert(stream->buffer).second) bytes += stream->buffer_size;
+    }
+    Mixer::mutex.unlock();
+    return bytes;
+#else
+    return 0;
 #endif
 }
 

@@ -324,6 +324,8 @@ bool Emitter::emit() {
         c_ = nullptr;
         return false;
     }
+    code_.machineBytes = c_->machineSize;
+    liveCodeBytes().fetch_add(code_.machineBytes, std::memory_order_relaxed);
     code_.ops = &ops_;
     code_.fn = reinterpret_cast<lir::Word (*)(Context *, lir::Word)>(code_.machine);
     for (size_t i = 0; i < plan_.entryPcs.size(); i++) {

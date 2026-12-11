@@ -125,6 +125,9 @@ struct MemoryStats {
     size_t largestFreeBlock = 0; // largest single allocation that would succeed (fragmentation)
     size_t secondaryTotal = 0;   // separate pool such as 3DS linear memory (0 if none)
     size_t secondaryAvailable = 0;
+    size_t heapInUse = 0;     // malloc'd bytes the app holds (0 if unknown).
+    size_t graphicsBytes = 0; // memory the OS says the process holds for graphics, textures included (0 if it can't say)
+    size_t heapReserved = 0;  // bytes the allocator has taken from the OS, including freed ones it hasn't returned
 };
 
 SE_EXPORT bool getMemoryStats(MemoryStats &out);

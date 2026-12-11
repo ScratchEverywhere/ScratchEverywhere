@@ -1,7 +1,10 @@
 #include "memoryWarning.hpp"
+#include <algorithm>
+#include <audiostack.hpp>
 #include <exception>
 #include <log.hpp>
 #include <memory_monitor.hpp>
+#include <settings.hpp>
 #include <string>
 #ifdef ENABLE_MENU
 #include "menuManager.hpp"
@@ -19,10 +22,142 @@
 #ifdef ENABLE_MENU
 namespace {
 
+using MemoryMonitor::Category;
+
+const char *categoryKey(Category category) {
+    switch (category) {
+    case Category::Images:
+        return "ui.memory.category.images";
+    case Category::Audio:
+        return "ui.memory.category.audio";
+    case Category::Fonts:
+        return "ui.memory.category.fonts";
+    case Category::Project:
+        return "ui.memory.category.project";
+    case Category::Code:
+        return "ui.memory.category.code";
+    case Category::Graphics:
+        return "ui.memory.category.graphics";
+    case Category::FreeHeap:
+        return "ui.memory.category.freeHeap";
+    case Category::Unknown:
+    case Category::Count:
+        break;
+    }
+    return "ui.memory.category.unknown";
+}
+
+UI::Color categoryColor(Category category) {
+    switch (category) {
+    case Category::Images:
+        return {255, 151, 46, 255};
+    case Category::Audio:
+        return {92, 201, 133, 255};
+    case Category::Fonts:
+        return {96, 165, 240, 255};
+    case Category::Project:
+        return {72, 214, 214, 255};
+    case Category::Code:
+        return {240, 112, 172, 255};
+    case Category::Graphics:
+        return {170, 130, 255, 255};
+    case Category::FreeHeap:
+        return {120, 150, 190, 255};
+    case Category::Unknown:
+    case Category::Count:
+        break;
+    }
+    return {176, 176, 188, 255};
+}
+
+int percentOf(size_t part, size_t whole) {
+    return whole ? static_cast<int>(100.0 * part / whole + 0.5) : 0;
+}
+
+std::string segmentText(const MemoryMonitor::Segment &segment, size_t total) {
+    std::string text = TranslationManager::getTranslation("ui.memory.segment");
+    const std::pair<const char *, std::string> values[] = {
+        {"{name}", TranslationManager::getTranslation(categoryKey(segment.category))},
+        {"{size}", MemoryMonitor::formatBytes(segment.bytes)},
+        {"{percent}", std::to_string(percentOf(segment.bytes, total)) + "%"},
+    };
+    for (const auto &[key, value] : values) {
+        for (size_t at = text.find(key); at != std::string::npos; at = text.find(key, at + value.size()))
+            text.replace(at, std::string(key).size(), value);
+    }
+    return text;
+}
+
 class WarningMenu : public SettingsMenu {
   public:
     std::string usage;
+    MemoryMonitor::Breakdown breakdown;
     int answer = -1; // 1 continue, 0 stop
+
+    void buildBreakdown(UI::Builder &b) {
+        if (breakdown.total == 0) return;
+
+        b.element({
+                      .w = UI::Size::grow(),
+                      .h = UI::Size::fit(),
+                      .childDirection = UI::ChildDir::UpDown,
+                      .childGap = 6,
+                      .padding = UI::Padding::axis(20, 4),
+                  },
+                  [&] {
+                      b.element({
+                                    .w = UI::Size::grow(),
+                                    .h = UI::Size::fixed(16),
+                                    .childDirection = UI::ChildDir::LeftRight,
+                                    .childGap = 2,
+                                },
+                                [&] {
+                                    for (size_t i = 0; i < breakdown.count; i++) {
+                                        const MemoryMonitor::Segment &segment = breakdown.segments[i];
+                                        if (segment.bytes == 0) continue;
+                                        const size_t weight = std::clamp<size_t>(segment.bytes * 1000 / breakdown.total, 1, 1000);
+                                        b.element({
+                                            .w = UI::Size::make(UI::SizeMode::Grow, static_cast<uint16_t>(weight)),
+                                            .h = UI::Size::grow(),
+                                            .color = categoryColor(segment.category),
+                                        });
+                                    }
+                                });
+
+                      b.element({
+                                    .w = UI::Size::grow(),
+                                    .h = UI::Size::fit(),
+                                    .childDirection = UI::ChildDir::Grid,
+                                    .childGap = 12,
+                                },
+                                [&] {
+                                    for (size_t i = 0; i < breakdown.count; i++) {
+                                        const MemoryMonitor::Segment &segment = breakdown.segments[i];
+                                        if (segment.bytes == 0) continue;
+                                        b.element({
+                                                      .w = UI::Size::fit(),
+                                                      .h = UI::Size::fit(),
+                                                      .childDirection = UI::ChildDir::LeftRight,
+                                                      .childGap = 6,
+                                                      .vAlign = UI::Align::Center,
+                                                  },
+                                                  [&] {
+                                                      b.element({
+                                                          .w = UI::Size::fixed(10),
+                                                          .h = UI::Size::fixed(10),
+                                                          .color = categoryColor(segment.category),
+                                                      });
+                                                      b.text({
+                                                          .text = segmentText(segment, breakdown.total),
+                                                          .fontId = 0,
+                                                          .scale = 0.6f,
+                                                          .color = {255, 255, 255, 255},
+                                                      });
+                                                  });
+                                    }
+                                });
+                  });
+    }
 
     void build(UI::Builder &b) override {
         b.element({
@@ -33,25 +168,28 @@ class WarningMenu : public SettingsMenu {
                   [&] {
                       b.element({
                                     .w = UI::Size::grow(),
-                                    .h = UI::Size::grow(),
-                                    .padding = UI::Padding::all(20),
+                                    .h = UI::Size::fit(),
+                                    .padding = UI::Padding::axis(20, 10),
                                     .hAlign = UI::Align::Center,
                                     .vAlign = UI::Align::Center,
                                 },
                                 [&] {
                                     b.text({
-                                        .text = TranslationManager::getTranslation("ui.popup.lowMemory") + "\n\n" + usage,
+                                        .text = TranslationManager::getTranslation("ui.popup.lowMemory") + "\n" + usage,
                                         .fontId = 0,
+                                        .scale = 0.8f,
                                         .color = {255, 255, 255, 255},
                                         .hAlign = UI::Align::Center,
                                     });
                                 });
 
+                      buildBreakdown(b);
+
                       b.element({
                                     .w = UI::Size::grow(),
                                     .h = UI::Size::fit(),
-                                    .childDirection = UI::ChildDir::UpDown,
-                                    .childGap = 8,
+                                    .childDirection = UI::ChildDir::LeftRight,
+                                    .childGap = 12,
                                     .padding = UI::Padding::axis(10, 10),
                                     .hAlign = UI::Align::Center,
                                     .vAlign = UI::Align::Center,
@@ -132,7 +270,11 @@ std::string warmupText() {
     OS::MemoryStats sample;
     sample.totalBytes = 9876543210u;
     sample.availableBytes = 1234567890u;
-    return TranslationManager::getTranslation("ui.popup.lowMemory") + "\n\n" + usageText(sample) + "\n0123456789.,%/-: KMGiB";
+    std::string text = TranslationManager::getTranslation("ui.popup.lowMemory") + "\n\n" + usageText(sample) + "\n0123456789.,%/-: KMGiB";
+    for (int c = 0; c < static_cast<int>(Category::Count); c++) {
+        text += "\n" + segmentText({static_cast<Category>(c), 1234567890u}, 9876543210u);
+    }
+    return text;
 }
 
 bool fontCovers(const std::string &fontPath, const std::string &text) {
@@ -166,7 +308,21 @@ void buildForLanguage() {
 } // namespace
 #endif
 
+namespace {
+bool showFreeHeap = false;
+}
+
+void MemoryWarning::refreshSettings() {
+    const auto settings = SettingsManager::getConfigSettings();
+    showFreeHeap = settings.contains("MemoryShowFreeHeap") && settings["MemoryShowFreeHeap"].is_boolean() && settings["MemoryShowFreeHeap"].get<bool>();
+}
+
+void MemoryWarning::setShowFreeHeap(bool show) {
+    showFreeHeap = show;
+}
+
 bool MemoryWarning::prepare() {
+    refreshSettings();
 #ifdef ENABLE_MENU
     if (resident) return true;
     try {
@@ -230,16 +386,39 @@ bool MemoryWarning::show() {
 #ifdef ENABLE_MENU
         if (resident) {
             resident->menu.usage = usageText(lastStats());
+            resident->menu.breakdown = MemoryMonitor::breakdown(lastStats(), showFreeHeap);
             resident->menu.answer = -1;
             resident->rebuild();
 
-            while (Render::appShouldRun() && resident->menu.answer == -1) {
+            struct Paused {
+#ifdef ENABLE_AUDIO
+                bool wasPaused = Mixer::musicPaused.load(std::memory_order_relaxed);
+                Paused() { Mixer::setAllStreamsPaused(true); }
+                ~Paused() {
+                    if (!wasPaused) Mixer::setAllStreamsPaused(false);
+                }
+#endif
+            } paused;
+
+            auto drawFrame = [] {
                 Render::beginFrame(1, 0, 0, 0);
+                UI::Painter::render(resident->pool.get());
+                Render::endFrame();
+            };
+            Renderer *renderer = Render::getGlobalRenderer();
+            if (renderer) renderer->overlayRedraw = drawFrame;
+            struct Release {
+                Renderer *renderer;
+                ~Release() {
+                    if (renderer) renderer->overlayRedraw = nullptr;
+                }
+            } release{renderer};
+
+            while (Render::appShouldRun() && resident->menu.answer == -1) {
                 Input::getInput();
                 if (resident->builder.shouldRebuild()) resident->rebuild();
                 resident->builder.input();
-                UI::Painter::render(resident->pool.get());
-                Render::endFrame();
+                drawFrame();
             }
             MenuManager::builder.dirty = true;
             return resident->menu.answer == 0;

@@ -1,6 +1,7 @@
 #pragma once
 #include "nonstd/expected.hpp"
 #include <cmath>
+#include <functional>
 #include <input.hpp>
 #include <math.hpp>
 #include <optional>
@@ -138,6 +139,8 @@ class SE_EXPORT Renderer {
      * @param shouldFlush determines whether or not images can get freed as the frame ends.
      */
     virtual void endFrame(bool shouldFlush = true) = 0;
+
+    std::function<void()> overlayRedraw;
 
     virtual int getWidth() = 0;
     virtual int getHeight() = 0;

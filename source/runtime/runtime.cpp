@@ -2,7 +2,6 @@
 #include "audiostack.hpp"
 #include "blockExecutor.hpp"
 #include "bytecode_executor.hpp"
-#include <memory_monitor.hpp>
 #include "bytecode_jit.hpp"
 #include "collision.hpp"
 #include "discord.hpp"
@@ -18,12 +17,14 @@
 #include <cstddef>
 #include <cstring>
 #include <downloader.hpp>
+#include <font_atlas.hpp>
 #include <image.hpp>
 #include <input.hpp>
 #include <iostream>
 #include <log.hpp>
 #include <math.h>
 #include <memory>
+#include <memory_monitor.hpp>
 #include <os.hpp>
 #include <parser.hpp>
 #include <renderer.hpp>
@@ -123,6 +124,55 @@ std::string Scratch::customUsername;
 std::unordered_map<std::string, std::shared_ptr<Image>> Scratch::costumeImages;
 std::set<std::string> Scratch::failedCostumeImages;
 
+namespace {
+template <class F>
+void forEachImage(F &&visit) {
+    std::unordered_set<const Image *> seen;
+    auto add = [&](const Image *image) {
+        if (image && seen.insert(image).second) visit(*image);
+    };
+    for (const auto &[name, image] : Scratch::costumeImages)
+        add(image.get());
+    for (const Sprite *sprite : Scratch::sprites) {
+        for (const Costume &costume : sprite->costumes) {
+            if (costume.collisionMask) add(costume.collisionMask->image.get());
+        }
+    }
+#ifdef ENABLE_MENU
+    if (MenuManager::elements) {
+        for (const auto &[path, image] : MenuManager::elements->imageData)
+            add(image.get());
+    }
+#endif
+}
+
+void registerMemoryReporters() {
+    using MemoryMonitor::Category;
+    static const auto gpuIsInProcess = [] { return MemoryMonitor::lastStats().secondaryTotal == 0 && Render::currentRenderer != Renderers::GL2D; };
+    MemoryMonitor::registerReporter(Category::Images, [] {
+        size_t bytes = 0;
+        const bool gpu = gpuIsInProcess();
+        forEachImage([&](const Image &image) { bytes += image.cpuBytes() + (gpu ? image.gpuBytes() : 0); });
+        return bytes;
+    });
+    MemoryMonitor::registerReporter(Category::Graphics, [] {
+        const size_t os = MemoryMonitor::lastStats().graphicsBytes;
+        if (os) {
+            size_t counted = FontManager::gpuBytes();
+            forEachImage([&](const Image &image) { counted += image.gpuBytes(); });
+            return os > counted ? os - counted : size_t(0);
+        }
+        return size_t(0);
+    });
+    MemoryMonitor::registerReporter(Category::Audio, [] { return Mixer::memoryBytes(); });
+    MemoryMonitor::registerReporter(Category::Fonts, [] { return FontManager::memoryBytes() + (gpuIsInProcess() ? FontManager::gpuBytes() : 0); });
+    MemoryMonitor::registerReporter(Category::Project, [] { return Scratch::projectMemoryBytes(); });
+#ifdef SE_JIT
+    MemoryMonitor::registerReporter(Category::Code, [] { return BytecodeJit::codeBytes(); });
+#endif
+}
+} // namespace
+
 bool Scratch::initializeRuntime() {
     if (!OS::init()) {
         return false;
@@ -133,6 +183,7 @@ bool Scratch::initializeRuntime() {
 #endif
     MemoryMonitor::logStats("startup");
     MemoryMonitor::initReserve();
+    registerMemoryReporters();
     MemoryMonitor::registerReclaimer("costume images", [](MemoryMonitor::ReclaimLevel level) { Scratch::reclaimMemory(level == MemoryMonitor::ReclaimLevel::Hard); });
 #ifdef ENABLE_AUDIO
     MemoryMonitor::registerReclaimer("sound file cache", [](MemoryMonitor::ReclaimLevel) { SoundStream::clearFileCache(); });
