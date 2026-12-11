@@ -19,7 +19,15 @@ struct Thresholds {
     // ...in which case, when non-zero, available bytes falling to the floor is used instead (small platforms).
     size_t lowFreeBytes;
     size_t criticalFreeBytes;
+    size_t reserveFloor;
 };
+
+SE_EXPORT size_t warningReserveBytes();
+
+SE_EXPORT void setWarningCost(size_t bytes);
+
+SE_EXPORT void initReserve();
+SE_EXPORT void releaseReserve();
 
 SE_EXPORT Thresholds defaultThresholds();
 
@@ -30,6 +38,8 @@ SE_EXPORT bool isSupported();
 SE_EXPORT Pressure refresh();
 
 SE_EXPORT const OS::MemoryStats &lastStats();
+
+SE_EXPORT std::string formatBytes(size_t bytes);
 
 SE_EXPORT std::string describe(const OS::MemoryStats &stats);
 
@@ -73,7 +83,7 @@ class SE_EXPORT Controller {
     bool warned = false;
 };
 
-SE_EXPORT Pressure update();
+SE_EXPORT Pressure update(bool canReclaim = true);
 
 SE_EXPORT bool takePendingWarning();
 

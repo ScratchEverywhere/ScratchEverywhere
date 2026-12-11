@@ -1,5 +1,7 @@
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <log.hpp>
 #include <memory_monitor.hpp>
 #include <timer.hpp>
@@ -12,13 +14,30 @@ namespace MemoryMonitor {
 static OS::MemoryStats last;
 static bool supported = false;
 
+namespace {
+size_t measuredWarningCost = 0;
+constexpr size_t fallbackWarningReserve = 64 * 1024;
+constexpr size_t minWarningReserve = 16 * 1024;
+} // namespace
+
+void setWarningCost(size_t bytes) {
+    measuredWarningCost = bytes;
+    releaseReserve();
+    initReserve();
+}
+
+size_t warningReserveBytes() {
+    return measuredWarningCost ? std::max(measuredWarningCost, minWarningReserve) : fallbackWarningReserve;
+}
+
 Thresholds defaultThresholds() {
+    const size_t reserveFloor = warningReserveBytes() * 2;
 #if defined(__NDS__)
-    return {0.85f, 0.95f, 256 * 1024, 96 * 1024};
+    return {0.85f, 0.95f, 256 * 1024, 96 * 1024, reserveFloor};
 #elif defined(__3DS__) || defined(WII) || defined(GAMECUBE) || defined(PSP) || defined(__PSP__) || defined(VITA)
-    return {0.85f, 0.95f, 4 * 1024 * 1024, 2 * 1024 * 1024};
+    return {0.85f, 0.95f, 4 * 1024 * 1024, 2 * 1024 * 1024, reserveFloor};
 #else
-    return {0.85f, 0.95f, 0, 0};
+    return {0.85f, 0.95f, 0, 0, reserveFloor};
 #endif
 }
 
@@ -28,7 +47,7 @@ Pressure evaluate(const OS::MemoryStats &s, const Thresholds &t) {
     const size_t avail = std::min(s.availableBytes, s.totalBytes);
     const float usedRatio = 1.0f - static_cast<float>(avail) / static_cast<float>(s.totalBytes);
 
-    const bool critical = t.criticalFreeBytes ? avail <= t.criticalFreeBytes : usedRatio >= t.criticalRatio;
+    const bool critical = (t.criticalFreeBytes ? avail <= t.criticalFreeBytes : usedRatio >= t.criticalRatio) || avail <= t.reserveFloor;
     const bool low = t.lowFreeBytes ? avail <= t.lowFreeBytes : usedRatio >= t.lowRatio;
     Pressure result = critical ? Pressure::Critical : low ? Pressure::Low
                                                           : Pressure::Ok;
@@ -54,7 +73,7 @@ Pressure refresh() {
 
 const OS::MemoryStats &lastStats() { return last; }
 
-static std::string formatBytes(size_t bytes) {
+std::string formatBytes(size_t bytes) {
     char buf[32];
     const double mib = bytes / (1024.0 * 1024.0);
     if (mib >= 1024.0) snprintf(buf, sizeof(buf), "%.2f GiB", mib / 1024.0);
@@ -156,15 +175,38 @@ bool warningPending = false;
 bool polledOnce = false;
 } // namespace
 
-Pressure update() {
+namespace {
+void *reserveBlock = nullptr;
+} // namespace
+
+void initReserve() {
+    if (reserveBlock || !supported) return;
+    reserveBlock = malloc(warningReserveBytes());
+    if (reserveBlock) memset(reserveBlock, 0, warningReserveBytes());
+}
+
+void releaseReserve() {
+    free(reserveBlock);
+    reserveBlock = nullptr;
+}
+
+Pressure update(bool canReclaim) {
     static Timer clock;
     static Timer pollTimer;
+    static bool loggedWhileWatching = false;
     if (polledOnce && !pollTimer.hasElapsedAndRestart(1000)) return lastPressure;
     polledOnce = true;
     pollTimer.start();
 
     Pressure pressure = refresh();
     if (!supported) return lastPressure = Pressure::Ok;
+
+    if (!canReclaim) {
+        if (pressure == Pressure::Critical && !loggedWhileWatching) Log::logWarning("Memory is critically low while loading: " + describe(last));
+        loggedWhileWatching = pressure == Pressure::Critical;
+        return lastPressure = pressure;
+    }
+    if (pressure == Pressure::Ok) initReserve();
 
     const uint64_t now = clock.getTimeMs();
     Action action = controller.step(pressure, now);
