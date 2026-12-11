@@ -24,6 +24,7 @@ namespace BytecodeJitInternal {
 void Emitter::emitInstruction(BytecodeIndex pc) {
     currentPc_ = pc;
     const BytecodeInstruction &instr = chunk_.instructions[pc];
+    if (uncheckedNumbers_ != 0 && !allowedWhileUnchecked(instr)) flushUncheckedNumbers();
     switch (instr.op) {
     case BytecodeOp::Nop:
         return;

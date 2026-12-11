@@ -672,6 +672,61 @@ class Emitter {
     bool emitConstantMod(const BytecodeInstruction &instr, double divisor);
     BytecodeIndex currentPc_ = 0;
     BytecodeIndex nanFusedPc_ = invalidBytecodeIndex;
+    uint64_t uncheckedNumbers_ = 0;
+
+    static bool arithmeticShape(NativeShape shape) {
+        return shape == NativeShape::Add || shape == NativeShape::Subtract || shape == NativeShape::Multiply || shape == NativeShape::Divide;
+    }
+    bool canDeferNan(BytecodeIndex pc) {
+        static const bool disabled = std::getenv("SE_JIT_NODEFERNAN") != nullptr;
+        if (disabled || !nanToZeroFollows(pc) || state_.numbers < 2 || state_.numbers > 60) return false;
+        int above = 0;
+        const BytecodeIndex limit = std::min<BytecodeIndex>(static_cast<BytecodeIndex>(chunk_.instructions.size()), pc + 40);
+        for (BytecodeIndex q = pc + 2; q < limit; q++) {
+            if (analysis_.isBlockStart(q) || !plan_.supported[q] || plan_.entryOf[q] >= 0 || fused_[q]) return false;
+            const BytecodeInstruction &in = chunk_.instructions[q];
+            switch (in.op) {
+            case BytecodeOp::PushVarNumber:
+            case BytecodeOp::PushConstNumber:
+                above++;
+                break;
+            case BytecodeOp::MathOp:
+                if (in.b != static_cast<BytecodeIndex>(BytecodeMathOp::NanToZero)) return false;
+                break;
+            case BytecodeOp::CallNativeNumber:
+                if (!arithmeticShape(plan_.nativeShape(in))) return false;
+                if (above <= 1) return nanToZeroFollows(q);
+                above--;
+                break;
+            default:
+                return false;
+            }
+        }
+        return false;
+    }
+    bool allowedWhileUnchecked(const BytecodeInstruction &in) {
+        switch (in.op) {
+        case BytecodeOp::PushVarNumber:
+        case BytecodeOp::PushConstNumber:
+            return true;
+        case BytecodeOp::MathOp:
+            return in.b == static_cast<BytecodeIndex>(BytecodeMathOp::NanToZero);
+        case BytecodeOp::CallNativeNumber:
+            return arithmeticShape(plan_.nativeShape(in));
+        default:
+            return false;
+        }
+    }
+    void flushUncheckedNumbers() {
+        for (uint32_t i = 0; i < 64; i++) {
+            if (((uncheckedNumbers_ >> i) & 1) == 0) continue;
+            const uint32_t slot = numberSlot(i);
+            const lir::Int reg = readF(slot, lir::FR0);
+            nanToZero(reg);
+            commitF(slot, reg);
+        }
+        uncheckedNumbers_ = 0;
+    }
     bool nanToZeroFollows(BytecodeIndex pc) const {
         if (pc + 1 >= chunk_.instructions.size() || analysis_.isBlockStart(pc + 1)) return false;
         const BytecodeInstruction &next = chunk_.instructions[pc + 1];
