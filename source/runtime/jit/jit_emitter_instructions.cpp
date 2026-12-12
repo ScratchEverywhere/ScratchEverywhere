@@ -1045,7 +1045,7 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
         const auto general = [this, slot, op = static_cast<lir::Word>(instr.b)]() {
             loadF(lir::FR0, slot);
             lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::IMM, op);
-            callHelper(reinterpret_cast<void *>(&Runtime::jitMathOp), LIR_ARGS2(F64, F64, W));
+            callPureHelper(reinterpret_cast<void *>(&Runtime::jitMathOp), LIR_ARGS2(F64, F64, W));
             storeF(slot, lir::FR0);
         };
         switch (static_cast<BytecodeMathOp>(instr.b)) {

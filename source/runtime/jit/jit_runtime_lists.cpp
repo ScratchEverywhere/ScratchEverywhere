@@ -249,6 +249,20 @@ BytecodeJitLir::Word LIR_FUNC jitCompareValues(Context *ctx, const CompareDescri
         }
     }
     if (compare->kind == BytecodeCompareKind::Equals) {
+        const bool textA = compare->a.kind == ValueEntry::VarValue && ctx->dirty[compare->a.constant] == Dirty::String;
+        const bool textB = compare->b.kind == ValueEntry::VarValue && ctx->dirty[compare->b.constant] == Dirty::String;
+        if (textA != textB) {
+            const std::string &text = stringVariables[textA ? compare->a.constant : compare->b.constant];
+            const Value *other = textA ? (seenB != nullptr ? seenB : entryValue(ctx, compare->b, compare->bPosition)) : (seenA != nullptr ? seenA : entryValue(ctx, compare->a, compare->aPosition));
+            if (other != nullptr) {
+                if (other->isString() && other->stringId() == 0) return text.empty();
+                if (other->isDouble() && !other->isNaN() && !text.empty()) {
+                    const unsigned char first = static_cast<unsigned char>(text.front());
+                    const bool letter = (first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z');
+                    if (letter && first != 'i' && first != 'I' && first != 'n' && first != 'N') return false;
+                }
+            }
+        }
         const Value *pa = seenA != nullptr ? seenA : entryValue(ctx, compare->a, compare->aPosition);
         const Value *pb = pa == nullptr ? nullptr : seenB != nullptr ? seenB : entryValue(ctx, compare->b, compare->bPosition);
         if (pb != nullptr) {

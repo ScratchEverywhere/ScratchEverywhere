@@ -487,6 +487,20 @@ class Emitter {
         });
     }
 
+    void callPureHelper(void *fn, lir::Int argTypes) {
+        static const bool disabled = std::getenv("SE_JIT_NOPURECALL") != nullptr;
+        if (disabled || active_ == nullptr) {
+            callHelper(fn, argTypes);
+            return;
+        }
+        for (size_t i = 0; i < active_->slots.size(); i++)
+            lir::emitFOp1(c_, lir::MOV_F64, lir::MEM1(lir::S0), slotOffset(active_->slots[i]), lir::FR(firstPin + static_cast<int>(i)), 0);
+        lir::emitICall(c_, lir::CALL, argTypes, lir::IMM, reinterpret_cast<lir::Word>(fn));
+        for (size_t i = 0; i < active_->slots.size(); i++) {
+            if (poisonPins_) lir::emitFSet64(c_, lir::FR(firstPin + static_cast<int>(i)), -123456.789);
+            lir::emitFOp1(c_, lir::MOV_F64, lir::FR(firstPin + static_cast<int>(i)), 0, lir::MEM1(lir::S0), slotOffset(active_->slots[i]));
+        }
+    }
     void callHelper(void *fn, lir::Int argTypes) {
         emitSpill();
         lir::emitICall(c_, lir::CALL, argTypes, lir::IMM, reinterpret_cast<lir::Word>(fn));
@@ -679,9 +693,21 @@ class Emitter {
         return true;
     }
     BytecodeIndex leafCompare_ = invalidBytecodeIndex;
+    struct CondItem {
+        bool valid = false;
+        BytecodeIndex start = 0, end = 0;
+        uint32_t depth = 0, numbers = 0;
+        AbsValue item;
+    };
+    CondItem condItem_;
+    bool condFirstLeaf_ = false;
+    bool sameOperandRange(BytecodeIndex a, BytecodeIndex b, BytecodeIndex length) const;
+    bool reusableItemRange(BytecodeIndex start, BytecodeIndex end) const;
     BytecodeIndex leafDirect_ = invalidBytecodeIndex;
+    BytecodeIndex leafConst_ = invalidBytecodeIndex;
+    bool leafConstOperand(BytecodeIndex compare, BytecodeIndex rangeStart) const;
     bool leafDirectOperands(BytecodeIndex compare, BytecodeIndex rangeStart) const;
-    bool skipLeafPush(BytecodeIndex pc) const { return leafDirect_ != invalidBytecodeIndex && (pc + 1 == leafDirect_ || pc + 2 == leafDirect_); }
+    bool skipLeafPush(BytecodeIndex pc) const { return (leafDirect_ != invalidBytecodeIndex && (pc + 1 == leafDirect_ || pc + 2 == leafDirect_)) || pc == leafConst_; }
 
     bool indexFed(BytecodeIndex item, uint32_t numbersAtItem, Operand &source) const {
         if (item < 1 || !Runtime::listLayout().ok || chunk_.instructions[item].op != BytecodeOp::ItemOfList || !plan_.supported[item] || analysis_.isBlockStart(item) || plan_.entryOf[item] >= 0) return false;

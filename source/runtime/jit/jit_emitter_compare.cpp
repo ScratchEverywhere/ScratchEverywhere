@@ -395,7 +395,7 @@ void Emitter::emitLeafTestFloat(BytecodeCompareKind kind, bool jumpIfTrue, Opera
     lir::Int type;
     switch (kind) {
     case BytecodeCompareKind::Equals:
-        type = jumpIfTrue ? lir::ORDERED_EQUAL : lir::ORDERED_NOT_EQUAL;
+        type = jumpIfTrue ? lir::F_EQUAL : lir::ORDERED_NOT_EQUAL;
         break;
     case BytecodeCompareKind::Less:
         type = jumpIfTrue ? lir::ORDERED_LESS : lir::ORDERED_GREATER_EQUAL;
@@ -692,14 +692,76 @@ bool Emitter::leafDirectOperands(BytecodeIndex compare, BytecodeIndex rangeStart
     return variables > 0;
 }
 
+bool Emitter::leafConstOperand(BytecodeIndex compare, BytecodeIndex rangeStart) const {
+    static const bool disabled = std::getenv("SE_JIT_NOLEAFCONST") != nullptr;
+    if (disabled || compare < 2 || compare - 1 <= rangeStart) return false;
+    const BytecodeOp op = chunk_.instructions[compare].op;
+    if (op != BytecodeOp::ValueEquals && op != BytecodeOp::ValueLess && op != BytecodeOp::ValueGreater) return false;
+    if (analysis_.isBlockStart(compare) || analysis_.isBlockStart(compare - 1)) return false;
+    if (!plan_.supported[compare - 1] || !plan_.supported[compare] || plan_.entryOf[compare - 1] >= 0 || plan_.entryOf[compare] >= 0) return false;
+    const BytecodeInstruction &push = chunk_.instructions[compare - 1];
+    if (push.op != BytecodeOp::PushConstValue || push.a >= chunk_.constants.size()) return false;
+    const Value &constant = chunk_.constants[push.a];
+    if ((constant.isString() || !(constant.isRealNumber() || constant.isStringTyped())) && !numericTextConstant(constant)) return false;
+    const double number = constant.numberRaw();
+    return number == number;
+}
+
+bool Emitter::reusableItemRange(BytecodeIndex start, BytecodeIndex end) const {
+    static const bool disabled = std::getenv("SE_JIT_NOITEMREUSE") != nullptr;
+    if (disabled || end < start + 2 || chunk_.instructions[end - 1].op != BytecodeOp::ItemOfList) return false;
+    for (BytecodeIndex q = start; q < end; q++) {
+        if (!plan_.supported[q] || plan_.entryOf[q] >= 0 || analysis_.isBlockStart(q)) return false;
+        const BytecodeOp op = chunk_.instructions[q].op;
+        if (op == BytecodeOp::RandomInt || (op == BytecodeOp::ItemOfList && q != end - 1) || !conditionOperandOk(q)) return false;
+    }
+    return true;
+}
+
+bool Emitter::sameOperandRange(BytecodeIndex a, BytecodeIndex b, BytecodeIndex length) const {
+    const auto sameBits = [](double u, double v) { return std::memcmp(&u, &v, sizeof u) == 0; };
+    for (BytecodeIndex i = 0; i < length; i++) {
+        const BytecodeInstruction &x = chunk_.instructions[a + i], &y = chunk_.instructions[b + i];
+        if (x.op != y.op || x.b != y.b) return false;
+        if (x.a == y.a) continue;
+        if (x.op == BytecodeOp::PushConstNumber) {
+            if (x.a >= chunk_.numberConstants.size() || y.a >= chunk_.numberConstants.size() || !sameBits(chunk_.numberConstants[x.a], chunk_.numberConstants[y.a])) return false;
+        } else if (x.op == BytecodeOp::PushConstValue) {
+            if (x.a >= chunk_.constants.size() || y.a >= chunk_.constants.size()) return false;
+            const Value &p = chunk_.constants[x.a], &q = chunk_.constants[y.a];
+            if (p.isString() || q.isString() || !p.isRealNumber() || !q.isRealNumber() || !sameBits(p.numberRaw(), q.numberRaw())) return false;
+        } else {
+            return false;
+        }
+    }
+    return true;
+}
+
 void Emitter::emitLeaf(const CondTree &, const CondNode &node, const CondTarget &target, bool jumpIfTrue) {
     leafCompare_ = node.compare;
     const bool direct = leafDirectOperands(node.compare, node.rangeStart);
+    const bool constOperand = !direct && leafConstOperand(node.compare, node.rangeStart);
     leafDirect_ = direct ? node.compare : invalidBytecodeIndex;
-    for (BytecodeIndex pc = node.rangeStart; pc < node.compare; pc++)
+    leafConst_ = constOperand ? node.compare - 1 : invalidBytecodeIndex;
+    const bool first = condFirstLeaf_;
+    condFirstLeaf_ = false;
+    const uint32_t depth0 = static_cast<uint32_t>(state_.values.size());
+    const uint32_t numbers0 = state_.numbers;
+    const BytecodeIndex itemEnd = node.compare - 1;
+    const bool itemShape = node.compare >= node.rangeStart + 3 && reusableItemRange(node.rangeStart, itemEnd);
+    const bool reuse = !first && itemShape && condItem_.valid && condItem_.depth == depth0 && condItem_.numbers == numbers0 && condItem_.end - condItem_.start == itemEnd - node.rangeStart && sameOperandRange(condItem_.start, node.rangeStart, itemEnd - node.rangeStart);
+    if (first) condItem_ = CondItem{};
+    for (BytecodeIndex pc = node.rangeStart; pc < node.compare; pc++) {
+        if (reuse && pc < itemEnd) continue;
+        if (reuse && pc == itemEnd) state_.values.push_back(condItem_.item);
         emitInstruction(pc);
+    }
+    const bool recordItem = first && itemShape && state_.values.size() == depth0 + 2 && state_.values[depth0].kind == ValueEntry::ListItem;
+    const AbsValue recordedItem = recordItem ? state_.values[depth0] : AbsValue{};
     leafCompare_ = invalidBytecodeIndex;
     leafDirect_ = invalidBytecodeIndex;
+    leafConst_ = invalidBytecodeIndex;
+    const bool constSkipped = constOperand && !feedsCompare(node.compare - 1);
     const BytecodeOp op = chunk_.instructions[node.compare].op;
     const bool numeric = op == BytecodeOp::NumEquals || op == BytecodeOp::NumLess || op == BytecodeOp::NumGreater;
     const BytecodeCompareKind kind = (op == BytecodeOp::NumEquals || op == BytecodeOp::ValueEquals) ? BytecodeCompareKind::Equals : (op == BytecodeOp::NumLess || op == BytecodeOp::ValueLess) ? BytecodeCompareKind::Less
@@ -715,12 +777,16 @@ void Emitter::emitLeaf(const CondTree &, const CondNode &node, const CondTarget 
         b = {false, valueSlot(depth - 1), 0};
         BytecodeAbstractState at;
         const bool bothNumeric = analysis_.stateBefore(node.compare, at) && at.values.size() >= 2 && Planner::numericLike(at.values[at.values.size() - 1]) && Planner::numericLike(at.values[at.values.size() - 2]) && !strictVarOperand(node.compare);
+        const bool guarded = !bothNumeric && guardable(state_.values[depth - 2], code_, chunk_) && guardable(state_.values[depth - 1], code_, chunk_) && !(state_.values[depth - 2].kind == ValueEntry::ListItem && state_.values[depth - 1].kind == ValueEntry::ListItem);
+        const double constValue = constOperand ? chunk_.constants[chunk_.instructions[node.compare - 1].a].numberRaw() : 0.0;
+        if (constSkipped && !guarded) storeImmF(valueSlot(depth - 1), constValue);
+        if (constSkipped && guarded) state_.values[depth - 1].kind = ValueEntry::Constant;
         if (bothNumeric) {
             if (!fedCompare(node.compare, a, b)) {
                 a = {false, valueSlot(depth - 2), 0};
                 b = {false, valueSlot(depth - 1), 0};
             }
-        } else if (guardable(state_.values[depth - 2], code_, chunk_) && guardable(state_.values[depth - 1], code_, chunk_) && !(state_.values[depth - 2].kind == ValueEntry::ListItem && state_.values[depth - 1].kind == ValueEntry::ListItem)) {
+        } else if (guarded) {
             CompareDescriptor &compare = code_.compares.emplace_back();
             compare.kind = kind;
             compare.a = describe(state_.values[depth - 2]);
@@ -766,11 +832,14 @@ void Emitter::emitLeaf(const CondTree &, const CondNode &node, const CondTarget 
                 compare.a = describe(state_.values[depth - 2]);
                 compare.b = describe(state_.values[depth - 1]);
             }
+            if (constSkipped) b = {true, 0, constValue, -1, true};
+            if (recordItem) condItem_ = CondItem{true, node.rangeStart, itemEnd, depth0, numbers0, recordedItem};
             state_.values.pop_back();
             state_.values.pop_back();
             emitLeafTest(kind, jumpIfTrue, a, b, target, notPlain, &compare, shortcuts);
             return;
         } else if (emitLeafItemString(kind, jumpIfTrue, depth, target)) {
+            if (recordItem) condItem_ = CondItem{true, node.rangeStart, itemEnd, depth0, numbers0, recordedItem};
             return;
         } else {
             suppressFusion_ = true;
@@ -838,6 +907,8 @@ void Emitter::emitCondition(const CondTree &tree, BytecodeIndex start) {
     target.pc = jump.a;
     target.backEdge = jump.a <= tree.jump;
     target.state = std::make_shared<AbsState>(state_);
+    condItem_ = CondItem{};
+    condFirstLeaf_ = true;
     if (jumpIfTrue) emitCond(tree, tree.root, target, CondTarget{}, false);
     else emitCond(tree, tree.root, CondTarget{}, target, true);
 }
