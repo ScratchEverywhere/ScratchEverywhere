@@ -319,8 +319,8 @@ void MenuManager::changeMenu(MenuId id) {
             break;
         }
         default: {
-            // TODO: error message?
-            break;
+            Log::logError("Unknown menu id: " + std::to_string(static_cast<int>(id)));
+            return;
         }
         }
     }

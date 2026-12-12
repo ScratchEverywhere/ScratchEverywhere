@@ -93,7 +93,6 @@ void Image_GL::render(ImageRenderParams &params) {
     freeTimer = maxFreeTimer;
 }
 
-// FIXME: destination width/height are used as source here...
 void Image_GL::renderNineslice(double xPos, double yPos, double width, double height, double padding, bool centered) {
     glBindTexture(GL_TEXTURE_2D, textureID);
     glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
@@ -106,8 +105,8 @@ void Image_GL::renderNineslice(double xPos, double yPos, double width, double he
         destY -= (float)height / 2.0f;
     }
 
-    float imgW = (float)width;
-    float imgH = (float)height;
+    float imgW = (float)imgData.width;
+    float imgH = (float)imgData.height;
     float p = (float)padding;
     float w = (float)width;
     float h = (float)height;

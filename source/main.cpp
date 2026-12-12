@@ -379,7 +379,12 @@ int main(int argc, char **argv) {
         else if (arg == "--flatland") {
             Render::currentRenderer = Renderers::Flatland;
         } else if (arg == "--flatland-port" && i + 1 < argc) {
-            FlatlandBackend::port = static_cast<uint16_t>(std::atoi(argv[++i]));
+            const long port = std::strtol(argv[++i], nullptr, 10);
+            if (port < 1 || port > 65535) {
+                Log::logError("Invalid --flatland-port value: " + std::string(argv[i]));
+                return 1;
+            }
+            FlatlandBackend::port = static_cast<uint16_t>(port);
             Render::currentRenderer = Renderers::Flatland;
         }
 #endif
