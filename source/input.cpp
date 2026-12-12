@@ -6,6 +6,8 @@
 #include <keyboard.hpp>
 #include <log.hpp>
 #include <renderer.hpp>
+#include <settings.hpp>
+#include <string>
 #include <textInputMenu.hpp>
 
 InputDevice *globalInputDevice = nullptr;
@@ -21,6 +23,33 @@ std::unordered_map<std::string, int> Input::keyHeldDuration;
 std::unordered_set<Block *> Input::codePressedBlockOpcodes;
 Input::Mouse Input::mousePointer;
 Sprite *Input::draggingSprite = nullptr;
+
+static int controllerDeadzone = -1;
+
+void Input::reloadControllerDeadzone() {
+    int percent = 30;
+    const auto j = SettingsManager::getConfigSettings();
+    if (j.contains("ControllerDeadzone") && j["ControllerDeadzone"].is_string()) {
+        const std::string text = j["ControllerDeadzone"].get<std::string>();
+        char *end = nullptr;
+        const long v = std::strtol(text.c_str(), &end, 10);
+        if (end != text.c_str()) percent = static_cast<int>(std::clamp(v, 0L, 90L));
+    }
+    controllerDeadzone = percent;
+}
+
+int Input::controllerDeadzonePercent() {
+    if (controllerDeadzone < 0) reloadControllerDeadzone();
+    return controllerDeadzone;
+}
+
+int Input::deadzoneX() {
+    return controllerDeadzonePercent() * 32767 / 100;
+}
+
+int Input::deadzoneY() {
+    return std::min(32000, deadzoneX() * 9 / 5);
+}
 int Input::mouseScrollDelta = 0;
 float Input::mouseScrollPrecise = 0.0f;
 

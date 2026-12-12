@@ -78,6 +78,7 @@
   "ui.settings.sharpvox": "Use SharpVox For Text-to-Speech",
   "ui.settings.memoryFreeHeap": "Show Free Heap in Memory Warning",
   "ui.settings.discord": "Discord Presence",
+  "ui.settings.controllerDeadzone": "Controller Deadzone",
   "ui.settings.renderer": "Renderer",
   "ui.settings.windowing": "Window Backend",
   "ui.settings.audioEngine": "Audio Backend",

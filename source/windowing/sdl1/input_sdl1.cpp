@@ -12,8 +12,8 @@
 
 #ifdef PLATFORM_HAS_CONTROLLER
 extern SDL_Joystick *controller;
-#define CONTROLLER_DEADZONE_X 10000
-#define CONTROLLER_DEADZONE_Y 18000
+#define CONTROLLER_DEADZONE_X Input::deadzoneX()
+#define CONTROLLER_DEADZONE_Y Input::deadzoneY()
 #define CONTROLLER_DEADZONE_TRIGGER 20000
 #endif
 

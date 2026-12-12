@@ -79,6 +79,11 @@ class SE_EXPORT Input {
     static Mouse mousePointer;
     static Sprite *draggingSprite;
 
+    static int controllerDeadzonePercent();
+    static void reloadControllerDeadzone();
+    static int deadzoneX();
+    static int deadzoneY();
+
     static int mouseScrollDelta;
     static float mouseScrollPrecise;
 

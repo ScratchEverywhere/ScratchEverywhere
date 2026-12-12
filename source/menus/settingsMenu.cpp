@@ -1,6 +1,7 @@
 #include "settingsMenu.hpp"
 #include "memoryWarning.hpp"
 #include "discord.hpp"
+#include "input.hpp"
 #include "menuManager.hpp"
 #include "os.hpp"
 #include "projectSettings.hpp"
@@ -195,6 +196,7 @@ GlobalSettingsMenu::GlobalSettingsMenu() {
 GlobalSettingsMenu::~GlobalSettingsMenu() {
     stopCacheScan();
     SettingsManager::saveConfigChanges(json, loadedJson);
+    Input::reloadControllerDeadzone();
 }
 
 void GlobalSettingsMenu::cacheScanThread(void *arg) {
@@ -419,6 +421,9 @@ void GlobalSettingsMenu::build(UI::Builder &b) {
                                     dropdown(b, "Windowing", "ui.settings.windowing", compatibleWindowing, WindowingBackendNames[static_cast<uint8_t>(WindowSE::currentWindowingBackend)]);
                                     dropdown(b, "AudioEngine", "ui.settings.audioEngine", audioEngineList, AudioBackendNames[static_cast<uint8_t>(SoundPlayer::currentSoundBackend)]);
                                 }
+#ifdef PLATFORM_HAS_CONTROLLER
+                                dropdown(b, "ControllerDeadzone", "ui.settings.controllerDeadzone", {"10%", "20%", "30%", "40%", "50%", "60%"}, "30%");
+#endif
                                 section(b, "ui.menu.other");
 
 #ifdef ENABLE_DISCORD_RPC
