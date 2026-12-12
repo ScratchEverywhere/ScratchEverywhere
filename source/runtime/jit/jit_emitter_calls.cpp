@@ -54,9 +54,11 @@ void Emitter::emitNativeCall(const CallDescriptor &call, BytecodeIndex target, s
         slow.push_back(lir::emitCmp(c_, lir::EQUAL, lir::R0, 0, lir::IMM, 0));
         load32(lir::R0, offsetof(Context, nativeDepth));
         lir::emitOp2(c_, lir::SUB, lir::R0, 0, lir::R0, 0, lir::IMM, 1);
-        lir::emitOp2(c_, lir::SHL, lir::R0, 0, lir::R0, 0, lir::IMM, 5);
+        lir::emitOp2(c_, lir::SHL, lir::R0, 0, lir::R0, 0, lir::IMM, Runtime::frameShift);
         lir::emitOp2(c_, lir::ADD, lir::R0, 0, lir::R0, 0, lir::IMM, reinterpret_cast<lir::Word>(Runtime::frames));
         lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::MEM1(lir::R0), field(offsetof(Runtime::NativeFrame, call)));
+        lir::emitOp1(c_, lir::MOV_U32, lir::R4, 0, lir::MEM1(lir::R0), field(offsetof(Runtime::NativeFrame, argNumbers)));
+        lir::emitOp2(c_, lir::XOR, lir::R4, 0, lir::R4, 0, lir::IMM, -1);
         lir::emitOp1(c_, lir::MOV, lir::R2, 0, lir::MEM1(lir::R0), field(offsetof(Runtime::NativeFrame, flags)));
         lir::emitOp2(c_, lir::LSHR, lir::R2, 0, lir::R2, 0, lir::IMM, 2);
         lir::emitOp2(c_, lir::AND, lir::R2, 0, lir::R2, 0, lir::IMM, 0x3FFFFFFF);
@@ -65,6 +67,7 @@ void Emitter::emitNativeCall(const CallDescriptor &call, BytecodeIndex target, s
         lir::emitOp1(c_, lir::MOV_U32, lir::R0, 0, lir::MEM1(lir::R1), field(offsetof(CallDescriptor, argConstTyped)));
         lir::emitOp2(c_, lir::OR, lir::R2, 0, lir::R2, 0, lir::R0, 0);
         lir::emitOp1(c_, lir::MOV_U32, lir::R0, 0, lir::MEM1(lir::R1), field(offsetof(CallDescriptor, argInvalid)));
+        lir::emitOp2(c_, lir::OR, lir::R0, 0, lir::R0, 0, lir::R4, 0);
         lir::emitOp2(c_, lir::AND, lir::R0, 0, lir::R0, 0, lir::IMM, invalidMask);
         slow.push_back(lir::emitCmp(c_, lir::NOT_EQUAL, lir::R0, 0, lir::IMM, 0));
         if (keptMask != 0) {
@@ -154,9 +157,10 @@ void Emitter::emitNativeCall(const CallDescriptor &call, BytecodeIndex target, s
     }
 
     load32(lir::R0, offsetof(Context, nativeDepth));
-    lir::emitOp2(c_, lir::SHL, lir::R2, 0, lir::R0, 0, lir::IMM, 5);
+    lir::emitOp2(c_, lir::SHL, lir::R2, 0, lir::R0, 0, lir::IMM, Runtime::frameShift);
     lir::emitOp2(c_, lir::ADD, lir::R2, 0, lir::R2, 0, lir::IMM, reinterpret_cast<lir::Word>(Runtime::frames));
     lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::R2), field(offsetof(Runtime::NativeFrame, call)), lir::IMM, reinterpret_cast<lir::Word>(&call));
+    lir::emitOp1(c_, lir::MOV32, lir::MEM1(lir::R2), field(offsetof(Runtime::NativeFrame, argNumbers)), lir::IMM, static_cast<lir::Word>(call.argNumbers));
     lir::emitOp1(c_, lir::MOV, lir::R4, 0, lir::MEM1(lir::S0), field(offsetof(Context, numberBase)));
     lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::R2), field(offsetof(Runtime::NativeFrame, numberAndBooleanBase)), lir::R4, 0);
     lir::emitOp1(c_, lir::MOV, lir::R4, 0, lir::MEM1(lir::S0), field(offsetof(Context, stringBase)));
@@ -215,7 +219,7 @@ void Emitter::emitNativeReturn(const ReturnDescriptor &ret, std::vector<lir::Jum
     slow.push_back(lir::emitCmp(c_, lir::EQUAL, lir::R0, 0, lir::IMM, 0));
     load32(lir::R4, offsetof(Context, nativeDepth));
     lir::emitOp2(c_, lir::SUB, lir::R4, 0, lir::R4, 0, lir::IMM, 1);
-    lir::emitOp2(c_, lir::SHL, lir::R4, 0, lir::R4, 0, lir::IMM, 5);
+    lir::emitOp2(c_, lir::SHL, lir::R4, 0, lir::R4, 0, lir::IMM, Runtime::frameShift);
     lir::emitOp2(c_, lir::ADD, lir::R4, 0, lir::R4, 0, lir::IMM, reinterpret_cast<lir::Word>(Runtime::frames));
     lir::emitOp1(c_, lir::MOV, lir::R2, 0, lir::MEM1(lir::R4), field(offsetof(Runtime::NativeFrame, call)));
     lir::emitOp1(c_, lir::MOV_U8, lir::R0, 0, lir::MEM1(lir::R2), field(offsetof(CallDescriptor, resultNumber)));

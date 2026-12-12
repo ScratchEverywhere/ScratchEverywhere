@@ -46,16 +46,20 @@ alignas(64) inline Value shadowValues[maxPromoted];
 inline std::shared_ptr<const std::string> untouchedText[maxPromoted];
 inline Value untouchedValue[maxPromoted];
 inline std::vector<double> saveStack;
-struct NativeFrame {
+struct alignas(64) NativeFrame {
     const CallDescriptor *call;
     uint64_t numberAndBooleanBase;
     uint64_t stringAndValueBase;
     uint64_t flags;
+    uint32_t argNumbers;
 };
+inline constexpr int frameShift = 6;
+static_assert(sizeof(NativeFrame) == (size_t(1) << frameShift));
 inline constexpr uint64_t lazyFlag = 1, previousWarpFlag = 2;
 inline constexpr uint32_t maxTypedArguments = 30;
 [[gnu::noinline]] Value typedNumberValue(double number);
 inline uint64_t frameTyped(const NativeFrame &frame) { return (frame.flags >> 2) & 0x3FFFFFFF; }
+bool argumentBoxed(const NativeFrame &frame, uint32_t index);
 inline NativeFrame frames[MAX_CALL_DEPTH + 1];
 inline constexpr uint32_t maxStrs = 64;
 inline std::string strs[maxStrs];
@@ -105,6 +109,15 @@ inline double fromBits(int64_t bits) {
 
 Variable *resolveOrCreateVariable(BytecodeThread &thread, BytecodeIndex slot);
 double rawVariableNumber(const Variable *var);
+inline bool booleansUntagged() {
+    static const bool disabled = std::getenv("SE_JIT_NOBOOLTAG") != nullptr;
+    return disabled;
+}
+inline constexpr uint8_t booleanTagged = 3;
+inline bool numericStringsUntagged() {
+    static const bool disabled = std::getenv("SE_JIT_NOSTRTAG") != nullptr;
+    return disabled;
+}
 const ListLayout &listLayout();
 
 struct StringLayout {
@@ -208,6 +221,7 @@ double LIR_FUNC jitRepeatRemaining(double counter);
 double LIR_FUNC jitRepeatRound(double counter);
 BytecodeJitLir::Word LIR_FUNC jitCompareUnordered(double a, double b, BytecodeJitLir::Word kind);
 double LIR_FUNC jitMathOp(double value, BytecodeJitLir::Word op);
+double LIR_FUNC jitStringIdNumber(BytecodeJitLir::Word id);
 double LIR_FUNC jitRandomInt(double a, double b);
 BytecodeJitLir::Word LIR_FUNC jitYieldPass(Context *ctx);
 BytecodeJitLir::Word LIR_FUNC jitPreempt(Context *ctx, BytecodeJitLir::Word target);

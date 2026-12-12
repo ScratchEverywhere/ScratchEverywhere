@@ -598,16 +598,24 @@ class Emitter {
         bool numberLike = false;
         bool emptyEqual = false;
         int finiteOperand = -1;
+        bool equality = true;
+        bool retry = false;
+        bool booleanRetry = false;
+        int tempPosition = -1;
+        std::vector<lir::Jump *> temp;
         bool guardOther = false;
         AbsValue other;
         uint32_t otherPosition = 0;
-        bool active() const { return jump != nullptr || !shadow.empty() || !constantKind.empty(); }
+        bool active() const { return jump != nullptr || !shadow.empty() || !constantKind.empty() || !temp.empty(); }
     };
     using Shortcuts = std::vector<ItemShortcut>;
     void guardListItemNumber(const AbsValue &entry, uint32_t position, std::vector<lir::Jump *> &notPlain, ItemShortcut *shortcut = nullptr);
     bool itemShortcutFor(BytecodeIndex compare, const AbsValue &other, bool otherIsLast, int otherIndex, ItemShortcut &out) const;
     bool varShortcutFor(BytecodeIndex compare, uint32_t depth, int varIndex, ItemShortcut &out) const;
-    void emitShortcutCold(const ItemShortcut &shortcut, const Operand operands[2], const std::function<void(lir::Jump *, bool)> &outcome, std::vector<lir::Jump *> &toGeneral);
+    void emitShortcutCold(const ItemShortcut &shortcut, const Operand operands[2], const std::function<void(lir::Jump *, bool)> &outcome, std::vector<lir::Jump *> &toGeneral, const std::function<void()> &retry = {}, const std::function<void()> &retryJump = {});
+    bool tempShortcutFor(uint32_t depth, int side, BytecodeCompareKind kind, ItemShortcut &out) const;
+    bool itemRetryOk() const;
+    static bool typedItemNumbers();
     const Value *itemStringConstant(const AbsValue &item, const AbsValue &other) const;
     void emitItemStringChecks(const AbsValue &item, uint32_t position, const Value &constant, const std::function<void(lir::Jump *, bool)> &outcome, std::vector<lir::Jump *> &general);
     void loadOperand(lir::Int reg, const Operand &operand);
@@ -672,13 +680,17 @@ class Emitter {
     void emitLeafTestFloat(BytecodeCompareKind kind, bool jumpIfTrue, Operand a, Operand b, const CondTarget &target, const std::vector<lir::Jump *> &notPlain, const CompareDescriptor *general, const Shortcuts &shortcuts = {});
     static bool guardable(const AbsValue &entry, const Code &code, const BytecodeChunk &chunk);
     static bool numericTextConstant(const Value &constant);
+    int textConstantSide(BytecodeCompareKind kind, uint32_t depth) const;
+    void emitTextConstantCompare(uint32_t depth, int side, std::vector<lir::Jump *> &general, std::vector<lir::Jump *> &notEqual);
+    bool emitLeafTextConstant(BytecodeCompareKind kind, bool jumpIfTrue, uint32_t depth, const CondTarget &target);
     void routeJump(lir::Jump *jump, const CondTarget &target);
     void routeUnconditional(const CondTarget &target);
     void bindCondLabel(CondLabel &label);
     void emitNative(const BytecodeInstruction &instr, NativeShape shape);
     bool emitInlineMotion(const BytecodeInstruction &instr, NativeShape shape);
     void emitInlineMod(const BytecodeInstruction &instr);
-    bool guardPlainNumber(const AbsValue &entry, uint32_t position, std::vector<lir::Jump *> &notPlain, ItemShortcut *shortcut = nullptr);
+    bool guardPlainNumber(const AbsValue &entry, uint32_t position, std::vector<lir::Jump *> &notPlain, ItemShortcut *shortcut = nullptr, bool allowBoolean = false);
+    bool numericConstantEntry(const AbsValue &entry) const;
     void emitListItemAddress(uint32_t slot, const Operand &index, std::vector<lir::Jump *> &slow);
     bool valueToStringFeedsLetterOfJoin(BytecodeIndex pc) const;
     bool listItemConsumedByCompare(BytecodeIndex item) const {

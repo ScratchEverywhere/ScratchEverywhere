@@ -196,6 +196,7 @@ struct CallDescriptor {
     mutable uint8_t fast = 0;
     bool nativeChecks = false;
     uint32_t argInvalid = 0, argFromFrame = 0, argConstTyped = 0, argNumbers = 0;
+    uint32_t argBoxed = 0;
 };
 
 struct ReturnDescriptor {
@@ -278,6 +279,7 @@ struct Code {
     std::vector<uint8_t> constantIsNumber;
     std::vector<uint8_t> constantNumberKind;
     std::vector<uint8_t> constantNotNumeric;
+    std::vector<uint8_t> constantCompareNumber;
     std::deque<StringOp> stringOps;
     std::deque<double> doubles;
     std::deque<CompareDescriptor> compares;

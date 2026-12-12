@@ -304,6 +304,8 @@ class SE_EXPORT Value {
         return tag == Tag::UNDEFINED;
     }
     bool isNumeric() const;
+    bool numericKnown() const { return (flags & FLAG_NUMERIC_COMPUTED) != 0; }
+    bool numericFast() const { return numericKnown() ? (flags & FLAG_IS_NUMERIC) != 0 : isNumeric(); }
     bool plainNumber(double &out) const;
     static bool compareStrings(int kind, std::string_view a, std::string_view b);
     inline bool isNaN() const {

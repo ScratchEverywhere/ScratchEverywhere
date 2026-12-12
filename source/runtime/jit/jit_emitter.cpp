@@ -122,11 +122,13 @@ bool Emitter::emit() {
     code_.constantIsNumber.assign(chunk_.constants.size() + 1, 0);
     code_.constantNumberKind.assign(chunk_.constants.size() + 1, 2);
     code_.constantNotNumeric.assign(chunk_.constants.size() + 1, 0);
+    code_.constantCompareNumber.assign(chunk_.constants.size() + 1, 0);
     for (size_t i = 0; i < chunk_.constants.size(); i++) {
         const Value &constant = chunk_.constants[i];
         code_.constantIsNumber[i] = !constant.isString() && (constant.isRealNumber() || constant.isStringTyped());
         code_.constantNumberKind[i] = constant.isRealNumber() ? 0 : (constant.isStringTyped() && !constant.isString()) ? 1 : 2;
         code_.constantNotNumeric[i] = constant.isString() && !constant.isNumeric();
+        code_.constantCompareNumber[i] = code_.constantIsNumber[i] || numericTextConstant(constant);
     }
 
     for (BytecodeIndex pc = 0; pc < count; pc++) {
