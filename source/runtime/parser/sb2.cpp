@@ -223,7 +223,7 @@ Block *parseSb2Block(const sejson::Value &sb2block, Sprite *sprite) {
 
         std::vector<Sb2ArgSpec> argMap = sb2ProcedureArgMap(procCode);
         for (const auto &arg : argMap)
-            newBlock->argumentIDs.push_back(arg.name);
+            newBlock->mutableProcedure().argumentIDs.push_back(arg.name);
         applySb2Args(*newBlock, sb2block, argMap, sprite, 2);
 
         newBlock->bytecodeOrdinal = static_cast<uint32_t>(Scratch::blocks.size());
@@ -545,15 +545,15 @@ void Parser::parseSb2Scripts(Sprite *sprite, const sejson::Value &object) {
             if (sprite->customHatBlock.count(procCode) == 0) sprite->customHatBlock[procCode] = new Block();
             Block *definitionBlock = sprite->customHatBlock[procCode];
             definitionBlock->blockFunction = BlockExecutor::getHandlers()["procedures_prototype"];
-            definitionBlock->argumentIDs = sb2ProcedureArgIds(procCode);
+            definitionBlock->mutableProcedure().argumentIDs = sb2ProcedureArgIds(procCode);
 
             if (firstBlock.size() > 2 && firstBlock[2].is_array()) {
                 for (const auto &name : firstBlock[2])
-                    if (name.is_string()) definitionBlock->argumentNames.push_back(name.get<std::string>());
+                    if (name.is_string()) definitionBlock->mutableProcedure().argumentNames.push_back(name.get<std::string>());
             }
             if (firstBlock.size() > 3 && firstBlock[3].is_array()) {
                 for (const auto &def : firstBlock[3])
-                    definitionBlock->argumentDefaults.push_back(Value::fromJson(def));
+                    definitionBlock->mutableProcedure().argumentDefaults.push_back(Value::fromJson(def));
             }
             definitionBlock->MyBlockWithoutScreenRefresh = firstBlock.size() > 4 && firstBlock[4].is_boolean() && firstBlock[4].get<bool>();
 

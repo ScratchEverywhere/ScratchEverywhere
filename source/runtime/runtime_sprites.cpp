@@ -403,8 +403,12 @@ size_t blockBytes(Block *root, std::unordered_set<const Block *> &seen) {
         Block *block = pending.back();
         pending.pop_back();
         for (; block && seen.insert(block).second; block = block->nextBlock) {
-            bytes += sizeof(Block) + heapBytes(block->opcode) + heapBytes(block->bytecodeCallOpcode);
-            bytes += stringsBytes(block->argumentIDs) + stringsBytes(block->argumentNames) + vectorBytes(block->argumentDefaults);
+            bytes += sizeof(Block) + heapBytes(block->opcode);
+            if (block->hasProcedure()) {
+                const BlockProcedureData &procedure = block->procedure();
+                bytes += sizeof(BlockProcedureData) + heapBytes(procedure.bytecodeCallOpcode);
+                bytes += stringsBytes(procedure.argumentIDs) + stringsBytes(procedure.argumentNames) + vectorBytes(procedure.argumentDefaults);
+            }
             bytes += vectorBytes(block->inputs) + vectorBytes(block->fields);
             for (const auto &[name, input] : block->inputs) {
                 bytes += heapBytes(name) + heapBytes(input.variableId);

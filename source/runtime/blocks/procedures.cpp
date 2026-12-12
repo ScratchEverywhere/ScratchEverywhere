@@ -59,15 +59,15 @@ SCRATCH_BLOCK(procedures, call) {
         }
     }
 
-    while ((size_t)(state->completedSteps - 1) < block->argumentIDs.size()) {
+    while ((size_t)(state->completedSteps - 1) < block->procedure().argumentIDs.size()) {
         int argIdx = state->completedSteps - 1;
-        const std::string &argId = block->argumentIDs[argIdx];
+        const std::string &argId = block->procedure().argumentIDs[argIdx];
 
         Value argVal;
         if (block->inputMap.find(argId) == block->inputMap.end() &&
             block->MyBlockDefinitionID != nullptr &&
-            (size_t)argIdx < block->MyBlockDefinitionID->argumentDefaults.size()) {
-            argVal = block->MyBlockDefinitionID->argumentDefaults[argIdx];
+            (size_t)argIdx < block->MyBlockDefinitionID->procedure().argumentDefaults.size()) {
+            argVal = block->MyBlockDefinitionID->procedure().argumentDefaults[argIdx];
         } else if (!Scratch::getInputValue(block, argId, thread, sprite, argVal)) {
             return BlockResult::REPEAT;
         }
@@ -83,13 +83,13 @@ SCRATCH_BLOCK(procedures, call) {
 SCRATCH_BYTECODE_BLOCK(procedures, call) {
     outFirstInstr = compiler.here();
 
-    if (!block->bytecodeCallOpcode.empty()) {
+    if (!block->procedure().bytecodeCallOpcode.empty()) {
         auto &sigMap = BlockExecutor::getInputSignatures();
-        auto sigIt = sigMap.find(block->bytecodeCallOpcode);
+        auto sigIt = sigMap.find(block->procedure().bytecodeCallOpcode);
         if (sigIt != sigMap.end()) {
             for (const auto &s : sigIt->second)
                 compiler.compileInput(block, s.name, s.kind);
-            BytecodeIndex opSlot = compiler.opcodeSlot(block->bytecodeCallOpcode, sigIt->second);
+            BytecodeIndex opSlot = compiler.opcodeSlot(block->procedure().bytecodeCallOpcode, sigIt->second);
             compiler.emit(BytecodeOp::CallNative, opSlot,
                           static_cast<BytecodeIndex>(sigIt->second.size()));
         }
@@ -100,14 +100,14 @@ SCRATCH_BYTECODE_BLOCK(procedures, call) {
     BytecodeIndex procSlot = compiler.procedureSlot(block->MyBlockDefinitionID);
     if (procSlot == invalidBytecodeIndex) return true;
 
-    for (size_t i = 0; i < block->argumentIDs.size(); i++) {
-        const std::string &argId = block->argumentIDs[i];
+    for (size_t i = 0; i < block->procedure().argumentIDs.size(); i++) {
+        const std::string &argId = block->procedure().argumentIDs[i];
         const ParsedInput *input = Scratch::getInput(block, argId);
 
         if (input == nullptr) {
             Value defaultVal;
-            if (i < block->MyBlockDefinitionID->argumentDefaults.size())
-                defaultVal = block->MyBlockDefinitionID->argumentDefaults[i];
+            if (i < block->MyBlockDefinitionID->procedure().argumentDefaults.size())
+                defaultVal = block->MyBlockDefinitionID->procedure().argumentDefaults[i];
 
             BytecodeIndex idx = static_cast<BytecodeIndex>(compiler.chunk().constants.size());
             compiler.chunk().constants.push_back(defaultVal);
@@ -117,13 +117,13 @@ SCRATCH_BYTECODE_BLOCK(procedures, call) {
         }
     }
 
-    const size_t declaredArgs = block->MyBlockDefinitionID->argumentIDs.size();
-    for (size_t i = block->argumentIDs.size(); i < declaredArgs; i++) {
+    const size_t declaredArgs = block->MyBlockDefinitionID->procedure().argumentIDs.size();
+    for (size_t i = block->procedure().argumentIDs.size(); i < declaredArgs; i++) {
         BytecodeIndex idx = static_cast<BytecodeIndex>(compiler.chunk().constants.size());
         compiler.chunk().constants.push_back(Value());
         compiler.emit(BytecodeOp::PushConstValue, idx);
     }
-    for (size_t i = declaredArgs; i < block->argumentIDs.size(); i++) compiler.emit(BytecodeOp::PopValue);
+    for (size_t i = declaredArgs; i < block->procedure().argumentIDs.size(); i++) compiler.emit(BytecodeOp::PopValue);
 
     BytecodeIndex argCount = static_cast<BytecodeIndex>(declaredArgs);
     const BytecodeIndex callPc = compiler.emit(compiler.inStatementContext() ? BytecodeOp::CallProcedure : BytecodeOp::CallProcedureValue, procSlot, argCount);
@@ -132,10 +132,10 @@ SCRATCH_BYTECODE_BLOCK(procedures, call) {
 }
 
 SCRATCH_BLOCK(procedures, prototype) {
-    for (size_t i = 0; i < block->argumentIDs.size(); i++) {
-        const std::string &argId = block->argumentIDs[i];
-        const std::string &argName = (i < block->argumentNames.size())
-                                         ? block->argumentNames[i]
+    for (size_t i = 0; i < block->procedure().argumentIDs.size(); i++) {
+        const std::string &argId = block->procedure().argumentIDs[i];
+        const std::string &argName = (i < block->procedure().argumentNames.size())
+                                         ? block->procedure().argumentNames[i]
                                          : argId;
 
         auto it = thread->MyBlocksVariablen.find(argId);
@@ -146,8 +146,8 @@ SCRATCH_BLOCK(procedures, prototype) {
                 thread->MyBlocksVariablen[argName] = std::move(renamedValue);
             }
         } else {
-            thread->MyBlocksVariablen[argName] = (i < block->argumentDefaults.size())
-                                                     ? block->argumentDefaults[i]
+            thread->MyBlocksVariablen[argName] = (i < block->procedure().argumentDefaults.size())
+                                                     ? block->procedure().argumentDefaults[i]
                                                      : Value();
         }
     }

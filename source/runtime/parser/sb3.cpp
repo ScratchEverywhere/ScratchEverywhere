@@ -396,17 +396,17 @@ Sprite *Parser::loadSpriteSb3(const sejson::Value &target, bool useBytecodeCache
                 prototype["mutation"].contains("argumentids")) {
 
                 const sejson::Doc parsedArgIds = sejson::Doc::parse(prototype["mutation"]["argumentids"].str());
-                definitionBlock->argumentIDs = parsedArgIds.root().strings();
+                definitionBlock->mutableProcedure().argumentIDs = parsedArgIds.root().strings();
 
                 const sejson::Doc parsedNames = sejson::Doc::parse(prototype["mutation"]["argumentnames"].str());
-                definitionBlock->argumentNames = parsedNames.root().strings();
+                definitionBlock->mutableProcedure().argumentNames = parsedNames.root().strings();
             }
 
             if (prototype["mutation"].contains("argumentdefaults")) {
                 const sejson::Doc parsedAD = sejson::Doc::parse(prototype["mutation"]["argumentdefaults"].str());
-                definitionBlock->argumentDefaults.clear();
+                definitionBlock->mutableProcedure().argumentDefaults.clear();
                 for (const auto &item : parsedAD.root())
-                    definitionBlock->argumentDefaults.push_back(Value::fromJson(item));
+                    definitionBlock->mutableProcedure().argumentDefaults.push_back(Value::fromJson(item));
             }
             if (prototype["mutation"].contains("warp")) {
                 const auto &warp = prototype["mutation"]["warp"];
@@ -958,44 +958,44 @@ Block *Parser::loadBlockSb3(Sprite *newSprite, const std::string &id, const sejs
                 blockData["mutation"]["tagName"].get<std::string>() == "mutation") {
 
                 const sejson::Doc parsedArgIds = sejson::Doc::parse(blockData["mutation"]["argumentids"].str());
-                newBlock->argumentIDs = parsedArgIds.root().strings();
+                newBlock->mutableProcedure().argumentIDs = parsedArgIds.root().strings();
 
                 if (blockData["mutation"].contains("proccode")) {
                     Parser::log(indentStr + "\tproccode: " + blockData["mutation"]["proccode"].get<std::string>());
                 }
 
-                if (!newBlock->argumentIDs.empty()) {
-                    Parser::log(indentStr + "\targuments: " + std::to_string(newBlock->argumentIDs.size()));
+                if (!newBlock->procedure().argumentIDs.empty()) {
+                    Parser::log(indentStr + "\targuments: " + std::to_string(newBlock->procedure().argumentIDs.size()));
                 }
                 std::string procode = blockData["mutation"]["proccode"];
 
                 if (procode == "​​log​​ %s") {
                     newBlock->blockFunction = BlockExecutor::getHandlers()["debugger_log"];
-                    newBlock->bytecodeCallOpcode = "debugger_log";
+                    newBlock->mutableProcedure().bytecodeCallOpcode = "debugger_log";
                 } else if (procode == "​​warn​​ %s") {
                     newBlock->blockFunction = BlockExecutor::getHandlers()["debugger_warn"];
-                    newBlock->bytecodeCallOpcode = "debugger_warn";
+                    newBlock->mutableProcedure().bytecodeCallOpcode = "debugger_warn";
                 } else if (procode == "​​error​​ %s") {
                     newBlock->blockFunction = BlockExecutor::getHandlers()["debugger_error"];
-                    newBlock->bytecodeCallOpcode = "debugger_error";
+                    newBlock->mutableProcedure().bytecodeCallOpcode = "debugger_error";
                 } else if (procode == "​​breakpoint​​") {
                     newBlock->blockFunction = BlockExecutor::getHandlers()["debugger_breakpoint"];
-                    newBlock->bytecodeCallOpcode = "debugger_breakpoint";
+                    newBlock->mutableProcedure().bytecodeCallOpcode = "debugger_breakpoint";
                 } else if (procode == "​​start timer​​ %s") {
                     newBlock->blockFunction = BlockExecutor::getHandlers()["debugger_startTimer"];
-                    newBlock->bytecodeCallOpcode = "debugger_startTimer";
+                    newBlock->mutableProcedure().bytecodeCallOpcode = "debugger_startTimer";
                 } else if (procode == "​​stop timer​​ %s") {
                     newBlock->blockFunction = BlockExecutor::getHandlers()["debugger_stopTimer"];
-                    newBlock->bytecodeCallOpcode = "debugger_stopTimer";
+                    newBlock->mutableProcedure().bytecodeCallOpcode = "debugger_stopTimer";
                 } else if (procode == "​​open​​ %s .sb3") {
                     newBlock->blockFunction = BlockExecutor::getHandlers()["sceneManager_openSB3"];
-                    newBlock->bytecodeCallOpcode = "sceneManager_openSB3";
+                    newBlock->mutableProcedure().bytecodeCallOpcode = "sceneManager_openSB3";
                 } else if (procode == "​​open​​ %s .sb3 with data %s") {
                     newBlock->blockFunction = BlockExecutor::getHandlers()["sceneManager_openSB3withData"];
-                    newBlock->bytecodeCallOpcode = "sceneManager_openSB3withData";
+                    newBlock->mutableProcedure().bytecodeCallOpcode = "sceneManager_openSB3withData";
                 } else if (procode == "​​exit project​​ %s") {
                     newBlock->blockFunction = BlockExecutor::getHandlers()["SE_exitProject"];
-                    newBlock->bytecodeCallOpcode = "SE_exitProject";
+                    newBlock->mutableProcedure().bytecodeCallOpcode = "SE_exitProject";
                 } else {
                     if (newSprite->customHatBlock.count(procode) == 0) {
                         Block *placeholder = new Block();

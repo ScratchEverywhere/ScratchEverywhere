@@ -185,17 +185,17 @@ BytecodeIndex BytecodeCompiler::registerProcedure(Block *definitionBlock, const 
 
     BytecodeProcedure proc;
     proc.procCodeIndex = chunk_.internString(proccode);
-    proc.argCount = static_cast<BytecodeIndex>(definitionBlock->argumentIDs.size());
+    proc.argCount = static_cast<BytecodeIndex>(definitionBlock->procedure().argumentIDs.size());
     proc.runWithoutScreenRefresh = definitionBlock->MyBlockWithoutScreenRefresh;
 
     proc.argumentNamesStart = static_cast<BytecodeIndex>(chunk_.strings.size());
-    for (size_t i = 0; i < definitionBlock->argumentIDs.size(); i++) {
-        const std::string &name = (i < definitionBlock->argumentNames.size())
-                                      ? definitionBlock->argumentNames[i]
-                                      : definitionBlock->argumentIDs[i];
+    for (size_t i = 0; i < definitionBlock->procedure().argumentIDs.size(); i++) {
+        const std::string &name = (i < definitionBlock->procedure().argumentNames.size())
+                                      ? definitionBlock->procedure().argumentNames[i]
+                                      : definitionBlock->procedure().argumentIDs[i];
         chunk_.strings.push_back(name);
     }
-    proc.argumentNamesCount = static_cast<BytecodeIndex>(definitionBlock->argumentIDs.size());
+    proc.argumentNamesCount = static_cast<BytecodeIndex>(definitionBlock->procedure().argumentIDs.size());
 
     chunk_.procedures.push_back(proc);
     procedureSlotMap_[definitionBlock] = slot;
@@ -743,7 +743,7 @@ void Parser::compileBytecode(Sprite *sprite) {
 
         BytecodeIndex slot = compiler.procedureSlot(definitionBlock);
 
-        compiler.setCurrentArgumentNames(&definitionBlock->argumentNames);
+        compiler.setCurrentArgumentNames(&definitionBlock->procedure().argumentNames);
         BytecodeIndex entry = compileStatementChain(compiler, definitionBlock->nextBlock);
         compiler.setCurrentArgumentNames(nullptr);
 

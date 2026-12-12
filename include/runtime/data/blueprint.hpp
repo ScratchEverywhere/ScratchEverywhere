@@ -369,17 +369,20 @@ struct BlockFunc {
     }
 };
 
+struct SE_EXPORT BlockProcedureData {
+    std::string bytecodeCallOpcode;
+    std::vector<std::string> argumentIDs;
+    std::vector<std::string> argumentNames;
+    std::vector<Value> argumentDefaults;
+};
+
 struct SE_EXPORT Block {
     uint32_t bytecodeOrdinal = 0;
 
     Block *nextBlock = nullptr;
     std::string opcode = "";
     BlockFunc blockFunction;
-    std::string bytecodeCallOpcode;
     Block *MyBlockDefinitionID = nullptr;
-    std::vector<std::string> argumentIDs;
-    std::vector<std::string> argumentNames;
-    std::vector<Value> argumentDefaults;
     bool MyBlockWithoutScreenRefresh = false;
     bool hasReturnValue = false;
     bool isEndBlock = false;
@@ -392,6 +395,19 @@ struct SE_EXPORT Block {
     SmallStringMap<ParsedField *> fieldMap;
 
     bool recalculateInputs = false;
+
+    const BlockProcedureData &procedure() const {
+        static const BlockProcedureData none;
+        return procedureData_ ? *procedureData_ : none;
+    }
+    bool hasProcedure() const { return procedureData_ != nullptr; }
+    BlockProcedureData &mutableProcedure() {
+        if (!procedureData_) procedureData_ = std::make_unique<BlockProcedureData>();
+        return *procedureData_;
+    }
+
+  private:
+    std::unique_ptr<BlockProcedureData> procedureData_;
 };
 
 struct SE_EXPORT Sound {
