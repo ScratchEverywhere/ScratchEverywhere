@@ -1,4 +1,5 @@
 #include "image_sdl3.hpp"
+#include "batch_sdl3.hpp"
 #include "nonstd/expected.hpp"
 #include "renderer_sdl3.hpp"
 #include <algorithm>
@@ -15,130 +16,116 @@
 #include <vector>
 
 void Image_SDL3::render(ImageRenderParams &params) {
-    if (!texture) return;
+    if (!texture || imgData.width <= 0 || imgData.height <= 0) return;
 
-    const float &x = params.x;
-    const float &y = params.y;
-    const int &brightness = params.brightness;
-    const double rotation = Math::radiansToDegrees(params.rotation);
-    const float &scale = params.scale;
-    const float &opacity = params.opacity;
-    const bool &centered = params.centered;
-    SDL_FlipMode flip = params.flip ? SDL_FLIP_HORIZONTAL : SDL_FLIP_NONE;
+    const float opacity = std::clamp(params.opacity, 0.0f, 1.0f);
+    if (opacity <= 0.0f) return;
 
-    const float floatW = imgData.width / imgData.scale * scale * params.stretchX;
-    const float floatH = imgData.height / imgData.scale * scale * params.stretchY;
-    const float floatX = centered ? x - (floatW / 2.0f) : x;
-    const float floatY = centered ? y - (floatH / 2.0f) : y;
+    const float floatW = imgData.width / imgData.scale * params.scale * params.stretchX;
+    const float floatH = imgData.height / imgData.scale * params.scale * params.stretchY;
+    const float floatX = params.centered ? params.x - (floatW / 2.0f) : params.x;
+    const float floatY = params.centered ? params.y - (floatH / 2.0f) : params.y;
 
     float snapLeft, snapTop, snapW, snapH;
     PixelSnap::span(floatX, floatW, snapLeft, snapW);
     PixelSnap::span(floatY, floatH, snapTop, snapH, true);
 
-    SDL_FRect renderRect;
-    renderRect.x = std::round(snapLeft);
-    renderRect.y = std::round(snapTop);
-    renderRect.w = std::max(1.0f, std::round(snapLeft + snapW) - renderRect.x);
-    renderRect.h = std::max(1.0f, std::round(snapTop + snapH) - renderRect.y);
+    const float left = std::round(snapLeft);
+    const float top = std::round(snapTop);
+    const float right = left + std::max(1.0f, std::round(snapLeft + snapW) - left);
+    const float bottom = top + std::max(1.0f, std::round(snapTop + snapH) - top);
 
-    SDL_FRect subRect;
-    if (params.subrect != nullptr) {
-        subRect = {
-            .x = static_cast<float>(params.subrect->x),
-            .y = static_cast<float>(params.subrect->y),
-            .w = static_cast<float>(params.subrect->w),
-            .h = static_cast<float>(params.subrect->h)};
-    } else {
-        subRect = {
-            .x = 0.0f,
-            .y = 0.0f,
-            .w = static_cast<float>(imgData.width),
-            .h = static_cast<float>(imgData.height)};
+    const float texW = static_cast<float>(imgData.width);
+    const float texH = static_cast<float>(imgData.height);
+    float srcX = 0.0f, srcY = 0.0f, srcW = texW, srcH = texH;
+    if (params.subrect) {
+        srcX = static_cast<float>(params.subrect->x);
+        srcY = static_cast<float>(params.subrect->y);
+        srcW = static_cast<float>(params.subrect->w);
+        srcH = static_cast<float>(params.subrect->h);
     }
+    float u0 = srcX / texW, v0 = srcY / texH;
+    float u1 = (srcX + srcW) / texW, v1 = (srcY + srcH) / texH;
+    if (params.flip) std::swap(u0, u1);
 
-    Uint8 alpha = static_cast<Uint8>(opacity * 255);
-    SDL_SetTextureAlphaMod(texture, alpha);
-
-    const SDL_FPoint center = {renderRect.w / 2.0f, renderRect.h / 2.0f};
-
-    if (brightness != 0) {
-        float b = brightness * 0.01f;
-        if (brightness > 0.0f) {
-            // render the normal image first
-            SDL_RenderTextureRotated(sdlRenderer, texture, &subRect, &renderRect, rotation, &center, flip);
-
-            // render another, blended image on top
-            SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_ADD);
-            SDL_SetTextureAlphaMod(texture, Uint8(255 * b * opacity));
-            SDL_RenderTextureRotated(sdlRenderer, texture, &subRect, &renderRect, rotation, &center, flip);
-
-            // reset for next frame
-            SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_BLEND);
+    SDL_FPoint pos[4] = {{left, top}, {right, top}, {right, bottom}, {left, bottom}};
+    if (params.rotation != 0.0f) {
+        float c, s;
+        if (params.hasRotationTrig) {
+            c = params.rotCos;
+            s = params.rotSin;
         } else {
-            Uint8 col = Uint8(255 * std::clamp(1.0f + b, 0.0f, 1.0f));
-            SDL_SetTextureColorMod(texture, col, col, col);
-
-            SDL_RenderTextureRotated(sdlRenderer, texture, &subRect, &renderRect, rotation, &center, flip);
-            // reset for next frame
-            SDL_SetTextureColorMod(texture, 255, 255, 255);
+            Math::sinCos(params.rotation, s, c);
         }
-    } else {
-        // if no brightness just render normal image
-        SDL_SetTextureColorMod(texture, 255, 255, 255);
-        SDL_RenderTextureRotated(sdlRenderer, texture, &subRect, &renderRect, rotation, &center, flip);
+        const float cx = (left + right) * 0.5f;
+        const float cy = (top + bottom) * 0.5f;
+        for (SDL_FPoint &p : pos) {
+            const float dx = p.x - cx, dy = p.y - cy;
+            p.x = cx + dx * c - dy * s;
+            p.y = cy + dx * s + dy * c;
+        }
     }
+    const SDL_FPoint uv[4] = {{u0, v0}, {u1, v0}, {u1, v1}, {u0, v1}};
+
+    SDL_FColor color = {1.0f, 1.0f, 1.0f, opacity};
+    if (params.brightness < 0) {
+        const float k = std::clamp(1.0f + params.brightness * 0.01f, 0.0f, 1.0f);
+        color.r = color.g = color.b = k;
+    }
+
+    const SDL_BlendMode blend = params.blend ? SDL_BLENDMODE_BLEND : SDL_BLENDMODE_NONE;
+    SDL3Batch::addQuad(texture, blend, pos, uv, color);
+
+    if (params.brightness > 0) {
+        const float addAlpha = std::clamp(params.brightness * 0.01f, 0.0f, 1.0f) * opacity;
+        if (addAlpha > 0.0f) SDL3Batch::addQuad(texture, SDL_BLENDMODE_ADD, pos, uv, {1.0f, 1.0f, 1.0f, addAlpha});
+    }
+
     freeTimer = maxFreeTimer;
 }
 
 // I doubt you want to mess with this...
 void Image_SDL3::renderNineslice(double xPos, double yPos, double width, double height, double padding, bool centered) {
-    if (!texture) return;
+    if (!texture || imgData.width <= 0 || imgData.height <= 0) return;
 
     const float destX = xPos - (centered ? width / 2.0f : 0);
     const float destY = yPos - (centered ? height / 2.0f : 0);
     const float srcPadding = std::max(1.0f, std::min(std::min(static_cast<float>(padding), getWidth() / 2.0f), static_cast<float>(getHeight())) / 2.0f);
 
-    const float srcCenterWidth = std::max(0.0f, imgData.width - 2 * srcPadding);
-    const float srcCenterHeight = std::max(0.0f, imgData.height - 2 * srcPadding);
-
-    const SDL_FRect srcTopLeft = {0, 0, srcPadding, srcPadding};
-    const SDL_FRect srcTop = {srcPadding, 0, srcCenterWidth, srcPadding};
-    const SDL_FRect srcTopRight = {imgData.width - srcPadding, 0, srcPadding, srcPadding};
-    const SDL_FRect srcLeft = {0, srcPadding, srcPadding, srcCenterHeight};
-    const SDL_FRect srcCenter = {srcPadding, srcPadding, srcCenterWidth, srcCenterHeight};
-    const SDL_FRect srcRight = {imgData.width - srcPadding, srcPadding, srcPadding, srcCenterHeight};
-    const SDL_FRect srcBottomLeft = {0, imgData.height - srcPadding, srcPadding, srcPadding};
-    const SDL_FRect srcBottom = {srcPadding, imgData.height - srcPadding, srcCenterWidth, srcPadding};
-    const SDL_FRect srcBottomRight = {imgData.width - srcPadding, imgData.height - srcPadding, srcPadding, srcPadding};
-
+    const float imgW = static_cast<float>(imgData.width);
+    const float imgH = static_cast<float>(imgData.height);
+    const float srcCenterWidth = std::max(0.0f, imgW - 2 * srcPadding);
+    const float srcCenterHeight = std::max(0.0f, imgH - 2 * srcPadding);
     const float dstCenterWidth = std::max(0.0f, static_cast<float>(width) - 2 * srcPadding);
     const float dstCenterHeight = std::max(0.0f, static_cast<float>(height) - 2 * srcPadding);
 
-    const SDL_FRect dstTopLeft = {destX, destY, srcPadding, srcPadding};
-    const SDL_FRect dstTop = {destX + srcPadding, destY, dstCenterWidth, srcPadding};
-    const SDL_FRect dstTopRight = {destX + srcPadding + dstCenterWidth, destY, srcPadding, srcPadding};
-
-    const SDL_FRect dstLeft = {destX, destY + srcPadding, srcPadding, dstCenterHeight};
-    const SDL_FRect dstCenter = {destX + srcPadding, destY + srcPadding, dstCenterWidth, dstCenterHeight};
-    const SDL_FRect dstRight = {destX + srcPadding + dstCenterWidth, destY + srcPadding, srcPadding, dstCenterHeight};
-    const SDL_FRect dstBottomLeft = {destX, destY + srcPadding + dstCenterHeight, srcPadding, srcPadding};
-    const SDL_FRect dstBottom = {destX + srcPadding, destY + srcPadding + dstCenterHeight, dstCenterWidth, srcPadding};
-    const SDL_FRect dstBottomRight = {destX + srcPadding + dstCenterWidth, destY + srcPadding + dstCenterHeight, srcPadding, srcPadding};
-
+    SDL3Batch::flushIfUsing(texture);
     SDL_ScaleMode originalScaleMode;
     SDL_GetTextureScaleMode(texture, &originalScaleMode);
     SDL_SetTextureScaleMode(texture, smoothScaling ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST);
 
-    SDL_RenderTexture(sdlRenderer, texture, &srcTopLeft, &dstTopLeft);
-    SDL_RenderTexture(sdlRenderer, texture, &srcTop, &dstTop);
-    SDL_RenderTexture(sdlRenderer, texture, &srcTopRight, &dstTopRight);
-    SDL_RenderTexture(sdlRenderer, texture, &srcLeft, &dstLeft);
-    SDL_RenderTexture(sdlRenderer, texture, &srcCenter, &dstCenter);
-    SDL_RenderTexture(sdlRenderer, texture, &srcRight, &dstRight);
-    SDL_RenderTexture(sdlRenderer, texture, &srcBottomLeft, &dstBottomLeft);
-    SDL_RenderTexture(sdlRenderer, texture, &srcBottom, &dstBottom);
-    SDL_RenderTexture(sdlRenderer, texture, &srcBottomRight, &dstBottomRight);
+    const SDL_FColor white = {1.0f, 1.0f, 1.0f, 1.0f};
+    auto slice = [&](float sx, float sy, float sw, float sh, float dx, float dy, float dw, float dh) {
+        if (sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0) return;
+        SDL3Batch::addRect(texture, SDL_BLENDMODE_BLEND, {dx, dy, dw, dh},
+                           {sx / imgW, sy / imgH, sw / imgW, sh / imgH}, white);
+    };
 
+    const float p = srcPadding;
+    const float midX = destX + p, rightX = destX + p + dstCenterWidth;
+    const float midY = destY + p, bottomY = destY + p + dstCenterHeight;
+
+    slice(0, 0, p, p, destX, destY, p, p);
+    slice(p, 0, srcCenterWidth, p, midX, destY, dstCenterWidth, p);
+    slice(imgW - p, 0, p, p, rightX, destY, p, p);
+    slice(0, p, p, srcCenterHeight, destX, midY, p, dstCenterHeight);
+    slice(p, p, srcCenterWidth, srcCenterHeight, midX, midY, dstCenterWidth, dstCenterHeight);
+    slice(imgW - p, p, p, srcCenterHeight, rightX, midY, p, dstCenterHeight);
+    slice(0, imgH - p, p, p, destX, bottomY, p, p);
+    slice(p, imgH - p, srcCenterWidth, p, midX, bottomY, dstCenterWidth, p);
+    slice(imgW - p, imgH - p, p, p, rightX, bottomY, p, p);
+
+    SDL3Batch::flush();
     SDL_SetTextureScaleMode(texture, originalScaleMode);
     freeTimer = maxFreeTimer;
 }
@@ -149,7 +136,10 @@ void *Image_SDL3::getNativeTexture() {
 
 bool Image_SDL3::setSmooth(bool on) {
     smoothScaling = on;
-    if (texture) SDL_SetTextureScaleMode(texture, on ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST);
+    if (texture) {
+        SDL3Batch::flushIfUsing(texture);
+        SDL_SetTextureScaleMode(texture, on ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST);
+    }
     return true;
 }
 
@@ -163,7 +153,7 @@ nonstd::expected<void, std::string> Image_SDL3::setInitialTexture() {
     }
 
     SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_BLEND);
-    SDL_SetTextureScaleMode(texture, SDL_SCALEMODE_NEAREST);
+    SDL_SetTextureScaleMode(texture, smoothScaling ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST);
 
     if (!SDL_UpdateTexture(texture, nullptr, imgData.pixels, imgData.pitch)) {
         const std::string err = "Failed to update texture: " + std::string(SDL_GetError());
@@ -178,6 +168,7 @@ nonstd::expected<void, std::string> Image_SDL3::setInitialTexture() {
 
 nonstd::expected<void, std::string> Image_SDL3::refreshTexture() {
     if (texture) {
+        SDL3Batch::textureDestroyed(texture);
         SDL_DestroyTexture(texture);
         texture = nullptr;
     }
@@ -217,5 +208,8 @@ Image_SDL3::Image_SDL3(std::string filePath, bool fromScratchProject, bool bitma
 }
 
 Image_SDL3::~Image_SDL3() {
-    SDL_DestroyTexture(texture);
+    if (texture) {
+        SDL3Batch::textureDestroyed(texture);
+        SDL_DestroyTexture(texture);
+    }
 }

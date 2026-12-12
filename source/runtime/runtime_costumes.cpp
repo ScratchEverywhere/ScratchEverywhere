@@ -73,6 +73,7 @@ void Scratch::loadCurrentCostumeImage(Sprite *sprite) {
         if (it->second->getScale() != oldScale) {
             costume.collisionMask = nullptr;
         }
+        sprite->currentCostumeImage = it->second.get();
         return;
     }
 
@@ -85,6 +86,7 @@ void Scratch::loadCurrentCostumeImage(Sprite *sprite) {
             sprite->spriteHeight = missingIt->second->getHeight();
             sprite->spriteWidthExact = missingIt->second->getExactWidth();
             sprite->spriteHeightExact = missingIt->second->getExactHeight();
+            sprite->currentCostumeImage = missingIt->second.get();
         }
         return;
     }
@@ -122,6 +124,7 @@ void Scratch::loadCurrentCostumeImage(Sprite *sprite) {
         if (img.has_value()) {
             costumeImages[missingName] = img.value();
             image = img.value();
+            sprite->currentCostumeImage = image.get();
             return true;
         } else {
             Log::logWarning("Failed to load missing image texture: " + img.error());
@@ -131,6 +134,7 @@ void Scratch::loadCurrentCostumeImage(Sprite *sprite) {
         sprite->spriteHeight = 0;
         sprite->spriteWidthExact = 0.0f;
         sprite->spriteHeightExact = 0.0f;
+        sprite->currentCostumeImage = nullptr;
         return false;
     };
 
@@ -180,6 +184,7 @@ void Scratch::loadCurrentCostumeImage(Sprite *sprite) {
             image->freePixels();
         }
 #endif
+        sprite->currentCostumeImage = image.get();
     }
 }
 

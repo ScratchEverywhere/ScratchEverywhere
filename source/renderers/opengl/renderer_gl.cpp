@@ -374,18 +374,15 @@ void Renderer_GL::penDotAccurate(Sprite *sprite) {
 }
 
 void Renderer_GL::penStamp(Sprite *sprite) {
-    const auto &imgFind = Scratch::costumeImages.find(sprite->costumes[sprite->currentCostume].fullName);
-    if (imgFind == Scratch::costumeImages.end()) {
-        Log::logWarning("Invalid Image for Stamp");
-        return;
-    }
+    Image *image = sprite->currentCostumeImage;
+    if (!image) return;
 
-    Image_GL *image = reinterpret_cast<Image_GL *>(imgFind->second.get());
+    Image_GL *glImage = reinterpret_cast<Image_GL *>(image);
 
     preparePenDrawing();
     glEnable(GL_TEXTURE_2D);
 
-    glBindTexture(GL_TEXTURE_2D, image->textureID);
+    glBindTexture(GL_TEXTURE_2D, glImage->textureID);
 
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -564,10 +561,10 @@ void Renderer_GL::renderSprites() {
     for (auto it = Scratch::sprites.rbegin(); it != Scratch::sprites.rend(); ++it) {
         Sprite *currentSprite = *it;
 
-        auto imgFind = Scratch::costumeImages.find(currentSprite->costumes[currentSprite->currentCostume].fullName);
-        if (imgFind != Scratch::costumeImages.end()) {
-            Image_GL *image = reinterpret_cast<Image_GL *>(imgFind->second.get());
-            glBindTexture(GL_TEXTURE_2D, image->textureID);
+        Image *image = currentSprite->currentCostumeImage;
+        if (image) {
+            Image_GL *glImage = reinterpret_cast<Image_GL *>(image);
+            glBindTexture(GL_TEXTURE_2D, glImage->textureID);
 
             const bool isSVG = currentSprite->costumes[currentSprite->currentCostume].isSVG;
             Render::calculateRenderPosition(currentSprite, isSVG);

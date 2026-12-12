@@ -28,12 +28,15 @@ struct SE_EXPORT ImageRenderParams {
     float scale = 1.0f;
     float stretchX = 1.0f;
     float stretchY = 1.0f;
+    float rotCos = 1.0f;
+    float rotSin = 0.0f;
     bool centered = true;
     float opacity = 1.0f;
     int brightness = 0;
     float rotation = 0;
     bool flip = false;
     bool blend = true;
+    bool hasRotationTrig = false;
     ImageSubrect *subrect = nullptr;
 
     float colorEffect = 0.0f;

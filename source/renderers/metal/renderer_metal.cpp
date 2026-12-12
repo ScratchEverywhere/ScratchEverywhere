@@ -395,8 +395,8 @@ void Renderer_Metal::renderSprites() {
     for (auto it = Scratch::sprites.rbegin(); it != Scratch::sprites.rend(); ++it) {
         Sprite *currentSprite = *it;
 
-        auto imgFind = Scratch::costumeImages.find(currentSprite->costumes[currentSprite->currentCostume].fullName);
-        if (imgFind != Scratch::costumeImages.end()) {
+        Image *image = currentSprite->currentCostumeImage;
+        if (image) {
             const bool isSVG = currentSprite->costumes[currentSprite->currentCostume].isSVG;
             Render::calculateRenderPosition(currentSprite, isSVG);
             if (!currentSprite->visible) continue;
@@ -418,7 +418,7 @@ void Renderer_Metal::renderSprites() {
             params.pixelateEffect = currentSprite->pixelateEffect;
             params.mosaicEffect = currentSprite->mosaicEffect;
 
-            imgFind->second->render(params);
+            image->render(params);
         }
 
         if (currentSprite->isStage) renderPenLayer();

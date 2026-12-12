@@ -1328,8 +1328,6 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
 
 } // namespace BytecodeJitInternal
 
-#endif
-
 namespace BytecodeJitInternal {
 bool Emitter::valueToStringFeedsLetterOfJoin(BytecodeIndex pc) const {
     const auto &code = chunk_.instructions;
@@ -1345,3 +1343,5 @@ bool Emitter::valueToStringFeedsLetterOfJoin(BytecodeIndex pc) const {
     return plan_.nativeShape(code[pc + 2]) == NativeShape::StringStringString && joinHandler->second.ss_s == fn.ss_s;
 }
 } // namespace BytecodeJitInternal
+
+#endif

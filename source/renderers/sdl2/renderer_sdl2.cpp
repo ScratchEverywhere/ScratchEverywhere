@@ -471,11 +471,8 @@ void Renderer_SDL2::penDotAccurate(Sprite *sprite) {
 }
 
 void Renderer_SDL2::penStamp(Sprite *sprite) {
-    auto imgFind = Scratch::costumeImages.find(sprite->costumes[sprite->currentCostume].fullName);
-    if (imgFind == Scratch::costumeImages.end()) {
-        Log::logWarning("Invalid Image for Stamp");
-        return;
-    }
+    Image *image = sprite->currentCostumeImage;
+    if (!image) return;
 
     const Costume &costume = sprite->costumes[sprite->currentCostume];
 
@@ -491,8 +488,6 @@ void Renderer_SDL2::penStamp(Sprite *sprite) {
         SDL_SetRenderDrawBlendMode(Sdlrenderer, SDL_BLENDMODE_NONE);
         penVerts.clear();
     }
-
-    Image *image = imgFind->second.get();
 
     const bool isSVG = costume.isSVG;
     Render::calculateRenderPosition(sprite, isSVG);
@@ -682,9 +677,8 @@ void Renderer_SDL2::renderSprites() {
 
     for (auto it = Scratch::sprites.rbegin(); it != Scratch::sprites.rend(); ++it) {
         Sprite *currentSprite = *it;
-        auto imgFind = Scratch::costumeImages.find(currentSprite->costumes[currentSprite->currentCostume].fullName);
-        if (imgFind != Scratch::costumeImages.end()) {
-            Image *image = imgFind->second.get();
+        Image *image = currentSprite->currentCostumeImage;
+        if (image) {
 
             const bool isSVG = currentSprite->costumes[currentSprite->currentCostume].isSVG;
             Render::calculateRenderPosition(currentSprite, isSVG);

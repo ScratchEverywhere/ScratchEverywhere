@@ -82,12 +82,8 @@ void drawBlackBars(int screenWidth, int screenHeight) {
 void renderImage(Sprite *currentSprite, const std::string &costumeId, const bool &bottom = false, float xOffset = 0.0f, const int yOffset = 0) {
     if (!currentSprite || currentSprite == nullptr) return;
 
-    auto imgFind = Scratch::costumeImages.find(costumeId);
-    if (imgFind == Scratch::costumeImages.end()) {
-        return;
-    }
-
-    Image *image = imgFind->second.get();
+    Image *image = currentSprite->currentCostumeImage;
+    if (!image) return;
     const bool isSVG = currentSprite->costumes[currentSprite->currentCostume].isSVG;
 
     Render::calculateRenderPosition(currentSprite, isSVG);
@@ -316,11 +312,8 @@ void Renderer_C2D::penDotAccurate(Sprite *sprite) {
 }
 
 void Renderer_C2D::penStamp(Sprite *sprite) {
-    auto imgFind = Scratch::costumeImages.find(sprite->costumes[sprite->currentCostume].fullName);
-    if (imgFind == Scratch::costumeImages.end()) {
-        Log::logWarning("Invalid Image for Stamp");
-        return;
-    }
+    Image *image = sprite->currentCostumeImage;
+    if (!image) return;
 
     if (!fastPenQueue.empty()) {
         startFrame();
@@ -340,7 +333,6 @@ void Renderer_C2D::penStamp(Sprite *sprite) {
         fastPenQueue.clear();
     }
 
-    Image *image = imgFind->second.get();
     startFrame();
     C2D_SceneBegin(penRenderTarget);
     C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);

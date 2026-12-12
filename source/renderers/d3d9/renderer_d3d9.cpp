@@ -577,19 +577,15 @@ void Renderer_D3D9::penDotAccurate(Sprite *sprite) {
 }
 
 void Renderer_D3D9::penStamp(Sprite *sprite) {
-    const auto &imgFind = Scratch::costumeImages.find(sprite->costumes[sprite->currentCostume].fullName);
+    Image *image = sprite->currentCostumeImage;
+    if (!image) return;
     float penX;
     float penY;
     const Costume &costume = sprite->costumes[sprite->currentCostume];
     float renderScale = Scratch::hqpen ? sprite->renderInfo.renderScaleY : (sprite->size / 100.0f) / costume.bitmapResolution;
     const double scale = penHeight / static_cast<double>(Scratch::projectHeight);
-    Image_D3D9 *image;
     bool isSVG;
     ImageRenderParams params;
-    if (imgFind == Scratch::costumeImages.end()) {
-        Log::logWarning("Invalid Image for Stamp");
-        return;
-    }
 
     Render::calculateRenderPosition(sprite, sprite->costumes[sprite->currentCostume].isSVG);
     auto cords = Scratch::screenToScratchCoords(sprite->renderInfo.renderX, sprite->renderInfo.renderY, this->getWidth(), this->getHeight());
@@ -600,8 +596,6 @@ void Renderer_D3D9::penStamp(Sprite *sprite) {
         penX *= (float)scale;
         penY *= (float)scale;
     }
-
-    image = reinterpret_cast<Image_D3D9 *>(imgFind->second.get());
 
     isSVG = sprite->costumes[sprite->currentCostume].isSVG;
     Render::calculateRenderPosition(sprite, isSVG);
@@ -885,10 +879,8 @@ void Renderer_D3D9::renderSprites() {
     for (auto it = Scratch::sprites.rbegin(); it != Scratch::sprites.rend(); ++it) {
         Sprite *currentSprite = *it;
 
-        auto imgFind = Scratch::costumeImages.find(currentSprite->costumes[currentSprite->currentCostume].fullName);
-        if (imgFind != Scratch::costumeImages.end()) {
-            Image_D3D9 *image = reinterpret_cast<Image_D3D9 *>(imgFind->second.get());
-
+        Image *image = currentSprite->currentCostumeImage;
+        if (image) {
             const bool isSVG = currentSprite->costumes[currentSprite->currentCostume].isSVG;
             ImageRenderParams params;
             Render::calculateRenderPosition(currentSprite, isSVG);

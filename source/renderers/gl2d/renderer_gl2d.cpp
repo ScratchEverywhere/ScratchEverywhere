@@ -135,10 +135,10 @@ void Renderer_GL2D::renderSprites() {
         Sprite *currentSprite = *it;
         if (!currentSprite->visible || currentSprite->ghostEffect > 70) continue;
 
-        auto imgFind = Scratch::costumeImages.find(currentSprite->costumes[currentSprite->currentCostume].fullName);
-        if (imgFind != Scratch::costumeImages.end()) {
-            Image_GL2D *image = reinterpret_cast<Image_GL2D *>(imgFind->second.get());
-            glBindTexture(GL_TEXTURE_2D, image->textureID);
+        Image *image = currentSprite->currentCostumeImage;
+        if (image) {
+            Image_GL2D *glImage = reinterpret_cast<Image_GL2D *>(image);
+            glBindTexture(GL_TEXTURE_2D, glImage->textureID);
 
             const bool isSVG = currentSprite->costumes[currentSprite->currentCostume].isSVG;
             Render::calculateRenderPosition(currentSprite, isSVG);

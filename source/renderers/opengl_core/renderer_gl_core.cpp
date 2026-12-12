@@ -942,13 +942,8 @@ void Renderer_GLCore::penDotAccurate(Sprite *sprite) {
 void Renderer_GLCore::penStamp(Sprite *sprite) {
     if (penFBO == 0) return;
 
-    const auto &imgFind = Scratch::costumeImages.find(sprite->costumes[sprite->currentCostume].fullName);
-    if (imgFind == Scratch::costumeImages.end()) {
-        Log::logWarning("Invalid Image for Stamp");
-        return;
-    }
-
-    Image_GLCore *image = reinterpret_cast<Image_GLCore *>(imgFind->second.get());
+    Image *image = sprite->currentCostumeImage;
+    if (!image) return;
 
     const bool isSVG = sprite->costumes[sprite->currentCostume].isSVG;
     Render::calculateRenderPosition(sprite, isSVG);
@@ -1141,10 +1136,8 @@ void Renderer_GLCore::renderSprites() {
     for (auto it = Scratch::sprites.rbegin(); it != Scratch::sprites.rend(); ++it) {
         Sprite *currentSprite = *it;
 
-        auto imgFind = Scratch::costumeImages.find(currentSprite->costumes[currentSprite->currentCostume].fullName);
-        if (imgFind != Scratch::costumeImages.end()) {
-            Image_GLCore *image = reinterpret_cast<Image_GLCore *>(imgFind->second.get());
-
+        Image *image = currentSprite->currentCostumeImage;
+        if (image) {
             const bool isSVG = currentSprite->costumes[currentSprite->currentCostume].isSVG;
             Render::calculateRenderPosition(currentSprite, isSVG);
             if (!currentSprite->visible) continue;

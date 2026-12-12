@@ -485,13 +485,8 @@ void Renderer_GX2::penDotAccurate(Sprite *sprite) {
 void Renderer_GX2::penStamp(Sprite *sprite) {
     if (!penTarget.valid) return;
 
-    const auto &imgFind = Scratch::costumeImages.find(sprite->costumes[sprite->currentCostume].fullName);
-    if (imgFind == Scratch::costumeImages.end()) {
-        Log::logWarning("Invalid Image for Stamp");
-        return;
-    }
-
-    Image_GX2 *image = reinterpret_cast<Image_GX2 *>(imgFind->second.get());
+    Image *image = sprite->currentCostumeImage;
+    if (!image) return;
 
     const bool isSVG = sprite->costumes[sprite->currentCostume].isSVG;
 
@@ -586,7 +581,8 @@ void Renderer_GX2::drawRotatedBox(int w, int h, int x, int y, float angleDeg,
     const float cr = colorR / 255.0f, cg = colorG / 255.0f, cb = colorB / 255.0f, ca = colorA / 255.0f;
     std::vector<float> verts;
     verts.reserve(4 * 6);
-    for (int i = 0; i < 4; ++i) verts.insert(verts.end(), {px[i], py[i], cr, cg, cb, ca});
+    for (int i = 0; i < 4; ++i)
+        verts.insert(verts.end(), {px[i], py[i], cr, cg, cb, ca});
 
     float proj[16];
     GX2Gfx::buildOrtho(proj, 0.0f, static_cast<float>(getWidth()), static_cast<float>(getHeight()), 0.0f);
@@ -731,10 +727,8 @@ void Renderer_GX2::renderSprites() {
     for (auto it = Scratch::sprites.rbegin(); it != Scratch::sprites.rend(); ++it) {
         Sprite *currentSprite = *it;
 
-        auto imgFind = Scratch::costumeImages.find(currentSprite->costumes[currentSprite->currentCostume].fullName);
-        if (imgFind != Scratch::costumeImages.end()) {
-            Image_GX2 *image = reinterpret_cast<Image_GX2 *>(imgFind->second.get());
-
+        Image *image = currentSprite->currentCostumeImage;
+        if (image) {
             const bool isSVG = currentSprite->costumes[currentSprite->currentCostume].isSVG;
             Render::calculateRenderPosition(currentSprite, isSVG);
             if (!currentSprite->visible) continue;

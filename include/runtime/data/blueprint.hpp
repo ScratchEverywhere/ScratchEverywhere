@@ -431,6 +431,8 @@ struct SE_EXPORT BlockChain {
     std::vector<std::string> blocksToRepeat;
 };
 
+class SE_EXPORT Image;
+
 class SE_EXPORT Sprite {
   public:
     std::string name;
@@ -441,6 +443,7 @@ class SE_EXPORT Sprite {
     bool toDelete;
     bool shouldDoSpriteClick = false;
     int currentCostume;
+    Image *currentCostumeImage;
     double xPosition;
     double yPosition;
     double rotation;
