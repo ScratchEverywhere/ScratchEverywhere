@@ -29,6 +29,8 @@ class WindowXbox360 final : public WindowSE {
     int getHeight() const override { return static_cast<int>(height_); }
     float getPixelDensity() const override { return 1.0f; }
     void *getHandle() override { return nullptr; }
+    virtual void setVsync(bool enable) override;
+    virtual bool getVsync() const override;
     bool beginFrame();
     uint32_t frameAddress() const { return address_; }
 

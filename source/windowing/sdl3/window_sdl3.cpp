@@ -13,11 +13,11 @@
 #include <libdlgmod/libdlgmod.h>
 #endif
 #include <algorithm>
-#include <optional>
 #include <cstdlib>
 #include <input.hpp>
 #include <log.hpp>
 #include <math.hpp>
+#include <optional>
 #include <os.hpp>
 #include <renderer.hpp>
 #include <vector>
@@ -44,23 +44,39 @@ SDL_Point touchPosition;
 #ifndef SDL3_NO_TEXT_INPUT
 static std::optional<TextKey> textKeyFromSDL(SDL_Scancode scancode) {
     switch (scancode) {
-    case SDL_SCANCODE_LEFT: return TextKey::Left;
-    case SDL_SCANCODE_RIGHT: return TextKey::Right;
-    case SDL_SCANCODE_UP: return TextKey::Up;
-    case SDL_SCANCODE_DOWN: return TextKey::Down;
-    case SDL_SCANCODE_HOME: return TextKey::Home;
-    case SDL_SCANCODE_END: return TextKey::End;
-    case SDL_SCANCODE_BACKSPACE: return TextKey::Backspace;
-    case SDL_SCANCODE_DELETE: return TextKey::Delete;
+    case SDL_SCANCODE_LEFT:
+        return TextKey::Left;
+    case SDL_SCANCODE_RIGHT:
+        return TextKey::Right;
+    case SDL_SCANCODE_UP:
+        return TextKey::Up;
+    case SDL_SCANCODE_DOWN:
+        return TextKey::Down;
+    case SDL_SCANCODE_HOME:
+        return TextKey::Home;
+    case SDL_SCANCODE_END:
+        return TextKey::End;
+    case SDL_SCANCODE_BACKSPACE:
+        return TextKey::Backspace;
+    case SDL_SCANCODE_DELETE:
+        return TextKey::Delete;
     case SDL_SCANCODE_RETURN:
-    case SDL_SCANCODE_KP_ENTER: return TextKey::Enter;
-    case SDL_SCANCODE_ESCAPE: return TextKey::Escape;
-    case SDL_SCANCODE_TAB: return TextKey::Tab;
-    case SDL_SCANCODE_A: return TextKey::A;
-    case SDL_SCANCODE_C: return TextKey::C;
-    case SDL_SCANCODE_V: return TextKey::V;
-    case SDL_SCANCODE_X: return TextKey::X;
-    default: return std::nullopt;
+    case SDL_SCANCODE_KP_ENTER:
+        return TextKey::Enter;
+    case SDL_SCANCODE_ESCAPE:
+        return TextKey::Escape;
+    case SDL_SCANCODE_TAB:
+        return TextKey::Tab;
+    case SDL_SCANCODE_A:
+        return TextKey::A;
+    case SDL_SCANCODE_C:
+        return TextKey::C;
+    case SDL_SCANCODE_V:
+        return TextKey::V;
+    case SDL_SCANCODE_X:
+        return TextKey::X;
+    default:
+        return std::nullopt;
     }
 }
 #endif
@@ -147,8 +163,6 @@ WindowSDL3::WindowSDL3(int width, int height, const std::string &title) {
             error = "Failed to make OpenGL context current: " + std::string(SDL_GetError());
             return;
         }
-
-        SDL_GL_SetSwapInterval(1); // VSync
 
 #ifdef RENDERER_OPENGL_CORE
         if (!gladLoaderLoadGL()) {
@@ -402,8 +416,31 @@ void *WindowSDL3::getHandle() {
     return window;
 }
 
-#if defined(__XBOX__)
-void *WindowSDL3::getRenderer() {
-    return sdlRenderer;
-}
+void WindowSDL3::setVsync(bool enable) {
+    if (Render::currentRenderer == Renderers::OpenGL || Render::currentRenderer == Renderers::OpenGLCore) {
+        SDL_GL_SetSwapInterval(enable);
+    } else {
+#ifdef RENDERER_SDL3
+        SDL_Renderer *renderer = reinterpret_cast<Renderer_SDL3 *>(Render::getGlobalRenderer())->Sdlrenderer;
+        if (!SDL_SetRenderVSync(renderer, enable)) {
+            Log::logError("[SDL3] Failed to set VSync: " + std::string(SDL_GetError()));
+        }
 #endif
+    }
+}
+
+bool WindowSDL3::getVsync() const {
+    int vsync = 0;
+    if (Render::currentRenderer == Renderers::OpenGL || Render::currentRenderer == Renderers::OpenGLCore) {
+        SDL_GL_GetSwapInterval(&vsync);
+    } else {
+#ifdef RENDERER_SDL3
+        SDL_Renderer *renderer = reinterpret_cast<Renderer_SDL3 *>(Render::getGlobalRenderer())->Sdlrenderer;
+        if (!SDL_GetRenderVSync(renderer, &vsync)) {
+            Log::logError("[SDL3] Failed to get VSync: " + std::string(SDL_GetError()));
+            return false;
+        }
+#endif
+    }
+    return vsync != 0;
+}

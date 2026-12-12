@@ -266,6 +266,9 @@ bool MenuManager::initMainMenu() {
     } else {
         currentMenu = MenuId::MainMenu;
     }
+
+    Render::getGlobalRenderer()->window->setVsync(true);
+
     return true;
 }
 

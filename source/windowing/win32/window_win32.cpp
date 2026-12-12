@@ -497,3 +497,6 @@ float WindowWin32::getPixelDensity() const {
 void *WindowWin32::getHandle() {
     return this->hWnd;
 }
+
+void WindowWin32::setVsync(bool enable) {}
+bool WindowWin32::getVsync() const { return false; }

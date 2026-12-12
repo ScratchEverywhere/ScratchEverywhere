@@ -554,7 +554,6 @@ void Renderer_SDL3::beginFrame(int screen, int colorR, int colorG, int colorB) {
 
 void Renderer_SDL3::endFrame(bool shouldFlush) {
     SDL_RenderPresent(Sdlrenderer);
-    SDL_Delay(16);
     hasFrameBegan = false;
 }
 
@@ -577,7 +576,8 @@ void Renderer_SDL3::drawRotatedBox(int w, int h, int x, int y, float angleDeg, u
     }
     const SDL_FColor col = {colorR / 255.0f, colorG / 255.0f, colorB / 255.0f, colorA / 255.0f};
     SDL_Vertex verts[4];
-    for (int i = 0; i < 4; ++i) verts[i] = {{px[i], py[i]}, col, {0.0f, 0.0f}};
+    for (int i = 0; i < 4; ++i)
+        verts[i] = {{px[i], py[i]}, col, {0.0f, 0.0f}};
     const int indices[6] = {0, 1, 2, 2, 3, 0};
     SDL_RenderGeometry(Sdlrenderer, nullptr, verts, 4, indices, 6);
 }

@@ -624,12 +624,9 @@ void Parser::loadAdvancedProjectSettingsSb3(const sejson::Value &json) {
 
         Scratch::FPS = config.value("framerate", 30);
         if (Scratch::FPS == 0) { // 0 FPS enables V-Sync
-            if (Render::currentRenderer == Renderers::SDL2) {
-                Scratch::FPS = 255; // SDL2's vsync will figure it out
-            } else {
-                Scratch::FPS = 60; // most platforms on other renderers are 60hz anyway
-            }
-        }
+            Scratch::FPS = 999;
+            Render::getGlobalRenderer()->window->setVsync(true);
+        } else Render::getGlobalRenderer()->window->setVsync(false);
 
         Scratch::turbo = config.value("turbo", false);
         Scratch::hqpen = config.value("hq", false);
@@ -642,7 +639,7 @@ void Parser::loadAdvancedProjectSettingsSb3(const sejson::Value &json) {
             Scratch::miscellaneousLimits = runtimeOptions.value("miscLimits", true);
             infClones = runtimeOptions.contains("maxClones") && !runtimeOptions["maxClones"].is_null();
         }
-    }
+    } else Render::getGlobalRenderer()->window->setVsync(false);
 
     if (Render::currentRenderer == Renderers::Citro2D || Render::currentRenderer == Renderers::GX2) {
         if (Scratch::projectWidth == 400 && Scratch::projectHeight == 480)

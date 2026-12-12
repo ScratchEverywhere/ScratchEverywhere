@@ -71,6 +71,8 @@ class SE_EXPORT WindowSE {
     virtual int getHeight() const = 0;
     virtual float getPixelDensity() const = 0;
     virtual void *getHandle() = 0;
+    virtual void setVsync(bool enable) = 0;
+    virtual bool getVsync() const = 0;
 };
 
 WindowSE *createWindow(int width, int height, const std::string &title, WindowingBackends backend = WindowingBackends::_default);

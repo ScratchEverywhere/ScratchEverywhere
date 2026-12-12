@@ -272,10 +272,7 @@ void Renderer_C2D::penMoveAccurate(double x1, double y1, double x2, double y2, S
     const ColorRGBA rgbColor = CSBT2RGBA(sprite->penData.color);
     uint8_t alpha = static_cast<uint8_t>((100.0 - sprite->penData.color.transparency) / 100.0 * 255.0);
 
-    if (!hasFrameBegan) {
-        if (!C3D_FrameBegin(C3D_FRAME_NONBLOCK)) C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
-        hasFrameBegan = true;
-    }
+    startFrame();
     C2D_SceneBegin(penRenderTarget);
     C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
 
@@ -302,10 +299,7 @@ void Renderer_C2D::penMoveAccurate(double x1, double y1, double x2, double y2, S
 
 void Renderer_C2D::penDotAccurate(Sprite *sprite) {
     const ColorRGBA rgbColor = CSBT2RGBA(sprite->penData.color);
-    if (!hasFrameBegan) {
-        if (!C3D_FrameBegin(C3D_FRAME_NONBLOCK)) C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
-        hasFrameBegan = true;
-    }
+    startFrame();
     C2D_SceneBegin(penRenderTarget);
     C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
 
@@ -329,10 +323,7 @@ void Renderer_C2D::penStamp(Sprite *sprite) {
     }
 
     if (!fastPenQueue.empty()) {
-        if (!hasFrameBegan) {
-            if (!C3D_FrameBegin(C3D_FRAME_NONBLOCK)) C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
-            hasFrameBegan = true;
-        }
+        startFrame();
         C2D_SceneBegin(penRenderTarget);
         C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
 
@@ -350,10 +341,7 @@ void Renderer_C2D::penStamp(Sprite *sprite) {
     }
 
     Image *image = imgFind->second.get();
-    if (!hasFrameBegan) {
-        if (!C3D_FrameBegin(C3D_FRAME_NONBLOCK)) C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
-        hasFrameBegan = true;
-    }
+    startFrame();
     C2D_SceneBegin(penRenderTarget);
     C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
 
@@ -377,10 +365,7 @@ void Renderer_C2D::penStamp(Sprite *sprite) {
 
 void Renderer_C2D::penClear() {
     if (penRenderTarget == nullptr || OS::toExit) return;
-    if (!hasFrameBegan) {
-        if (!C3D_FrameBegin(C3D_FRAME_NONBLOCK)) C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
-        hasFrameBegan = true;
-    }
+    startFrame();
     C2D_TargetClear(penRenderTarget, C2D_Color32(0, 0, 0, 0));
 }
 
@@ -396,13 +381,16 @@ void Renderer_C2D::cleanupPen() {
     }
 }
 
+void Renderer_C2D::startFrame() {
+    if (hasFrameBegan) return;
+    const bool vsync = static_cast<Window3DS *>(window)->getVsync();
+    hasFrameBegan = C3D_FrameBegin(vsync ? C3D_FRAME_SYNCDRAW : 0);
+    if (!hasFrameBegan) C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+}
+
 void Renderer_C2D::beginFrame(int screen, int colorR, int colorG, int colorB) {
     Window3DS *w = reinterpret_cast<Window3DS *>(window);
-
-    if (!hasFrameBegan) {
-        C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
-        hasFrameBegan = true;
-    }
+    startFrame();
     if (screen == 0) {
         w->width = 400;
         currentScreen = 0;
@@ -474,9 +462,7 @@ void Renderer_C2D::renderSprites() {
     Window3DS *w = reinterpret_cast<Window3DS *>(window);
     w->width = 400;
     if (isConsoleInit) Render::renderMode = Render::TOP_SCREEN_ONLY;
-    if (!hasFrameBegan) {
-        if (!C3D_FrameBegin(C3D_FRAME_NONBLOCK)) C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
-    }
+    startFrame();
 
     if (penRenderTarget && penRenderTarget != nullptr && !fastPenQueue.empty()) {
         C2D_SceneBegin(penRenderTarget);

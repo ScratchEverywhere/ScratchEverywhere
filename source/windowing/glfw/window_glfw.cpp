@@ -12,9 +12,9 @@
 #include <algorithm>
 #include <input.hpp>
 #include <iostream>
-#include <optional>
 #include <log.hpp>
 #include <math.hpp>
+#include <optional>
 #include <os.hpp>
 #include <renderer.hpp>
 #include <renderers/opengl/renderer_gl.hpp>
@@ -70,23 +70,39 @@ static void char_callback(GLFWwindow *, unsigned int codepoint) {
 
 static std::optional<TextKey> textKeyFromGLFW(int key) {
     switch (key) {
-    case GLFW_KEY_LEFT: return TextKey::Left;
-    case GLFW_KEY_RIGHT: return TextKey::Right;
-    case GLFW_KEY_UP: return TextKey::Up;
-    case GLFW_KEY_DOWN: return TextKey::Down;
-    case GLFW_KEY_HOME: return TextKey::Home;
-    case GLFW_KEY_END: return TextKey::End;
-    case GLFW_KEY_BACKSPACE: return TextKey::Backspace;
-    case GLFW_KEY_DELETE: return TextKey::Delete;
+    case GLFW_KEY_LEFT:
+        return TextKey::Left;
+    case GLFW_KEY_RIGHT:
+        return TextKey::Right;
+    case GLFW_KEY_UP:
+        return TextKey::Up;
+    case GLFW_KEY_DOWN:
+        return TextKey::Down;
+    case GLFW_KEY_HOME:
+        return TextKey::Home;
+    case GLFW_KEY_END:
+        return TextKey::End;
+    case GLFW_KEY_BACKSPACE:
+        return TextKey::Backspace;
+    case GLFW_KEY_DELETE:
+        return TextKey::Delete;
     case GLFW_KEY_ENTER:
-    case GLFW_KEY_KP_ENTER: return TextKey::Enter;
-    case GLFW_KEY_ESCAPE: return TextKey::Escape;
-    case GLFW_KEY_TAB: return TextKey::Tab;
-    case GLFW_KEY_A: return TextKey::A;
-    case GLFW_KEY_C: return TextKey::C;
-    case GLFW_KEY_V: return TextKey::V;
-    case GLFW_KEY_X: return TextKey::X;
-    default: return std::nullopt;
+    case GLFW_KEY_KP_ENTER:
+        return TextKey::Enter;
+    case GLFW_KEY_ESCAPE:
+        return TextKey::Escape;
+    case GLFW_KEY_TAB:
+        return TextKey::Tab;
+    case GLFW_KEY_A:
+        return TextKey::A;
+    case GLFW_KEY_C:
+        return TextKey::C;
+    case GLFW_KEY_V:
+        return TextKey::V;
+    case GLFW_KEY_X:
+        return TextKey::X;
+    default:
+        return std::nullopt;
     }
 }
 
@@ -163,6 +179,7 @@ WindowGLFW::WindowGLFW(int w, int h, const std::string &title) {
     }
 
     glfwMakeContextCurrent(window);
+    glfwSwapInterval(vsync ? 1 : 0);
     glfwSetFramebufferSizeCallback(window, framebuffer_size_callback);
     glfwSetScrollCallback(window, scroll_callback);
     glfwSetCharCallback(window, char_callback);
@@ -221,4 +238,15 @@ float WindowGLFW::getPixelDensity() const {
 
 void *WindowGLFW::getHandle() {
     return window;
+}
+
+void WindowGLFW::setVsync(bool enable) {
+    if (!window) return;
+    glfwMakeContextCurrent(window);
+    glfwSwapInterval(enable ? 1 : 0);
+    vsync = enable;
+}
+
+bool WindowGLFW::getVsync() const {
+    return vsync;
 }

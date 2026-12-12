@@ -166,12 +166,7 @@ Renderer_SDL2::Renderer_SDL2() {
         window = nullptr;
         return;
     }
-#if defined(WEBOS) || defined(__PSP__)
-    uint32_t sdlFlags = SDL_RENDERER_ACCELERATED;
-#else
-    uint32_t sdlFlags = SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC;
-#endif
-    Sdlrenderer = SDL_CreateRenderer((SDL_Window *)window->getHandle(), -1, sdlFlags);
+    Sdlrenderer = SDL_CreateRenderer((SDL_Window *)window->getHandle(), -1, SDL_RENDERER_ACCELERATED);
     if (Sdlrenderer == nullptr) {
         error = "Could not create renderer: " + std::string(SDL_GetError());
         return;
@@ -618,7 +613,6 @@ void Renderer_SDL2::beginFrame(int screen, int colorR, int colorG, int colorB) {
 
 void Renderer_SDL2::endFrame(bool shouldFlush) {
     SDL_RenderPresent(Sdlrenderer);
-    SDL_Delay(16);
     hasFrameBegan = false;
 }
 
@@ -641,7 +635,8 @@ void Renderer_SDL2::drawRotatedBox(int w, int h, int x, int y, float angleDeg, u
     }
     const SDL_Color col = {colorR, colorG, colorB, colorA};
     SDL_Vertex verts[4];
-    for (int i = 0; i < 4; ++i) verts[i] = {{px[i], py[i]}, col, {0.0f, 0.0f}};
+    for (int i = 0; i < 4; ++i)
+        verts[i] = {{px[i], py[i]}, col, {0.0f, 0.0f}};
     const int indices[6] = {0, 1, 2, 2, 3, 0};
     SDL_RenderGeometry(Sdlrenderer, nullptr, verts, 4, indices, 6);
 }

@@ -21,6 +21,9 @@ class SE_EXPORT WindowCocoa : public WindowSE {
     float getPixelDensity() const override;
     void *getHandle() override;
 
+    virtual void setVsync(bool enable) override;
+    virtual bool getVsync() const override;
+
     void *getMetalLayer();
 
     bool isVisible() const;
@@ -45,6 +48,7 @@ class SE_EXPORT WindowCocoa : public WindowSE {
     bool cleanedUp = false;
     bool inLiveResizeHandler = false;
     std::function<void()> liveResizeHandler;
+    bool vsyncEnabled = true;
 
     void applyPendingResize();
 };

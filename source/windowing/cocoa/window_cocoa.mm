@@ -1,5 +1,6 @@
 #import <Cocoa/Cocoa.h>
 #import <QuartzCore/CAMetalLayer.h>
+#include <TargetConditionals.h>
 
 #include "input_cocoa.hpp"
 #include "window_cocoa.hpp"
@@ -736,4 +737,36 @@ void WindowCocoa::requestClose() {
 
 void WindowCocoa::markResized() {
     resizePending = true;
+}
+
+static CAMetalLayer *metalLayerOf(SECocoaView *view) {
+    if (!view || view.usesOpenGL) return nil;
+    CALayer *layer = view.layer;
+    return [layer isKindOfClass:[CAMetalLayer class]] ? (CAMetalLayer *)layer : nil;
+}
+
+void WindowCocoa::setVsync(bool enable) {
+    vsyncEnabled = enable;
+    if (!impl) return;
+
+    if (impl->glContext) {
+        GLint interval = enable ? 1 : 0;
+        [impl->glContext setValues:&interval forParameter:NSOpenGLContextParameterSwapInterval];
+        return;
+    }
+    if (CAMetalLayer *layer = metalLayerOf(impl->view))
+        layer.displaySyncEnabled = enable ? YES : NO;
+}
+
+bool WindowCocoa::getVsync() const {
+    if (impl && impl->glContext) {
+        GLint interval = 0;
+        [impl->glContext getValues:&interval forParameter:NSOpenGLContextParameterSwapInterval];
+        return interval != 0;
+    }
+    if (impl) {
+        if (CAMetalLayer *layer = metalLayerOf(impl->view))
+            return layer.displaySyncEnabled;
+    }
+    return vsyncEnabled;
 }
