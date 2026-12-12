@@ -58,6 +58,7 @@ SCRATCH_BLOCK(sound, playuntildone) {
         }
 
         Scratch::startSoundUntilDone(sprite, state->name);
+        thread->waitingSoundName = state->name;
 
         state->completedSteps = 1;
         return BlockResult::REPEAT;
@@ -66,6 +67,7 @@ SCRATCH_BLOCK(sound, playuntildone) {
     if (!state->name.empty() && Mixer::isSoundPlaying(state->name)) return BlockResult::REPEAT;
 
     Mixer::setAutoClean(state->name, true);
+    thread->waitingSoundName.clear();
 
     thread->eraseState(block);
 #endif

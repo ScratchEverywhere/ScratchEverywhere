@@ -12,6 +12,9 @@
 #include <vector>
 #include <zip_archive.hpp>
 
+constexpr const char *EXTERNAL_IMAGE_PREFIX = "file://";
+inline std::string externalImagePath(const std::string &absolutePath) { return EXTERNAL_IMAGE_PREFIX + absolutePath; }
+
 struct SE_EXPORT ImageSubrect {
     int x = 0;
     int y = 0;
@@ -23,12 +26,17 @@ struct SE_EXPORT ImageRenderParams {
     float x = 0.0f;
     float y = 0.0f;
     float scale = 1.0f;
+    float stretchX = 1.0f;
+    float stretchY = 1.0f;
+    float rotCos = 1.0f;
+    float rotSin = 0.0f;
     bool centered = true;
     float opacity = 1.0f;
     int brightness = 0;
     float rotation = 0;
     bool flip = false;
     bool blend = true;
+    bool hasRotationTrig = false;
     ImageSubrect *subrect = nullptr;
 
     float colorEffect = 0.0f;
@@ -70,7 +78,7 @@ class SE_EXPORT Image {
 
     bool loadFont(const std::string &family);
     void releaseSVGDocumentIfFinal(float requestedScale, float renderedScale);
-    inline nonstd::expected<std::vector<unsigned char>, std::string> readFileToBuffer(const std::string &filePath, bool fromScratchProject);
+    inline nonstd::expected<std::vector<unsigned char>, std::string> readFileToBuffer(const std::string &filePath, bool fromScratchProject, bool external = false);
     inline nonstd::expected<unsigned char *, std::string> loadSVGFromMemory(const char *data, size_t size, int &width, int &height, float scale = 1, bool scratch2 = false);
     inline nonstd::expected<unsigned char *, std::string> loadRasterFromMemory(const unsigned char *data, size_t size, int &width, int &height, bool bitmapHalfQuality = false,
                                                                                const unsigned char *textData = nullptr, size_t textSize = 0);
@@ -133,6 +141,7 @@ class SE_EXPORT Image {
 
     // Color sensing needs CPU pixels even when a renderer keeps only GPU data.
     virtual bool ensureColorData();
+    void releaseColorData() { discardColorData(); }
 
     virtual ImageData getPixels(ImageSubrect rect);
     inline ImageData getPixels() {
@@ -143,6 +152,15 @@ class SE_EXPORT Image {
     std::vector<uint8_t> alphaMask;
     int alphaMaskPitch = 0;
 #endif
+
+    inline size_t cpuBytes() const {
+        return (imgData.pixels ? static_cast<size_t>(imgData.pitch) * imgData.height : 0) + alpha8.capacity()
+#ifdef __XBOX__
+               + alphaMask.capacity()
+#endif
+            ;
+    }
+    virtual size_t gpuBytes() const { return 0; }
 
     inline int getPixelWidth() const { return imgData.width; }
     inline int getPixelHeight() const { return imgData.height; }
@@ -189,9 +207,15 @@ class SE_EXPORT Image {
     float getExactHeight();
 
     inline float getScale() const { return imgData.scale; }
-    inline std::pair<float, float> getSVGViewOffset() const { return svgViewOffset; }
+    inline const std::pair<float, float> &getSVGViewOffset() const { return svgViewOffset; }
 
     nonstd::expected<void, std::string> resizeSVG(float scale);
+
+    virtual bool setSmooth(bool on) {
+        (void)on;
+        return false;
+    }
+    bool smoothScaling = false;
 
     virtual void *getNativeTexture() = 0;
 

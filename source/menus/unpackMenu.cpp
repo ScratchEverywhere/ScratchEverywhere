@@ -1,156 +1,202 @@
 #include "unpackMenu.hpp"
+#include "input.hpp"
+#include "log.hpp"
+#include "menuManager.hpp"
+#include "os.hpp"
+#include "renderer.hpp"
 #include "translation.hpp"
+#include "types.hpp"
+#include "unzip.hpp"
 #include <algorithm>
+#include <cstdio>
 #include <filesystem.hpp>
-#include <log.hpp>
 
-UnpackMenu::UnpackMenu() {
-    init();
+static void unpackWorker(void *arg) {
+    UnpackTask *task = static_cast<UnpackTask *>(arg);
+
+    const std::string marker = task->unpackedPath + "/.unpacking";
+
+    bool shouldUnpack = false;
+    if (FileSystem::fileExists(task->unpackedPath)) {
+        if (FileSystem::fileExists(marker) || FileSystem::fileModifiedTime(task->sb3Path) > FileSystem::fileModifiedTime(task->unpackedPath)) {
+            shouldUnpack = true;
+        }
+    } else {
+        shouldUnpack = true;
+    }
+
+    bool success = true;
+    bool aborted = false;
+    if (shouldUnpack) {
+        const auto madeFolder = FileSystem::createDirectory(task->unpackedPath + "/");
+        if (madeFolder.has_value()) {
+            if (FILE *markerFile = std::fopen(marker.c_str(), "wb")) std::fclose(markerFile);
+        }
+
+        success = Unzip::extractProject(task->sb3Path, task->unpackedPath, [task](size_t done, size_t total) {
+            task->mtx.lock();
+            task->doneFiles = done;
+            task->totalFiles = total;
+            const bool keepGoing = !task->cancel;
+            task->mtx.unlock();
+            return keepGoing;
+        });
+
+        task->mtx.lock();
+        aborted = task->cancel;
+        task->mtx.unlock();
+
+        if (success) {
+            std::remove(marker.c_str());
+        } else if (aborted) {
+            const auto err = FileSystem::removeDirectory(task->unpackedPath);
+            if (!err.has_value()) {
+                Log::logError("Failed to delete unpacked project: " + err.error());
+            }
+        }
+    }
+
+    task->mtx.lock();
+    task->alreadyUnpacked = !shouldUnpack;
+    task->success = success;
+    task->aborted = aborted;
+    task->done = true;
+    task->mtx.unlock();
+}
+
+UnpackMenu::UnpackMenu(const std::string &projectPath) {
+    MenuManager::canChangeTabs = false;
+    this->projectPath = projectPath;
+
+    unpackedPath = Unzip::unpackedFolderFor(projectPath);
+
+    task.sb3Path = OS::getScratchFolderLocation() + projectPath;
+    task.unpackedPath = unpackedPath;
+    task.mtx.init();
+
+    if (thread.create(unpackWorker, &task, 32 * 1024, 1, -1, "UnpackThread")) {
+        threadStarted = true;
+    } else {
+        unpackWorker(&task);
+    }
 }
 
 UnpackMenu::~UnpackMenu() {
-    cleanup();
-}
-
-void UnpackMenu::init() {
-    Render::renderMode = Render::BOTH_SCREENS;
-
-    infoText = createTextObject(TranslationManager::getTranslation("ui.unpack.wait"), 200.0, 100.0);
-    infoText->setScale(1.5f);
-    infoText->setCenterAligned(true);
-    descText = createTextObject(TranslationManager::getTranslation("ui.unpack.warning"), 200.0, 150.0);
-    descText->setScale(0.8f);
-    descText->setCenterAligned(true);
-}
-
-void UnpackMenu::render() {
-    Render::beginFrame(0, 181, 165, 111);
-    infoText->render(200, 110);
-    descText->render(200, 140);
-
-    Render::beginFrame(1, 181, 165, 111);
-
-    Render::endFrame();
-}
-
-void UnpackMenu::cleanup() {
-    Render::beginFrame(0, 181, 165, 111);
-    Render::beginFrame(1, 181, 165, 111);
-    Render::endFrame();
-    Render::renderMode = Render::BOTH_SCREENS;
-}
-
-namespace {
-std::string entryName(const nlohmann::json &entry) {
-    if (entry.is_string()) return entry.get<std::string>();
-    if (entry.is_object() && entry.contains("name") && entry["name"].is_string()) return entry["name"].get<std::string>();
-    return "";
-}
-
-std::string formatToString(ProjectFormat format) {
-    switch (format) {
-    case ProjectFormat::SB2:
-        return "sb2";
-    case ProjectFormat::SB1:
-        return "sb1";
-    case ProjectFormat::SB3:
-    default:
-        return "sb3";
+    if (threadStarted) {
+        thread.join();
     }
-}
-} // namespace
-
-void UnpackMenu::addToJsonArray(const std::string &filePath, const std::string &value, ProjectFormat format) {
-    nlohmann::json j;
-
-    std::ifstream inFile(filePath);
-    if (inFile) {
-        inFile >> j;
-    }
-    inFile.close();
-
-    if (!j.contains("items") || !j["items"].is_array()) {
-        j["items"] = nlohmann::json::array();
-    }
-
-    nlohmann::json entry;
-    entry["name"] = value;
-    entry["format"] = formatToString(format);
-    j["items"].push_back(entry);
-
-    const auto err = FileSystem::createDirectory(FileSystem::parentPath(filePath));
-    if (!err.has_value()) {
-        Log::logCritical("Failed to create folder: " + filePath + " : " + err.error(), false);
-        return;
-    }
-
-    std::ofstream outFile(filePath);
-    if (!outFile) {
-        Log::logCritical("Failed to write JSON file: " + filePath, false);
-        return;
-    }
-    outFile << j.dump(2);
-    outFile.close();
+    MenuManager::canChangeTabs = true;
 }
 
-std::vector<std::string> UnpackMenu::getJsonArray(const std::string &filePath) {
-    std::vector<std::string> result;
-    std::ifstream inFile(filePath);
-    if (!inFile) return result;
+void UnpackMenu::requestCancel() {
+    task.mtx.lock();
+    task.cancel = true;
+    task.mtx.unlock();
+}
 
-    nlohmann::json j;
-    inFile >> j;
-    inFile.close();
+void UnpackMenu::callback(UI::Builder &b) {
+    if (MenuManager::backPressed()) requestCancel();
 
-    if (j.contains("items") && j["items"].is_array()) {
-        for (const auto &el : j["items"]) {
-            std::string name = entryName(el);
-            if (!name.empty()) result.push_back(name);
+    task.mtx.lock();
+    const bool done = task.done;
+    const bool success = task.success;
+    const bool aborted = task.aborted;
+    const bool alreadyUnpacked = task.alreadyUnpacked;
+    task.mtx.unlock();
+
+    b.dirty = true;
+
+    if (!done) return;
+
+    if (success) {
+        if (alreadyUnpacked) {
+            Log::log("Unpacked project already exists, no need to unpack");
         }
+        Unzip::filePath = unpackedPath;
+        MenuManager::projectPendingLoad = true;
+        MenuManager::toUnload = MenuId::UnpackMenu;
+    } else if (aborted) {
+        Log::log("Unpacking aborted.");
+        MenuManager::changeMenu(MenuManager::lastMenu);
+        MenuManager::toUnload = MenuId::UnpackMenu;
+    } else {
+        Log::logError("Failed to unpack project!");
+        MenuManager::changeMenu(MenuId::ProjectMenu);
+        MenuManager::toUnload = MenuId::UnpackMenu;
     }
-    return result;
 }
 
-void UnpackMenu::removeFromJsonArray(const std::string &filePath, const std::string &value) {
-    std::ifstream inFile(filePath);
-    if (!inFile) return;
+void UnpackMenu::build(UI::Builder &b) {
+    task.mtx.lock();
+    const size_t doneFiles = task.doneFiles;
+    const size_t totalFiles = task.totalFiles;
+    task.mtx.unlock();
 
-    nlohmann::json j;
-    inFile >> j;
-    inFile.close();
+    constexpr int barWidth = 300;
+    const float fraction = totalFiles > 0 ? std::min(1.0f, static_cast<float>(doneFiles) / static_cast<float>(totalFiles)) : 0.0f;
+    const int fillWidth = static_cast<int>(barWidth * fraction);
 
-    if (j.contains("items") && j["items"].is_array()) {
-        auto &arr = j["items"];
-        arr.erase(std::remove_if(arr.begin(), arr.end(), [&](const nlohmann::json &el) {
-                      return entryName(el) == value;
-                  }),
-                  arr.end());
-    }
+    b.element({
+                  .w = UI::Size::grow(),
+                  .h = UI::Size::grow(),
+                  .childDirection = UI::ChildDir::UpDown,
+                  .childGap = 12,
+                  .hAlign = UI::Align::Center,
+                  .vAlign = UI::Align::Center,
+              },
+              [&] {
+                  b.text({
+                      .translation = "ui.unpack.wait",
+                      .color = {255, 255, 255, 255},
+                      .hAlign = UI::Align::Center,
+                  });
 
-    std::ofstream outFile(filePath);
-    if (!outFile) return;
-    outFile << j.dump(2);
-    outFile.close();
-}
+                  b.element({
+                                .w = UI::Size::fixed(barWidth),
+                                .h = UI::Size::fixed(16),
+                                .style = UI::StyleId::Toggle,
+                            },
+                            [&] {
+                                if (fillWidth > 8) {
+                                    b.element({
+                                        .w = UI::Size::fixed(fillWidth),
+                                        .h = UI::Size::fixed(16),
+                                        .style = UI::StyleId::TogglePressed,
+                                    });
+                                }
+                            });
 
-ProjectFormat UnpackMenu::getUnpackedFormat(const std::string &filePath, const std::string &value) {
-    std::ifstream inFile(filePath);
-    if (!inFile) return ProjectFormat::SB3;
+                  if (totalFiles > 0) {
+                      b.text({
+                          .text = std::to_string(doneFiles) + " / " + std::to_string(totalFiles),
+                          .fontId = 1,
+                          .scale = 0.85f,
+                          .color = {255, 255, 255, 255},
+                          .hAlign = UI::Align::Center,
+                      });
+                  }
+                  b.text({
+                      .translation = "ui.unpack.warning",
+                      .color = {255, 255, 255, 255},
+                      .hAlign = UI::Align::Center,
+                  });
 
-    nlohmann::json j;
-    inFile >> j;
-    inFile.close();
-
-    if (j.contains("items") && j["items"].is_array()) {
-        for (const auto &el : j["items"]) {
-            if (entryName(el) != value) continue;
-            if (el.is_object() && el.contains("format") && el["format"].is_string()) {
-                const std::string &fmt = el["format"].get<std::string>();
-                if (fmt == "sb2") return ProjectFormat::SB2;
-                if (fmt == "sb1" || fmt == "sb") return ProjectFormat::SB1;
-            }
-            return ProjectFormat::SB3;
-        }
-    }
-    return ProjectFormat::SB3;
+                  b.element({
+                                .flags = UI::Flag::Focusable,
+                                .w = UI::Size::fit(),
+                                .h = UI::Size::fit(),
+                                .padding = UI::Padding::axis(24, 10),
+                                .hAlign = UI::Align::Center,
+                                .vAlign = UI::Align::Center,
+                                .style = UI::StyleId::Button,
+                                .onClick = [this] { requestCancel(); },
+                            },
+                            [&] {
+                                b.text({
+                                    .translation = "ui.action.cancel",
+                                    .color = {255, 255, 255, 255},
+                                    .hAlign = UI::Align::Center,
+                                });
+                            });
+              });
 }

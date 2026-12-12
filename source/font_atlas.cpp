@@ -1,10 +1,17 @@
 #include "font_atlas.hpp"
 #include <algorithm>
 #include <cmath>
+#include <filesystem.hpp>
 #include <log.hpp>
 
 #define STB_TRUETYPE_IMPLEMENTATION
 #include <stb_truetype.h>
+
+#if defined(__3DS__) || defined(__NDS__) || defined(VITA) || defined(__PSP__) || defined(__WII__) || defined(__GAMECUBE__) || defined(__XBOX__)
+static constexpr int exactSizeLimit = 0;
+#else
+static constexpr int exactSizeLimit = 64;
+#endif
 
 static constexpr int bucketSteps[] = {12, 16, 20, 24, 32, 40, 50, 64, 80, 100, 128, 160, 200, 256};
 #if defined(__XBOX__) || defined(__PSP__)
@@ -43,6 +50,9 @@ bool FontAtlas::loadFromMemory(std::vector<unsigned char> buffer) {
 int FontAtlas::pickBucket(float requestedPixelSize, int currentBucket) const {
     if (requestedPixelSize < 1.0f) requestedPixelSize = 1.0f;
 
+    if (requestedPixelSize <= static_cast<float>(exactSizeLimit))
+        return std::max(4, static_cast<int>(std::lround(requestedPixelSize)));
+
     if (currentBucket != 0) {
         float lower = currentBucket * 0.70f;
         float upper = currentBucket * 1.50f;
@@ -73,7 +83,7 @@ void FontAtlas::growAndRepackAll(FontGeneration &gen) {
     gen.pixels.assign((size_t)gen.atlasWidth * (size_t)gen.atlasHeight, 0);
 
     stbtt_PackBegin(&gen.packCtx, gen.pixels.data(), gen.atlasWidth, gen.atlasHeight, 0, 1, nullptr);
-    if (gen.pixelSize <= 24) {
+    if (gen.pixelSize <= 24 && gen.pixelSize > exactSizeLimit) {
         stbtt_PackSetOversampling(&gen.packCtx, 2, 2);
     } else {
         stbtt_PackSetOversampling(&gen.packCtx, 1, 1);
@@ -156,7 +166,7 @@ FontGeneration &FontAtlas::ensureGeneration(int bucket, const std::vector<uint32
         gen.pixels.assign((size_t)initialDim * (size_t)initialDim, 0);
 
         stbtt_PackBegin(&gen.packCtx, gen.pixels.data(), initialDim, initialDim, 0, 1, nullptr);
-        if (bucket <= 24) {
+        if (bucket <= 24 && bucket > exactSizeLimit) {
             stbtt_PackSetOversampling(&gen.packCtx, 2, 2);
         } else {
             stbtt_PackSetOversampling(&gen.packCtx, 1, 1);
@@ -229,6 +239,22 @@ void FontManager::tick() {
             it = cache.erase(it);
         }
     }
+}
+
+size_t FontManager::memoryBytes() {
+    size_t bytes = 0;
+    for (const auto &[path, weak] : cache) {
+        if (auto atlas = weak.lock()) bytes += atlas->memoryBytes();
+    }
+    return bytes;
+}
+
+size_t FontManager::gpuBytes() {
+    size_t bytes = 0;
+    for (const auto &[path, weak] : cache) {
+        if (auto atlas = weak.lock()) bytes += atlas->gpuBytes();
+    }
+    return bytes;
 }
 
 void FontManager::cleanup() {

@@ -1,4 +1,5 @@
 #include "nonstd/expected.hpp"
+#include <extension_assets.hpp>
 #define DR_MP3_IMPLEMENTATION
 #define DR_WAV_IMPLEMENTATION
 #define TSF_IMPLEMENTATION
@@ -18,10 +19,10 @@
 #include <cstdlib>
 #include <deque>
 #include <fstream>
-#include <iostream>
 #include <limits>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #if defined(ENABLE_AUDIO) && defined(ENABLE_SOUND_CACHE)
@@ -161,8 +162,40 @@ void SoundStream::commonInit() {
 #endif
 }
 
+bool SoundStream::seekToSeconds(double seconds) {
+#ifdef ENABLE_AUDIO
+    if (seconds <= 0.0 || rate <= 0) return false;
+    const uint64_t frame = static_cast<uint64_t>(seconds * rate);
+    bool ok = false;
+    if (this->type == SoundStreamWAV) {
+        ok = drwav_seek_to_pcm_frame(&this->wav, frame) != 0;
+#if !defined(NO_MP3)
+    } else if (this->type == SoundStreamMP3) {
+        ok = drmp3_seek_to_pcm_frame(&this->mp3, frame) != 0;
+#endif
+#if !defined(NO_VORBIS)
+    } else if (this->type == SoundStreamVorbis) {
+        ok = stb_vorbis_seek(this->vorbis, static_cast<unsigned int>(frame)) != 0;
+#endif
+    }
+    if (ok) framesDecoded = frame;
+    return ok;
+#else
+    (void)seconds;
+    return false;
+#endif
+}
+
+double SoundStream::positionSeconds() const {
+    return rate > 0 ? static_cast<double>(framesDecoded) / rate : 0.0;
+}
+
 void SoundStream::prepareResampler() {
 #ifdef ENABLE_AUDIO
+    if (pendingStartSeconds > 0.0) {
+        seekToSeconds(pendingStartSeconds);
+        pendingStartSeconds = 0.0;
+    }
     if (channels <= 0 || rate <= 0) return;
     // Scratch pitch spans roughly -360..+360, i.e. 1/8x..8x. Pre-size for one audio
     // chunk at the upper bound so vector growth never happens in requestSound().
@@ -266,6 +299,23 @@ nonstd::expected<void, std::string> SoundStream::init(std::string path, bool cac
     this->buffer_size = 0;
 
     bool isSystemAsset = (path.rfind("gfx/", 0) == 0);
+
+    if (!isSystemAsset) {
+        if (const auto *extra = ExtensionAssets::find(path)) {
+            this->buffer_size = extra->size();
+            this->buffer = (unsigned char *)malloc(this->buffer_size);
+            if (!this->buffer) return nonstd::make_unexpected("Out of memory loading sound: " + path);
+            memcpy(this->buffer, extra->data(), this->buffer_size);
+
+            this->name = path;
+            commonInit();
+            if (!loadFromBuffer()) return nonstd::make_unexpected("Failed to load the sound an extension added: " + path);
+            prepareResampler();
+            Mixer::registerStream(path, this);
+            return {};
+        }
+    }
+
     std::string prefix = "";
     bool useProjectBundle = false;
 
@@ -345,8 +395,9 @@ nonstd::expected<void, std::string> SoundStream::init(std::string path, bool cac
     return nonstd::make_unexpected("Audio not enabled.");
 }
 
-SoundStream::SoundStream(std::string path, bool cached, bool on_disk) {
+SoundStream::SoundStream(std::string path, bool cached, bool on_disk, double startSeconds) {
     this->buffer = nullptr;
+    this->pendingStartSeconds = startSeconds;
     auto potentialError = init(path, cached, on_disk);
     if (!potentialError.has_value()) error = potentialError.error();
 }
@@ -457,19 +508,22 @@ SoundStream::~SoundStream() {
 
 int SoundStream::read(float *output, int frames) {
 #ifdef ENABLE_AUDIO
+    int got = 0;
     if (this->type == SoundStreamStream) {
         return this->callback(this, output, frames);
     } else if (this->type == SoundStreamWAV) {
-        return drwav_read_pcm_frames_f32(&this->wav, frames, output);
+        got = static_cast<int>(drwav_read_pcm_frames_f32(&this->wav, frames, output));
 #if !defined(NO_MP3)
     } else if (this->type == SoundStreamMP3) {
-        return drmp3_read_pcm_frames_f32(&this->mp3, frames, output);
+        got = static_cast<int>(drmp3_read_pcm_frames_f32(&this->mp3, frames, output));
 #endif
 #if !defined(NO_VORBIS)
     } else if (this->type == SoundStreamVorbis) {
-        return stb_vorbis_get_samples_float_interleaved(this->vorbis, this->channels, output, frames * this->channels);
+        got = stb_vorbis_get_samples_float_interleaved(this->vorbis, this->channels, output, frames * this->channels);
 #endif
     }
+    if (got > 0) framesDecoded = framesDecoded + static_cast<uint64_t>(got);
+    return got;
 #endif
     return 0;
 }
@@ -487,8 +541,13 @@ bool Mixer::musicInitialized = false;
 std::atomic<bool> Mixer::musicPaused{false};
 
 namespace {
+#if defined(__NDS__) || defined(__3DS__) || defined(__PSP__) || defined(GAMECUBE)
+constexpr size_t MAX_MIXER_STREAMS = 32;
+constexpr int MIX_CHUNK_FRAMES = 512;
+#else
 constexpr size_t MAX_MIXER_STREAMS = 2048;
 constexpr int MIX_CHUNK_FRAMES = 2048;
+#endif
 struct MixerStreamSnapshot {
     SoundStream *stream = nullptr;
     int channels = 0;
@@ -534,13 +593,95 @@ void Mixer::registerStream(const std::string &name, SoundStream *stream) {
 #endif
 }
 
+#if defined(ENABLE_AUDIO) && !defined(NO_MUSIC)
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+namespace {
+uint16_t sf2ReadLe16(const uint8_t *p) {
+    return static_cast<uint16_t>(p[0] | (static_cast<uint16_t>(p[1]) << 8));
+}
+
+uint32_t sf2ReadLe32(const uint8_t *p) {
+    return static_cast<uint32_t>(p[0] | (static_cast<uint32_t>(p[1]) << 8) |
+                                 (static_cast<uint32_t>(p[2]) << 16) | (static_cast<uint32_t>(p[3]) << 24));
+}
+
+void sf2Swap16(uint8_t *p) {
+    std::swap(p[0], p[1]);
+}
+
+void sf2Swap32(uint8_t *p) {
+    std::swap(p[0], p[3]);
+    std::swap(p[1], p[2]);
+}
+
+void convertSf2ChunksBigEndian(uint8_t *buf, size_t pos, size_t end) {
+    while (pos + 8 <= end) {
+        const std::string_view id(reinterpret_cast<const char *>(buf + pos), 4);
+        const uint32_t sz = sf2ReadLe32(buf + pos + 4);
+        if (sz > end - (pos + 8)) return;
+        sf2Swap32(buf + pos + 4);
+
+        const size_t dataPos = pos + 8;
+        const size_t dataEnd = dataPos + sz;
+        if (id == "RIFF" || id == "LIST") {
+            if (sz >= 4) convertSf2ChunksBigEndian(buf, dataPos + 4, dataEnd);
+        } else if (id == "smpl") {
+            for (size_t off = dataPos; off + 2 <= dataEnd; off += 2)
+                sf2Swap16(buf + off);
+        } else if (id == "phdr") {
+            for (size_t off = dataPos; off + 38 <= dataEnd; off += 38) {
+                sf2Swap16(buf + off + 20);
+                sf2Swap16(buf + off + 22);
+                sf2Swap16(buf + off + 24);
+                sf2Swap32(buf + off + 26);
+                sf2Swap32(buf + off + 30);
+                sf2Swap32(buf + off + 34);
+            }
+        } else if (id == "pbag" || id == "ibag") {
+            for (size_t off = dataPos; off + 4 <= dataEnd; off += 4) {
+                sf2Swap16(buf + off);
+                sf2Swap16(buf + off + 2);
+            }
+        } else if (id == "pmod" || id == "imod") {
+            for (size_t off = dataPos; off + 10 <= dataEnd; off += 10) {
+                for (size_t fld = 0; fld < 10; fld += 2)
+                    sf2Swap16(buf + off + fld);
+            }
+        } else if (id == "pgen" || id == "igen") {
+            for (size_t off = dataPos; off + 4 <= dataEnd; off += 4) {
+                const uint16_t oper = sf2ReadLe16(buf + off);
+                sf2Swap16(buf + off);
+                // KeyRange (43) and VelRange (44) are unsigned {lo, hi} bytes rather than 16-bit integers.
+                if (oper != 43 && oper != 44) sf2Swap16(buf + off + 2);
+            }
+        } else if (id == "inst") {
+            for (size_t off = dataPos; off + 22 <= dataEnd; off += 22)
+                sf2Swap16(buf + off + 20);
+        } else if (id == "shdr") {
+            for (size_t off = dataPos; off + 46 <= dataEnd; off += 46) {
+                sf2Swap32(buf + off + 20);
+                sf2Swap32(buf + off + 24);
+                sf2Swap32(buf + off + 28);
+                sf2Swap32(buf + off + 32);
+                sf2Swap32(buf + off + 36);
+                sf2Swap16(buf + off + 42);
+                sf2Swap16(buf + off + 44);
+            }
+        }
+        pos = dataEnd + (sz & 1U);
+    }
+}
+} // namespace
+#endif
+#endif
+
 void Mixer::initMusic() {
 #if defined(ENABLE_AUDIO) && !defined(NO_MUSIC)
     if (Mixer::musicInitialized) return;
 
     std::string prefix = OS::getRomFSLocation();
     std::string path = prefix + "gfx/ingame/scratch.sf2";
-    size_t size;
+    size_t size = 0;
 
 #ifdef USE_BUNDLE
     const auto assets = Bundle::assets();
@@ -564,21 +705,33 @@ void Mixer::initMusic() {
     }
 #else
     std::ifstream ifs(path, std::ios::binary);
-
-    ifs.seekg(0, std::ios::end);
-    size = ifs.tellg();
-    ifs.seekg(0);
-
-    if (ifs.good()) {
-        Mixer::sf2_buffer = malloc(size);
-        ifs.read((char *)Mixer::sf2_buffer, size);
+    if (ifs.is_open()) {
+        ifs.seekg(0, std::ios::end);
+        const std::streampos endPos = ifs.tellg();
+        ifs.seekg(0);
+        if (endPos > 0) {
+            size = static_cast<size_t>(endPos);
+            Mixer::sf2_buffer = malloc(size);
+            if (Mixer::sf2_buffer && !ifs.read(reinterpret_cast<char *>(Mixer::sf2_buffer), size)) {
+                free(Mixer::sf2_buffer);
+                Mixer::sf2_buffer = nullptr;
+            }
+        }
         ifs.close();
+    } else {
+        Log::logWarning("Failed to open SoundFont: " + path);
     }
 #endif
 #endif
 
     if (Mixer::sf2_buffer) {
-        Mixer::hTsf = tsf_load_memory(Mixer::sf2_buffer, size);
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+        convertSf2ChunksBigEndian(reinterpret_cast<uint8_t *>(Mixer::sf2_buffer), 0, size);
+#endif
+        Mixer::hTsf = tsf_load_memory(Mixer::sf2_buffer, static_cast<int>(size));
+        if (!Mixer::hTsf) {
+            Log::logError("Failed to parse SoundFont: " + path);
+        }
     }
 
     if (Mixer::hTsf) {
@@ -741,6 +894,29 @@ void Mixer::drainRetiredStreams() {
 #endif
 }
 
+size_t Mixer::memoryBytes() {
+#ifdef ENABLE_AUDIO
+    std::unordered_set<const unsigned char *> counted;
+    size_t bytes = 0;
+#ifdef SE_SOUND_FILE_CACHE
+    {
+        std::lock_guard<std::mutex> lock(soundFileCacheMutex);
+        for (const auto &[path, entry] : soundFileCache) {
+            if (counted.insert(entry.first.get()).second) bytes += entry.second;
+        }
+    }
+#endif
+    Mixer::mutex.lock();
+    for (const auto &[name, stream] : Mixer::streams) {
+        if (stream && stream->buffer && counted.insert(stream->buffer).second) bytes += stream->buffer_size;
+    }
+    Mixer::mutex.unlock();
+    return bytes;
+#else
+    return 0;
+#endif
+}
+
 void Mixer::cleanupAudio() {
 #ifdef ENABLE_AUDIO
     SoundStream::clearFileCache();
@@ -873,6 +1049,17 @@ void Mixer::setSoundVolume(std::string name, float volume) {
     e->second->config.volume = volume;
     END;
 #endif
+}
+
+double Mixer::getSoundPosition(std::string name) {
+#ifdef ENABLE_AUDIO
+    double seconds = 0.0;
+    FIND({});
+    seconds = e->second->positionSeconds();
+    END;
+    return seconds;
+#endif
+    return 0.0;
 }
 
 float Mixer::getSoundVolume(std::string name) {

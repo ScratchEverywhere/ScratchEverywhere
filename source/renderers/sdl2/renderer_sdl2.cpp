@@ -8,6 +8,7 @@
 #include <image.hpp>
 #include <input.hpp>
 #include <log.hpp>
+#include <menuManager.hpp>
 #include <replay.hpp>
 #include <runtime.hpp>
 #include <string>
@@ -165,12 +166,7 @@ Renderer_SDL2::Renderer_SDL2() {
         window = nullptr;
         return;
     }
-#if defined(WEBOS) || defined(__PSP__)
-    uint32_t sdlFlags = SDL_RENDERER_ACCELERATED;
-#else
-    uint32_t sdlFlags = SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC;
-#endif
-    Sdlrenderer = SDL_CreateRenderer((SDL_Window *)window->getHandle(), -1, sdlFlags);
+    Sdlrenderer = SDL_CreateRenderer((SDL_Window *)window->getHandle(), -1, SDL_RENDERER_ACCELERATED);
     if (Sdlrenderer == nullptr) {
         error = "Could not create renderer: " + std::string(SDL_GetError());
         return;
@@ -475,11 +471,8 @@ void Renderer_SDL2::penDotAccurate(Sprite *sprite) {
 }
 
 void Renderer_SDL2::penStamp(Sprite *sprite) {
-    auto imgFind = Scratch::costumeImages.find(sprite->costumes[sprite->currentCostume].fullName);
-    if (imgFind == Scratch::costumeImages.end()) {
-        Log::logWarning("Invalid Image for Stamp");
-        return;
-    }
+    Image *image = sprite->currentCostumeImage;
+    if (!image) return;
 
     const Costume &costume = sprite->costumes[sprite->currentCostume];
 
@@ -495,8 +488,6 @@ void Renderer_SDL2::penStamp(Sprite *sprite) {
         SDL_SetRenderDrawBlendMode(Sdlrenderer, SDL_BLENDMODE_NONE);
         penVerts.clear();
     }
-
-    Image *image = imgFind->second.get();
 
     const bool isSVG = costume.isSVG;
     Render::calculateRenderPosition(sprite, isSVG);
@@ -617,7 +608,6 @@ void Renderer_SDL2::beginFrame(int screen, int colorR, int colorG, int colorB) {
 
 void Renderer_SDL2::endFrame(bool shouldFlush) {
     SDL_RenderPresent(Sdlrenderer);
-    SDL_Delay(16);
     hasFrameBegan = false;
 }
 
@@ -627,43 +617,58 @@ void Renderer_SDL2::drawBox(int w, int h, int x, int y, uint8_t colorR, uint8_t 
     SDL_RenderFillRect(Sdlrenderer, &rect);
 }
 
-void Renderer_SDL2::drawRoundedBox(int w, int h, int x, int y, int radius, uint8_t colorR, uint8_t colorG, uint8_t colorB, uint8_t colorA) {
-    radius = std::clamp(radius, 0, std::min(w, h) / 2);
-    if (radius <= 0) {
+void Renderer_SDL2::drawRotatedBox(int w, int h, int x, int y, float angleDeg, uint8_t colorR, uint8_t colorG, uint8_t colorB, uint8_t colorA) {
+    if (w <= 0 || h <= 0) return;
+    const float rad = angleDeg * 3.14159265358979f / 180.0f;
+    const float c = std::cos(rad), s = std::sin(rad);
+    const float hw = w / 2.0f, hh = h / 2.0f;
+    const float corners[4][2] = {{-hw, -hh}, {hw, -hh}, {hw, hh}, {-hw, hh}};
+    float px[4], py[4];
+    for (int i = 0; i < 4; ++i) {
+        px[i] = (float)x + corners[i][0] * c - corners[i][1] * s;
+        py[i] = (float)y + corners[i][0] * s + corners[i][1] * c;
+    }
+    const SDL_Color col = {colorR, colorG, colorB, colorA};
+    SDL_Vertex verts[4];
+    for (int i = 0; i < 4; ++i)
+        verts[i] = {{px[i], py[i]}, col, {0.0f, 0.0f}};
+    const int indices[6] = {0, 1, 2, 2, 3, 0};
+    SDL_RenderGeometry(Sdlrenderer, nullptr, verts, 4, indices, 6);
+}
+
+void Renderer_SDL2::drawRoundedBox(int w, int h, int x, int y, const CornerRadii &radii, uint8_t colorR, uint8_t colorG, uint8_t colorB, uint8_t colorA) {
+    if (w <= 0 || h <= 0) return;
+    if (radii.isZero()) {
         drawBox(w, h, x, y, colorR, colorG, colorB, colorA);
         return;
     }
 
+    const auto outline = Render::roundedBoxOutline(w, h, x, y, radii);
+    if (outline.size() < 3) return;
+
     const SDL_Color col = {colorR, colorG, colorB, colorA};
-    const float left = x - w / 2.0f, right = x + w / 2.0f;
-    const float top = y - h / 2.0f, bottom = y + h / 2.0f;
-    const float r = static_cast<float>(radius);
-
-    constexpr int cornerSegments = 4;
-    std::vector<SDL_FPoint> outline;
-    outline.reserve((cornerSegments + 1) * 4);
-
-    auto addArc = [&](float cx, float cy, float startAngle) {
-        for (int i = 0; i <= cornerSegments; ++i) {
-            const float a = startAngle + (static_cast<float>(M_PI) / 2.0f) * (i / static_cast<float>(cornerSegments));
-            outline.push_back({cx + std::cos(a) * r, cy + std::sin(a) * r});
-        }
-    };
-
-    addArc(right - r, top + r, -static_cast<float>(M_PI) / 2.0f);
-    addArc(right - r, bottom - r, 0.0f);
-    addArc(left + r, bottom - r, static_cast<float>(M_PI) / 2.0f);
-    addArc(left + r, top + r, static_cast<float>(M_PI));
-
     std::vector<SDL_Vertex> verts;
     verts.reserve((outline.size() - 2) * 3);
     for (size_t i = 1; i + 1 < outline.size(); ++i) {
-        verts.push_back({outline[0], col, {0.0f, 0.0f}});
-        verts.push_back({outline[i], col, {0.0f, 0.0f}});
-        verts.push_back({outline[i + 1], col, {0.0f, 0.0f}});
+        verts.push_back({{outline[0].x, outline[0].y}, col, {0.0f, 0.0f}});
+        verts.push_back({{outline[i].x, outline[i].y}, col, {0.0f, 0.0f}});
+        verts.push_back({{outline[i + 1].x, outline[i + 1].y}, col, {0.0f, 0.0f}});
     }
 
     SDL_RenderGeometry(Sdlrenderer, nullptr, verts.data(), static_cast<int>(verts.size()), nullptr, 0);
+}
+
+void Renderer_SDL2::setClip(int x, int y, int w, int h) {
+    SDL_Rect clipRect = {
+        x,
+        y,
+        std::max(0, w),
+        std::max(0, h)};
+    SDL_RenderSetClipRect(Sdlrenderer, &clipRect);
+}
+
+void Renderer_SDL2::clearClip() {
+    SDL_RenderSetClipRect(Sdlrenderer, nullptr);
 }
 
 void Renderer_SDL2::renderSprites() {
@@ -672,9 +677,8 @@ void Renderer_SDL2::renderSprites() {
 
     for (auto it = Scratch::sprites.rbegin(); it != Scratch::sprites.rend(); ++it) {
         Sprite *currentSprite = *it;
-        auto imgFind = Scratch::costumeImages.find(currentSprite->costumes[currentSprite->currentCostume].fullName);
-        if (imgFind != Scratch::costumeImages.end()) {
-            Image *image = imgFind->second.get();
+        Image *image = currentSprite->currentCostumeImage;
+        if (image) {
 
             const bool isSVG = currentSprite->costumes[currentSprite->currentCostume].isSVG;
             Render::calculateRenderPosition(currentSprite, isSVG);
@@ -686,6 +690,8 @@ void Renderer_SDL2::renderSprites() {
             params.y = currentSprite->renderInfo.renderY;
             params.rotation = currentSprite->renderInfo.renderRotation;
             params.scale = currentSprite->renderInfo.renderScaleY;
+            params.stretchX = std::abs(currentSprite->stretchX) * 0.01f;
+            params.stretchY = std::abs(currentSprite->stretchY) * 0.01f;
             params.flip = (currentSprite->rotationStyle == currentSprite->LEFT_RIGHT && currentSprite->rotation < 0);
             params.opacity = 1.0f - (std::clamp(currentSprite->ghostEffect, 0.0f, 100.0f) * 0.01f);
             params.brightness = currentSprite->brightnessEffect;
@@ -717,7 +723,7 @@ void Renderer_SDL2::renderSprites() {
     }
 
     drawBlackBars(Sdlrenderer, getWidth(), getHeight());
-    Render::renderMonitors();
+    MenuManager::render();
     Render::renderTouchControls();
 
 #if !defined(PLATFORM_HAS_MOUSE) && !defined(PLATFORM_HAS_TOUCH)

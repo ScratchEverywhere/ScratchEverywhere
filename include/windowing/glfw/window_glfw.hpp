@@ -24,8 +24,12 @@ class SE_EXPORT WindowGLFW : public WindowSE {
     float getPixelDensity() const override;
     void *getHandle() override;
 
+    virtual void setVsync(bool enable) override;
+    virtual bool getVsync() const override;
+
   private:
     GLFWwindow *window = nullptr;
     int width = 0;
     int height = 0;
+    bool vsync = true;
 };

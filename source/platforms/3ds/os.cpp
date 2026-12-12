@@ -1,4 +1,6 @@
 #include <3ds.h>
+#include <array>
+#include <iomanip>
 #include <iostream>
 #include <log.hpp>
 #include <malloc.h>
@@ -6,6 +8,7 @@
 #include <sstream>
 
 extern "C" u32 __stacksize__ = 128 * 1024;
+extern "C" u32 __ctru_linear_heap_size = 20 * 1024 * 1024;
 
 namespace OS {
 bool toExit = false;
@@ -114,4 +117,30 @@ std::string OS::getUsername() {
         username.resize(static_cast<size_t>(length));
         return username;
     }
+}
+
+extern "C" u32 __ctru_heap_size;
+extern "C" u32 __ctru_linear_heap_size;
+bool OS::getMemoryStats(MemoryStats &out) {
+    const u32 heapSize = envGetHeapSize();
+    if (heapSize == 0) return false;
+
+    static bool firstCall = true;
+    if (firstCall) {
+        firstCall = false;
+        if (void *probe = linearAlloc(0x80)) linearFree(probe); // the probe doesn't work until linear mem is allocated
+    }
+    struct mallinfo mi = mallinfo();
+    MemoryStats s;
+    s.totalBytes = heapSize;
+    s.processBytes = static_cast<size_t>(mi.uordblks);
+    s.availableBytes = s.totalBytes > s.processBytes ? s.totalBytes - s.processBytes : 0;
+    const u32 linearSize = envGetLinearHeapSize();
+    if (linearSize != 0) {
+        s.secondaryTotal = linearSize;
+        s.secondaryName = "linear";
+        s.secondaryAvailable = linearSpaceFree();
+    }
+    out = s;
+    return true;
 }

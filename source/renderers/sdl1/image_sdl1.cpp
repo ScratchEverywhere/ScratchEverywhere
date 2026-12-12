@@ -57,7 +57,10 @@ void Image_SDL1::render(ImageRenderParams &params) {
         sourceSurface = formattedSurface;
     }
 
-    SDL_Surface *finalSurface = rotozoomSurfaceXY(sourceSurface, rotation, scale, scale, SMOOTHING_OFF);
+    const double baseX = static_cast<double>(getWidth()) / texture->w;
+    const double baseY = static_cast<double>(getHeight()) / texture->h;
+
+    SDL_Surface *finalSurface = rotozoomSurfaceXY(sourceSurface, rotation, scale * params.stretchX * baseX, scale * params.stretchY * baseY, smoothScaling ? SMOOTHING_ON : SMOOTHING_OFF);
 
     if (params.subrect != nullptr) {
         SDL_FreeSurface(sourceSurface);

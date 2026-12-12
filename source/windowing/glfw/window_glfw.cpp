@@ -14,10 +14,12 @@
 #include <iostream>
 #include <log.hpp>
 #include <math.hpp>
+#include <optional>
 #include <os.hpp>
 #include <renderer.hpp>
 #include <renderers/opengl/renderer_gl.hpp>
 #include <text.hpp>
+#include <utf8.hpp>
 
 static void framebuffer_size_callback(GLFWwindow *window, int width, int height) {
     Render::getGlobalRenderer()->window->resize(width, height);
@@ -31,6 +33,7 @@ static void drop_callback(GLFWwindow *window, int count, const char **paths) {
 #endif
 
 static void scroll_callback(GLFWwindow *window, double xoffset, double yoffset) {
+    Input::mouseScrollPrecise += static_cast<float>(yoffset);
     static double accumulated = 0.0;
     accumulated += yoffset;
     const int ticks = static_cast<int>(accumulated);
@@ -40,8 +43,113 @@ static void scroll_callback(GLFWwindow *window, double xoffset, double yoffset) 
     }
 }
 
+static void appendUtf8(std::string &out, unsigned int cp) {
+    if (cp < 0x80) {
+        out += static_cast<char>(cp);
+    } else if (cp < 0x800) {
+        out += static_cast<char>(0xC0 | (cp >> 6));
+        out += static_cast<char>(0x80 | (cp & 0x3F));
+    } else if (cp < 0x10000) {
+        out += static_cast<char>(0xE0 | (cp >> 12));
+        out += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
+        out += static_cast<char>(0x80 | (cp & 0x3F));
+    } else {
+        out += static_cast<char>(0xF0 | (cp >> 18));
+        out += static_cast<char>(0x80 | ((cp >> 12) & 0x3F));
+        out += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
+        out += static_cast<char>(0x80 | (cp & 0x3F));
+    }
+}
+
+static void char_callback(GLFWwindow *, unsigned int codepoint) {
+    if (!Input::isTextInputActive() || codepoint < 32 || codepoint == 127) return;
+    std::string typed;
+    appendUtf8(typed, codepoint);
+    if (!Input::sendTypedText(typed)) Input::inputText += typed;
+}
+
+static std::optional<TextKey> textKeyFromGLFW(int key) {
+    switch (key) {
+    case GLFW_KEY_LEFT:
+        return TextKey::Left;
+    case GLFW_KEY_RIGHT:
+        return TextKey::Right;
+    case GLFW_KEY_UP:
+        return TextKey::Up;
+    case GLFW_KEY_DOWN:
+        return TextKey::Down;
+    case GLFW_KEY_HOME:
+        return TextKey::Home;
+    case GLFW_KEY_END:
+        return TextKey::End;
+    case GLFW_KEY_BACKSPACE:
+        return TextKey::Backspace;
+    case GLFW_KEY_DELETE:
+        return TextKey::Delete;
+    case GLFW_KEY_ENTER:
+    case GLFW_KEY_KP_ENTER:
+        return TextKey::Enter;
+    case GLFW_KEY_ESCAPE:
+        return TextKey::Escape;
+    case GLFW_KEY_TAB:
+        return TextKey::Tab;
+    case GLFW_KEY_A:
+        return TextKey::A;
+    case GLFW_KEY_C:
+        return TextKey::C;
+    case GLFW_KEY_V:
+        return TextKey::V;
+    case GLFW_KEY_X:
+        return TextKey::X;
+    default:
+        return std::nullopt;
+    }
+}
+
+static void key_callback(GLFWwindow *window, int key, int, int action, int mods) {
+    if (action == GLFW_RELEASE || !Input::isTextInputActive()) return;
+    if (Input::textEditorActive) {
+        if (const std::optional<TextKey> textKey = textKeyFromGLFW(key)) {
+#ifdef __APPLE__
+            const bool shortcut = (mods & GLFW_MOD_SUPER) != 0;
+            const bool word = (mods & GLFW_MOD_ALT) != 0;
+#else
+            const bool shortcut = (mods & GLFW_MOD_CONTROL) != 0;
+            const bool word = shortcut;
+#endif
+            Input::sendTextKey(*textKey, ((mods & GLFW_MOD_SHIFT) ? TextMod::Shift : 0) | (shortcut ? TextMod::Shortcut : 0) | (word ? TextMod::Word : 0));
+        }
+        return;
+    }
+    switch (key) {
+    case GLFW_KEY_ENTER:
+    case GLFW_KEY_KP_ENTER:
+    case GLFW_KEY_ESCAPE:
+        if (action == GLFW_PRESS) Input::endTextInput();
+        break;
+    case GLFW_KEY_BACKSPACE:
+        utf8::eraseLast(Input::inputText, 1);
+        break;
+    case GLFW_KEY_V:
+#ifdef __APPLE__
+        if (mods & GLFW_MOD_SUPER) {
+#else
+        if (mods & GLFW_MOD_CONTROL) {
+#endif
+            if (const char *clip = glfwGetClipboardString(window)) {
+                std::string pasted(clip);
+                pasted.erase(std::remove(pasted.begin(), pasted.end(), '\r'), pasted.end());
+                pasted.erase(std::remove(pasted.begin(), pasted.end(), '\n'), pasted.end());
+                Input::inputText += pasted;
+            }
+        }
+        break;
+    }
+}
+
 WindowGLFW::WindowGLFW(int w, int h, const std::string &title) {
     Input::setGlobalInputDevice(new InputDevice_GLFW);
+    Input::textEventsNative = true;
     if (!glfwInit()) {
         error = "Failed to initialize GLFW";
         return;
@@ -71,8 +179,11 @@ WindowGLFW::WindowGLFW(int w, int h, const std::string &title) {
     }
 
     glfwMakeContextCurrent(window);
+    glfwSwapInterval(vsync ? 1 : 0);
     glfwSetFramebufferSizeCallback(window, framebuffer_size_callback);
     glfwSetScrollCallback(window, scroll_callback);
+    glfwSetCharCallback(window, char_callback);
+    glfwSetKeyCallback(window, key_callback);
 #ifdef SE_FILE_DROP
     glfwSetDropCallback(window, drop_callback);
 #endif
@@ -96,6 +207,8 @@ bool WindowGLFW::shouldClose() {
 }
 
 void WindowGLFW::pollEvents() {
+    Input::mouseScrollDelta = 0;
+    Input::mouseScrollPrecise = 0.0f;
     glfwPollEvents();
 }
 
@@ -125,4 +238,15 @@ float WindowGLFW::getPixelDensity() const {
 
 void *WindowGLFW::getHandle() {
     return window;
+}
+
+void WindowGLFW::setVsync(bool enable) {
+    if (!window) return;
+    glfwMakeContextCurrent(window);
+    glfwSwapInterval(enable ? 1 : 0);
+    vsync = enable;
+}
+
+bool WindowGLFW::getVsync() const {
+    return vsync;
 }

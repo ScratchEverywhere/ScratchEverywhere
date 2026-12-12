@@ -3,22 +3,21 @@
 #include <algorithm>
 #include <audio.hpp>
 #include <input.hpp>
-#include <touch_controls.hpp>
 #include <renderer.hpp>
+#ifdef ENABLE_MENU
+#include <menuManager.hpp>
+#endif
 #include <runtime.hpp>
 #include <string>
+#include <touch_controls.hpp>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 // ToDo: That could be optimized, but it works for now and i want to move on to other stuff
 void BlockExecutor::executeKeyHats() {
     TouchControls::update();
 
-#if defined(__XBOX__) && defined(ENABLE_MENU)
-    const bool paused = Scratch::pauseMenu != nullptr;
-#else
-    constexpr bool paused = false;
-#endif
     for (const auto &key : Input::keyHeldDuration) {
         if (std::find(Input::inputKeys.begin(), Input::inputKeys.end(), key.first) == Input::inputKeys.end()) {
             Input::keyHeldDuration[key.first] = 0;
@@ -29,8 +28,29 @@ void BlockExecutor::executeKeyHats() {
 
     for (const auto &key : Input::inputKeys) {
         if (Input::keyHeldDuration.find(key) == Input::keyHeldDuration.end()) Input::keyHeldDuration[key] = 1;
+    }
 
-        if (paused || key == "any" || Input::keyHeldDuration[key] != 1) continue;
+#ifdef ENABLE_MENU
+    // Consume menu input until release, including keys held while resuming.
+    static std::unordered_set<std::string> menuKeys;
+    for (auto it = menuKeys.begin(); it != menuKeys.end();) {
+        if (std::find(Input::inputKeys.begin(), Input::inputKeys.end(), *it) == Input::inputKeys.end()) {
+            it = menuKeys.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    if (MenuManager::currentMenu == MenuId::PauseMenu) {
+        menuKeys.insert(Input::inputKeys.begin(), Input::inputKeys.end());
+        Input::inputBuffer.clear();
+        Input::codePressedBlockOpcodes.clear();
+    }
+    // The UI reads the same held counters; suppress project dispatch only.
+    if (MenuManager::currentMenu == MenuId::PauseMenu || !menuKeys.empty()) return;
+#endif
+
+    for (const auto &key : Input::inputKeys) {
+        if (key == "any" || Input::keyHeldDuration[key] != 1) continue;
 
         Input::codePressedBlockOpcodes.clear();
         std::string addKey = (key.find(' ') == std::string::npos) ? key : key.substr(0, key.find(' '));
@@ -38,10 +58,6 @@ void BlockExecutor::executeKeyHats() {
         Input::inputBuffer.push_back(addKey);
         if (Input::inputBuffer.size() == 101) Input::inputBuffer.erase(Input::inputBuffer.begin());
     }
-
-    // Menu navigation still needs the held counters above, but must not queue
-    // game scripts (including Makey Makey sequences) for the next game frame.
-    if (paused) return;
 
     for (Sprite *currentSprite : Scratch::sprites) {
         if (!currentSprite->hats["event_whenkeypressed"].empty()) {
@@ -95,21 +111,24 @@ void BlockExecutor::executeWhenGreaterThanHats() {
 }
 
 void BlockExecutor::doSpriteClicking() {
-#if defined(__XBOX__) && defined(ENABLE_MENU)
-    if (Scratch::pauseMenu != nullptr) {
-        Input::mousePointer.heldFrames = 0;
+    // Pointer edges are shared with menu input, even when project clicks stop.
+    if (Input::mousePointer.isPressed) Input::mousePointer.heldFrames++;
+    else Input::mousePointer.heldFrames = 0;
+#ifdef ENABLE_MENU
+    static bool menuPointerHeld = false;
+    if (!Input::mousePointer.isPressed) menuPointerHeld = false;
+    if (MenuManager::currentMenu == MenuId::PauseMenu) menuPointerHeld = Input::mousePointer.isPressed;
+    if (MenuManager::currentMenu == MenuId::PauseMenu || menuPointerHeld) {
         Input::draggingSprite = nullptr;
         return;
     }
 #endif
     if (Input::mousePointer.isPressed) {
-        Input::mousePointer.heldFrames++;
-
         bool blockedByMonitor = false;
 #if !defined(__NDS__) && !defined(__3DS__) && !defined(__OGC__) && !defined(__PSP__)
         if (Input::draggingSprite == nullptr) {
             std::array<int, 2> touchPos = Input::getTouchPosition();
-            blockedByMonitor = Render::isPointOverMonitor(touchPos[0], touchPos[1]);
+            // blockedByMonitor = Render::isPointOverMonitor(touchPos[0], touchPos[1]);
         }
 #endif
 
@@ -140,8 +159,6 @@ void BlockExecutor::doSpriteClicking() {
                 if (hasClicked) break;
             }
         }
-    } else {
-        Input::mousePointer.heldFrames = 0;
     }
 
     // move a dragging sprite

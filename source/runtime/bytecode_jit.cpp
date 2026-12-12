@@ -1,5 +1,9 @@
+#ifdef ENABLE_JS_EXTENSIONS
+#include <jsext/manager.hpp>
+#endif
 #include "bytecode_jit.hpp"
 #include "bytecode_disassembler.hpp"
+#include <fstream>
 
 #ifdef SE_JIT
 
@@ -63,6 +67,9 @@ BytecodeAnalysis *programAnalysisFor(const BytecodeChunk &chunk, std::shared_ptr
         BytecodeProgramAnalysis::Environment environment;
 #ifdef ENABLE_CUSTOM_EXTENSIONS
         environment.customExtensions = !Scratch::extensions.empty();
+#endif
+#ifdef ENABLE_JS_EXTENSIONS
+        environment.customExtensions = environment.customExtensions || jsext::active();
 #endif
         for (const auto &[id, monitor] : Render::monitors) {
             if (monitor.mode == "slider") environment.sliderVariables.insert(id);
@@ -334,6 +341,10 @@ Background &background() {
 
 namespace BytecodeJit {
 
+size_t codeBytes() {
+    return BytecodeJitInternal::liveCodeBytes().load(std::memory_order_relaxed);
+}
+
 bool enabled() {
     static const char *env = std::getenv("SE_JIT");
     const bool requested = env != nullptr ? std::string(env) != "0" : Scratch::useJit;
@@ -353,6 +364,10 @@ void compile(const BytecodeChunk &chunk, const BytecodeLinkTable &link) {
     if (chunk.jitTried) return;
     chunk.jitTried = true;
     if (chunk.instructions.empty()) return;
+    if (const char *dump = std::getenv("SE_DUMP_BC"); dump != nullptr) {
+        static int dumped = 0;
+        std::ofstream(std::string(dump) + "." + std::to_string(dumped++) + ".bc") << BytecodeDisassembler::disassemble(chunk, &link);
+    }
     Timer compileTimer;
 
     std::shared_ptr<void> analysisOwner;

@@ -10,6 +10,7 @@ TextObjectGL2D::TextObjectGL2D(std::string txt, double posX, double posY, std::s
 
 // fixed 4-color (2bpp) palette, index 0 transparent, 1-3 shades of white tinted via glColor()
 void TextObjectGL2D::uploadAtlas(FontGeneration &gen) {
+    gen.gpuBitsPerPixel = 2;
     const int w = gen.atlasWidth;
     const int h = gen.atlasHeight;
 
@@ -62,6 +63,13 @@ void TextObjectGL2D::uploadAtlas(FontGeneration &gen) {
         glDeleteTextures(1, &id);
     };
     gen.dirty = false;
+}
+
+std::vector<float> TextObjectGL2D::getSize() {
+    if (glyphScale <= 0.0f) return {0.0f, 0.0f};
+    const float effectiveScale = std::max(minScale, glyphScale);
+    const float ratio = effectiveScale / glyphScale;
+    return {layoutWidth * ratio, layoutHeight * ratio};
 }
 
 void TextObjectGL2D::render(int xPos, int yPos) {

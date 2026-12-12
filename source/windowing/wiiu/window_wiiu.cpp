@@ -65,3 +65,6 @@ float WindowWiiU::getPixelDensity() const {
 void *WindowWiiU::getHandle() {
     return nullptr;
 }
+
+void WindowWiiU::setVsync(bool enable) {}
+bool WindowWiiU::getVsync() const { return false; }

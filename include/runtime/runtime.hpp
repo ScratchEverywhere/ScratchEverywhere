@@ -2,7 +2,6 @@
 #include "blockExecutor.hpp"
 #include "types.hpp"
 #include <image.hpp>
-#include <nlohmann/json.hpp>
 #include <se_export.hpp>
 #include <set>
 #include <string>
@@ -54,6 +53,14 @@ class SE_EXPORT Scratch {
      */
     static std::pair<bool, bool> stepScratchProject(ScriptThread &monitorDisplayThread);
     static bool startScratchProject();
+#ifdef __EMSCRIPTEN__
+    /**
+     * True while a project is running on WASM. Browsers cannot block in a loop,
+     * so startScratchProject() runs a single step per call and must be called
+     * again on the next frame until this becomes false.
+     */
+    static bool projectStepping;
+#endif
     static void cleanupScratchProject();
 
     static void greenFlagClicked();
@@ -85,6 +92,17 @@ class SE_EXPORT Scratch {
     static bool isColliding(const std::string &collisionType, Sprite *currentSprite, Sprite *targetSprite = nullptr, const std::string &targetName = "");
     static void switchCostume(Sprite *sprite, double costumeIndex);
     static void setDirection(Sprite *sprite, double direction);
+
+    static void setSize(Sprite *sprite, double percent);
+
+    static void setStageSize(int width, int height);
+    static void setFramerate(int fps);
+    static void setHighQualityPen(bool enabled);
+
+    static Sprite *createClone(Sprite *original);
+    static void deleteClone(Sprite *clone);
+
+    static void deleteSprite(Sprite *sprite);
     static void sortSprites();
     static void moveLayer(Sprite *s, int layers);
 
@@ -92,7 +110,11 @@ class SE_EXPORT Scratch {
     static std::set<std::string> failedCostumeImages;
     static void loadCurrentCostumeImage(Sprite *sprite);
     static void flushCostumeImages();
-    static void freeUnusedCostumeImages(const Image *keep = nullptr);
+    static void freeUnusedCostumeImages(const Image *keep = nullptr, bool evictHidden = false);
+    static void reclaimMemory(bool hard);
+
+    static bool releaseProjectArchive();
+    static size_t projectMemoryBytes();
 
     static void createDebugMonitor(const std::string &name, int x, int y);
     static void toggleDebugVars(const bool enabled);
@@ -115,6 +137,7 @@ class SE_EXPORT Scratch {
     static bool shouldStop;
     static bool forceRedraw;
     static bool warpTimer;
+    static bool highQualitySvgs;
 
 #if defined(__NDS__) || defined(GAMECUBE) || defined(__PSP__)
     constexpr static bool bitmapHalfQuality = true;
@@ -126,6 +149,7 @@ class SE_EXPORT Scratch {
     static bool sb3InRam;
     static bool useBytecode;
     static bool useJit;
+    static std::string runtimeOverride;
     static bool bytecodeCacheTooNew;
 
     static double counter;

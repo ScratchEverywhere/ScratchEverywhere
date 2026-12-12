@@ -7,7 +7,9 @@
 #include <fstream>
 #include <log.hpp>
 #include <net/http.hpp>
+#ifndef __EMSCRIPTEN__
 #include <socket.hpp>
+#endif
 #include <sys/stat.h>
 
 static bool workerRunning = false;
@@ -18,7 +20,9 @@ static void N3DS_ProcessQueueThreadedWrapper(void *arg) {
 
 bool DownloadManager::init() {
     if (isInitialized) return true;
+#ifndef __EMSCRIPTEN__
     if (!SE_Socket::init()) return false;
+#endif
     mtx.init();
     isInitialized = true;
     return true;
@@ -27,11 +31,21 @@ bool DownloadManager::init() {
 void DownloadManager::deinit() {
     if (!isInitialized) return;
     join();
+#ifndef __EMSCRIPTEN__
     SE_Socket::deinit();
+#endif
     isInitialized = false;
 }
 
 void DownloadManager::startThread() {
+#ifdef __EMSCRIPTEN__
+    std::vector<std::shared_ptr<DownloadItem>> batch;
+    mtx.lock();
+    batch.swap(pendingDownloads);
+    mtx.unlock();
+    for (const auto &item : batch) performDownload(item);
+    return;
+#endif
     mtx.lock();
     if (workerRunning) {
         mtx.unlock();
@@ -122,7 +136,7 @@ void DownloadManager::processQueueThreaded() {
 }
 
 void DownloadManager::performDownload(std::shared_ptr<DownloadItem> item) {
-    auto finish = [&](bool success, const std::string &error) {
+    auto finish = [item](bool success, const std::string &error) {
         item->success = success;
         item->error = error;
         item->finished = true;
@@ -144,6 +158,38 @@ void DownloadManager::performDownload(std::shared_ptr<DownloadItem> item) {
         }
     }
 
+#ifdef __EMSCRIPTEN__
+    // Browser fetch is asynchronous: start it and finish from the callback so
+    // the main loop is never blocked while the download is in flight.
+    Http::getAsync(item->url, [item, finish](bool ok, const HttpResponse &response, const uint8_t *data, size_t len) {
+        if (!ok) {
+            const std::string error = response.error.empty() ? "Download failed" : response.error;
+            Log::log("DownloadManager: ERROR - " + error);
+            std::remove(item->filepath.c_str());
+            finish(false, error);
+            return;
+        }
+
+        std::ofstream file(item->filepath, std::ios::binary);
+        if (!file.is_open()) {
+            Log::log("DownloadManager: ERROR - cannot open output file: " + item->filepath);
+            finish(false, "Failed to open file for writing");
+            return;
+        }
+        file.write(reinterpret_cast<const char *>(data), (std::streamsize)len);
+        file.close();
+        if (!file) {
+            Log::log("DownloadManager: ERROR - failed to write file: " + item->filepath);
+            std::remove(item->filepath.c_str());
+            finish(false, "Failed to write file");
+            return;
+        }
+
+        Log::log("DownloadManager: download complete (" + item->filepath + ")");
+        finish(true, "");
+    });
+    return;
+#else
     std::ofstream outFile(item->filepath, std::ios::binary);
     if (!outFile.is_open()) {
         Log::log("DownloadManager: ERROR - cannot open output file: " + item->filepath);
@@ -170,6 +216,7 @@ void DownloadManager::performDownload(std::shared_ptr<DownloadItem> item) {
 
     Log::log("DownloadManager: download complete (" + item->filepath + ")");
     finish(true, "");
+#endif
 }
 
 #endif

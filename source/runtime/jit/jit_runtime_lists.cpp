@@ -29,10 +29,15 @@ void LIR_FUNC jitListItem(Context *ctx, const ListOpDescriptor *op) {
         const size_t position = listPosition(ctx->slots[ctx->code->slotValues + op->indexPosition], list->items.size());
         if (position < list->items.size()) source = &list->items[position];
     }
+    ctx->tempHigh = std::max(ctx->tempHigh, op->indexPosition + 1);
+    if (source->isRealNumber()) {
+        ctx->slots[ctx->code->slotValues + op->indexPosition] = source->numberRaw();
+        tempLazy[op->indexPosition] = 1;
+        return;
+    }
     item = *source;
     ctx->slots[ctx->code->slotValues + op->indexPosition] = item.numberRaw();
     tempLazy[op->indexPosition] = 0;
-    ctx->tempHigh = std::max(ctx->tempHigh, op->indexPosition + 1);
 }
 
 void LIR_FUNC jitListReplaceAny(Context *ctx, const ListOpDescriptor *op) {
@@ -69,9 +74,37 @@ void LIR_FUNC jitListItemAny(Context *ctx, const ListOpDescriptor *op) {
     ctx->tempHigh = std::max(ctx->tempHigh, op->indexPosition + 1);
 }
 
+void LIR_FUNC jitResolveListIndex(Context *ctx, const ListOpDescriptor *op) {
+    const List *list = listAt(*ctx->thread, op->list);
+    const Value index = materializeEntry(ctx, op->item, op->itemPosition);
+    double stored = 0.0;
+    if (list != nullptr && !list->items.empty()) {
+        const size_t position = bytecodeResolveListIndex(index, list->items.size());
+        if (position < list->items.size()) stored = static_cast<double>(position + 1);
+    }
+    ctx->slots[ctx->code->slotValues + op->indexPosition] = stored;
+}
+
 void LIR_FUNC jitStoreShadow(Context *ctx, const ShadowDescriptor *shadow) {
-    shadowValues[shadow->variable] = materializeEntry(ctx, shadow->entry, shadow->position);
-    ctx->numericTagged[shadow->variable] = shadowValues[shadow->variable].isDouble() && !shadowValues[shadow->variable].isNaN() ? 1 : 0;
+    const Value *source = nullptr;
+    switch (shadow->entry.kind) {
+    case ValueEntry::Argument:
+        source = peekArgumentInPlace(ctx, shadow->entry);
+        break;
+    case ValueEntry::Constant:
+        source = &ctx->chunk->constants[shadow->entry.constant];
+        break;
+    case ValueEntry::Temp:
+        if (tempLazy[shadow->position] != 1) source = &temps[shadow->position];
+        break;
+    default:
+        break;
+    }
+    if (source != nullptr) shadowValues[shadow->variable] = *source;
+    else shadowValues[shadow->variable] = materializeEntry(ctx, shadow->entry, shadow->position);
+    const Value &stored = shadowValues[shadow->variable];
+    if (stored.isString()) (void)stored.isNumeric();
+    ctx->numericTagged[shadow->variable] = stored.isDouble() && !stored.isNaN() ? 1 : 0;
     ctx->shadowUsed[shadow->variable >> 6] |= uint64_t(1) << (shadow->variable & 63);
 }
 
@@ -84,7 +117,7 @@ void LIR_FUNC jitStoreBoolean(Context *ctx, BytecodeJitLir::Word k, BytecodeJitL
     ctx->numericTagged[k] = 0;
     shadowValues[k] = Value(value != 0);
     ctx->shadowUsed[k >> 6] |= uint64_t(1) << (k & 63);
-    ctx->dirty[k] = 3;
+    ctx->dirty[k] = Dirty::Shadow;
 }
 
 void LIR_FUNC jitSetNaN(Context *ctx, BytecodeJitLir::Word k) {
@@ -92,7 +125,7 @@ void LIR_FUNC jitSetNaN(Context *ctx, BytecodeJitLir::Word k) {
     ctx->numericTagged[k] = 0;
     shadowValues[k] = Value(std::numeric_limits<double>::quiet_NaN());
     ctx->shadowUsed[k >> 6] |= uint64_t(1) << (k & 63);
-    ctx->dirty[k] = 3;
+    ctx->dirty[k] = Dirty::Shadow;
 }
 
 static const Value *entryValue(Context *ctx, const ValueEntry &entry, uint32_t position) {
@@ -101,12 +134,14 @@ static const Value *entryValue(Context *ctx, const ValueEntry &entry, uint32_t p
         return &ctx->chunk->constants[entry.constant];
     case ValueEntry::Temp:
         return tempLazy[position] == 0 ? &temps[position] : nullptr;
+    case ValueEntry::ListItem:
+        return listItemValue(*ctx->thread, entry.constant, ctx->slots[ctx->code->slotValues + position]);
     case ValueEntry::VarValue: {
         const uint32_t k = entry.constant;
         const int64_t kind = ctx->dirty[k];
-        if (kind == 3) return &shadowValues[k];
-        if (kind >= 5) return &ctx->chunk->constants[kind - 5];
-        if (kind != 0) return nullptr;
+        if (kind == Dirty::Shadow) return &shadowValues[k];
+        if (kind >= Dirty::Constant) return &ctx->chunk->constants[kind - Dirty::Constant];
+        if (kind != Dirty::Untouched) return nullptr;
         const Variable *var = variableAt(*ctx->thread, ctx->code->promoted[k]);
         return var != nullptr ? std::get_if<Value>(&var->value) : nullptr;
     }
@@ -136,7 +171,7 @@ static const Value *entryValue(Context *ctx, const ValueEntry &entry, uint32_t p
     }
 }
 
-static bool entryNumber(Context *ctx, const ValueEntry &entry, uint32_t position, double &out) {
+static bool entryNumber(Context *ctx, const ValueEntry &entry, uint32_t position, double &out, const Value **seen = nullptr) {
     switch (entry.kind) {
     case ValueEntry::Number:
         out = ctx->slots[ctx->code->slotValues + position];
@@ -144,11 +179,11 @@ static bool entryNumber(Context *ctx, const ValueEntry &entry, uint32_t position
     case ValueEntry::VarValue: {
         const uint32_t k = entry.constant;
         const int64_t kind = ctx->dirty[k];
-        if (kind == 1 || kind == 2) {
+        if (Dirty::plainNumber(kind)) {
             out = ctx->slots[ctx->code->slotVariables + k];
             return true;
         }
-        if ((kind == 0 || kind == 3) && ctx->numericTagged[k]) {
+        if ((kind == Dirty::Untouched || kind == Dirty::Shadow) && ctx->numericTagged[k]) {
             out = ctx->slots[ctx->code->slotVariables + k];
             return true;
         }
@@ -177,8 +212,11 @@ static bool entryNumber(Context *ctx, const ValueEntry &entry, uint32_t position
     default:
         break;
     }
-    if (const Value *value = entryValue(ctx, entry, position)) return value->plainNumber(out);
-    if (entry.kind == ValueEntry::VarValue && ctx->dirty[entry.constant] == 0) {
+    if (const Value *value = entryValue(ctx, entry, position)) {
+        if (seen != nullptr) *seen = value;
+        return value->plainNumber(out);
+    }
+    if (entry.kind == ValueEntry::VarValue && ctx->dirty[entry.constant] == Dirty::Untouched) {
         const Variable *var = variableAt(*ctx->thread, ctx->code->promoted[entry.constant]);
         if (var != nullptr) {
             if (const double *number = std::get_if<double>(&var->value)) {
@@ -192,14 +230,15 @@ static bool entryNumber(Context *ctx, const ValueEntry &entry, uint32_t position
 
 static const Value &compareOperand(Context *ctx, const ValueEntry &entry, uint32_t position, Value &scratch) {
     if (const Value *stored = entryValue(ctx, entry, position)) return *stored;
-    if (entry.kind == ValueEntry::VarValue && ctx->dirty[entry.constant] == 0 && ctx->numericTagged[entry.constant] != 1) {
+    if (entry.kind == ValueEntry::VarValue && ctx->dirty[entry.constant] == Dirty::Untouched && ctx->numericTagged[entry.constant] != 1) {
         if (const Value *text = untouchedTextValue(ctx, entry.constant)) return *text;
     }
     return peekEntry(ctx, entry, position, scratch);
 }
 
 BytecodeJitLir::Word LIR_FUNC jitCompareValues(Context *ctx, const CompareDescriptor *compare) {
-    if (double x, y; entryNumber(ctx, compare->a, compare->aPosition, x) && entryNumber(ctx, compare->b, compare->bPosition, y) && x == x && y == y) {
+    const Value *seenA = nullptr, *seenB = nullptr;
+    if (double x, y; entryNumber(ctx, compare->a, compare->aPosition, x, &seenA) && entryNumber(ctx, compare->b, compare->bPosition, y, &seenB) && x == x && y == y) {
         switch (compare->kind) {
         case BytecodeCompareKind::Equals:
             return x == y;
@@ -207,6 +246,28 @@ BytecodeJitLir::Word LIR_FUNC jitCompareValues(Context *ctx, const CompareDescri
             return x < y;
         default:
             return x > y;
+        }
+    }
+    if (compare->kind == BytecodeCompareKind::Equals) {
+        const bool textA = compare->a.kind == ValueEntry::VarValue && ctx->dirty[compare->a.constant] == Dirty::String;
+        const bool textB = compare->b.kind == ValueEntry::VarValue && ctx->dirty[compare->b.constant] == Dirty::String;
+        if (textA != textB) {
+            const std::string &text = stringVariables[textA ? compare->a.constant : compare->b.constant];
+            const Value *other = textA ? (seenB != nullptr ? seenB : entryValue(ctx, compare->b, compare->bPosition)) : (seenA != nullptr ? seenA : entryValue(ctx, compare->a, compare->aPosition));
+            if (other != nullptr) {
+                if (other->isString() && other->stringId() == 0) return text.empty();
+                if (other->isDouble() && !other->isNaN() && !text.empty()) {
+                    const unsigned char first = static_cast<unsigned char>(text.front());
+                    const bool letter = (first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z');
+                    if (letter && first != 'i' && first != 'I' && first != 'n' && first != 'N') return false;
+                }
+            }
+        }
+        const Value *pa = seenA != nullptr ? seenA : entryValue(ctx, compare->a, compare->aPosition);
+        const Value *pb = pa == nullptr ? nullptr : seenB != nullptr ? seenB : entryValue(ctx, compare->b, compare->bPosition);
+        if (pb != nullptr) {
+            if (pa->isString() && pb->isString() && compare->memoValid && compare->memoA.stringId() == pa->stringId() && compare->memoB.stringId() == pb->stringId()) return compare->memoResult;
+            return *pa == *pb;
         }
     }
     Value scratchA, scratchB;
@@ -223,12 +284,18 @@ BytecodeJitLir::Word LIR_FUNC jitCompareValues(Context *ctx, const CompareDescri
         }
     };
     if (a.isString() && b.isString()) {
-        if (compare->memoValid && compare->memoA.stringId() == a.stringId() && compare->memoB.stringId() == b.stringId()) return compare->memoResult;
+        if (compare->memoValid && compare->memoA.stringId() == a.stringId() && compare->memoB.stringId() == b.stringId()) {
+            compare->memoMisses = 0;
+            return compare->memoResult;
+        }
         const bool result = compute();
-        compare->memoA = a;
-        compare->memoB = b;
-        compare->memoResult = result;
-        compare->memoValid = true;
+        if (compare->memoMisses < 8) {
+            compare->memoMisses++;
+            compare->memoA = a;
+            compare->memoB = b;
+            compare->memoResult = result;
+            compare->memoValid = true;
+        }
         return result;
     }
     return compute();

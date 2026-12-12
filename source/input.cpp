@@ -1,8 +1,12 @@
 #include "input.hpp"
+#include "menuManager.hpp"
 #include <algorithm>
 #include <cstdlib>
+#include <iterator>
+#include <keyboard.hpp>
 #include <log.hpp>
 #include <renderer.hpp>
+#include <textInputMenu.hpp>
 
 InputDevice *globalInputDevice = nullptr;
 
@@ -18,6 +22,13 @@ std::unordered_set<Block *> Input::codePressedBlockOpcodes;
 Input::Mouse Input::mousePointer;
 Sprite *Input::draggingSprite = nullptr;
 int Input::mouseScrollDelta = 0;
+float Input::mouseScrollPrecise = 0.0f;
+
+std::string Input::inputText = "";
+std::vector<TextEvent> Input::textEvents;
+bool Input::textEventsNative = false;
+bool Input::textEditorActive = false;
+static std::string appClipboard;
 
 int Input::inputViewportX = 0;
 int Input::inputViewportY = 0;
@@ -26,6 +37,41 @@ int Input::inputViewportH = 0;
 
 InputDevice *Input::getGlobalInputDevice() {
     return globalInputDevice;
+}
+
+void Input::setControllerType(ControllerType type) {
+    if (globalInputDevice) globalInputDevice->setControllerType(type);
+}
+
+ControllerType Input::getControllerType() {
+    if (globalInputDevice) return globalInputDevice->getControllerType();
+    return ControllerType::Unknown;
+}
+
+void InputDevice::startTextInput(const std::string &hintText, bool numberKeyboard) { Keyboard::open(MenuManager::builder); }
+
+bool InputDevice::isTextInputActive() { return Keyboard::isOpen(); };
+
+void InputDevice::endTextInput() { Keyboard::close(MenuManager::builder); };
+
+std::string InputDevice::openSoftwareKeyboard(const char *hintText) {
+    MenuManager::unloadMenu(MenuId::TextInputMenu);
+    MenuManager::loadedMenus[MenuId::TextInputMenu] = std::make_unique<TextInputMenu>(std::string(hintText));
+    MenuManager::changeMenu(MenuId::TextInputMenu);
+    TextInputMenu *menu = reinterpret_cast<TextInputMenu *>(MenuManager::loadedMenus[MenuId::TextInputMenu].get());
+
+    while (Render::appShouldRun() && !menu->shouldEnd) {
+        Input::getInput();
+        Render::beginFrame(1, 0, 0, 0);
+        MenuManager::render();
+        Render::endFrame();
+    }
+
+    MenuManager::toUnload = MenuId::TextInputMenu;
+    MenuManager::changeMenu(MenuManager::lastMenu);
+    std::string ret = Input::inputText;
+    Input::inputText.clear();
+    return ret;
 }
 
 void Input::setGlobalInputDevice(InputDevice *device) {
@@ -78,6 +124,19 @@ void Input::getInput() {
     if (globalInputDevice) globalInputDevice->getInput();
 }
 
+void Input::startTextInput(const std::string &hintText, bool numberKeyboard) {
+    if (globalInputDevice) globalInputDevice->startTextInput(hintText, numberKeyboard);
+}
+
+bool Input::isTextInputActive() {
+    if (globalInputDevice) return globalInputDevice->isTextInputActive();
+    return false;
+}
+
+void Input::endTextInput() {
+    if (globalInputDevice) globalInputDevice->endTextInput();
+}
+
 std::string Input::openSoftwareKeyboard(const char *hintText) {
     if (const char *automatic = std::getenv("SE_AUTOANSWER"); automatic != nullptr) return automatic;
     if (globalInputDevice) return globalInputDevice->openSoftwareKeyboard(hintText);
@@ -85,7 +144,32 @@ std::string Input::openSoftwareKeyboard(const char *hintText) {
 }
 
 void Input::setClipboardText(const std::string &text) {
+    appClipboard = text;
     if (globalInputDevice) globalInputDevice->setClipboardText(text);
+}
+
+bool Input::sendTypedText(const std::string &text) {
+    if (!textEditorActive) return false;
+    TextEvent event;
+    event.text = text;
+    textEvents.push_back(std::move(event));
+    return true;
+}
+
+bool Input::sendTextKey(TextKey key, uint8_t mods) {
+    if (!textEditorActive) return false;
+    TextEvent event;
+    event.type = TextEvent::Type::Key;
+    event.key = key;
+    event.mods = mods;
+    textEvents.push_back(std::move(event));
+    return true;
+}
+
+std::string Input::getClipboardText() {
+    std::string system;
+    if (globalInputDevice && globalInputDevice->getClipboardText(system)) return system;
+    return appClipboard;
 }
 
 void Input::setInputViewport(int x, int y, int w, int h) {
@@ -142,26 +226,26 @@ void Input::applyControls(std::string controlsFilePath) {
         std::ifstream file(controlsFilePath);
         if (file.is_open()) {
             Log::log("Loading controls from file: " + controlsFilePath);
-            nlohmann::json controlsJson;
-            file >> controlsJson;
+            const std::string controlsText((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+            const sejson::Doc controlsDoc = sejson::Doc::parse(controlsText);
+            const sejson::Value controlsJson = controlsDoc.root();
 
             // Access the "controls" object specifically
             if (controlsJson.contains("controls")) {
-                const auto &controls = controlsJson["controls"];
+                const sejson::Value controls = controlsJson["controls"];
 
-                for (auto it = controls.begin(); it != controls.end(); ++it) {
-                    const std::string key = it.key();
-                    const auto &value = it.value();
+                for (const auto &[keyView, value] : controls.items()) {
+                    const std::string key(keyView);
 
                     if (key.empty() || value.empty())
                         continue;
 
                     // A key can be bound to several physical inputs.
-                    auto bind = [&key](const nlohmann::json &button) {
+                    auto bind = [&key](const sejson::Value &button) {
                         if (!button.is_string())
                             return;
 
-                        const auto name = button.get<std::string>();
+                        const std::string name = button.get<std::string>();
                         if (name.empty())
                             return;
 

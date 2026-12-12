@@ -7,6 +7,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <extension_assets.hpp>
 #include <log.hpp>
 #include <replay.hpp>
 #include <sb2_bitmap_layers.hpp>
@@ -78,6 +80,13 @@ static bool hasSVGExtension(const std::string &path) {
 #endif
 #if defined(RENDERER_D3D9)
 #include <image_d3d9.hpp>
+#endif
+#if defined(RENDERER_METAL)
+#include <image_metal.hpp>
+#endif
+
+#ifdef RENDERER_XBOX360
+#include <image_xbox360.hpp>
 #endif
 
 #ifdef USE_BUNDLE
@@ -182,6 +191,11 @@ nonstd::expected<std::shared_ptr<Image>, std::string> createImageFromFile(std::s
     Image *rawImg = nullptr;
 
     switch (Render::currentRenderer) {
+#if defined(RENDERER_XBOX360)
+    case Renderers::Xbox360:
+        rawImg = new Image_Xbox360(filePath, fromScratchProject, bitmapHalfQuality, scale);
+        break;
+#endif
 #if defined(RENDERER_SDL1)
     case Renderers::SDL1:
         rawImg = new Image_SDL1(filePath, fromScratchProject, bitmapHalfQuality, scale);
@@ -237,6 +251,11 @@ nonstd::expected<std::shared_ptr<Image>, std::string> createImageFromFile(std::s
         rawImg = new Image_D3D9(filePath, fromScratchProject, bitmapHalfQuality, scale);
         break;
 #endif
+#if defined(RENDERER_METAL)
+    case Renderers::Metal:
+        rawImg = new Image_Metal(filePath, fromScratchProject, bitmapHalfQuality, scale);
+        break;
+#endif
 #if defined(RENDERER_HEADLESS)
     case Renderers::Headless:
         rawImg = new Image_Headless(filePath, fromScratchProject, bitmapHalfQuality, scale);
@@ -282,6 +301,11 @@ nonstd::expected<std::shared_ptr<Image>, std::string> createImageFromZip(std::st
     Image *rawImg = nullptr;
 
     switch (Render::currentRenderer) {
+#if defined(RENDERER_XBOX360)
+    case Renderers::Xbox360:
+        rawImg = new Image_Xbox360(filePath, zip, bitmapHalfQuality, scale);
+        break;
+#endif
 #if defined(RENDERER_SDL1)
     case Renderers::SDL1:
         rawImg = new Image_SDL1(filePath, zip, bitmapHalfQuality, scale);
@@ -337,6 +361,11 @@ nonstd::expected<std::shared_ptr<Image>, std::string> createImageFromZip(std::st
         rawImg = new Image_D3D9(filePath, zip, bitmapHalfQuality, scale);
         break;
 #endif
+#if defined(RENDERER_METAL)
+    case Renderers::Metal:
+        rawImg = new Image_Metal(filePath, zip, bitmapHalfQuality, scale);
+        break;
+#endif
 #if defined(RENDERER_HEADLESS)
     case Renderers::Headless:
         rawImg = new Image_Headless(filePath, zip, bitmapHalfQuality, scale);
@@ -370,9 +399,9 @@ nonstd::expected<std::shared_ptr<Image>, std::string> createImageFromZip(std::st
     return img;
 }
 
-nonstd::expected<std::vector<unsigned char>, std::string> Image::readFileToBuffer(const std::string &filePath, bool fromScratchProject) {
+nonstd::expected<std::vector<unsigned char>, std::string> Image::readFileToBuffer(const std::string &filePath, bool fromScratchProject, bool external) {
 #ifdef USE_BUNDLE
-    if (!Unzip::UnpackedInSD || !fromScratchProject) {
+    if (!external && (!Unzip::UnpackedInSD || !fromScratchProject)) {
         auto archive = fromScratchProject ? Bundle::project() : Bundle::assets();
         auto entry = archive.find(filePath);
         if (!entry) return nonstd::make_unexpected("File not found: " + filePath);
@@ -834,12 +863,23 @@ nonstd::expected<void, std::string> Image::init(std::string filePath, bool fromS
         }
         return OS::getRomFSLocation() + name;
     };
-    filePath = resolvePath(filePath);
+    const std::string projectAssetName = filePath;
+    const size_t prefixLength = std::char_traits<char>::length(EXTERNAL_IMAGE_PREFIX);
+    const bool external = !fromScratchProject && filePath.compare(0, prefixLength, EXTERNAL_IMAGE_PREFIX) == 0;
+    filePath = external ? filePath.substr(prefixLength) : resolvePath(filePath);
 
     const bool isSVG = hasSVGExtension(filePath);
     isSVGImage = isSVG;
 
-    auto buffer = readFileToBuffer(filePath, fromScratchProject);
+    nonstd::expected<std::vector<unsigned char>, std::string> buffer = nonstd::make_unexpected(std::string());
+    if (const auto *extra = fromScratchProject ? ExtensionAssets::find(projectAssetName) : nullptr) {
+        std::vector<unsigned char> copy(extra->size() + 1);
+        std::memcpy(copy.data(), extra->data(), extra->size());
+        copy[extra->size()] = '\0';
+        buffer = std::move(copy);
+    } else {
+        buffer = readFileToBuffer(filePath, fromScratchProject, external);
+    }
     if (!buffer.has_value()) return nonstd::make_unexpected(buffer.error());
     std::vector<unsigned char> textBuffer;
     if (layers) {

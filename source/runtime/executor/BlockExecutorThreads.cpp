@@ -1,3 +1,6 @@
+#ifdef ENABLE_JS_EXTENSIONS
+#include <jsext/manager.hpp>
+#endif
 #include "blockExecutor.hpp"
 #include "bytecode_executor.hpp"
 #include <algorithm>
@@ -6,6 +9,7 @@
 #include <renderer.hpp>
 #include <runtime.hpp>
 #include <speech_manager.hpp>
+#include <unordered_map>
 #include <vector>
 
 uint64_t BlockExecutor::nextThreadId() {
@@ -28,24 +32,40 @@ bool BlockExecutor::isThreadRunning(uint64_t id) {
     return false;
 }
 
-uint64_t BlockExecutor::startHat(Sprite *sprite, Block *hat) {
-    if (BytecodeThread *t = BytecodeExecutor::startThread(sprite, hat, true)) {
+uint64_t BlockExecutor::startHat(Sprite *sprite, Block *hat, bool shouldRestart) {
+    if (BytecodeThread *t = BytecodeExecutor::startThread(sprite, hat, shouldRestart)) {
         return t->id;
     }
-    return BlockExecutor::startThread(sprite, hat)->id;
+    if (ScriptThread *t = BlockExecutor::startThread(sprite, hat, shouldRestart)) {
+        return t->id;
+    }
+    return 0;
 }
 
 std::vector<uint64_t> BlockExecutor::startBroadcastHats(std::string broadcast) {
     broadcast = Math::toLowerCaseJs(broadcast);
 
+    static const std::string receivedOpcode = "event_whenbroadcastreceived";
+    static const std::string optionField = "BROADCAST_OPTION";
+    struct LoweredOption {
+        std::string raw, lower;
+    };
+    static std::unordered_map<const Block *, LoweredOption> loweredOptions;
+
     std::vector<uint64_t> startedThreads;
     for (auto &spr : Scratch::sprites) {
-        if (spr->hats["event_whenbroadcastreceived"].empty()) continue;
-        for (Block *hat : spr->hats["event_whenbroadcastreceived"]) {
-            std::string broadcastOption = Scratch::getFieldValue(*hat, "BROADCAST_OPTION");
-            broadcastOption = Math::toLowerCaseJs(broadcastOption);
-
-            if (broadcastOption == broadcast) startedThreads.push_back(startHat(spr, hat));
+        const auto hatsIt = spr->hats.find(receivedOpcode);
+        if (hatsIt == spr->hats.end() || hatsIt->second.empty()) continue;
+        for (Block *hat : hatsIt->second) {
+            const ParsedField *field = Scratch::getField(*hat, optionField);
+            static const std::string noValue;
+            const std::string &raw = field != nullptr ? field->value : noValue;
+            LoweredOption &option = loweredOptions[hat];
+            if (option.lower.empty() || option.raw != raw) {
+                option.raw = raw;
+                option.lower = Math::toLowerCaseJs(raw);
+            }
+            if (option.lower == broadcast) startedThreads.push_back(startHat(spr, hat));
         }
     }
     return startedThreads;
@@ -81,6 +101,7 @@ ScriptThread *BlockExecutor::startThread(Sprite *sprite, Block *block, bool shou
     newThread->parentThread = nullptr;
     newThread->finished = false;
     newThread->id = nextThreadId();
+    newThread->originId = newThread->id;
     newThread->sprite = sprite;
 
     if (restartThreadIndex == -1) {
@@ -153,6 +174,9 @@ void BlockExecutor::removeDeletedSprites() {
                                SpeechManager *speechManager = Render::getSpeechManager();
                                if (speechManager) speechManager->clearSpeech(s);
                                sortSprites = true;
+#ifdef ENABLE_JS_EXTENSIONS
+                               jsext::emitTargetRemoved(s);
+#endif
                                delete s;
                                return true;
                            }

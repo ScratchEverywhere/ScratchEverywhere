@@ -110,7 +110,7 @@ void Emitter::findRegions() {
                 hotCalls++;
                 break;
             case BytecodeOp::MathOp:
-                if (instr.b != static_cast<uint32_t>(BytecodeMathOp::Abs) && instr.b != static_cast<uint32_t>(BytecodeMathOp::Floor) && instr.b != static_cast<uint32_t>(BytecodeMathOp::Ceiling)) hotCalls++;
+                if (!(lir::hasSqrt && instr.b == static_cast<uint32_t>(BytecodeMathOp::Sqrt)) && instr.b != static_cast<uint32_t>(BytecodeMathOp::Abs) && instr.b != static_cast<uint32_t>(BytecodeMathOp::Floor) && instr.b != static_cast<uint32_t>(BytecodeMathOp::Ceiling) && instr.b != static_cast<uint32_t>(BytecodeMathOp::NanToZero)) hotCalls++;
                 break;
             case BytecodeOp::CallNative:
             case BytecodeOp::CallNativeNumber:

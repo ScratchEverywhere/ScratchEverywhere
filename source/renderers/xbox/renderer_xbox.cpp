@@ -15,6 +15,7 @@
 #include <input.hpp>
 #include <log.hpp>
 #include <math.hpp>
+#include <menuManager.hpp>
 #include <os.hpp>
 #include <runtime.hpp>
 #include <string>
@@ -1775,45 +1776,57 @@ void Renderer_Xbox::drawBox(int w, int h, int x, int y, uint8_t colorR, uint8_t 
     drawColorTriangles(verts, 6);
 }
 
-void Renderer_Xbox::drawRoundedBox(int w, int h, int x, int y, int radius, uint8_t colorR, uint8_t colorG, uint8_t colorB, uint8_t colorA) {
-    radius = std::clamp(radius, 0, std::min(w, h) / 2);
-    if (radius <= 0) {
+void Renderer_Xbox::drawRotatedBox(int w, int h, int x, int y, float angleDeg, uint8_t colorR, uint8_t colorG, uint8_t colorB, uint8_t colorA) {
+    if (w <= 0 || h <= 0) return;
+    ensureMainTarget();
+
+    const float rad = angleDeg * 3.14159265358979f / 180.0f;
+    const float c = std::cos(rad), s = std::sin(rad);
+    const float hw = w / 2.0f, hh = h / 2.0f;
+    const float corners[4][2] = {{-hw, -hh}, {hw, -hh}, {hw, hh}, {-hw, hh}};
+    NV2AVertex p[4];
+    for (int i = 0; i < 4; ++i) {
+        p[i] = {{static_cast<float>(x) + corners[i][0] * c - corners[i][1] * s, static_cast<float>(y) + corners[i][0] * s + corners[i][1] * c},
+                {colorR, colorG, colorB, colorA},
+                {0.0f, 0.0f}};
+    }
+    NV2AVertex verts[6] = {p[0], p[1], p[2], p[0], p[2], p[3]};
+
+    setBlendMode(colorA < 255 ? NV2ABlendMode::Blend : NV2ABlendMode::None);
+    drawColorTriangles(verts, 6);
+}
+
+void Renderer_Xbox::drawRoundedBox(int w, int h, int x, int y, const CornerRadii &radii, uint8_t colorR, uint8_t colorG, uint8_t colorB, uint8_t colorA) {
+    if (w <= 0 || h <= 0) return;
+    if (radii.isZero()) {
         drawBox(w, h, x, y, colorR, colorG, colorB, colorA);
         return;
     }
 
     ensureMainTarget();
 
-    const float left = x - w / 2.0f, right = x + w / 2.0f;
-    const float top = y - h / 2.0f, bottom = y + h / 2.0f;
-    const float r = static_cast<float>(radius);
-
-    constexpr int cornerSegments = 4;
-    std::vector<std::pair<float, float>> outline;
-    outline.reserve((cornerSegments + 1) * 4);
-
-    auto addArc = [&](float cx, float cy, float startAngle) {
-        for (int i = 0; i <= cornerSegments; ++i) {
-            float a = startAngle + (static_cast<float>(M_PI) / 2.0f) * (i / static_cast<float>(cornerSegments));
-            outline.push_back({cx + std::cos(a) * r, cy + std::sin(a) * r});
-        }
-    };
-
-    addArc(right - r, top + r, -static_cast<float>(M_PI) / 2.0f);
-    addArc(right - r, bottom - r, 0.0f);
-    addArc(left + r, bottom - r, static_cast<float>(M_PI) / 2.0f);
-    addArc(left + r, top + r, static_cast<float>(M_PI));
+    const auto outline = Render::roundedBoxOutline(w, h, x, y, radii);
+    if (outline.size() < 3) return;
 
     std::vector<NV2AVertex> verts;
     verts.reserve((outline.size() - 2) * 3);
     for (size_t i = 1; i + 1 < outline.size(); ++i) {
-        verts.push_back({{outline[0].first, outline[0].second}, {colorR, colorG, colorB, colorA}, {0.0f, 0.0f}});
-        verts.push_back({{outline[i].first, outline[i].second}, {colorR, colorG, colorB, colorA}, {0.0f, 0.0f}});
-        verts.push_back({{outline[i + 1].first, outline[i + 1].second}, {colorR, colorG, colorB, colorA}, {0.0f, 0.0f}});
+        verts.push_back({{outline[0].x, outline[0].y}, {colorR, colorG, colorB, colorA}, {0.0f, 0.0f}});
+        verts.push_back({{outline[i].x, outline[i].y}, {colorR, colorG, colorB, colorA}, {0.0f, 0.0f}});
+        verts.push_back({{outline[i + 1].x, outline[i + 1].y}, {colorR, colorG, colorB, colorA}, {0.0f, 0.0f}});
     }
 
     setBlendMode(colorA < 255 ? NV2ABlendMode::Blend : NV2ABlendMode::None);
     drawColorTriangles(verts.data(), verts.size());
+}
+
+// TODO: should probably delete duplicate scissor() funcs
+void Renderer_Xbox::setClip(int x, int y, int w, int h) {
+    setScissor(x, y, w, h);
+}
+
+void Renderer_Xbox::clearClip() {
+    clearScissor();
 }
 
 void Renderer_Xbox::penMoveFast(double x1, double y1, double x2, double y2, Sprite *sprite) {
@@ -2162,6 +2175,8 @@ void Renderer_Xbox::renderSprites() {
             params.y = currentSprite->renderInfo.renderY;
             params.rotation = currentSprite->renderInfo.renderRotation;
             params.scale = currentSprite->renderInfo.renderScaleY;
+            params.stretchX = std::abs(currentSprite->stretchX) * 0.01f;
+            params.stretchY = std::abs(currentSprite->stretchY) * 0.01f;
             params.flip = (currentSprite->rotationStyle == currentSprite->LEFT_RIGHT && currentSprite->rotation < 0);
             params.opacity = 1.0f - (std::clamp(currentSprite->ghostEffect, 0.0f, 100.0f) * 0.01f);
             params.brightness = currentSprite->brightnessEffect;
@@ -2185,7 +2200,7 @@ void Renderer_Xbox::renderSprites() {
     clearScissor();
 
     drawBlackBarsNV2A(this, getWidth(), getHeight());
-    Render::renderMonitors();
+    MenuManager::render();
 
 #if !defined(PLATFORM_HAS_MOUSE) && !defined(PLATFORM_HAS_TOUCH)
     if (Input::mousePointer.isMoving) {

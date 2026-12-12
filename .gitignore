@@ -61,6 +61,7 @@ main.code-workspace
 *.nro
 *.nso
 *.elf
+*.xex
 *.oelf
 *.smdh
 *.cia
@@ -144,3 +145,6 @@ perf.data*
 # Replay Recordings
 *.rec.json
 *.recording.json
+
+# Exported console distributions are build outputs.
+dist-*/

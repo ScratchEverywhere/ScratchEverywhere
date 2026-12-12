@@ -14,6 +14,11 @@ struct SE_EXPORT HttpOptions {
     int maxRedirects = 5;
     std::string userAgent = std::string("ScratchEverywhere/") + SE_VERSION_STRING;
     std::vector<std::pair<std::string, std::string>> headers;
+
+    std::string method = "GET";
+    std::string body;
+
+    bool acceptErrorStatus = false;
 };
 
 struct SE_EXPORT HttpResponse {
@@ -25,7 +30,17 @@ struct SE_EXPORT HttpResponse {
 
 using HttpSink = std::function<bool(const uint8_t *data, size_t len)>;
 
+// Called once when an asynchronous request finishes. `data` is only valid during the call.
+using HttpAsyncCallback = std::function<void(bool ok, const HttpResponse &response, const uint8_t *data, size_t len)>;
+
 namespace Http {
+
+/**
+ * Starts a GET request and returns without waiting for it to finish.
+ * On WASM this is non-blocking (browser fetch); on other platforms it
+ * performs the request synchronously and invokes the callback before returning.
+ */
+SE_EXPORT void getAsync(const std::string &url, HttpAsyncCallback callback, const HttpOptions &options = {});
 
 SE_EXPORT bool get(const std::string &url, const HttpSink &sink, HttpResponse &response, const HttpOptions &options = {});
 

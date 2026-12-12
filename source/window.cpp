@@ -4,6 +4,9 @@
 #include "log.hpp"
 #include "renderer.hpp"
 #include "window.hpp"
+#ifdef WINDOWING_XBOX360
+#include <window_xbox360.hpp>
+#endif
 #ifdef WINDOWING_SDL3
 #include <window_sdl3.hpp>
 #endif
@@ -37,12 +40,15 @@
 #ifdef WINDOWING_WIN32
 #include <window_win32.hpp>
 #endif
+#ifdef WINDOWING_COCOA
+#include <window_cocoa.hpp>
+#endif
 #ifdef WINDOWING_FLATLAND
 #include <window_flatland.hpp>
 #endif
 
 WindowingBackends WindowSE::currentWindowingBackend = WindowingBackends::Headless;
-int WindowSE::msaaSamples = 0;
+int WindowSE::msaaSamples = 4;
 
 WindowSE *createWindow(int width, int height, const std::string &title, WindowingBackends backend) {
     WindowingBackends b;
@@ -82,6 +88,9 @@ WindowSE *createWindow(int width, int height, const std::string &title, Windowin
         case Renderers::SDL3:
             b = WindowingBackends::SDL1;
             break;
+        case Renderers::Xbox360:
+            b = WindowingBackends::Xbox360;
+            break;
         case Renderers::Xbox:
             b = WindowingBackends::Xbox;
             break;
@@ -103,6 +112,9 @@ WindowSE *createWindow(int width, int height, const std::string &title, Windowin
         case Renderers::D3D9:
         case Renderers::GDI:
             b = WindowingBackends::Win32;
+            break;
+        case Renderers::Metal:
+            b = WindowingBackends::Cocoa;
             break;
         case Renderers::OpenGL:
         case Renderers::OpenGLCore:
@@ -131,6 +143,10 @@ WindowSE *createWindow(int width, int height, const std::string &title, Windowin
             b = WindowingBackends::SDL1;
             break;
 #endif
+#ifdef WINDOWING_COCOA
+            b = WindowingBackends::Cocoa;
+            break;
+#endif
             b = WindowingBackends::Headless;
             break;
         default: {
@@ -154,6 +170,13 @@ WindowSE *createWindow(int width, int height, const std::string &title, Windowin
         WindowSE::currentWindowingBackend = WindowingBackends::SDL2;
         window = new WindowSDL2(width, height, title);
         break;
+#endif
+        break;
+    }
+    case WindowingBackends::Xbox360: {
+#ifdef WINDOWING_XBOX360
+        WindowSE::currentWindowingBackend = WindowingBackends::Xbox360;
+        window = new WindowXbox360(width, height, title);
 #endif
         break;
     }
@@ -213,6 +236,14 @@ WindowSE *createWindow(int width, int height, const std::string &title, Windowin
 #endif
         break;
     }
+    case WindowingBackends::Cocoa: {
+#ifdef WINDOWING_COCOA
+        WindowSE::currentWindowingBackend = WindowingBackends::Cocoa;
+        window = new WindowCocoa(width, height, title);
+        break;
+#endif
+        break;
+    }
     case WindowingBackends::Libretro: {
 #ifdef WINDOWING_LIBRETRO
         WindowSE::currentWindowingBackend = WindowingBackends::Libretro;
@@ -247,12 +278,12 @@ WindowSE *createWindow(int width, int height, const std::string &title, Windowin
     return window;
 }
 
-const std::vector<WindowingBackendInfo> WindowSE::getAvailableWindowingBackends() {
-    std::vector<WindowingBackendInfo> windowingBackends;
+const std::vector<std::string> WindowSE::getAvailableWindowingBackends() {
+    std::vector<std::string> windowingBackends;
 
     auto add = [&](WindowingBackends w) {
         uint8_t id = static_cast<uint8_t>(w);
-        windowingBackends.push_back({id, WindowingBackendNames[id]});
+        windowingBackends.push_back(WindowingBackendNames[id]);
     };
 
 #ifdef WINDOWING_SDL3
@@ -282,6 +313,9 @@ const std::vector<WindowingBackendInfo> WindowSE::getAvailableWindowingBackends(
 #ifdef WINDOWING_WIN32
     add(WindowingBackends::Win32);
 #endif
+#ifdef WINDOWING_COCOA
+    add(WindowingBackends::Cocoa);
+#endif
 #ifdef WINDOWING_LIBRETRO
     add(WindowingBackends::Libretro);
 #endif
@@ -292,5 +326,8 @@ const std::vector<WindowingBackendInfo> WindowSE::getAvailableWindowingBackends(
     add(WindowingBackends::Flatland);
 #endif
 
+#ifdef WINDOWING_XBOX360
+    add(WindowingBackends::Xbox360);
+#endif
     return windowingBackends;
 }

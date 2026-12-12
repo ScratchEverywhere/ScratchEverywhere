@@ -1,10 +1,15 @@
 #pragma once
+#include <cmath>
 #include <cstdint>
 #include <memory>
 #include <nonstd/expected.hpp>
 #include <ryu/d2s.h>
 #include <se_export.hpp>
 #include <string>
+#include <vector>
+#ifdef __PSP__
+#include <pspmath.h>
+#endif
 #ifndef M_PI
 #define M_PI 3.1415926535897932
 #endif
@@ -41,6 +46,15 @@ SE_EXPORT int16_t radiansToAngle16(float radians);
 SE_EXPORT std::string generateRandomString(int length);
 
 SE_EXPORT std::string removeQuotations(std::string value);
+
+inline void sinCos(float radians, float &s, float &c) {
+#ifdef __PSP__
+    vfpu_sincos(radians, &s, &c);
+#else
+    s = std::sin(radians);
+    c = std::cos(radians);
+#endif
+}
 
 #if defined(__XBOX__)
 constexpr uint32_t fnv1a_hash(const char *str, size_t len) {

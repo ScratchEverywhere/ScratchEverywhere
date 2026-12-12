@@ -1,11 +1,13 @@
 #include "translation.hpp"
 #include "os.hpp"
+#include <se_json.hpp>
 #include "settings.hpp"
+#include <time.hpp>
 #include <algorithm>
 #include <fstream>
 #include <map>
-#include <nlohmann/json.hpp>
 #include <random>
+#include <seasonal.hpp>
 #include <sstream>
 
 #ifdef USE_BUNDLE
@@ -14,7 +16,7 @@
 
 static constexpr const char *defaultLanguage = "en_us";
 
-static std::vector<nlohmann::json> translationChain;
+static std::vector<sejson::Doc> translationChain;
 static std::vector<std::string> splashTexts;
 static TranslationManager::LanguageInfo loadedLanguage;
 
@@ -44,10 +46,11 @@ const std::vector<TranslationManager::LanguageInfo> TranslationManager::getLangu
 
     std::string text;
     if (!readAsset(OS::getRomFSLocation() + "gfx/translations/languages.json", text)) return ret;
-    nlohmann::json json = nlohmann::json::parse(text, nullptr, false);
-    if (!json.is_object()) return ret;
+    const sejson::Doc doc = sejson::Doc::parse(text);
+    if (!doc.root().is_object()) return ret;
 
-    for (const auto &[key, value] : json.items()) {
+    for (const auto &[keyView, value] : doc.root().items()) {
+        const std::string key(keyView);
         LanguageInfo info{static_cast<unsigned int>(ret.size()), key, key, {}};
         if (value.is_string()) {
             info.name = value.get<std::string>();
@@ -99,8 +102,8 @@ void TranslationManager::loadLanguage(std::string language) {
         std::string text;
 
         if (readAsset(base + ".json", text)) {
-            nlohmann::json json = nlohmann::json::parse(text, nullptr, false);
-            if (json.is_object()) translationChain.push_back(std::move(json));
+            sejson::Doc doc = sejson::Doc::parse(text);
+            if (doc.root().is_object()) translationChain.push_back(std::move(doc));
         }
 
         if (splashTexts.empty() && readAsset(base + ".splashes.txt", text)) {
@@ -115,11 +118,8 @@ void TranslationManager::loadLanguage(std::string language) {
 
 const std::string TranslationManager::getTranslation(const std::string &translationKey) {
     for (const auto &keys : translationChain) {
-        auto it = keys.find(translationKey);
-        if (it != keys.end() && it->is_string()) {
-            const std::string str = it->get<std::string>();
-            if (!str.empty()) return str;
-        }
+        const sejson::Value v = keys.root()[translationKey];
+        if (v.is_string() && !v.str().empty()) return std::string(v.str());
     }
     return translationKey;
 }
@@ -131,10 +131,14 @@ const std::string TranslationManager::getSplashText() {
         return fallback;
     }
 
-    static std::mt19937 rng(static_cast<unsigned int>(std::time(nullptr)));
+    static std::mt19937 rng(static_cast<unsigned int>(TimeSE::getUnixSeconds()));
     std::uniform_int_distribution<size_t> dist(0, splashTexts.size() - 1);
 
     std::string splash = splashTexts[dist(rng)];
+
+    if (Seasonal::isChristmas() && std::uniform_int_distribution<int>(0, 9)(rng) == 0) {
+        splash = getTranslation("splash.christmas");
+    }
 
     // Replace {PlatformName} and {UserName} placeholders with actual values
     const std::string platformPlaceholder = "{PlatformName}";
@@ -142,7 +146,7 @@ const std::string TranslationManager::getSplashText() {
 
     const std::string usernamePlaceholder = "{UserName}";
     std::string username = OS::getUsername();
-    nlohmann::json json = SettingsManager::getConfigSettings();
+    sejson::Mut json = SettingsManager::getConfigSettings();
     if (json.contains("EnableUsername") && json["EnableUsername"].is_boolean() && json["EnableUsername"].get<bool>()) {
         if (json.contains("Username") && json["Username"].is_string()) {
             std::string customUsername = json["Username"].get<std::string>();

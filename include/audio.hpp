@@ -1,4 +1,5 @@
 #pragma once
+#include <optional>
 #include <se_export.hpp>
 #include <types.hpp>
 
@@ -7,10 +8,12 @@
 enum class SE_EXPORT AudioBackends : uint8_t {
     Libpulse,
     WinMM,
+    CoreAudio,
     N3DS,
     NDS,
     WiiU,
     XboxAudio,
+    Xbox360,
     SDL3,
     SDL2,
     SDL1,
@@ -24,10 +27,12 @@ enum class SE_EXPORT AudioBackends : uint8_t {
 constexpr std::array AudioBackendNames = {
     "Libpulse",
     "Windows Native (WinMM)",
+    "CoreAudio",
     "3DS",
     "NDS",
     "Wii U",
     "Xbox",
+    "Xbox 360",
     "SDL3",
     "SDL2",
     "SDL1",
@@ -52,6 +57,8 @@ class SE_EXPORT SoundDevice {
     std::optional<std::string> error;
 
     virtual int getLoudness() { return -1; }
+
+    virtual size_t secondaryMemoryBytes() const { return 0; }
 };
 
 extern SoundDevice *globalSoundDevice;
@@ -60,7 +67,7 @@ class SE_EXPORT SoundPlayer {
   public:
     static AudioBackends currentSoundBackend;
 
-    static const std::vector<AudioBackendInfo> getAvailableAudioBackends();
+    static const std::vector<std::string> getAvailableAudioBackends();
 
     // TODO: remove and use SoundDevice exclusively
     static bool init();

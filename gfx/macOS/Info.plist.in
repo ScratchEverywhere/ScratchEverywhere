@@ -71,6 +71,8 @@
         <string>Alternate</string>
       </dict>
     </array>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Projects can read the microphone loudness with the Sensing blocks.</string>
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSSupportsAutomaticGraphicsSwitching</key>

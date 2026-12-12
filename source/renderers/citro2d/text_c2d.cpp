@@ -9,6 +9,7 @@ TextObjectC2D::TextObjectC2D(std::string txt, double posX, double posY, std::str
 }
 
 void TextObjectC2D::uploadAtlas(FontGeneration &gen) {
+    gen.gpuBitsPerPixel = 8;
     if (gen.atlasWidth > 1024 || gen.atlasHeight > 1024) {
         Log::logError("[C2D Text] Font atlas exceeds the 3DS's max texture size; some glyphs won't render.");
         gen.dirty = false;
@@ -73,8 +74,9 @@ void TextObjectC2D::render(int xPos, int yPos) {
 
     const float lineHeight = (gen.ascent - gen.descent + gen.lineGap) * glyphScale;
 
+    C2D_Fade((u32)color | 0xFF000000u);
     C2D_ImageTint tint;
-    C2D_PlainImageTint(&tint, (u32)color, 1.0f);
+    C2D_PlainImageTint(&tint, C2D_Color32(0, 0, 0, 255), 0.0f);
 
     for (size_t li = 0; li < layoutLines.size(); ++li) {
         const auto &glyphs = layoutLines[li];
@@ -104,4 +106,5 @@ void TextObjectC2D::render(int xPos, int yPos) {
                             destW / subtex.width, destH / subtex.height);
         }
     }
+    C2D_Fade(0);
 }

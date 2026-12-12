@@ -20,3 +20,5 @@ int WindowFlatland::getWidth() const { return 0; }
 int WindowFlatland::getHeight() const { return 0; }
 float WindowFlatland::getPixelDensity() const { return 1.0f; }
 void *WindowFlatland::getHandle() { return nullptr; }
+void WindowFlatland::setVsync(bool enable) {}
+bool WindowFlatland::getVsync() const { return false; }

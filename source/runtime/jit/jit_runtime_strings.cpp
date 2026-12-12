@@ -83,14 +83,23 @@ bool stringVariableIsAscii(uint32_t k) {
 
 const std::string &stringOfVariable(Context *ctx, uint32_t k, uint32_t position) {
     const int64_t kind = ctx->dirty[k];
-    if (kind == 4) return stringVariables[k];
-    if (kind == 0) {
+    if (kind == Dirty::String) return stringVariables[k];
+    if (kind == Dirty::Untouched) {
         const Variable *var = variableAt(*ctx->thread, ctx->code->promoted[k]);
         if (var != nullptr) {
             if (const auto *text = std::get_if<std::shared_ptr<const std::string>>(&var->value)) return **text;
         }
     }
     setString(ctx, position, readVariableString(ctx, k));
+    return strs[position];
+}
+
+__attribute__((noinline)) const std::string &stringOfValueRef(Context *ctx, const StrEntry &entry, uint32_t position) {
+    ValueEntry value;
+    value.kind = static_cast<ValueEntry::Kind>(entry.valueKind);
+    value.constant = entry.constant;
+    Value scratch;
+    setString(ctx, position, peekEntry(ctx, value, entry.valuePosition, scratch).asString());
     return strs[position];
 }
 
@@ -102,6 +111,8 @@ const std::string &stringOf(Context *ctx, const StrEntry &entry, uint32_t positi
         return strs[position];
     case StrEntry::Variable:
         return stringOfVariable(ctx, entry.constant, position);
+    case StrEntry::ValueRef:
+        return stringOfValueRef(ctx, entry, position);
     default:
         return ctx->thread->stringStack[ctx->stringBase + position];
     }
@@ -111,17 +122,17 @@ std::string readVariableString(Context *ctx, uint32_t k) {
     const Code &code = *ctx->code;
     const int64_t kind = ctx->dirty[k];
     switch (kind) {
-    case 0:
+    case Dirty::Untouched:
         return BlockExecutor::getVariableValueAs<std::string>(variableAt(*ctx->thread, code.promoted[k]));
-    case 1:
-    case 2:
+    case Dirty::RawNumber:
+    case Dirty::ValueNumber:
         return Math::toString(ctx->slots[code.slotVariables + k]);
-    case 3:
+    case Dirty::Shadow:
         return shadowValues[k].asString();
-    case 4:
+    case Dirty::String:
         return stringVariables[k];
     default:
-        return ctx->chunk->constants[kind - 5].asString();
+        return ctx->chunk->constants[kind - Dirty::Constant].asString();
     }
 }
 
@@ -133,14 +144,16 @@ void setString(Context *ctx, uint32_t position, std::string &&value) {
 void setStringVariable(Context *ctx, uint32_t k, std::string &&value) {
     stringVariables[k] = std::move(value);
     stringAscii[k] = -1;
+    stringNumberValid[k] = 0;
     refreshStringChar(k);
     ctx->stringVariableUsed[k >> 6] |= uint64_t(1) << (k & 63);
-    ctx->dirty[k] = 4;
+    ctx->dirty[k] = Dirty::String;
 }
 
 void LIR_FUNC jitEnsureStringNumber(Context *ctx, BytecodeJitLir::Word k) {
     const double number = Conversions::stringToNumber(stringVariables[k]);
     ctx->slots[ctx->code->slotVariables + k] = number == number ? number : 0.0;
+    stringNumberValid[k] = 1;
 }
 
 void LIR_FUNC jitStringCompare(Context *ctx, const StringOp *op) {
@@ -172,11 +185,12 @@ void LIR_FUNC jitStringCompare(Context *ctx, const StringOp *op) {
 
 void LIR_FUNC jitStringAppend(Context *ctx, const StringOp *op) {
     const uint32_t k = op->variable;
-    if (ctx->dirty[k] == 4) {
+    if (ctx->dirty[k] == Dirty::String) {
         const std::string &suffix = stringOf(ctx, op->a, op->aPosition);
         std::string &text = stringVariables[k];
         const bool wasEmpty = text.empty();
         text += suffix;
+        stringNumberValid[k] = 0;
         if (!suffix.empty()) {
             if (stringAscii[k] == 1) stringAscii[k] = -1;
             if (wasEmpty) refreshStringChar(k);
@@ -223,7 +237,7 @@ void LIR_FUNC jitLetterOfVariable(Context *ctx, const StringOp *op) {
     ctx->strHigh = std::max(ctx->strHigh, op->outPosition + 1);
     letter.clear();
     int64_t kind = ctx->dirty[op->variable];
-    if (kind == 0) {
+    if (kind == Dirty::Untouched) {
         const Variable *var = variableAt(*ctx->thread, code.promoted[op->variable]);
         if (var != nullptr) {
             if (const auto *text = std::get_if<std::shared_ptr<const std::string>>(&var->value)) {
@@ -240,14 +254,14 @@ void LIR_FUNC jitLetterOfVariable(Context *ctx, const StringOp *op) {
             }
         }
     }
-    if (kind == 4) {
+    if (kind == Dirty::String) {
         const std::string &text = stringVariables[op->variable];
         if (stringVariableIsAscii(op->variable)) {
             if (index >= 0 && index < static_cast<double>(text.size())) letter.push_back(text[static_cast<size_t>(index)]);
         } else if (index >= 0 && index < static_cast<double>(Math::utf16Length(std::string_view(text)))) {
             letter = Math::utf16CharAt(std::string_view(text), static_cast<size_t>(index));
         }
-    } else if (kind != 0) {
+    } else if (kind != Dirty::Untouched) {
         const Value value = materializeVariable(ctx, op->variable);
         if (index >= 0 && index < static_cast<double>(value.utf16Length())) letter = value.utf16CharAt(static_cast<size_t>(index));
     }
@@ -278,6 +292,56 @@ bool allAscii(const char *data, size_t n) {
 bool allAscii(const std::string &text) { return allAscii(text.data(), text.size()); }
 } // namespace
 
+__attribute__((noinline)) static void letterOfJoin(Context *ctx, const StringOp *op) {
+    const auto number = [&](uint32_t slot) { return ctx->slots[slot]; };
+        Value valueScratch;
+        std::string textScratch;
+        const std::string *xp;
+        uint32_t xId = 0;
+        if (op->a.kind == StrEntry::ValueRef) {
+            const Value &v = peekEntry(ctx, op->value, op->valuePosition, valueScratch);
+            if (v.isString()) {
+                xId = v.stringId();
+                xp = &StringPool::get(xId);
+            } else {
+                textScratch = v.asString();
+                xp = &textScratch;
+            }
+        } else {
+            xp = &stringOf(ctx, op->a, op->aPosition);
+        }
+        const std::string &x = *xp;
+        const std::string &y = stringOf(ctx, op->b, op->bPosition);
+        const double index = letterIndex(number(op->numberIn));
+        std::string letter;
+        bool done = index < 0;
+        if (!done) {
+            if (index < static_cast<double>(x.size())) {
+                const size_t at = static_cast<size_t>(index);
+                if (xId != 0 ? StringPool::isAscii(xId) : allAscii(x.data(), at + 1)) {
+                    letter.push_back(x[at]);
+                    done = true;
+                }
+            } else if (xId != 0 ? StringPool::isAscii(xId) : allAscii(x)) {
+                const double inY = index - static_cast<double>(x.size());
+                if (inY < static_cast<double>(y.size())) {
+                    const size_t at = static_cast<size_t>(inY);
+                    if (allAscii(y.data(), at + 1)) {
+                        letter.push_back(y[at]);
+                        done = true;
+                    }
+                } else if (allAscii(y)) {
+                    done = true;
+                }
+            }
+        }
+        if (!done) {
+            const std::string text = x + y;
+            if (index < static_cast<double>(Math::utf16Length(std::string_view(text)))) letter = Math::utf16CharAt(std::string_view(text), static_cast<size_t>(index));
+        }
+        setString(ctx, op->outPosition, std::move(letter));
+}
+
 void LIR_FUNC jitStringOp(Context *ctx, const StringOp *op) {
     const Code &code = *ctx->code;
     Sprite *sprite = static_cast<Sprite *>(ctx->sprite);
@@ -295,7 +359,7 @@ void LIR_FUNC jitStringOp(Context *ctx, const StringOp *op) {
             setStringVariable(ctx, op->variable, std::move(strs[op->aPosition]));
         } else {
             const std::string &text = stringOf(ctx, op->a, op->aPosition);
-            if (ctx->dirty[op->variable] == 4 && stringVariables[op->variable] == text) return;
+            if (ctx->dirty[op->variable] == Dirty::String && stringVariables[op->variable] == text) return;
             setStringVariable(ctx, op->variable, std::string(text));
         }
         return;
@@ -343,7 +407,16 @@ void LIR_FUNC jitStringOp(Context *ctx, const StringOp *op) {
         Value value;
         const bool constantTexts = op->a.kind == StrEntry::Const && op->b.kind == StrEntry::Const;
         if (constantTexts && op->sensingEpoch == Scratch::spritesEpoch && op->sensingVariable != nullptr && static_cast<Sprite *>(op->sensingSprite)->variables.size() == op->sensingCount) {
-            value = sensingOfVariableValue(*static_cast<Variable *>(op->sensingVariable));
+            const Variable &variable = *static_cast<Variable *>(op->sensingVariable);
+            if (const Value *v = std::get_if<Value>(&variable.value); v != nullptr && !v->isString()) {
+                Value &out = temps[op->outPosition];
+                out = *v;
+                ctx->slots[code.slotValues + op->outPosition] = out.numberRaw();
+                tempLazy[op->outPosition] = 0;
+                ctx->tempHigh = std::max(ctx->tempHigh, op->outPosition + 1);
+                return;
+            }
+            value = sensingOfVariableValue(variable);
         } else {
             if (constantTexts) {
                 Sprite *target = nullptr;
@@ -377,13 +450,13 @@ void LIR_FUNC jitStringOp(Context *ctx, const StringOp *op) {
     case StringOp::LengthOfVariable: {
         size_t units = 0;
         const int64_t kind = ctx->dirty[op->variable];
-        if (kind == 0) {
+        if (kind == Dirty::Untouched) {
             const Variable *var = variableAt(*ctx->thread, code.promoted[op->variable]);
             if (var != nullptr) {
                 if (const auto *text = std::get_if<std::shared_ptr<const std::string>>(&var->value)) units = textInfoOf(op->variable, *text).units;
                 else units = materializeVariable(ctx, op->variable).utf16Length();
             }
-        } else if (kind == 4) {
+        } else if (kind == Dirty::String) {
             units = stringVariableIsAscii(op->variable) ? stringVariables[op->variable].size() : Math::utf16Length(std::string_view(stringVariables[op->variable]));
         } else {
             units = materializeVariable(ctx, op->variable).utf16Length();
@@ -403,6 +476,9 @@ void LIR_FUNC jitStringOp(Context *ctx, const StringOp *op) {
         else letter.clear();
         return;
     }
+    case StringOp::LetterOfJoin:
+        letterOfJoin(ctx, op);
+        return;
     case StringOp::LetterOfString: {
         const std::string &text = stringOf(ctx, op->a, op->aPosition);
         const double index = letterIndex(number(op->numberIn));

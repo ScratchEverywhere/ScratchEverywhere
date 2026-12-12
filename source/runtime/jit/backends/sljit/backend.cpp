@@ -175,6 +175,33 @@ sljit_s32 signature(Sig s) {
     return out;
 }
 
+void emitSqrt(sljit_compiler *c, const Instr &i) {
+    const sljit_s32 dst = reg(i.dst);
+    if (i.src1 != i.dst) sljit_emit_fop1(c, SLJIT_MOV_F64, dst, 0, operand(i.src1), i.src1w);
+    const sljit_s32 r = sljit_get_register_index(SLJIT_FLOAT_REGISTER, dst);
+#if (defined SLJIT_CONFIG_X86_64 && SLJIT_CONFIG_X86_64)
+    sljit_u8 code[5];
+    sljit_u32 size = 0;
+    code[size++] = 0xf2;
+    if (r >= 8) code[size++] = 0x45;
+    code[size++] = 0x0f;
+    code[size++] = 0x51;
+    code[size++] = static_cast<sljit_u8>(0xc0 | ((r & 7) << 3) | (r & 7));
+    sljit_emit_op_custom(c, code, size);
+#elif (defined SLJIT_CONFIG_ARM_64 && SLJIT_CONFIG_ARM_64)
+    sljit_u32 code = 0x1e61c000u | (static_cast<sljit_u32>(r) << 5) | static_cast<sljit_u32>(r);
+    sljit_emit_op_custom(c, &code, 4);
+#elif (defined SLJIT_CONFIG_ARM_32 && SLJIT_CONFIG_ARM_32)
+    sljit_u32 code = 0xeeb10bc0u | (static_cast<sljit_u32>(r) << 12) | static_cast<sljit_u32>(r);
+    sljit_emit_op_custom(c, &code, 4);
+#elif (defined SLJIT_CONFIG_PPC && SLJIT_CONFIG_PPC)
+    sljit_u32 code = 0xfc00002cu | (static_cast<sljit_u32>(r) << 21) | (static_cast<sljit_u32>(r) << 11);
+    sljit_emit_op_custom(c, &code, 4);
+#else
+    (void)r;
+#endif
+}
+
 } // namespace
 
 void *sljitGenerate(Builder &b) {
@@ -205,7 +232,8 @@ void *sljitGenerate(Builder &b) {
             sljit_emit_op_flags(c, operation(i.op), operand(i.dst), i.dstw, condition(i.counts[0]));
             break;
         case Kind::FOp1:
-            sljit_emit_fop1(c, operation(i.op), operand(i.dst), i.dstw, operand(i.src1), i.src1w);
+            if (baseOp(i.op) == SQRT_F64) emitSqrt(c, i);
+            else sljit_emit_fop1(c, operation(i.op), operand(i.dst), i.dstw, operand(i.src1), i.src1w);
             break;
         case Kind::FOp2:
             sljit_emit_fop2(c, operation(i.op), operand(i.dst), i.dstw, operand(i.src1), i.src1w, operand(i.src2), i.src2w);

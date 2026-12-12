@@ -9,4 +9,5 @@ class SE_EXPORT SoundDevice_3DS : public SoundDevice {
     ~SoundDevice_3DS() override;
 
     int getLoudness() override;
+    size_t secondaryMemoryBytes() const override;
 };

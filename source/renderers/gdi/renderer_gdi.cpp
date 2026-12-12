@@ -1,6 +1,7 @@
 #include "renderer_gdi.hpp"
 #include "image_gdi.hpp"
 #include "speech_manager_gdi.hpp"
+#include <menuManager.hpp>
 
 #define WIN32_LEAN_AND_MEAN
 #include <algorithm>
@@ -238,18 +239,13 @@ void Renderer_GDI::penDotAccurate(Sprite *sprite) {
 }
 
 void Renderer_GDI::penStamp(Sprite *sprite) {
-    const auto &imgFind = Scratch::costumeImages.find(sprite->costumes[sprite->currentCostume].fullName);
+    Image *image = sprite->currentCostumeImage;
+    if (!image) return;
     int rW = this->getWidth();
     int rH = this->getHeight();
     Image_GDI *image;
     bool isSVG;
     ImageRenderParams params;
-    if (imgFind == Scratch::costumeImages.end()) {
-        Log::logWarning("Invalid Image for Stamp");
-        return;
-    }
-
-    image = reinterpret_cast<Image_GDI *>(imgFind->second.get());
 
     isSVG = sprite->costumes[sprite->currentCostume].isSVG;
     Render::calculateRenderPosition(sprite, isSVG);
@@ -258,6 +254,8 @@ void Renderer_GDI::penStamp(Sprite *sprite) {
     params.x = sprite->renderInfo.renderX;
     params.y = sprite->renderInfo.renderY;
     params.scale = sprite->renderInfo.renderScaleY;
+    params.stretchX = std::abs(sprite->stretchX) * 0.01f;
+    params.stretchY = std::abs(sprite->stretchY) * 0.01f;
     params.rotation = sprite->renderInfo.renderRotation;
     params.flip = (sprite->rotationStyle == sprite->LEFT_RIGHT && sprite->rotation < 0);
     params.opacity = 1.0f - (std::clamp(sprite->ghostEffect, 0.0f, 100.0f) * 0.01f);
@@ -332,9 +330,9 @@ void Renderer_GDI::drawBox(int w, int h, int x, int y, uint8_t colorR, uint8_t c
     DeleteObject(brush);
 }
 
-void Renderer_GDI::drawRoundedBox(int w, int h, int x, int y, int radius, uint8_t colorR, uint8_t colorG, uint8_t colorB, uint8_t colorA) {
-    radius = std::clamp(radius, 0, std::min(w, h) / 2);
-    if (radius <= 0) {
+void Renderer_GDI::drawRoundedBox(int w, int h, int x, int y, const CornerRadii &radii, uint8_t colorR, uint8_t colorG, uint8_t colorB, uint8_t colorA) {
+    if (w <= 0 || h <= 0) return;
+    if (radii.isZero()) {
         drawBox(w, h, x, y, colorR, colorG, colorB, colorA);
         return;
     }
@@ -344,12 +342,32 @@ void Renderer_GDI::drawRoundedBox(int w, int h, int x, int y, int radius, uint8_
     HGDIOBJ oldBrush = SelectObject(renderer, brush);
     HGDIOBJ oldPen = SelectObject(renderer, pen);
 
-    RoundRect(renderer, x - w / 2, y - h / 2, x + w / 2, y + h / 2, radius * 2, radius * 2);
+    if (radii.isUniform()) {
+        const int radius = std::clamp(radii.topLeft, 0, std::min(w, h) / 2);
+        RoundRect(renderer, x - w / 2, y - h / 2, x + w / 2, y + h / 2, radius * 2, radius * 2);
+    } else {
+        const auto outline = Render::roundedBoxOutline(w, h, x, y, radii);
+        if (outline.size() >= 3) {
+            std::vector<POINT> pts;
+            pts.reserve(outline.size());
+            for (const auto &pt : outline) {
+                pts.push_back({static_cast<LONG>(std::lround(pt.x)), static_cast<LONG>(std::lround(pt.y))});
+            }
+            Polygon(renderer, pts.data(), static_cast<int>(pts.size()));
+        }
+    }
 
     SelectObject(renderer, oldBrush);
     SelectObject(renderer, oldPen);
     DeleteObject(brush);
     DeleteObject(pen);
+}
+
+// does GDI support scissoring?
+void Renderer_GDI::setClip(int x, int y, int w, int h) {
+}
+
+void Renderer_GDI::clearClip() {
 }
 
 void Renderer_GDI::renderPenLayer() {
@@ -378,10 +396,8 @@ void Renderer_GDI::renderSprites() {
     for (auto it = Scratch::sprites.rbegin(); it != Scratch::sprites.rend(); ++it) {
         Sprite *currentSprite = *it;
 
-        auto imgFind = Scratch::costumeImages.find(currentSprite->costumes[currentSprite->currentCostume].fullName);
-        if (imgFind != Scratch::costumeImages.end()) {
-            Image_GDI *image = reinterpret_cast<Image_GDI *>(imgFind->second.get());
-
+        Image *image = currentSprite->currentCostumeImage;
+        if (image) {
             const bool isSVG = currentSprite->costumes[currentSprite->currentCostume].isSVG;
             ImageRenderParams params;
             Render::calculateRenderPosition(currentSprite, isSVG);
@@ -392,6 +408,8 @@ void Renderer_GDI::renderSprites() {
             params.y = currentSprite->renderInfo.renderY;
             params.rotation = currentSprite->renderInfo.renderRotation;
             params.scale = currentSprite->renderInfo.renderScaleY;
+            params.stretchX = std::abs(currentSprite->stretchX) * 0.01f;
+            params.stretchY = std::abs(currentSprite->stretchY) * 0.01f;
             params.flip = (currentSprite->rotationStyle == currentSprite->LEFT_RIGHT && currentSprite->rotation < 0);
             params.opacity = 1.0f - (std::clamp(currentSprite->ghostEffect, 0.0f, 100.0f) * 0.01f);
             params.brightness = currentSprite->brightnessEffect;
@@ -406,7 +424,7 @@ void Renderer_GDI::renderSprites() {
         speechManager->render();
     }
 
-    Render::renderMonitors();
+    MenuManager::render();
 
     drawBlackBars(this->getWidth(), this->getHeight());
     this->endFrame(true);

@@ -1,6 +1,7 @@
 #include "image_gl2d.hpp"
 #include "nonstd/expected.hpp"
 #include <log.hpp>
+#include <map>
 #include <stdexcept>
 #include <unzip.hpp>
 
@@ -24,10 +25,8 @@ nonstd::expected<void, std::string> Image_GL2D::setInitialTexture(bool fromScrat
         (const u16 *)paletteData,
         (const u8 *)textureData);
 
-    if (!fromScratchProject) { // pallete data is needed for collision
-        delete[] paletteData;
-        paletteData = nullptr;
-    }
+    delete[] paletteData;
+    paletteData = nullptr;
 
     delete[] textureData;
     textureData = nullptr;
@@ -41,6 +40,10 @@ nonstd::expected<void, std::string> Image_GL2D::setInitialTexture(bool fromScrat
 
     textureID = texID;
     return {};
+}
+
+size_t Image_GL2D::gpuBytes() const {
+    return static_cast<size_t>(Math::next_pow2(imgData.width)) * Math::next_pow2(imgData.height) + 256 * 2;
 }
 
 nonstd::expected<void, std::string> Image_GL2D::refreshTexture() {
@@ -86,6 +89,8 @@ void Image_GL2D::render(ImageRenderParams &params) {
     int x = static_cast<int>(std::lround(params.x));
     int y = static_cast<int>(std::lround(params.y));
     float scale = params.scale;
+    const float stretchX = params.stretchX;
+    const float stretchY = params.stretchY;
     const int16_t rotation = Math::radiansToAngle16(params.rotation);
     const bool &centered = params.centered;
     bool &flip = params.flip;
@@ -106,9 +111,9 @@ void Image_GL2D::render(ImageRenderParams &params) {
 
     if (params.subrect != nullptr) {
         // TODO: implement subrects properly
-        glSpriteRotateScaleXY(x, y, rotation, renderScale / imgData.scale, renderScale / imgData.scale, flip_mode, &texture);
+        glSpriteRotateScaleXY(x, y, rotation, renderScale * stretchX / imgData.scale, renderScale * stretchY / imgData.scale, flip_mode, &texture);
     } else {
-        glSpriteRotateScaleXY(x, y, rotation, renderScale / imgData.scale, renderScale / imgData.scale, flip_mode, &texture);
+        glSpriteRotateScaleXY(x, y, rotation, renderScale * stretchX / imgData.scale, renderScale * stretchY / imgData.scale, flip_mode, &texture);
     }
 
     freeTimer = maxFreeTimer;

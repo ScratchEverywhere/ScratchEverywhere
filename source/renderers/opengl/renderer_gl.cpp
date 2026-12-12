@@ -2,6 +2,7 @@
 #include "speech_manager_gl.hpp"
 #include <image_gl.hpp>
 #include <log.hpp>
+#include <menuManager.hpp>
 #include <window.hpp>
 
 #include <algorithm>
@@ -373,18 +374,15 @@ void Renderer_GL::penDotAccurate(Sprite *sprite) {
 }
 
 void Renderer_GL::penStamp(Sprite *sprite) {
-    const auto &imgFind = Scratch::costumeImages.find(sprite->costumes[sprite->currentCostume].fullName);
-    if (imgFind == Scratch::costumeImages.end()) {
-        Log::logWarning("Invalid Image for Stamp");
-        return;
-    }
+    Image *image = sprite->currentCostumeImage;
+    if (!image) return;
 
-    Image_GL *image = reinterpret_cast<Image_GL *>(imgFind->second.get());
+    Image_GL *glImage = reinterpret_cast<Image_GL *>(image);
 
     preparePenDrawing();
     glEnable(GL_TEXTURE_2D);
 
-    glBindTexture(GL_TEXTURE_2D, image->textureID);
+    glBindTexture(GL_TEXTURE_2D, glImage->textureID);
 
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -451,37 +449,62 @@ void Renderer_GL::drawBox(int w, int h, int x, int y, uint8_t colorR, uint8_t co
     glEnable(GL_TEXTURE_2D);
 }
 
-void Renderer_GL::drawRoundedBox(int w, int h, int x, int y, int radius, uint8_t colorR, uint8_t colorG, uint8_t colorB, uint8_t colorA) {
-    radius = std::clamp(radius, 0, std::min(w, h) / 2);
-    if (radius <= 0) {
+void Renderer_GL::setEdgeSmoothing(bool enabled) {
+#ifdef GL_MULTISAMPLE
+    if (enabled) glEnable(GL_MULTISAMPLE);
+    else glDisable(GL_MULTISAMPLE);
+#else
+    (void)enabled;
+#endif
+}
+
+void Renderer_GL::drawRotatedBox(int w, int h, int x, int y, float angleDeg, uint8_t colorR, uint8_t colorG, uint8_t colorB, uint8_t colorA) {
+    if (w <= 0 || h <= 0) return;
+    const float rad = angleDeg * 3.14159265358979f / 180.0f;
+    const float c = std::cos(rad), s = std::sin(rad);
+    const float hw = w / 2.0f, hh = h / 2.0f;
+    const float corners[4][2] = {{-hw, -hh}, {hw, -hh}, {hw, hh}, {-hw, hh}};
+    float px[4], py[4];
+    for (int i = 0; i < 4; ++i) {
+        px[i] = (float)x + corners[i][0] * c - corners[i][1] * s;
+        py[i] = (float)y + corners[i][0] * s + corners[i][1] * c;
+    }
+    glDisable(GL_TEXTURE_2D);
+    glColor4ub(colorR, colorG, colorB, colorA);
+    glBegin(GL_QUADS);
+    for (int i = 0; i < 4; ++i)
+        glVertex2f(px[i], py[i]);
+    glEnd();
+    glEnable(GL_TEXTURE_2D);
+}
+
+void Renderer_GL::drawRoundedBox(int w, int h, int x, int y, const CornerRadii &radii, uint8_t colorR, uint8_t colorG, uint8_t colorB, uint8_t colorA) {
+    if (w <= 0 || h <= 0) return;
+    if (radii.isZero()) {
         drawBox(w, h, x, y, colorR, colorG, colorB, colorA);
         return;
     }
 
-    const float left = x - w / 2.0f, right = x + w / 2.0f;
-    const float top = y - h / 2.0f, bottom = y + h / 2.0f;
-    const float r = static_cast<float>(radius);
-
-    constexpr int cornerSegments = 4;
+    const auto outline = Render::roundedBoxOutline(w, h, x, y, radii);
+    if (outline.size() < 3) return;
 
     glDisable(GL_TEXTURE_2D);
     glColor4ub(colorR, colorG, colorB, colorA);
     glBegin(GL_TRIANGLE_FAN);
-
-    auto addArc = [&](float cx, float cy, float startAngle) {
-        for (int i = 0; i <= cornerSegments; ++i) {
-            const float a = startAngle + (static_cast<float>(M_PI) / 2.0f) * (i / static_cast<float>(cornerSegments));
-            glVertex2f(cx + std::cos(a) * r, cy + std::sin(a) * r);
-        }
-    };
-
-    addArc(right - r, top + r, -static_cast<float>(M_PI) / 2.0f);
-    addArc(right - r, bottom - r, 0.0f);
-    addArc(left + r, bottom - r, static_cast<float>(M_PI) / 2.0f);
-    addArc(left + r, top + r, static_cast<float>(M_PI));
-
+    for (const auto &pt : outline) {
+        glVertex2f(pt.x, pt.y);
+    }
     glEnd();
     glEnable(GL_TEXTURE_2D);
+}
+
+void Renderer_GL::setClip(int x, int y, int w, int h) {
+    glEnable(GL_SCISSOR_TEST);
+    glScissor(x, getHeight() - (y + h), w, h);
+}
+
+void Renderer_GL::clearClip() {
+    glDisable(GL_SCISSOR_TEST);
 }
 
 void Renderer_GL::renderPenLayer() {
@@ -538,10 +561,10 @@ void Renderer_GL::renderSprites() {
     for (auto it = Scratch::sprites.rbegin(); it != Scratch::sprites.rend(); ++it) {
         Sprite *currentSprite = *it;
 
-        auto imgFind = Scratch::costumeImages.find(currentSprite->costumes[currentSprite->currentCostume].fullName);
-        if (imgFind != Scratch::costumeImages.end()) {
-            Image_GL *image = reinterpret_cast<Image_GL *>(imgFind->second.get());
-            glBindTexture(GL_TEXTURE_2D, image->textureID);
+        Image *image = currentSprite->currentCostumeImage;
+        if (image) {
+            Image_GL *glImage = reinterpret_cast<Image_GL *>(image);
+            glBindTexture(GL_TEXTURE_2D, glImage->textureID);
 
             const bool isSVG = currentSprite->costumes[currentSprite->currentCostume].isSVG;
             Render::calculateRenderPosition(currentSprite, isSVG);
@@ -553,6 +576,8 @@ void Renderer_GL::renderSprites() {
             params.y = currentSprite->renderInfo.renderY;
             params.rotation = currentSprite->renderInfo.renderRotation;
             params.scale = currentSprite->renderInfo.renderScaleY;
+            params.stretchX = std::abs(currentSprite->stretchX) * 0.01f;
+            params.stretchY = std::abs(currentSprite->stretchY) * 0.01f;
             params.flip = (currentSprite->rotationStyle == currentSprite->LEFT_RIGHT && currentSprite->rotation < 0);
             params.opacity = 1.0f - (std::clamp(currentSprite->ghostEffect, 0.0f, 100.0f) * 0.01f);
             params.brightness = currentSprite->brightnessEffect;
@@ -568,7 +593,7 @@ void Renderer_GL::renderSprites() {
     }
 
     drawBlackBars(getWidth(), getHeight());
-    Render::renderMonitors();
+    MenuManager::render();
     Render::renderTouchControls();
 
     endFrame(true);

@@ -526,6 +526,15 @@ class Translator {
                 if (i.dst != i.src1) a_.movaps(fr(i.dst), fr(i.src1));
             } else storeFloat(i.dst, i.dstw, floatSource(i.src1, i.src1w, x86::xmm15));
             break;
+        case SQRT_F64: {
+            const x86::Vec source = floatSource(i.src1, i.src1w, x86::xmm15);
+            if (isFloat(i.dst)) a_.sqrtsd(fr(i.dst), source);
+            else {
+                a_.sqrtsd(x86::xmm15, source);
+                storeFloat(i.dst, i.dstw, x86::xmm15);
+            }
+            break;
+        }
         case ABS_F64: {
             const x86::Vec source = floatSource(i.src1, i.src1w, x86::xmm15);
             a_.movq(x86::r10, source);

@@ -1,6 +1,7 @@
 #include "bytecode_executor.hpp"
 #include <cstdio>
 #include <map>
+#include <unordered_map>
 #ifdef SE_JIT
 #include "bytecode_jit.hpp"
 #endif
@@ -19,6 +20,31 @@
 #endif
 
 std::vector<BytecodeThread *> BytecodeExecutor::threads;
+
+namespace {
+struct ThreadKey {
+    const Sprite *sprite;
+    const Block *hat;
+    bool operator==(const ThreadKey &o) const { return sprite == o.sprite && hat == o.hat; }
+};
+struct ThreadKeyHash {
+    size_t operator()(const ThreadKey &k) const {
+        const size_t a = reinterpret_cast<uintptr_t>(k.sprite), b = reinterpret_cast<uintptr_t>(k.hat);
+        return (a * 0x9E3779B97F4A7C15ull) ^ ((b + (a >> 7)) * 0xC2B2AE3D27D4EB4Full);
+    }
+};
+std::unordered_map<ThreadKey, BytecodeThread *, ThreadKeyHash> threadIndex;
+struct HatEntry {
+    const BytecodeChunk *chunk;
+    BytecodeIndex entry;
+};
+std::unordered_map<const Block *, HatEntry> hatEntryCache;
+
+void unindexThread(BytecodeThread *t) {
+    auto it = threadIndex.find({t->sprite, t->hatBlock});
+    if (it != threadIndex.end() && it->second == t) threadIndex.erase(it);
+}
+} // namespace
 int64_t BytecodeExecutor::fastPassesLeft = -1;
 uint64_t BytecodeExecutor::fastPassesTaken = 0;
 Timer *BytecodeExecutor::fastPassTimer = nullptr;
@@ -495,6 +521,7 @@ BlockResult invokeHandler(BytecodeThread &thread, const BlockFunc *handler, Bloc
     thread.bridgeThread->finished = false;
     thread.bridgeThread->blockHat = thread.hatBlock;
     thread.bridgeThread->id = thread.id;
+    thread.bridgeThread->originId = thread.id;
 
     return (*handler)(block, thread.bridgeThread, thread.sprite, outValue);
 }
@@ -805,6 +832,8 @@ double mathOpApply(BytecodeMathOp op, double value) {
         return std::exp(value);
     case BytecodeMathOp::Pow10:
         return std::pow(10, value);
+    case BytecodeMathOp::NanToZero:
+        return std::isnan(value) ? 0.0 : value;
     }
     return 0;
 }
@@ -1271,6 +1300,7 @@ void BytecodeExecutor::runThread(BytecodeThread &thread) {
                     thread.bridgeThread->sprite = thread.sprite;
                 }
                 thread.bridgeThread->id = thread.id;
+                thread.bridgeThread->originId = thread.id;
                 thread.bridgeThread->blockHat = thread.hatBlock;
 
                 Value outValue;
@@ -1297,6 +1327,7 @@ void BytecodeExecutor::runThread(BytecodeThread &thread) {
                     thread.bridgeThread->sprite = thread.sprite;
                 }
                 thread.bridgeThread->id = thread.id;
+                thread.bridgeThread->originId = thread.id;
                 thread.bridgeThread->blockHat = thread.hatBlock;
                 thread.bridgeThread->nextBlock = nullptr;
 
@@ -1325,6 +1356,10 @@ void BytecodeExecutor::runThread(BytecodeThread &thread) {
                     }
                     newThread->nextBlock = resumeAt;
                     newThread->withoutScreenRefresh = thread.withoutScreenRefresh;
+                    newThread->originId = thread.id;
+                    for (auto &[stateBlock, state] : thread.bridgeThread->states)
+                        newThread->states[stateBlock] = state;
+                    thread.bridgeThread->states.clear();
                     thread.legacyThread = newThread;
                     thread.legacyThreadId = newThread->id;
                     thread.escapedToLegacy = true;
@@ -1350,6 +1385,7 @@ void BytecodeExecutor::runThread(BytecodeThread &thread) {
                     goto done;
                 }
                 newThread->withoutScreenRefresh = thread.withoutScreenRefresh;
+                newThread->originId = thread.id;
 
                 if (!thread.callStack.empty()) {
                     const BytecodeCallFrame &frame = thread.callStack.back();
@@ -1921,6 +1957,8 @@ void BytecodeExecutor::stopAllThreads() {
         delete t;
     }
     threads.clear();
+    threadIndex.clear();
+    hatEntryCache.clear();
 }
 
 void BytecodeExecutor::buildCloneLinkTable(Sprite *clone, Sprite *original) {
@@ -1964,24 +2002,30 @@ BytecodeThread *BytecodeExecutor::startThread(Sprite *sprite, Block *hat, bool s
     if (chunk == nullptr || link == nullptr) return nullptr;
 
     BytecodeIndex entry = invalidBytecodeIndex;
-    const auto &scriptBlocks = link->scriptBlocks;
-    for (size_t i = 0; i < chunk->scripts.size() && i < scriptBlocks.size(); i++) {
-        if (scriptBlocks[i] == hat) {
-            entry = chunk->scripts[i].entryInstruction;
-            break;
+    auto cached = hatEntryCache.find(hat);
+    if (cached != hatEntryCache.end() && cached->second.chunk == chunk) {
+        entry = cached->second.entry;
+    } else {
+        const auto &scriptBlocks = link->scriptBlocks;
+        for (size_t i = 0; i < chunk->scripts.size() && i < scriptBlocks.size(); i++) {
+            if (scriptBlocks[i] == hat) {
+                entry = chunk->scripts[i].entryInstruction;
+                break;
+            }
         }
+        if (entry != invalidBytecodeIndex) hatEntryCache[hat] = {chunk, entry};
     }
     if (entry == invalidBytecodeIndex) return nullptr;
 
     size_t restartIndex = static_cast<size_t>(-1);
-    for (size_t i = 0; i < threads.size(); i++) {
-        const bool threadDone = threads[i]->escapedToLegacy ? legacyThreadFinished(threads[i]->legacyThreadId) : threads[i]->finished;
-        if (!threadDone && threads[i]->sprite == sprite && threads[i]->hatBlock == hat) {
-            if (shouldRestart) {
-                restartIndex = i;
-                break;
-            }
-            return nullptr;
+    const auto existing = threadIndex.find({sprite, hat});
+    if (existing != threadIndex.end()) {
+        BytecodeThread *t = existing->second;
+        const bool threadDone = t->escapedToLegacy ? legacyThreadFinished(t->legacyThreadId) : t->finished;
+        if (!threadDone) {
+            if (!shouldRestart) return nullptr;
+            const auto pos = std::find(threads.begin(), threads.end(), t);
+            if (pos != threads.end()) restartIndex = static_cast<size_t>(pos - threads.begin());
         }
     }
 
@@ -2006,6 +2050,7 @@ BytecodeThread *BytecodeExecutor::startThread(Sprite *sprite, Block *hat, bool s
         BytecodeThread *old = threads[restartIndex];
         if (old->escapedToLegacy) killLegacyThread(old->legacyThreadId);
         threads[restartIndex] = newThread;
+        threadIndex[{sprite, hat}] = newThread;
         if (old == runningThread) {
             return newThread;
         }
@@ -2014,6 +2059,7 @@ BytecodeThread *BytecodeExecutor::startThread(Sprite *sprite, Block *hat, bool s
         return newThread;
     }
     threads.push_back(newThread);
+    threadIndex[{sprite, hat}] = newThread;
 
     return newThread;
 }
@@ -2068,6 +2114,7 @@ void BytecodeExecutor::runThreads() {
 
         if (thread->finished) {
             if (thread->bridgeThread) releaseScriptThread(thread->bridgeThread);
+            unindexThread(thread);
             delete thread;
             threads.erase(threads.begin() + i);
             continue;
@@ -2081,6 +2128,7 @@ void BytecodeExecutor::runThreads() {
 
         if (i < threads.size() && threads[i] != thread && std::find(threads.begin(), threads.end(), thread) == threads.end()) {
             if (thread->bridgeThread) releaseScriptThread(thread->bridgeThread);
+            unindexThread(thread);
             delete thread;
         }
 

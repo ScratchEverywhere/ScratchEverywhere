@@ -52,6 +52,7 @@ Port de SDL pelo Leap!
 Port de OpenGL pelo Leap!
 Port para o Liberto pelo Nishi!
 Port para a Xbox pelo MikeDEV!
+Port para a Xbox 360 pelo MikeDEV!
 Música de menu pelo Dogo6647!
 Desde 2025!
 C++!

@@ -15,16 +15,21 @@
 
 #if defined(ENABLE_DECTALK) && defined(ENABLE_AUDIO)
 #define DT_EXTERN
+#ifdef DECTALK_USE_SHARPVOX
+#include <DTCompat.h>
+#else
 #include <epsonapi.h>
+#define DT_HANDLE void *
+#endif
 #include <thread.hpp>
 
 struct tts_value {
     SE_Thread thread;
     SE_Mutex mutex;
-    bool finished;
-    bool threaded;
-    bool stop;
-    void *tts;
+    bool finished = false;
+    bool threaded = false;
+    bool stop = false;
+    DT_HANDLE tts = nullptr;
     std::string name;
     std::string text;
     std::vector<short> buffer;
@@ -38,7 +43,7 @@ static std::unordered_map<void *, tts_value *> tts_lookup;
 #endif
 
 #if defined(ENABLE_DECTALK) && defined(ENABLE_AUDIO)
-static short *dtc_callback(void *ptr, short *iwave, long length, int phoneme) {
+static short *dtc_callback(DT_HANDLE ptr, short *iwave, long length, int phoneme) {
     tts_lookup[ptr]->mutex.lock();
     for (int i = 0; i < length; i++) {
         tts_lookup[ptr]->buffer.push_back(iwave[i]);
@@ -68,9 +73,11 @@ static int dtc_callback(SoundStream *strm, float *iwave, int length) {
     if (v->stop) return 0;
 
     do {
+        if (v->stop) return 0;
         v->mutex.lock();
         wait_buffer = !v->finished && (v->buffer.size() < length);
         v->mutex.unlock();
+        if (wait_buffer) SE_Thread::sleep(1);
     } while (wait_buffer);
 
     v->mutex.lock();

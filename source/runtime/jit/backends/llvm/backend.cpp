@@ -649,6 +649,9 @@ class Translator {
         case ABS_F64:
             writeFloat(i.dst, i.dstw, ir_.CreateUnaryIntrinsic(llvm::Intrinsic::fabs, readFloat(i.src1, i.src1w)));
             break;
+        case SQRT_F64:
+            writeFloat(i.dst, i.dstw, ir_.CreateUnaryIntrinsic(llvm::Intrinsic::sqrt, readFloat(i.src1, i.src1w)));
+            break;
         case CMP_F64:
             floatLeft_ = readFloat(i.dst, i.dstw);
             floatRight_ = readFloat(i.src1, i.src1w);

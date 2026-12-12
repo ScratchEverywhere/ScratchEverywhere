@@ -15,7 +15,7 @@
 using BytecodeIndex = uint32_t;
 inline constexpr BytecodeIndex invalidBytecodeIndex = std::numeric_limits<BytecodeIndex>::max();
 
-inline constexpr uint16_t bytecodeCacheVersion = 8;
+inline constexpr uint16_t bytecodeCacheVersion = 12;
 
 inline constexpr std::size_t MAX_CALL_DEPTH = 10000;
 inline constexpr unsigned int BYTECODE_MAX_LIST_ITEMS = 200000;
@@ -308,6 +308,7 @@ enum class BytecodeMathOp : uint8_t {
     Log,
     Exp,
     Pow10,
+    NanToZero,
 };
 
 enum class BytecodeCompareKind : uint8_t {
@@ -332,13 +333,36 @@ struct List;
 struct Block;
 struct ScriptThread;
 
+template <typename T>
+class SharedVector {
+  public:
+    size_t size() const { return data_->size(); }
+    bool empty() const { return data_->empty(); }
+    const T &operator[](size_t index) const { return (*data_)[index]; }
+    const T *begin() const { return data_->data(); }
+    const T *end() const { return data_->data() + data_->size(); }
+    void reserve(size_t count) { mutableData().reserve(count); }
+    void push_back(const T &value) { mutableData().push_back(value); }
+    void push_back(T &&value) { mutableData().push_back(std::move(value)); }
+    size_t capacity() const { return data_->capacity(); }
+    const void *storage() const { return data_.get(); }
+
+  private:
+    std::vector<T> &mutableData() {
+        if (data_.use_count() > 1) data_ = std::make_shared<std::vector<T>>(*data_);
+        return *data_;
+    }
+    std::shared_ptr<std::vector<T>> data_ = std::make_shared<std::vector<T>>();
+};
+
 struct SE_EXPORT BytecodeLinkTable {
-    std::vector<const BlockFunc *> opcodes;
-    std::vector<BytecodePositionalFn> positional;
+    SharedVector<const BlockFunc *> opcodes;
+    SharedVector<BytecodePositionalFn> positional;
+    SharedVector<Block *> escapeBlocks;
+    SharedVector<Block *> scriptBlocks;
+
     std::vector<Variable *> variables;
     std::vector<List *> lists;
-    std::vector<Block *> escapeBlocks;
-    std::vector<Block *> scriptBlocks;
 };
 
 // runtime stuff:

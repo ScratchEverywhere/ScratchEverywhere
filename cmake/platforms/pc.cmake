@@ -10,20 +10,26 @@ set(SE_RENDERER_VALID_OPTIONS "sdl3" "sdl2" "opengl" "opengl_core")
 set(SE_AUDIO_ENGINE_VALID_OPTIONS  "sdl2" "sdl3")
 set(SE_DEPS_VALID_OPTIONS "source" "fallback" "system")
 set(SE_LUA_BACKEND_VALID_OPTIONS "fallback" "lua51" "luajit")
+set(SE_ALLOW_JS_EXTENSIONS ON)
 
 if(CMAKE_SYSTEM_NAME MATCHES "^(Linux|FreeBSD|DragonFly|NetBSD|OpenBSD|SunOS)$")
 	list(APPEND SE_AUDIO_ENGINE_VALID_OPTIONS "libpulse")
-	set(SE_AUDIO_ENGINE_DEFAULT "libpulse")
 elseif(WIN32)
 	list(APPEND SE_RENDERER_VALID_OPTIONS "gdi" "d3d9")
 	list(APPEND SE_AUDIO_ENGINE_VALID_OPTIONS "winmm")
-	set(SE_AUDIO_ENGINE_DEFAULT "winmm")
+endif()
+
+if(APPLE AND NOT IOS)
+	list(APPEND SE_RENDERER_VALID_OPTIONS "metal")
+	list(APPEND SE_AUDIO_ENGINE_VALID_OPTIONS "coreaudio")
 endif()
 
 if(NOT APPLE)
 	list(APPEND SE_RENDERER_VALID_OPTIONS "sdl1")
 	list(APPEND SE_AUDIO_ENGINE_VALID_OPTIONS "sdl1")
 endif()
+
+set(SE_AUDIO_ENGINE_DEFAULT "all")
 
 set(SE_CACHING_DEFAULT ON)
 set(SE_BUNDLE_DEFAULT ON)
@@ -188,7 +194,8 @@ macro(package_platform)
 	endif()
 
 	# "multiple definition of `wp_fractional_scale_manager_v1_interface'"
-	if(SE_WINDOWING STREQUAL "all" AND CMAKE_SYSTEM_NAME MATCHES "^(Linux|FreeBSD|DragonFly|NetBSD|OpenBSD|SunOS)$")
+	list(LENGTH SE_WINDOWING_ACTIVE SE_WINDOWING_ACTIVE_COUNT)
+	if(SE_WINDOWING_ACTIVE_COUNT GREATER 1 AND CMAKE_SYSTEM_NAME MATCHES "^(Linux|FreeBSD|DragonFly|NetBSD|OpenBSD|SunOS)$")
 		target_link_options(scratch-everywhere PRIVATE "-Wl,--allow-multiple-definition")
 	endif()
 endmacro()

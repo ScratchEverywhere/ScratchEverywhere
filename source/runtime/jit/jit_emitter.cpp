@@ -120,9 +120,13 @@ bool Emitter::emit() {
     }
 
     code_.constantIsNumber.assign(chunk_.constants.size() + 1, 0);
+    code_.constantNumberKind.assign(chunk_.constants.size() + 1, 2);
+    code_.constantNotNumeric.assign(chunk_.constants.size() + 1, 0);
     for (size_t i = 0; i < chunk_.constants.size(); i++) {
         const Value &constant = chunk_.constants[i];
         code_.constantIsNumber[i] = !constant.isString() && (constant.isRealNumber() || constant.isStringTyped());
+        code_.constantNumberKind[i] = constant.isRealNumber() ? 0 : (constant.isStringTyped() && !constant.isString()) ? 1 : 2;
+        code_.constantNotNumeric[i] = constant.isString() && !constant.isNumeric();
     }
 
     for (BytecodeIndex pc = 0; pc < count; pc++) {
@@ -324,8 +328,22 @@ bool Emitter::emit() {
         c_ = nullptr;
         return false;
     }
+    code_.machineBytes = c_->machineSize;
+    liveCodeBytes().fetch_add(code_.machineBytes, std::memory_order_relaxed);
     code_.ops = &ops_;
     code_.fn = reinterpret_cast<lir::Word (*)(Context *, lir::Word)>(code_.machine);
+    if (profPcs_ && ops_.labelAddress != nullptr) {
+        if (const char *dump = std::getenv("SE_LIR_DUMP")) {
+            char name[512];
+            std::snprintf(name, sizeof name, "%s.pcs.%lx", dump, static_cast<unsigned long>(reinterpret_cast<uintptr_t>(code_.machine)));
+            if (FILE *out = std::fopen(name, "w")) {
+                std::fprintf(out, "# %zu\n", chunk_.instructions.size());
+                for (const auto &entry : pcLabels_)
+                    std::fprintf(out, "%u %lx\n", entry.first, static_cast<unsigned long>(ops_.labelAddress(entry.second)));
+                std::fclose(out);
+            }
+        }
+    }
     for (size_t i = 0; i < plan_.entryPcs.size(); i++) {
         code_.entryTable[i] = ops_.labelAddress != nullptr ? reinterpret_cast<void *>(ops_.labelAddress(c_->entryLabels[i])) : nullptr;
     }

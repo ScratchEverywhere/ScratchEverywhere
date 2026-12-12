@@ -9,8 +9,8 @@
 void Image_D3D9::render(ImageRenderParams &params) {
     TEXVERTEX v[4];
     int i;
-    float renderWidth = this->imgData.width / this->imgData.scale * params.scale;
-    float renderHeight = this->imgData.height / this->imgData.scale * params.scale;
+    float renderWidth = this->imgData.width / this->imgData.scale * params.scale * params.stretchX;
+    float renderHeight = this->imgData.height / this->imgData.scale * params.scale * params.stretchY;
     float c = cos(params.rotation);
     float s = sin(params.rotation);
     const float opacity = params.opacity;
@@ -106,7 +106,15 @@ void Image_D3D9::render(ImageRenderParams &params) {
 
     IDirect3DDevice9_SetTexture(pDev, 0, this->pTex);
     IDirect3DDevice9_SetFVF(pDev, FVF_TEXVERTEX);
+    if (smoothScaling) {
+        IDirect3DDevice9_SetSamplerState(pDev, 0, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
+        IDirect3DDevice9_SetSamplerState(pDev, 0, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
+    }
     IDirect3DDevice9_DrawPrimitiveUP(pDev, D3DPT_TRIANGLEFAN, 2, v, sizeof(TEXVERTEX));
+    if (smoothScaling) {
+        IDirect3DDevice9_SetSamplerState(pDev, 0, D3DSAMP_MINFILTER, D3DTEXF_POINT);
+        IDirect3DDevice9_SetSamplerState(pDev, 0, D3DSAMP_MAGFILTER, D3DTEXF_POINT);
+    }
     IDirect3DDevice9_SetTexture(pDev, 0, nullptr);
 
     this->freeTimer = this->maxFreeTimer;

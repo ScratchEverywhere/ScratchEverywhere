@@ -73,6 +73,8 @@ const ListLayout &listLayout() {
         l.numberTag = v.numberTag;
         l.stringTag = v.stringTag;
         l.booleanTag = v.booleanTag;
+        l.numericMask = static_cast<uint8_t>(v.numericComputedFlag | v.numericFlag);
+        l.nonNumericFlags = v.numericComputedFlag;
 
         const Value typed = Value::stringTypedNumber(1.0);
         l.typedFlags = reinterpret_cast<const uint8_t *>(&typed)[l.flags];
@@ -88,7 +90,12 @@ const ListLayout &listLayout() {
         const char *capacity = *reinterpret_cast<const char *const *>(base + 2 * sizeof(void *));
         const char *second = begin + l.valueSize;
         const char *third = begin + 2 * l.valueSize;
-        l.ok = begin == reinterpret_cast<const char *>(probe.items.data()) && end == begin + 3 * l.valueSize && capacity == begin + 8 * l.valueSize &&
+        const bool pointerLayout = end == begin + 3 * l.valueSize && capacity == begin + 8 * l.valueSize;
+        const bool sizeLayout = reinterpret_cast<uintptr_t>(end) == 3 && reinterpret_cast<uintptr_t>(capacity) == 8;
+        l.sizeBased = !pointerLayout && sizeLayout;
+        while ((static_cast<BytecodeJitLir::Word>(1) << l.valueShift) < l.valueSize)
+            l.valueShift++;
+        l.ok = begin == reinterpret_cast<const char *>(probe.items.data()) && (pointerLayout || sizeLayout) && (static_cast<BytecodeJitLir::Word>(1) << l.valueShift) == l.valueSize &&
                static_cast<uint8_t>(begin[l.tag]) == l.numberTag && *reinterpret_cast<const double *>(begin + l.number) == 3.5 &&
                static_cast<uint8_t>(second[l.tag]) == l.numberTag && *reinterpret_cast<const double *>(second + l.number) == -1.25 &&
                static_cast<uint8_t>(third[l.tag]) == l.booleanTag && *reinterpret_cast<const bool *>(third + l.number) == true && l.typedFlags != 0;
@@ -117,14 +124,14 @@ const Value *untouchedTextValue(Context *ctx, uint32_t k) {
 Value materializeVariableSlow(Context *ctx, uint32_t k) {
     const Code &code = *ctx->code;
     const int64_t kind = ctx->dirty[k];
-    if (kind == 0) {
+    if (kind == Dirty::Untouched) {
         if (ctx->numericTagged[k] == 1) return typedNumberValue(ctx->slots[code.slotVariables + k]);
         if (const Value *text = untouchedTextValue(ctx, k)) return *text;
         return BlockExecutor::getVariableValueAs<Value>(variableAt(*ctx->thread, code.promoted[k]));
     }
-    if (kind == 3) return shadowValues[k];
-    if (kind == 4) return Value(stringVariables[k]);
-    return ctx->chunk->constants[kind - 5];
+    if (kind == Dirty::Shadow) return shadowValues[k];
+    if (kind == Dirty::String) return Value(stringVariables[k]);
+    return ctx->chunk->constants[kind - Dirty::Constant];
 }
 
 void LIR_FUNC jitPushColorConst(Context *ctx, BytecodeJitLir::Word index) {
@@ -247,6 +254,11 @@ void loadFrame(Context *ctx, const EntryDescriptor &entry) {
     ctx->warp = thread.withoutScreenRefresh ? 1 : 0;
 }
 
+BytecodeJitLir::Word LIR_FUNC jitDeclineEntry(Context *ctx, BytecodeJitLir::Word) {
+    ctx->thread->jitSuppressOnce = true;
+    return static_cast<BytecodeJitLir::Word>(BytecodeJit::Result::Interpret);
+}
+
 BytecodeJitLir::Word LIR_FUNC jitEnter(Context *ctx, BytecodeJitLir::Word entryId) {
     BytecodeThread &thread = *ctx->thread;
     const Code &code = *ctx->code;
@@ -265,7 +277,7 @@ BytecodeJitLir::Word LIR_FUNC jitEnter(Context *ctx, BytecodeJitLir::Word entryI
             if (var == nullptr || var->value.index() == 2) continue;
             shadowValues[k] = BlockExecutor::getVariableValueAs<Value>(const_cast<Variable *>(var));
             ctx->shadowUsed[k >> 6] |= uint64_t(1) << (k & 63);
-            ctx->dirty[k] = 3;
+            ctx->dirty[k] = Dirty::Shadow;
             continue;
         }
         ctx->slots[code.slotVariables + k] = number;
@@ -279,7 +291,7 @@ BytecodeJitLir::Word LIR_FUNC jitEnter(Context *ctx, BytecodeJitLir::Word entryI
         if (var != nullptr && (var->value.index() == 1 || (var->value.index() == 0 && std::get<Value>(var->value).isDouble()))) {
             ctx->numericTagged[k] = 1;
             if (var->value.index() == 1 || std::get<Value>(var->value).isRealNumber()) {
-                ctx->dirty[k] = 2;
+                ctx->dirty[k] = Dirty::ValueNumber;
                 ctx->plainLoaded[k] = 1;
                 ctx->loadedNumber[k] = number;
             }
@@ -332,17 +344,17 @@ void commitVariables(Context *ctx, bool keepStrings) {
 
     for (uint32_t k = 0; k < code.promoted.size(); k++) {
         const int64_t kind = ctx->dirty[k];
-        if (kind == 0) continue;
+        if (kind == Dirty::Untouched) continue;
         const double value = ctx->slots[code.slotVariables + k];
-        if (ctx->plainLoaded[k] && (kind == 1 || kind == 2) && bitsOf(value) == bitsOf(ctx->loadedNumber[k])) continue;
+        if (ctx->plainLoaded[k] && Dirty::plainNumber(kind) && bitsOf(value) == bitsOf(ctx->loadedNumber[k])) continue;
         Variable *var = resolveOrCreateVariable(thread, code.promoted[k]);
         if (var == nullptr) continue;
-        if (kind == 1) var->value = value;
-        else if (kind == 2) var->value = Value(value);
-        else if (kind == 3) var->value = shadowValues[k];
-        else if (kind == 4) var->value = keepStrings ? std::make_shared<std::string>(stringVariables[k]) : std::make_shared<std::string>(std::move(stringVariables[k]));
-        else var->value = ctx->chunk->constants[kind - 5];
-        if (keepStrings && ctx->plainLoaded[k] && (kind == 1 || kind == 2)) ctx->loadedNumber[k] = value;
+        if (kind == Dirty::RawNumber) var->value = value;
+        else if (kind == Dirty::ValueNumber) var->value = Value(value);
+        else if (kind == Dirty::Shadow) var->value = shadowValues[k];
+        else if (kind == Dirty::String) var->value = keepStrings ? std::make_shared<std::string>(stringVariables[k]) : std::make_shared<std::string>(std::move(stringVariables[k]));
+        else var->value = ctx->chunk->constants[kind - Dirty::Constant];
+        if (keepStrings && ctx->plainLoaded[k] && Dirty::plainNumber(kind)) ctx->loadedNumber[k] = value;
     }
 }
 
@@ -429,10 +441,10 @@ int numberKindOf(const Value &value) {
 
 int variableNumberKind(Context *ctx, uint32_t k) {
     const int64_t kind = ctx->dirty[k];
-    if (kind == 1 || kind == 2) return 0;
-    if (kind >= 5) return numberKindOf(ctx->chunk->constants[kind - 5]);
-    if (kind == 3) return shadowValues[k].numberRaw() != shadowValues[k].numberRaw() ? -1 : numberKindOf(shadowValues[k]);
-    if (kind == 0) {
+    if (Dirty::plainNumber(kind)) return 0;
+    if (kind >= Dirty::Constant) return numberKindOf(ctx->chunk->constants[kind - Dirty::Constant]);
+    if (kind == Dirty::Shadow) return shadowValues[k].numberRaw() != shadowValues[k].numberRaw() ? -1 : numberKindOf(shadowValues[k]);
+    if (kind == Dirty::Untouched) {
         const Variable *var = variableAt(*ctx->thread, ctx->code->promoted[k]);
         if (var == nullptr) return -1;
         if (std::holds_alternative<double>(var->value)) return 0;
@@ -803,7 +815,7 @@ void LIR_FUNC jitStoreVarColor(Context *ctx, BytecodeJitLir::Word k) {
     ctx->slots[ctx->code->slotVariables + k] = number == number ? number : 0.0;
     ctx->numericTagged[k] = 0;
     ctx->shadowUsed[k >> 6] |= uint64_t(1) << (k & 63);
-    ctx->dirty[k] = 3;
+    ctx->dirty[k] = Dirty::Shadow;
 }
 
 void LIR_FUNC jitConvertValueToColor(Context *ctx, const ValueCallDescriptor *call) {
@@ -901,7 +913,7 @@ BytecodeJitLir::Word LIR_FUNC jitPreempt(Context *ctx, BytecodeJitLir::Word targ
     static const bool checkNaN = std::getenv("SE_JIT_CHECKNAN") != nullptr;
     if (checkNaN) {
         for (uint32_t k = 0; k < ctx->code->promoted.size(); k++) {
-            if (ctx->dirty[k] == 0) continue;
+            if (ctx->dirty[k] == Dirty::Untouched) continue;
             const double number = ctx->slots[ctx->code->slotVariables + k];
             if (number != number) {
                 Log::logCritical("JIT: a promoted variable's slot holds NaN (variable " + std::to_string(k) + ")", true);

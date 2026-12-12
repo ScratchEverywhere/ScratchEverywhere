@@ -83,3 +83,6 @@ float WindowXbox::getPixelDensity() const {
 void *WindowXbox::getHandle() {
     return nullptr;
 }
+
+void WindowXbox::setVsync(bool enable) {}
+bool WindowXbox::getVsync() const { return false; }

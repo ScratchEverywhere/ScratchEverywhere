@@ -12,6 +12,7 @@
 #include <input.hpp>
 #include <log.hpp>
 #include <math.hpp>
+#include <optional>
 #include <renderer.hpp>
 #include <thread>
 #ifdef RENDERER_SDL1
@@ -27,8 +28,51 @@ static auto lastFrameTime = std::chrono::high_resolution_clock::now();
 static const int TARGET_FPS = 60; // SDL1 OpenGL target frame rate for VSync-like behavior
 #endif
 
+#ifdef PLATFORM_HAS_KEYBOARD
+static std::optional<TextKey> textKeyFromSDL(SDLKey sym) {
+    switch (sym) {
+    case SDLK_LEFT:
+        return TextKey::Left;
+    case SDLK_RIGHT:
+        return TextKey::Right;
+    case SDLK_UP:
+        return TextKey::Up;
+    case SDLK_DOWN:
+        return TextKey::Down;
+    case SDLK_HOME:
+        return TextKey::Home;
+    case SDLK_END:
+        return TextKey::End;
+    case SDLK_BACKSPACE:
+        return TextKey::Backspace;
+    case SDLK_DELETE:
+        return TextKey::Delete;
+    case SDLK_RETURN:
+    case SDLK_KP_ENTER:
+        return TextKey::Enter;
+    case SDLK_ESCAPE:
+        return TextKey::Escape;
+    case SDLK_TAB:
+        return TextKey::Tab;
+    case SDLK_a:
+        return TextKey::A;
+    case SDLK_c:
+        return TextKey::C;
+    case SDLK_v:
+        return TextKey::V;
+    case SDLK_x:
+        return TextKey::X;
+    default:
+        return std::nullopt;
+    }
+}
+#endif
+
 WindowSDL1::WindowSDL1(int width, int height, const std::string &title) {
     Input::setGlobalInputDevice(new InputDevice_SDL1);
+#ifdef PLATFORM_HAS_KEYBOARD
+    Input::textEventsNative = true;
+#endif
 #if defined(VITA)
     setenv("VITA_DISABLE_TOUCH_BACK", "1", 1);
 #endif
@@ -92,6 +136,8 @@ bool WindowSDL1::shouldClose() {
 }
 
 void WindowSDL1::pollEvents() {
+    Input::mouseScrollDelta = 0;
+    Input::mouseScrollPrecise = 0.0f;
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
         switch (event.type) {
@@ -104,8 +150,39 @@ void WindowSDL1::pollEvents() {
             break;
 #if defined(__PC__)
         case SDL_MOUSEBUTTONDOWN:
-            if (event.button.button == SDL_BUTTON_WHEELUP) Input::mouseScrollDelta += 1;
-            else if (event.button.button == SDL_BUTTON_WHEELDOWN) Input::mouseScrollDelta -= 1;
+            if (event.button.button == SDL_BUTTON_WHEELUP) Input::mouseScrollDelta += 1, Input::mouseScrollPrecise += 1.0f;
+            else if (event.button.button == SDL_BUTTON_WHEELDOWN) Input::mouseScrollDelta -= 1, Input::mouseScrollPrecise -= 1.0f;
+            break;
+#endif
+#ifdef PLATFORM_HAS_KEYBOARD
+        case SDL_KEYDOWN:
+            if (!Input::isTextInputActive()) break;
+            if (Input::textEditorActive) {
+                const bool ctrl = (event.key.keysym.mod & KMOD_CTRL) != 0;
+                const std::optional<TextKey> key = textKeyFromSDL(event.key.keysym.sym);
+                const bool letter = key && (*key == TextKey::A || *key == TextKey::C || *key == TextKey::V || *key == TextKey::X);
+                if (key && (!letter || ctrl)) {
+                    Input::sendTextKey(*key, ((event.key.keysym.mod & KMOD_SHIFT) ? TextMod::Shift : 0) | (ctrl ? TextMod::Shortcut | TextMod::Word : 0));
+                } else if (!ctrl) {
+                    const Uint16 ch = event.key.keysym.unicode;
+                    if (ch >= 32 && ch < 127) Input::sendTypedText(std::string(1, static_cast<char>(ch)));
+                }
+                break;
+            }
+            switch (event.key.keysym.sym) {
+            case SDLK_RETURN:
+            case SDLK_KP_ENTER:
+            case SDLK_ESCAPE:
+                Input::endTextInput();
+                break;
+            case SDLK_BACKSPACE:
+                if (!Input::inputText.empty()) Input::inputText.pop_back();
+                break;
+            default: {
+                const Uint16 ch = event.key.keysym.unicode;
+                if (ch >= 32 && ch < 127) Input::inputText += static_cast<char>(ch);
+            } break;
+            }
             break;
 #endif
         }
@@ -162,3 +239,6 @@ float WindowSDL1::getPixelDensity() const {
 void *WindowSDL1::getHandle() {
     return window;
 }
+
+void WindowSDL1::setVsync(bool enable) {}
+bool WindowSDL1::getVsync() const { return false; }

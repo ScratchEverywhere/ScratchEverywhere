@@ -17,6 +17,7 @@ TextObjectSDL2::TextObjectSDL2(std::string txt, double posX, double posY, std::s
 TextObjectSDL2::~TextObjectSDL2() = default;
 
 void TextObjectSDL2::uploadAtlas(FontGeneration &gen) {
+    gen.gpuBitsPerPixel = 32;
     if (!renderer) return;
 
     std::vector<uint8_t> rgba((size_t)gen.atlasWidth * (size_t)gen.atlasHeight * 4);
@@ -68,6 +69,7 @@ void TextObjectSDL2::render(int xPos, int yPos) {
     }
 
     const float lineHeight = (gen.ascent - gen.descent + gen.lineGap) * glyphScale;
+    const BlockRotation rot = blockRotation(drawX, drawY);
 
     std::vector<SDL_Vertex> verts;
     std::vector<int> indices;
@@ -86,10 +88,15 @@ void TextObjectSDL2::render(int xPos, int yPos) {
             float qy1 = lineY + q.y1 * glyphScale;
 
             int base = (int)verts.size();
-            verts.push_back({{qx0, qy0}, col, {q.s0, q.t0}});
-            verts.push_back({{qx1, qy0}, col, {q.s1, q.t0}});
-            verts.push_back({{qx1, qy1}, col, {q.s1, q.t1}});
-            verts.push_back({{qx0, qy1}, col, {q.s0, q.t1}});
+            float ax = qx0, ay = qy0, bx = qx1, by = qy0, cx = qx1, cy = qy1, dx = qx0, dy = qy1;
+            rot.apply(ax, ay);
+            rot.apply(bx, by);
+            rot.apply(cx, cy);
+            rot.apply(dx, dy);
+            verts.push_back({{ax, ay}, col, {q.s0, q.t0}});
+            verts.push_back({{bx, by}, col, {q.s1, q.t0}});
+            verts.push_back({{cx, cy}, col, {q.s1, q.t1}});
+            verts.push_back({{dx, dy}, col, {q.s0, q.t1}});
 
             indices.insert(indices.end(), {base, base + 1, base + 2, base + 2, base + 3, base});
         }

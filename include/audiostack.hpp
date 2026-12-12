@@ -111,7 +111,7 @@ class SE_EXPORT SoundStream {
      */
     std::optional<std::string> error;
 
-    SoundStream(std::string path, bool cached = false, bool on_disk = false);
+    SoundStream(std::string path, bool cached = false, bool on_disk = false, double startSeconds = 0.0);
     SoundStream(ZipArchive *zip, std::string path);
     SoundStream(std::string name, int (*callback)(SoundStream *strm, float *iwave, int length), int channels, int rate);
 
@@ -121,6 +121,17 @@ class SE_EXPORT SoundStream {
     ~SoundStream();
 
     int read(float *output, int frames);
+
+    double positionSeconds() const;
+
+  private:
+    bool seekToSeconds(double seconds);
+    double pendingStartSeconds = 0.0;
+#if defined(__GCC_ATOMIC_LLONG_LOCK_FREE) && __GCC_ATOMIC_LLONG_LOCK_FREE == 2 && !defined(__NDS__)
+    std::atomic<uint64_t> framesDecoded{0};
+#else
+    volatile uint64_t framesDecoded = 0;
+#endif
 };
 
 class SE_EXPORT Mixer {
@@ -138,6 +149,7 @@ class SE_EXPORT Mixer {
     static void *sf2_buffer;
     static int sf2_seq;
     static std::unordered_map<std::string, SoundStream *> streams;
+    static size_t memoryBytes();
     static std::unordered_map<int, float> notes;
     static std::unordered_map<std::string, SoundConfig> configs;
     static bool musicInitialized;
@@ -152,6 +164,7 @@ class SE_EXPORT Mixer {
     static void setPan(std::string name, float pan);
     static void setSoundVolume(std::string name, float volume);
     static float getSoundVolume(std::string name);
+    static double getSoundPosition(std::string name);
     static void setAutoClean(std::string name, bool toggle);
     static void cleanupAudio();
     // Called by main-thread audio controls to destroy streams retired by the audio callback.

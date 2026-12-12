@@ -1,6 +1,7 @@
 #include "renderer_d3d9.hpp"
 #include "image_d3d9.hpp"
 #include "speech_manager_d3d9.hpp"
+#include <menuManager.hpp>
 
 #define WIN32_LEAN_AND_MEAN
 #include <algorithm>
@@ -576,19 +577,15 @@ void Renderer_D3D9::penDotAccurate(Sprite *sprite) {
 }
 
 void Renderer_D3D9::penStamp(Sprite *sprite) {
-    const auto &imgFind = Scratch::costumeImages.find(sprite->costumes[sprite->currentCostume].fullName);
+    Image *image = sprite->currentCostumeImage;
+    if (!image) return;
     float penX;
     float penY;
     const Costume &costume = sprite->costumes[sprite->currentCostume];
     float renderScale = Scratch::hqpen ? sprite->renderInfo.renderScaleY : (sprite->size / 100.0f) / costume.bitmapResolution;
     const double scale = penHeight / static_cast<double>(Scratch::projectHeight);
-    Image_D3D9 *image;
     bool isSVG;
     ImageRenderParams params;
-    if (imgFind == Scratch::costumeImages.end()) {
-        Log::logWarning("Invalid Image for Stamp");
-        return;
-    }
 
     Render::calculateRenderPosition(sprite, sprite->costumes[sprite->currentCostume].isSVG);
     auto cords = Scratch::screenToScratchCoords(sprite->renderInfo.renderX, sprite->renderInfo.renderY, this->getWidth(), this->getHeight());
@@ -599,8 +596,6 @@ void Renderer_D3D9::penStamp(Sprite *sprite) {
         penX *= (float)scale;
         penY *= (float)scale;
     }
-
-    image = reinterpret_cast<Image_D3D9 *>(imgFind->second.get());
 
     isSVG = sprite->costumes[sprite->currentCostume].isSVG;
     Render::calculateRenderPosition(sprite, isSVG);
@@ -753,9 +748,67 @@ void Renderer_D3D9::drawBox(int w, int h, int x, int y, uint8_t colorR, uint8_t 
     IDirect3DDevice9_DrawPrimitiveUP(pDev, D3DPT_TRIANGLEFAN, 2, v, sizeof(NOTEXVERTEX));
 }
 
+void Renderer_D3D9::setEdgeSmoothing(bool enabled) {
+    IDirect3DDevice9_SetRenderState(pDev, D3DRS_MULTISAMPLEANTIALIAS, enabled ? TRUE : FALSE);
+}
+
+void Renderer_D3D9::drawRotatedBox(int w, int h, int x, int y, float angleDeg, uint8_t colorR, uint8_t colorG, uint8_t colorB, uint8_t colorA) {
+    if (w <= 0 || h <= 0) return;
+    const float rad = angleDeg * 3.14159265358979f / 180.0f;
+    const float c = std::cos(rad), s = std::sin(rad);
+    const float hw = w / 2.0f, hh = h / 2.0f;
+    const float corners[4][2] = {{-hw, -hh}, {hw, -hh}, {hw, hh}, {-hw, hh}};
+    float px[4], py[4];
+    for (int i = 0; i < 4; ++i) {
+        px[i] = (float)x + corners[i][0] * c - corners[i][1] * s;
+        py[i] = (float)y + corners[i][0] * s + corners[i][1] * c;
+    }
+    NOTEXVERTEX v[4];
+    for (int i = 0; i < 4; ++i) {
+        v[i].x = px[i];
+        v[i].y = py[i];
+        v[i].z = 0;
+        v[i].rhw = 1;
+        v[i].color = D3DCOLOR_ARGB(colorA, colorR, colorG, colorB);
+    }
+    IDirect3DDevice9_SetFVF(pDev, FVF_NOTEXVERTEX);
+    IDirect3DDevice9_DrawPrimitiveUP(pDev, D3DPT_TRIANGLEFAN, 2, v, sizeof(NOTEXVERTEX));
+}
+
 /* TODO */
-void Renderer_D3D9::drawRoundedBox(int w, int h, int x, int y, int radius, uint8_t colorR, uint8_t colorG, uint8_t colorB, uint8_t colorA) {
+void Renderer_D3D9::drawRoundedBox(int w, int h, int x, int y, const CornerRadii &radii, uint8_t colorR, uint8_t colorG, uint8_t colorB, uint8_t colorA) {
     this->drawBox(w, h, x, y, colorR, colorG, colorB, colorA);
+}
+
+void Renderer_D3D9::setClip(int x, int y, int w, int h) {
+    const int rtW = getWidth();
+    const int rtH = getHeight();
+
+    const int left = std::clamp(x, 0, rtW);
+    const int top = std::clamp(y, 0, rtH);
+    const int right = std::clamp(x + w, 0, rtW);
+    const int bottom = std::clamp(y + h, 0, rtH);
+
+    if (right <= left || bottom <= top) {
+        RECT emptyRect = {0, 0, 1, 1};
+        pDev->SetScissorRect(&emptyRect);
+        pDev->SetRenderState(D3DRS_SCISSORTESTENABLE, TRUE);
+        return;
+    }
+
+    RECT scissorRect = {
+        static_cast<LONG>(left),
+        static_cast<LONG>(top),
+        static_cast<LONG>(right),
+        static_cast<LONG>(bottom)};
+
+    pDev->SetScissorRect(&scissorRect);
+    pDev->SetRenderState(D3DRS_SCISSORTESTENABLE, TRUE);
+}
+
+void Renderer_D3D9::clearClip() {
+    // Flush any pending batch here before disabling scissor test
+    pDev->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE);
 }
 
 void Renderer_D3D9::renderPenLayer() {
@@ -826,10 +879,8 @@ void Renderer_D3D9::renderSprites() {
     for (auto it = Scratch::sprites.rbegin(); it != Scratch::sprites.rend(); ++it) {
         Sprite *currentSprite = *it;
 
-        auto imgFind = Scratch::costumeImages.find(currentSprite->costumes[currentSprite->currentCostume].fullName);
-        if (imgFind != Scratch::costumeImages.end()) {
-            Image_D3D9 *image = reinterpret_cast<Image_D3D9 *>(imgFind->second.get());
-
+        Image *image = currentSprite->currentCostumeImage;
+        if (image) {
             const bool isSVG = currentSprite->costumes[currentSprite->currentCostume].isSVG;
             ImageRenderParams params;
             Render::calculateRenderPosition(currentSprite, isSVG);
@@ -840,6 +891,8 @@ void Renderer_D3D9::renderSprites() {
             params.y = currentSprite->renderInfo.renderY;
             params.rotation = currentSprite->renderInfo.renderRotation;
             params.scale = currentSprite->renderInfo.renderScaleY;
+            params.stretchX = std::abs(currentSprite->stretchX) * 0.01f;
+            params.stretchY = std::abs(currentSprite->stretchY) * 0.01f;
             params.flip = (currentSprite->rotationStyle == currentSprite->LEFT_RIGHT && currentSprite->rotation < 0);
             params.opacity = 1.0f - (std::clamp(currentSprite->ghostEffect, 0.0f, 100.0f) * 0.01f);
             params.brightness = currentSprite->brightnessEffect;
@@ -864,7 +917,7 @@ void Renderer_D3D9::renderSprites() {
         speechManager->render();
     }
 
-    Render::renderMonitors();
+    MenuManager::render();
 
     drawBlackBars(this->getWidth(), this->getHeight());
     this->endFrame(true);

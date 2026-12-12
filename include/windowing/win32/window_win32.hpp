@@ -22,6 +22,9 @@ class SE_EXPORT WindowWin32 : public WindowSE {
     float getPixelDensity() const override;
     void *getHandle() override;
 
+    virtual void setVsync(bool enable) override;
+    virtual bool getVsync() const override;
+
     bool resized;
 
     /* these are here because, well, win32 api. */

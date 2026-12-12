@@ -1,3 +1,4 @@
+#include "SDL_gamecontroller.h"
 #if defined(RENDERER_OPENGL_CORE)
 #include <renderers/opengl_core/renderer_gl_core.hpp>
 #endif
@@ -7,6 +8,7 @@
 #include "input_sdl2.hpp"
 #include "window_sdl2.hpp"
 #if defined(_WIN32) || defined(_WIN64) || defined(__APPLE__)
+#include "../win32_titlebar.hpp"
 #include <SDL_syswm.h>
 #include <libdlgmod/libdlgmod.h>
 #endif
@@ -17,6 +19,14 @@
 #include <renderer.hpp>
 #ifdef RENDERER_SDL2
 #include <renderers/sdl2/renderer_sdl2.hpp>
+#endif
+#include <algorithm>
+#include <optional>
+#include <utf8.hpp>
+#ifdef __UBUNTUTOUCH__
+#include <platforms/ut/swkbd_ut.hpp>
+extern bool utKeyboardShown;
+UbuntuTouchKeyboard &getUbuntuTouchKeyboard();
 #endif
 
 #ifdef PLATFORM_HAS_CONTROLLER
@@ -30,6 +40,9 @@ SDL_Point touchPosition;
 
 WindowSDL2::WindowSDL2(int width, int height, const std::string &title) {
     Input::setGlobalInputDevice(new InputDevice_SDL2);
+#ifndef SDL2_NO_TEXT_INPUT
+    Input::textEventsNative = true;
+#endif
 #if defined(VITA)
     SDL_setenv("VITA_DISABLE_TOUCH_BACK", "1", 1);
 #elif defined(__UT1604__)
@@ -79,10 +92,22 @@ WindowSDL2::WindowSDL2(int width, int height, const std::string &title) {
     Uint32 flags = SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI;
 #endif
 
-    if (Render::currentRenderer == Renderers::OpenGL || Render::currentRenderer == Renderers::OpenGLCore)
+    const bool glRenderer = Render::currentRenderer == Renderers::OpenGL || Render::currentRenderer == Renderers::OpenGLCore;
+    if (glRenderer)
         flags |= SDL_WINDOW_OPENGL;
 
+    const bool wantMsaa = glRenderer && WindowSE::msaaSamples > 1;
+    if (wantMsaa) {
+        SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, 1);
+        SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, WindowSE::msaaSamples);
+    }
+
     window = SDL_CreateWindow(title.c_str(), SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, width, height, flags);
+    if (!window && wantMsaa) {
+        SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, 0);
+        SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, 0);
+        window = SDL_CreateWindow(title.c_str(), SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, width, height, flags);
+    }
     if (!window) {
         error = "Failed to create SDL2 window: " + std::string(SDL_GetError());
         return;
@@ -94,8 +119,6 @@ WindowSDL2::WindowSDL2(int width, int height, const std::string &title) {
             error = "Failed to create OpenGL context: " + std::string(SDL_GetError());
             return;
         }
-
-        SDL_GL_SetSwapInterval(1); // VSync
 
 #if defined(RENDERER_OPENGL_CORE) && !defined(__EMSCRIPTEN__) && !defined(__PS4__)
 #ifdef __SWITCH__
@@ -137,6 +160,7 @@ WindowSDL2::WindowSDL2(int width, int height, const std::string &title) {
     SDL_GetWindowWMInfo(window, &system_info);
 #if defined(_WIN32) || defined(_WIN64)
     widget_set_owner(std::to_string((unsigned long long)(void *)system_info.info.win.window).c_str());
+    applyWindowsTitlebarColor(system_info.info.win.window);
 #elif defined(__APPLE__)
     widget_set_owner(std::to_string((unsigned long long)(void *)system_info.info.cocoa.window).c_str());
 #endif
@@ -147,6 +171,46 @@ WindowSDL2::WindowSDL2(int width, int height, const std::string &title) {
     SDL_VERSION(&ver);
     Log::log("SDL v" + std::to_string(ver.major) + "." + std::to_string(ver.minor) + "." + std::to_string(ver.patch));
 }
+
+#ifndef SDL2_NO_TEXT_INPUT
+static std::optional<TextKey> textKeyFromSDL(SDL_Scancode scancode) {
+    switch (scancode) {
+    case SDL_SCANCODE_LEFT:
+        return TextKey::Left;
+    case SDL_SCANCODE_RIGHT:
+        return TextKey::Right;
+    case SDL_SCANCODE_UP:
+        return TextKey::Up;
+    case SDL_SCANCODE_DOWN:
+        return TextKey::Down;
+    case SDL_SCANCODE_HOME:
+        return TextKey::Home;
+    case SDL_SCANCODE_END:
+        return TextKey::End;
+    case SDL_SCANCODE_BACKSPACE:
+        return TextKey::Backspace;
+    case SDL_SCANCODE_DELETE:
+        return TextKey::Delete;
+    case SDL_SCANCODE_RETURN:
+    case SDL_SCANCODE_KP_ENTER:
+        return TextKey::Enter;
+    case SDL_SCANCODE_ESCAPE:
+        return TextKey::Escape;
+    case SDL_SCANCODE_TAB:
+        return TextKey::Tab;
+    case SDL_SCANCODE_A:
+        return TextKey::A;
+    case SDL_SCANCODE_C:
+        return TextKey::C;
+    case SDL_SCANCODE_V:
+        return TextKey::V;
+    case SDL_SCANCODE_X:
+        return TextKey::X;
+    default:
+        return std::nullopt;
+    }
+}
+#endif
 
 void WindowSDL2::cleanup() {
 #ifdef PLATFORM_HAS_CONTROLLER
@@ -163,6 +227,8 @@ bool WindowSDL2::shouldClose() {
 }
 
 void WindowSDL2::pollEvents() {
+    Input::mouseScrollDelta = 0;
+    Input::mouseScrollPrecise = 0.0f;
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
         switch (event.type) {
@@ -194,14 +260,34 @@ void WindowSDL2::pollEvents() {
             }
             break;
 #ifdef PLATFORM_HAS_CONTROLLER
-        case SDL_CONTROLLERDEVICEADDED:
+        case SDL_CONTROLLERDEVICEADDED: {
             if (!controller) controller = SDL_GameControllerOpen(event.cdevice.which);
+
+            if (!controller) {
+                Log::logError("Failed to connect controller: " + std::string(SDL_GetError()));
+                break;
+            }
+
+            const char *name = SDL_GameControllerName(controller);
+            if (!name) break;
+            Log::log("[SDL2] Controller connected: " + std::string(name));
+            if (SDL_strstr(name, "Wii")) {
+                Input::setControllerType(ControllerType::WiiRemote);
+            } else if (SDL_strstr(name, "Nintendo")) {
+                Input::setControllerType(ControllerType::Nintendo);
+            } else if (SDL_strstr(name, "Xbox")) {
+                Input::setControllerType(ControllerType::Xbox);
+            } else if (SDL_strstr(name, "Playstation") || SDL_strstr(name, "PS")) {
+                Input::setControllerType(ControllerType::Playstation);
+            }
             break;
+        }
         case SDL_CONTROLLERDEVICEREMOVED:
             if (controller && event.cdevice.which == SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(controller))) {
                 SDL_GameControllerClose(controller);
                 controller = nullptr;
             }
+            Input::setControllerType(ControllerType::Unknown);
             break;
 #endif
 #ifdef PLATFORM_HAS_TOUCH
@@ -223,10 +309,92 @@ void WindowSDL2::pollEvents() {
 #if defined(__PC__)
         case SDL_MOUSEWHEEL:
             Input::mouseScrollDelta += event.wheel.y;
+#if SDL_VERSION_ATLEAST(2, 0, 18)
+            Input::mouseScrollPrecise += event.wheel.preciseY;
+#else
+            Input::mouseScrollPrecise += static_cast<float>(event.wheel.y);
+#endif
+            break;
+#endif
+#ifndef SDL2_NO_TEXT_INPUT
+        case SDL_TEXTINPUT:
+            if (!Input::sendTypedText(event.text.text)) Input::inputText += event.text.text;
+            break;
+        case SDL_KEYDOWN:
+            if (!Input::isTextInputActive()) break;
+            if (Input::textEditorActive) {
+                if (const std::optional<TextKey> key = textKeyFromSDL(event.key.keysym.scancode)) {
+#ifdef __APPLE__
+                    const bool shortcut = (event.key.keysym.mod & KMOD_GUI) != 0;
+                    const bool word = (event.key.keysym.mod & KMOD_ALT) != 0;
+#else
+                    const bool shortcut = (event.key.keysym.mod & KMOD_CTRL) != 0;
+                    const bool word = shortcut;
+#endif
+                    Input::sendTextKey(*key, ((event.key.keysym.mod & KMOD_SHIFT) ? TextMod::Shift : 0) | (shortcut ? TextMod::Shortcut : 0) | (word ? TextMod::Word : 0));
+                }
+                break;
+            }
+            switch (event.key.keysym.scancode) {
+            case SDL_SCANCODE_RETURN:
+            case SDL_SCANCODE_KP_ENTER:
+            case SDL_SCANCODE_ESCAPE:
+                Input::endTextInput();
+                break;
+            case SDL_SCANCODE_BACKSPACE:
+                utf8::eraseLast(Input::inputText, 1);
+                break;
+            case SDL_SCANCODE_V: {
+#ifdef __APPLE__
+                const bool pasteMod = (event.key.keysym.mod & KMOD_GUI) != 0;
+#else
+                const bool pasteMod = (event.key.keysym.mod & KMOD_CTRL) != 0;
+#endif
+                if (pasteMod && SDL_HasClipboardText()) {
+                    char *clipboard = SDL_GetClipboardText();
+                    if (clipboard) {
+                        std::string pasted(clipboard);
+                        SDL_free(clipboard);
+                        pasted.erase(std::remove(pasted.begin(), pasted.end(), '\r'), pasted.end());
+                        pasted.erase(std::remove(pasted.begin(), pasted.end(), '\n'), pasted.end());
+                        Input::inputText += pasted;
+                    }
+                }
+            } break;
+            default:
+                break;
+            }
             break;
 #endif
         }
     }
+#ifdef __UBUNTUTOUCH__
+    if (utKeyboardShown) {
+        UbuntuTouchKeyboard &maliitKeyboard = getUbuntuTouchKeyboard();
+        maliitKeyboard.poll();
+        for (const UbuntuTouchKeyboard::Event &oskEvent : maliitKeyboard.takeEvents()) {
+            switch (oskEvent.type) {
+            case UbuntuTouchKeyboard::Event::Type::CommitString:
+                utf8::eraseLast(Input::inputText, static_cast<size_t>(std::max(oskEvent.replaceLength, 0)));
+                Input::inputText += oskEvent.text;
+                break;
+
+            case UbuntuTouchKeyboard::Event::Type::Backspace:
+                utf8::eraseLast(Input::inputText, 1);
+                break;
+
+            case UbuntuTouchKeyboard::Event::Type::Enter:
+            case UbuntuTouchKeyboard::Event::Type::Escape:
+            case UbuntuTouchKeyboard::Event::Type::Dismissed:
+                Input::endTextInput();
+                break;
+
+            case UbuntuTouchKeyboard::Event::Type::Preedit:
+                break;
+            }
+        }
+    }
+#endif
 }
 
 void WindowSDL2::calculatePixelDensity() {
@@ -273,4 +441,25 @@ float WindowSDL2::getPixelDensity() const {
 
 void *WindowSDL2::getHandle() {
     return window;
+}
+
+void WindowSDL2::setVsync(bool enable) {
+    if (Render::currentRenderer == Renderers::OpenGL || Render::currentRenderer == Renderers::OpenGLCore) {
+        if (SDL_GL_SetSwapInterval(enable) < 0) {
+            Log::logError("[SDL2] Failed to set GL swap interval: " + std::string(SDL_GetError()));
+        } else this->vsync = enable;
+    } else {
+#ifdef RENDERER_SDL2
+#if SDL_VERSION_ATLEAST(2, 0, 18)
+        SDL_Renderer *renderer = reinterpret_cast<Renderer_SDL2 *>(Render::getGlobalRenderer())->Sdlrenderer;
+        if (!SDL_RenderSetVSync(renderer, enable)) {
+            Log::logError("[SDL2] Failed to set VSync: " + std::string(SDL_GetError()));
+        } else this->vsync = enable;
+#endif
+#endif
+    }
+}
+
+bool WindowSDL2::getVsync() const {
+    return this->vsync;
 }

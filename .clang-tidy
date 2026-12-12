@@ -1,6 +1,0 @@
-Checks: "-*,misc-include-cleaner"
-HeaderFilterRegex: "source/.*"
-FormatStyle: file
-CheckOptions:
-  - key: misc-include-cleaner.IgnoreHeaders
-    value: json_fwd\.hpp

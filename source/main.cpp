@@ -1,7 +1,10 @@
+#include "menuManager.hpp"
 #ifndef LIBRETRO
+#include "bytecode_cache.hpp"
 #include "image.hpp"
 #include "replay.hpp"
 #include "translation.hpp"
+#include <filesystem>
 
 #if (defined(__linux__) && !defined(__ANDROID__) && !defined(WEBOS) && !defined(LIBRETRO)) || (defined(__FreeBSD__) && !defined(__PS4__)) || defined(__NetBSD__) || defined(__OpenBSD__) || defined(__DragonFly__) || (defined(__sun) && defined(__SVR4))
 #include "hasdeps.hpp"
@@ -22,11 +25,10 @@
 #include <discord.hpp>
 #include <log.hpp>
 #ifdef ENABLE_MENU
-#include <menus/mainMenu.hpp>
+#include <mainMenu.hpp>
 #endif
 #include <cstdlib>
 #include <inspector.hpp>
-#include <menus/mainMenu.hpp>
 #include <renderer.hpp>
 #ifdef RENDERER_FLATLAND
 #include <flatland_backend.hpp>
@@ -53,6 +55,7 @@
 #endif
 
 static void exitApp() {
+    MenuManager::cleanup();
     Discord::shutdown();
 #ifdef ENABLE_AUDIO
     SoundPlayer::deinit();
@@ -72,18 +75,24 @@ enum class MenuStep { Running,
 
 static void beginMainMenu() {
     Unzip::filePath = "";
+    if (!MenuManager::initMainMenu()) return;
 #ifdef SE_FILE_DROP
     OS::pendingOpenFile.clear();
 #endif
     Discord::setInMenu();
-    MainMenu *menu = new MainMenu();
-    MenuManager::changeMenu(menu);
 }
 
 static MenuStep stepMainMenu() {
     if (!Render::appShouldRun()) return MenuStep::Quit;
 
+    // TODO: move these somewhere else?
+    Input::getInput();
+#ifdef __3DS__
+    Render::beginFrame(0, 68, 44, 66);
+#endif
+    Render::beginFrame(1, 68, 44, 66);
     MenuManager::render();
+    Render::endFrame(false);
 
 #ifdef SE_FILE_DROP
     if (!OS::pendingOpenFile.empty() && MenuManager::isProjectLoaded == 0) {
@@ -93,9 +102,8 @@ static MenuStep stepMainMenu() {
     }
 #endif
 
-    if (MenuManager::isProjectLoaded != 0) {
-        if (MenuManager::isProjectLoaded == -1) return MenuStep::Quit;
-        MenuManager::isProjectLoaded = 0;
+    if (MenuManager::isProjectLoaded) {
+        MenuManager::isProjectLoaded = false;
         return MenuStep::Loaded;
     }
 
@@ -161,10 +169,14 @@ void mainLoop() {
 #endif
 
     Scratch::startScratchProject();
+#ifdef __EMSCRIPTEN__
+    // The project advances one step per frame; hand control back to the browser.
+    if (Scratch::projectStepping) return;
+#endif
 
     if (Scratch::nextProject) {
         Log::log(Unzip::filePath);
-        if (Unzip::load()) {
+        if (MenuManager::loadProject()) {
             goto skipCheck;
         }
 
@@ -203,7 +215,7 @@ static void waitForUpload() {
     if (!uploadComplete) return;
 
     emscripten_cancel_main_loop();
-    if (!Unzip::load()) {
+    if (!MenuManager::loadProject()) {
         Log::logCritical("Failed to load uploaded project.", false);
         exitApp();
         return;
@@ -216,6 +228,10 @@ bool in_path = true;
 bool hasdeps() {
     return in_path;
 }
+
+#ifdef SE_ASAN_BUILD
+extern "C" const char *__asan_default_options() { return "detect_container_overflow=0"; }
+#endif
 
 #if defined(WINDOWING_SDL1) || defined(WINDOWING_SDL2)
 #include <SDL.h>
@@ -330,6 +346,13 @@ int main(int argc, char **argv) {
             enableInspector = true;
         } else if (arg == "--unpack-to" && i + 1 < argc) {
             unpackToDest = argv[++i];
+        } else if (arg == "--runtime" && i + 1 < argc) {
+            const std::string runtime = argv[++i];
+            if (runtime == "jit" || runtime == "bytecode" || runtime == "interpreter") {
+                Scratch::runtimeOverride = runtime;
+            } else {
+                Log::logCritical("--runtime must be one of: jit, bytecode, interpreter", true);
+            }
         } else if (arg == "--replay" && i + 1 < argc) {
             replayFile = argv[++i];
         } else if (arg == "--replay-id" && i + 1 < argc) {
@@ -345,6 +368,8 @@ int main(int argc, char **argv) {
             Render::currentRenderer = Renderers::OpenGL;
         } else if (arg == "--d3d9") {
             Render::currentRenderer = Renderers::D3D9;
+        } else if (arg == "--metal") {
+            Render::currentRenderer = Renderers::Metal;
         } else if (arg == "--gdi") {
             Render::currentRenderer = Renderers::GDI;
         } else if (arg == "--headless") {
@@ -421,13 +446,23 @@ int main(int argc, char **argv) {
         // ready to be copied straight into romfs/project for a bundle.cmake build.
         Unzip::filePath = unpackToDest;
         Unzip::unpackedFormatHint = format;
-        if (!Unzip::load()) {
+        if (!MenuManager::loadProject()) {
             Log::logCritical("Unpacked project to " + unpackToDest + ", but failed to load it back to bake its bytecode cache.", true);
             exitApp();
             return 1;
         }
 
-        Log::log("Unpacked '" + sourcePath + "' to '" + unpackToDest + "' (with a baked bytecode cache).");
+        std::string folder = unpackToDest;
+        if (!folder.empty() && folder.back() != '/' && folder.back() != '\\') folder += '/';
+        if (BytecodeCache::isCompleteCacheFile(folder + "bytecode.cache")) {
+            std::error_code removeError;
+            if (std::filesystem::remove(folder + "project.json", removeError)) Log::log("Removed project.json (the bytecode cache replaces it).");
+            else if (removeError) Log::logWarning("Could not remove project.json: " + removeError.message());
+            Log::log("Unpacked '" + sourcePath + "' to '" + unpackToDest + "' (project.json replaced by a complete bytecode cache).");
+        } else {
+            Log::logWarning("The bytecode cache is not complete (no bytecode runtime, or an .sb2 project); keeping project.json.");
+            Log::log("Unpacked '" + sourcePath + "' to '" + unpackToDest + "' (with a baked bytecode cache).");
+        }
         exitApp();
         return 0;
     }
@@ -443,28 +478,38 @@ int main(int argc, char **argv) {
     }
 #endif
 
-    if (!Unzip::load()) {
-        if (Unzip::projectOpened == -3) {
+#if !defined(__EMSCRIPTEN__) && defined(ENABLE_MENU)
+    if (!Unzip::filePath.empty()) {
+#endif
+        if (!MenuManager::initMainMenu()) {
+            exitApp();
+            return 0;
+        }
+        if (!MenuManager::loadProject()) {
+            if (Unzip::projectOpened == -3) {
 #ifdef __EMSCRIPTEN__
-            emscripten_browser_file::upload(".sb3,.sb2,.sb", [](std::string const &filename, std::string const &mime_type, std::string_view buffer, void *userdata) {
+                emscripten_browser_file::upload(".sb3,.sb2,.sb", [](std::string const &filename, std::string const &mime_type, std::string_view buffer, void *userdata) {
                 if (!FileSystem::fileExists(OS::getScratchFolderLocation())) FileSystem::createDirectory(OS::getScratchFolderLocation());
                 std::ofstream f(OS::getScratchFolderLocation() + filename, std::ios::binary);
                 f.write(buffer.data(), buffer.size());
                 f.close();
                 Unzip::filePath = OS::getScratchFolderLocation() + filename;
                 *(bool *)userdata = true; }, &uploadComplete);
-            emscripten_set_main_loop(waitForUpload, 0, 1);
-#else
-            if (!activateMainMenu()) {
+                emscripten_set_main_loop(waitForUpload, 0, 1);
+#endif
+            } else {
                 exitApp();
                 return 0;
             }
-#endif
-        } else {
+        }
+#if !defined(__EMSCRIPTEN__) && defined(ENABLE_MENU)
+    } else {
+        if (!activateMainMenu()) {
             exitApp();
             return 0;
         }
     }
+#endif
 
     if (!Replay::begin()) {
         exitApp();

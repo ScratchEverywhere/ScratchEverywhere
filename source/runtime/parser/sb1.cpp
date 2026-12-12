@@ -2,13 +2,17 @@
 #include "project_loader.hpp"
 #include "sb1_squeak.hpp"
 #include <algorithm>
+#include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <functional>
+#include <initializer_list>
 #include <istream>
 #include <log.hpp>
 #include <memory>
 #include <unordered_map>
+#include <vector>
 
 namespace {
 
@@ -378,7 +382,144 @@ bool fieldBool(const SqFieldPtr &f, bool fallback = false) {
     return (f && f->kind == SqField::Kind::Bool) ? f->boolValue : fallback;
 }
 
-nlohmann::json fieldToJsonValue(const SqFieldPtr &f) {
+struct Node {
+    enum class Kind { Null,
+                      Bool,
+                      Number,
+                      String,
+                      Array,
+                      Object };
+    Kind kind = Kind::Null;
+    bool boolean = false;
+    double number = 0;
+    std::string text;
+    std::vector<Node> items;
+    std::vector<std::pair<std::string, Node>> members;
+
+    Node() = default;
+    Node(std::nullptr_t) {}
+    Node(bool v) : kind(Kind::Bool), boolean(v) {}
+    Node(int v) : kind(Kind::Number), number(v) {}
+    Node(double v) : kind(Kind::Number), number(v) {}
+    Node(const char *v) : kind(Kind::String), text(v) {}
+    Node(std::string v) : kind(Kind::String), text(std::move(v)) {}
+
+    static Node arr() {
+        Node n;
+        n.kind = Kind::Array;
+        return n;
+    }
+    static Node arr(std::initializer_list<Node> list) {
+        Node n = arr();
+        n.items.assign(list.begin(), list.end());
+        return n;
+    }
+
+    bool is_array() const { return kind == Kind::Array; }
+    bool is_string() const { return kind == Kind::String; }
+    bool is_null() const { return kind == Kind::Null; }
+    size_t size() const { return kind == Kind::Array ? items.size() : kind == Kind::Object ? members.size()
+                                                                                           : 0; }
+    bool empty() const { return size() == 0; }
+    const std::string &str() const { return text; }
+    bool operator==(const char *v) const { return kind == Kind::String && text == v; }
+
+    void push_back(Node n) { items.push_back(std::move(n)); }
+    Node &operator[](size_t i) { return items[i]; }
+    Node &operator[](int i) { return items[static_cast<size_t>(i)]; }
+    Node &operator[](const char *key) {
+        if (kind == Kind::Null) kind = Kind::Object;
+        for (auto &m : members)
+            if (m.first == key) return m.second;
+        members.emplace_back(key, Node());
+        return members.back().second;
+    }
+    std::vector<Node>::iterator begin() { return items.begin(); }
+    std::vector<Node>::iterator end() { return items.end(); }
+
+    void write(std::string &out) const {
+        switch (kind) {
+        case Kind::Null:
+            out += "null";
+            break;
+        case Kind::Bool:
+            out += boolean ? "true" : "false";
+            break;
+        case Kind::Number: {
+            if (!std::isfinite(number)) {
+                out += "null";
+                break;
+            }
+            char buf[40];
+            std::snprintf(buf, sizeof(buf), "%.17g", number);
+            out += buf;
+            break;
+        }
+        case Kind::String:
+            writeString(out, text);
+            break;
+        case Kind::Array: {
+            out += '[';
+            bool first = true;
+            for (const Node &n : items) {
+                if (!first) out += ',';
+                first = false;
+                n.write(out);
+            }
+            out += ']';
+            break;
+        }
+        case Kind::Object: {
+            out += '{';
+            bool first = true;
+            for (const auto &m : members) {
+                if (!first) out += ',';
+                first = false;
+                writeString(out, m.first);
+                out += ':';
+                m.second.write(out);
+            }
+            out += '}';
+            break;
+        }
+        }
+    }
+
+  private:
+    static void writeString(std::string &out, const std::string &raw) {
+        const std::string in = sejson::sanitizeUtf8(raw);
+        out += '"';
+        for (const char ch : in) {
+            const unsigned char c = static_cast<unsigned char>(ch);
+            switch (c) {
+            case '"':
+                out += "\\\"";
+                break;
+            case '\\':
+                out += "\\\\";
+                break;
+            case '\n':
+                out += "\\n";
+                break;
+            case '\r':
+                out += "\\r";
+                break;
+            case '\t':
+                out += "\\t";
+                break;
+            default:
+                if (c < 0x20) {
+                    char buf[8];
+                    std::snprintf(buf, sizeof(buf), "\\u%04x", c);
+                    out += buf;
+                } else out += ch;
+            }
+        }
+        out += '"';
+    }
+};
+
+Node fieldToJsonValue(const SqFieldPtr &f) {
     if (!f) return nullptr;
     switch (f->kind) {
     case SqField::Kind::Null:
@@ -411,8 +552,8 @@ struct Sb1Assets {
     }
 };
 
-nlohmann::json convertCostume(const SqFieldPtr &imageMedia, Sb1Assets &assets) {
-    nlohmann::json costume;
+Node convertCostume(const SqFieldPtr &imageMedia, Sb1Assets &assets) {
+    Node costume;
     costume["costumeName"] = fieldString(imageMedia->field(0));
     costume["bitmapResolution"] = 1;
 
@@ -448,8 +589,8 @@ nlohmann::json convertCostume(const SqFieldPtr &imageMedia, Sb1Assets &assets) {
     return costume;
 }
 
-nlohmann::json convertSound(const SqFieldPtr &soundMedia, Sb1Assets &assets) {
-    nlohmann::json sound;
+Node convertSound(const SqFieldPtr &soundMedia, Sb1Assets &assets) {
+    Node sound;
     sound["soundName"] = fieldString(soundMedia->field(0));
     int id = assets.reserveSoundId();
     sound["soundID"] = id;
@@ -485,11 +626,11 @@ nlohmann::json convertSound(const SqFieldPtr &soundMedia, Sb1Assets &assets) {
     return sound;
 }
 
-nlohmann::json convertVariables(const SqFieldPtr &pairs) {
-    nlohmann::json out = nlohmann::json::array();
+Node convertVariables(const SqFieldPtr &pairs) {
+    Node out = Node::arr();
     if (!pairs) return out;
     for (size_t i = 0; i + 1 < pairs->items.size(); i += 2) {
-        nlohmann::json v;
+        Node v;
         v["name"] = fieldString(pairs->field(i));
         v["value"] = fieldToJsonValue(pairs->field(i + 1));
         out.push_back(v);
@@ -497,15 +638,15 @@ nlohmann::json convertVariables(const SqFieldPtr &pairs) {
     return out;
 }
 
-nlohmann::json convertLists(const SqFieldPtr &pairs) {
-    nlohmann::json out = nlohmann::json::array();
+Node convertLists(const SqFieldPtr &pairs) {
+    Node out = Node::arr();
     if (!pairs) return out;
     for (size_t i = 0; i + 1 < pairs->items.size(); i += 2) {
         SqFieldPtr listWatcher = pairs->field(i + 1);
         if (!listWatcher) continue;
-        nlohmann::json l;
+        Node l;
         l["listName"] = fieldString(listWatcher->field(8));
-        nlohmann::json contents = nlohmann::json::array();
+        Node contents = Node::arr();
         SqFieldPtr contentsField = listWatcher->field(9);
         if (contentsField) {
             for (const auto &item : contentsField->items)
@@ -517,18 +658,18 @@ nlohmann::json convertLists(const SqFieldPtr &pairs) {
     return out;
 }
 
-void fixSb1BlockOpcode(nlohmann::json &block) {
+void fixSb1BlockOpcode(Node &block) {
     if (!block.is_array() || block.empty() || !block[0].is_string()) return;
-    std::string op = block[0].get<std::string>();
+    std::string op = block[0].str();
 
     if (op == "EventHatMorph") {
-        std::string arg = block.size() > 1 && block[1].is_string() ? block[1].get<std::string>() : "";
-        if (arg == "Scratch-StartClicked") block = {"whenGreenFlag"};
-        else block = {"whenIReceive", arg};
+        std::string arg = block.size() > 1 && block[1].is_string() ? block[1].str() : "";
+        if (arg == "Scratch-StartClicked") block = Node::arr({"whenGreenFlag"});
+        else block = Node::arr({"whenIReceive", arg});
     } else if (op == "MouseClickEventHatMorph") {
-        block = {"whenClicked"};
+        block = Node::arr({"whenClicked"});
     } else if (op == "KeyEventHatMorph") {
-        block = {"whenKeyPressed", block.size() > 1 ? block[1] : nlohmann::json("")};
+        block = Node::arr({"whenKeyPressed", block.size() > 1 ? block[1] : Node("")});
     } else if (op == "stopScripts") {
         if (block.size() > 1 && block[1] == "other scripts") block[1] = "other scripts in sprite";
     } else if (op == "getParam") {
@@ -536,41 +677,41 @@ void fixSb1BlockOpcode(nlohmann::json &block) {
             block.push_back(nullptr);
         if (block[3].is_null()) block[3] = "r";
     } else if (op == "changeVariable") {
-        if (block.size() > 3) block = {block[2], block[1], block[3]};
+        if (block.size() > 3) block = Node::arr({block[2], block[1], block[3]});
     } else if (op == "abs") {
-        block = {"computeFunction:of:", "abs", block.size() > 1 ? block[1] : nlohmann::json(0)};
+        block = Node::arr({"computeFunction:of:", "abs", block.size() > 1 ? block[1] : Node(0)});
     } else if (op == "sqrt") {
-        block = {"computeFunction:of:", "sqrt", block.size() > 1 ? block[1] : nlohmann::json(0)};
+        block = Node::arr({"computeFunction:of:", "sqrt", block.size() > 1 ? block[1] : Node(0)});
     } else if (op == "\\\\") {
-        nlohmann::json rest = nlohmann::json::array();
+        Node rest = Node::arr();
         for (size_t i = 1; i < block.size(); i++)
             rest.push_back(block[i]);
-        nlohmann::json newBlock = nlohmann::json::array();
+        Node newBlock = Node::arr();
         newBlock.push_back("%");
         for (auto &a : rest)
             newBlock.push_back(a);
         block = newBlock;
     } else if (op == "doReturn") {
-        block = {"stopScripts", "this script"};
+        block = Node::arr({"stopScripts", "this script"});
     } else if (op == "stopAll") {
-        block = {"stopScripts", "all"};
+        block = Node::arr({"stopScripts", "all"});
     } else if (op == "showBackground:") {
-        block = {"startScene", block.size() > 1 ? block[1] : nlohmann::json("")};
+        block = Node::arr({"startScene", block.size() > 1 ? block[1] : Node("")});
     } else if (op == "nextBackground") {
-        block = {"nextScene"};
+        block = Node::arr({"nextScene"});
     } else if (op == "doForeverIf") {
-        nlohmann::json innerIf = nlohmann::json::array();
+        Node innerIf = Node::arr();
         innerIf.push_back("doIf");
-        innerIf.push_back(block.size() > 1 ? block[1] : nlohmann::json(false));
-        innerIf.push_back(block.size() > 2 ? block[2] : nlohmann::json::array());
-        nlohmann::json innerStack = nlohmann::json::array();
+        innerIf.push_back(block.size() > 1 ? block[1] : Node(false));
+        innerIf.push_back(block.size() > 2 ? block[2] : Node::arr());
+        Node innerStack = Node::arr();
         innerStack.push_back(innerIf);
-        block = {"doForever", innerStack};
+        block = Node::arr({"doForever", innerStack});
     } else if (op == "getAttribute:of:" || op == "gotoSpriteOrMouse:" || op == "distanceTo:" ||
                op == "pointTowards:" || op == "touching:") {
         size_t last = block.size() - 1;
         if (block[last].is_string()) {
-            std::string v = block[last].get<std::string>();
+            std::string v = block[last].str();
             if (v == "mouse") block[last] = "_mouse_";
             else if (v == "edge") block[last] = "_edge_";
             else if (v == "Stage") block[last] = "_stage_";
@@ -578,7 +719,7 @@ void fixSb1BlockOpcode(nlohmann::json &block) {
     }
 }
 
-void fixSb1BlockTree(nlohmann::json &node) {
+void fixSb1BlockTree(Node &node) {
     if (!node.is_array()) return;
     if (!node.empty() && node[0].is_array()) {
         for (auto &block : node)
@@ -590,8 +731,8 @@ void fixSb1BlockTree(nlohmann::json &node) {
         fixSb1BlockTree(node[i]);
 }
 
-nlohmann::json convertScript(const SqFieldPtr &script) {
-    nlohmann::json out = nlohmann::json::array();
+Node convertScript(const SqFieldPtr &script) {
+    Node out = Node::arr();
     if (!script || script->items.size() < 2) return out;
     SqFieldPtr position = script->field(0);
     SqFieldPtr stack = script->field(1);
@@ -599,20 +740,20 @@ nlohmann::json convertScript(const SqFieldPtr &script) {
     out.push_back(position ? fieldNumber(position->field(0)) : 0);
     out.push_back(position ? fieldNumber(position->field(1)) : 0);
 
-    nlohmann::json blockStack = nlohmann::json::array();
-    const std::function<nlohmann::json(const SqFieldPtr &)> convertArg = [&](const SqFieldPtr &arg) -> nlohmann::json {
+    Node blockStack = Node::arr();
+    const std::function<Node(const SqFieldPtr &)> convertArg = [&](const SqFieldPtr &arg) -> Node {
         if (!arg) return nullptr;
         if (arg->kind == SqField::Kind::Object && (arg->classId == spriteClassId || arg->classId == stageClassId)) {
             return fieldString(arg->field(6));
         }
         if (arg->kind == SqField::Kind::Array) {
             if (arg->items.empty() || (arg->field(0) && arg->field(0)->kind == SqField::Kind::Array)) {
-                nlohmann::json stackJson = nlohmann::json::array();
+                Node stackJson = Node::arr();
                 for (const auto &b : arg->items)
                     stackJson.push_back(convertArg(b));
                 return stackJson;
             }
-            nlohmann::json blockJson = nlohmann::json::array();
+            Node blockJson = Node::arr();
             for (const auto &a : arg->items)
                 blockJson.push_back(convertArg(a));
             return blockJson;
@@ -629,8 +770,8 @@ nlohmann::json convertScript(const SqFieldPtr &script) {
     return out;
 }
 
-nlohmann::json convertScripts(const SqFieldPtr &blocksBin) {
-    nlohmann::json out = nlohmann::json::array();
+Node convertScripts(const SqFieldPtr &blocksBin) {
+    Node out = Node::arr();
     if (!blocksBin) return out;
     for (const auto &script : blocksBin->items)
         out.push_back(convertScript(script));
@@ -651,9 +792,9 @@ constexpr int rotationStyleFieldIndex = 15;
 constexpr int draggableFieldIndex = 18;
 constexpr int stageContentsFieldIndex = 2;
 
-void convertMedia(const SqFieldPtr &object, Sb1Assets &assets, nlohmann::json &outCostumes, nlohmann::json &outSounds, int &outCurrentCostumeIndex) {
-    outCostumes = nlohmann::json::array();
-    outSounds = nlohmann::json::array();
+void convertMedia(const SqFieldPtr &object, Sb1Assets &assets, Node &outCostumes, Node &outSounds, int &outCurrentCostumeIndex) {
+    outCostumes = Node::arr();
+    outSounds = Node::arr();
     outCurrentCostumeIndex = 0;
 
     SqFieldPtr media = object->field(mediaFieldIndex);
@@ -679,8 +820,8 @@ void convertMedia(const SqFieldPtr &object, Sb1Assets &assets, nlohmann::json &o
     outCurrentCostumeIndex = currentIndex >= 0 ? currentIndex : 0;
 }
 
-nlohmann::json convertSprite(const SqFieldPtr &sprite, Sb1Assets &assets) {
-    nlohmann::json json;
+Node convertSprite(const SqFieldPtr &sprite, Sb1Assets &assets) {
+    Node json;
     json["objName"] = fieldString(sprite->field(objNameFieldIndex));
     json["visible"] = (static_cast<int>(fieldNumber(sprite->field(visibleFieldIndex), 0)) & 1) == 0;
     json["isDraggable"] = fieldBool(sprite->field(draggableFieldIndex));
@@ -701,7 +842,7 @@ nlohmann::json convertSprite(const SqFieldPtr &sprite, Sb1Assets &assets) {
     json["rotationStyle"] = fieldString(sprite->field(rotationStyleFieldIndex));
     json["currentCostumeIndex"] = 0;
 
-    nlohmann::json costumes, sounds;
+    Node costumes, sounds;
     int currentCostumeIndex = 0;
     convertMedia(sprite, assets, costumes, sounds, currentCostumeIndex);
     json["costumes"] = costumes;
@@ -714,11 +855,11 @@ nlohmann::json convertSprite(const SqFieldPtr &sprite, Sb1Assets &assets) {
     return json;
 }
 
-nlohmann::json convertStage(const SqFieldPtr &stage, Sb1Assets &assets) {
-    nlohmann::json json;
+Node convertStage(const SqFieldPtr &stage, Sb1Assets &assets) {
+    Node json;
     json["objName"] = fieldString(stage->field(objNameFieldIndex));
 
-    nlohmann::json costumes, sounds;
+    Node costumes, sounds;
     int currentCostumeIndex = 0;
     convertMedia(stage, assets, costumes, sounds, currentCostumeIndex);
     json["costumes"] = costumes;
@@ -729,7 +870,7 @@ nlohmann::json convertStage(const SqFieldPtr &stage, Sb1Assets &assets) {
     json["lists"] = convertLists(stage->field(listsFieldIndex));
     json["scripts"] = convertScripts(stage->field(blocksBinFieldIndex));
 
-    nlohmann::json children = nlohmann::json::array();
+    Node children = Node::arr();
     SqFieldPtr stageContents = stage->field(stageContentsFieldIndex);
     if (stageContents) {
         for (auto it = stageContents->items.rbegin(); it != stageContents->items.rend(); ++it) {
@@ -765,8 +906,14 @@ class Sb1Loader : public ProjectLoader {
             return false;
         }
 
-        nlohmann::json root = convertStage(stage, assets);
-        Parser::loadSprites(root, ProjectFormat::SB2);
+        std::string rootText;
+        convertStage(stage, assets).write(rootText);
+        const sejson::Doc root = sejson::Doc::parse(rootText);
+        if (!root) {
+            Log::logCritical("Failed to convert .sb (Scratch 1.4) project.", false);
+            return false;
+        }
+        Parser::loadSprites(root.root(), ProjectFormat::SB2);
         return true;
     }
 

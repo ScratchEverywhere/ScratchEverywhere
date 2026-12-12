@@ -1,29 +1,56 @@
 name: Flatland Nightly Build
 
 on:
-  push:
+  pull_request:
     paths:
       - CMakeLists.txt
-      - cmake/renderers/flatland.cmake
-      - cmake/windowing/flatland.cmake
-      - cmake/audio/flatland.cmake
-      - cmake/platforms/pc.cmake
-      - cmake/deps/*
-      - source/runtime/**
-      - source/renderers/flatland/**
-      - source/windowing/flatland/**
-      - source/audio/flatland/**
-      - source/*
+      - cmake/*
+      - cmake/recipes/**
+      - cmake/jit/**
+      - cmake/tls/**
+      - cmake/mbedtls/**
+      - cmake/modules/**
+      - cmake/cpack/**
+      - cmake/patches/mbedtls.patch
+      - cmake/patches/plutovg.patch
+      - cmake/patches/sljit.patch
+      - cmake/sljit/sljitConfigPre.h
+      - cmake/sljit/se_exec_arena.h
       - include/**
-      - .github/workflows/nightly-flatland.yml
+      - external-include/**
+      - source/*
+      - source/runtime/**
+      - source/menus/**
+      - source/net/**
+      - source/ui/**
+      - gfx/icon.png
+      - gfx/logo_se.png
+      - gfx/menu/**
+      - gfx/ingame/**
+      - gfx/translations/**
+      - gfx/js/**
+      - romfs/**
+      - .dockerignore
+      - cmake/platforms/pc.cmake
+      - source/platforms/pc/**
+      - cmake/renderers/flatland.cmake
+      - source/renderers/flatland/**
+      - cmake/windowing/flatland.cmake
+      - source/windowing/flatland/**
+      - cmake/audio/flatland.cmake
+      - source/audio/flatland/**
       - docker/Dockerfile.flatland
-    branches:
-      - main
-  pull_request:
+      - .github/workflows/nightly-flatland.yml
+  workflow_call:
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('pr-{0}-flatland', github.event.pull_request.number) || format('run-{0}-flatland', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   flatland:
+    if: ${{ !startsWith(github.head_ref, 'weblate-') }}
     name: Flatland Linux x86_64
     runs-on: ubuntu-latest
     steps:

@@ -18,6 +18,9 @@ class SE_EXPORT WindowSDL2 : public WindowSE {
     float getPixelDensity() const override;
     void *getHandle() override;
 
+    virtual void setVsync(bool enable) override;
+    virtual bool getVsync() const override;
+
   private:
     void calculatePixelDensity();
     SDL_Window *window = nullptr;
@@ -26,4 +29,5 @@ class SE_EXPORT WindowSDL2 : public WindowSE {
     int height = 0;
     float pixelDensity = 1.0f;
     bool shouldCloseFlag = false;
+    bool vsync = false;
 };

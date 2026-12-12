@@ -117,6 +117,7 @@ class SlotForwarder {
             forward(i.src1, i.src1w);
             return true;
         case ABS_F64:
+        case SQRT_F64:
             forward(i.src1, i.src1w);
             if (isFloatRegister(i.dst)) forgetRegister(i.dst);
             return true;

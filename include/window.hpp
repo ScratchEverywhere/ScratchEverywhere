@@ -1,4 +1,5 @@
 #pragma once
+#include <optional>
 #include <se_export.hpp>
 #include <string>
 #include <types.hpp>
@@ -17,9 +18,11 @@ enum class SE_EXPORT WindowingBackends : uint8_t {
     WiiU,
     SDL1,
     Win32,
+    Cocoa,
     Libretro,
     Headless,
     Flatland,
+    Xbox360,
     _default,
 };
 
@@ -33,9 +36,11 @@ constexpr std::array WindowingBackendNames = {
     "Wii U",
     "SDL1",
     "Windows Native",
+    "macOS Native",
     "Libretro",
     "Headless",
-    "Flatland"};
+    "Flatland",
+    "Xbox 360"};
 
 struct WindowingBackendInfo {
     uint8_t id;
@@ -46,7 +51,7 @@ class SE_EXPORT WindowSE {
   public:
     virtual ~WindowSE() = default;
     static WindowingBackends currentWindowingBackend;
-    static const std::vector<WindowingBackendInfo> getAvailableWindowingBackends();
+    static const std::vector<std::string> getAvailableWindowingBackends();
 
     static int msaaSamples;
 
@@ -66,6 +71,8 @@ class SE_EXPORT WindowSE {
     virtual int getHeight() const = 0;
     virtual float getPixelDensity() const = 0;
     virtual void *getHandle() = 0;
+    virtual void setVsync(bool enable) = 0;
+    virtual bool getVsync() const = 0;
 };
 
 WindowSE *createWindow(int width, int height, const std::string &title, WindowingBackends backend = WindowingBackends::_default);

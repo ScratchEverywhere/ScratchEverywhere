@@ -14,6 +14,7 @@ TextObjectXbox::TextObjectXbox(std::string txt, double posX, double posY, std::s
 TextObjectXbox::~TextObjectXbox() = default;
 
 void TextObjectXbox::uploadAtlas(FontGeneration &gen) {
+    gen.gpuBitsPerPixel = 32;
     if (!renderer && Render::getGlobalRenderer()) {
         renderer = static_cast<Renderer_Xbox *>(Render::getGlobalRenderer());
     }
@@ -121,6 +122,7 @@ void TextObjectXbox::render(int xPos, int yPos) {
     }
 
     const float lineHeight = (gen.ascent - gen.descent + gen.lineGap) * glyphScale;
+    const BlockRotation rot = blockRotation(drawX, drawY);
 
 #if defined(__XBOX__)
     size_t totalGlyphs = 0;
@@ -153,11 +155,22 @@ void TextObjectXbox::render(int xPos, int yPos) {
             float qx1 = lineX + q.x1 * glyphScale;
             float qy1 = lineY + q.y1 * glyphScale;
 
+            // corners: a=TL, b=TR, c=BR, d=BL (rotated around the text block centre when tilted)
+            float ax = qx0, ay = qy0, bx = qx1, by = qy0, cx = qx1, cy = qy1, dx = qx0, dy = qy1;
+            rot.apply(ax, ay);
+            rot.apply(bx, by);
+            rot.apply(cx, cy);
+            rot.apply(dx, dy);
+
             if (applyViewport) {
-                qx0 = qx0 * sx + ox;
-                qy0 = qy0 * sy + oy;
-                qx1 = qx1 * sx + ox;
-                qy1 = qy1 * sy + oy;
+                ax = ax * sx + ox;
+                ay = ay * sy + oy;
+                bx = bx * sx + ox;
+                by = by * sy + oy;
+                cx = cx * sx + ox;
+                cy = cy * sy + oy;
+                dx = dx * sx + ox;
+                dy = dy * sy + oy;
             }
 
             // Normalized UV coordinates for the atlas
@@ -166,10 +179,10 @@ void TextObjectXbox::render(int xPos, int yPos) {
             float u1 = q.s1 * tex->uScale;
             float v1 = q.t1 * tex->vScale;
 
-            NV2AVertex v_tl = {{qx0, qy0}, {cr, cg, cb, ca}, {u0, v0}};
-            NV2AVertex v_tr = {{qx1, qy0}, {cr, cg, cb, ca}, {u1, v0}};
-            NV2AVertex v_br = {{qx1, qy1}, {cr, cg, cb, ca}, {u1, v1}};
-            NV2AVertex v_bl = {{qx0, qy1}, {cr, cg, cb, ca}, {u0, v1}};
+            NV2AVertex v_tl = {{ax, ay}, {cr, cg, cb, ca}, {u0, v0}};
+            NV2AVertex v_tr = {{bx, by}, {cr, cg, cb, ca}, {u1, v0}};
+            NV2AVertex v_br = {{cx, cy}, {cr, cg, cb, ca}, {u1, v1}};
+            NV2AVertex v_bl = {{dx, dy}, {cr, cg, cb, ca}, {u0, v1}};
 
             dstVerts[vertIndex++] = v_tl;
             dstVerts[vertIndex++] = v_tr;
@@ -208,10 +221,16 @@ void TextObjectXbox::render(int xPos, int yPos) {
             float u1 = q.s1 * tex->uScale;
             float v1 = q.t1 * tex->vScale;
 
-            NV2AVertex v_tl = {{qx0, qy0}, {cr, cg, cb, ca}, {u0, v0}};
-            NV2AVertex v_tr = {{qx1, qy0}, {cr, cg, cb, ca}, {u1, v0}};
-            NV2AVertex v_br = {{qx1, qy1}, {cr, cg, cb, ca}, {u1, v1}};
-            NV2AVertex v_bl = {{qx0, qy1}, {cr, cg, cb, ca}, {u0, v1}};
+            float ax = qx0, ay = qy0, bx = qx1, by = qy0, cx = qx1, cy = qy1, dx = qx0, dy = qy1;
+            rot.apply(ax, ay);
+            rot.apply(bx, by);
+            rot.apply(cx, cy);
+            rot.apply(dx, dy);
+
+            NV2AVertex v_tl = {{ax, ay}, {cr, cg, cb, ca}, {u0, v0}};
+            NV2AVertex v_tr = {{bx, by}, {cr, cg, cb, ca}, {u1, v0}};
+            NV2AVertex v_br = {{cx, cy}, {cr, cg, cb, ca}, {u1, v1}};
+            NV2AVertex v_bl = {{dx, dy}, {cr, cg, cb, ca}, {u0, v1}};
 
             // Triangle 1: TL, TR, BR
             verts.push_back(v_tl);

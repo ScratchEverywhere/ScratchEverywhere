@@ -7,7 +7,8 @@
 #include <input.hpp>
 #include <log.hpp>
 #include <memory>
-#include <nlohmann/json.hpp>
+#include <menuManager.hpp>
+#include <se_json.hpp>
 #include <renderer.hpp>
 #include <runtime.hpp>
 #include <set>
@@ -16,7 +17,7 @@
 #include <unzip.hpp>
 #include <vector>
 
-#if defined(PLATFORM_HAS_TOUCH) && !defined(PLATFORM_HAS_MOUSE)
+#if defined(PLATFORM_HAS_TOUCH) && !defined(PLATFORM_HAS_MOUSE) && !defined(__3DS__) && !defined(__NDS__)
 
 namespace {
 
@@ -195,7 +196,7 @@ void readProjectControls() {
 
 void readMode() {
     mode = TouchControls::Mode::Auto;
-    const nlohmann::json setting = Unzip::getSetting("onScreenControls");
+    const sejson::Mut setting = Unzip::getSetting("onScreenControls");
     if (setting.is_string()) {
         mode = TouchControls::modeFromString(setting.get<std::string>());
     }
@@ -453,7 +454,7 @@ void update() {
     if (!active) return;
 
 #ifdef ENABLE_MENU
-    if (Scratch::pauseMenu != nullptr) {
+    if (MenuManager::currentMenu == MenuId::PauseMenu) {
         clearHeldState();
         return;
     }

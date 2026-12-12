@@ -86,7 +86,12 @@ class SE_EXPORT BlockExecutor {
     static uint64_t nextThreadId();
     static bool isThreadRunning(uint64_t id);
 
-    static uint64_t startHat(Sprite *sprite, Block *hat);
+    /**
+     * Starts the script under a hat block.
+     * @param shouldRestart if the hat already has a running thread: true stops it and starts a new one, false leaves it alone.
+     * @return the new thread's id, or 0 if nothing was started.
+     */
+    static uint64_t startHat(Sprite *sprite, Block *hat, bool shouldRestart = true);
 
     /**
      * Starts every "when I receive" hat listening for the given broadcast (case-insensitive).

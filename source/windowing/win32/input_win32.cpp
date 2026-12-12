@@ -28,6 +28,9 @@ std::array<int, 2> InputDevice_Win32::getTouchPosition() {
     pos[0] = p.x;
     pos[1] = p.y;
 
+    Input::mousePointer.rawX = pos[0];
+    Input::mousePointer.rawY = pos[1];
+
     Input::applyInputViewportOffset(pos[0], pos[1]);
     Input::scaleViewportToRenderSpace(pos[0], pos[1], Render::getWidth(), Render::getHeight());
     return pos;
@@ -67,6 +70,8 @@ void InputDevice_Win32::getInput() {
         else if (sc == VK_LCONTROL || sc == VK_RCONTROL) keyName = "control";
         else if (sc == VK_SPACE) keyName = "space";
         else if (sc == VK_RETURN) keyName = "enter";
+        else if (sc == VK_TAB) keyName = "tab";
+        else if (sc == VK_ESCAPE) keyName = "escape";
 
         Input::inputKeys.push_back(keyName);
     }
@@ -117,3 +122,14 @@ void InputDevice_Win32::setClipboardText(const std::string &text) {
 
     CloseClipboard();
 }
+
+bool InputDevice_Win32::getClipboardText(std::string &out) {
+    out = win32ClipboardText(Render::getGlobalRenderer()->window->getHandle());
+    return true;
+}
+
+static bool g_textInputActive = false;
+
+void InputDevice_Win32::startTextInput(const std::string &, bool) { g_textInputActive = true; }
+bool InputDevice_Win32::isTextInputActive() { return g_textInputActive; }
+void InputDevice_Win32::endTextInput() { g_textInputActive = false; }

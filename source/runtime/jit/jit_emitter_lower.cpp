@@ -180,7 +180,7 @@ bool Emitter::lowerBlock(BytecodeJitIR::BlockId blockId) {
                 if (slot == static_cast<uint32_t>(region.shadowSlot) || isCounterPin(slot)) return false;
                 if (emit) {
                     storeF(slot, value[instr.args[0]].reg);
-                    lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::S0), dirtyOffset(k), lir::IMM, 2);
+                    lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::S0), dirtyOffset(k), lir::IMM, Dirty::ValueNumber);
                 }
                 Num n = value[instr.args[0]];
                 if (const int pin = pinOf(slot); pin >= 0) {
@@ -244,7 +244,7 @@ bool Emitter::lowerBlock(BytecodeJitIR::BlockId blockId) {
     for (size_t i = 0; i < pointers.size(); i++) {
         const lir::Int pointer = lir::R3 + static_cast<lir::Int>(i);
         lir::emitOp2(c_, lir::ADD, pointer, 0, lir::S1, 0, lir::IMM, static_cast<lir::Word>(pointers[i] - 1));
-        slow.push_back(lir::emitCmp(c_, lir::GREATER_EQUAL, pointer, 0, lir::IMM, 0x7fffffff));
+        slow.push_back(lir::emitCmp(c_, lir::GREATER_EQUAL, pointer, 0, lir::IMM, static_cast<lir::Word>(BYTECODE_MAX_LIST_ITEMS)));
         lir::emitOp2(c_, lir::MUL, pointer, 0, pointer, 0, lir::IMM, layout.valueSize);
         lir::emitOp2(c_, lir::ADD, pointer, 0, pointer, 0, lir::S4, 0);
         slow.push_back(lir::emitCmp(c_, lir::GREATER_EQUAL, pointer, 0, lir::S5, 0));

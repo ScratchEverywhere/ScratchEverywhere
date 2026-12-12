@@ -5,6 +5,7 @@
 #ifdef ENABLE_AUDIO
 #include <maxmod9.h>
 #endif
+#include "menuManager.hpp"
 #include <fat.h>
 #include <filesystem.h>
 #include <gl2d.h>
@@ -70,6 +71,9 @@ SpeechManager *Renderer_GL2D::getSpeechManager() {
 
 void Renderer_GL2D::beginFrame(int screen, int colorR, int colorG, int colorB) {
     if (hasFrameBegan) return;
+    if (screen == 1) lcdMainOnBottom();
+    else lcdMainOnTop();
+
     glBegin2D();
     int r5 = colorR >> 3;
     int g5 = colorG >> 3;
@@ -123,6 +127,7 @@ void Renderer_GL2D::penClear() {
 
 void Renderer_GL2D::renderSprites() {
     if (Render::renderMode == Render::BOTTOM_SCREEN_ONLY) lcdMainOnBottom();
+    else lcdMainOnTop();
     glBegin2D();
     glClearColor(31, 31, 31, 31);
 
@@ -130,10 +135,10 @@ void Renderer_GL2D::renderSprites() {
         Sprite *currentSprite = *it;
         if (!currentSprite->visible || currentSprite->ghostEffect > 70) continue;
 
-        auto imgFind = Scratch::costumeImages.find(currentSprite->costumes[currentSprite->currentCostume].fullName);
-        if (imgFind != Scratch::costumeImages.end()) {
-            Image_GL2D *image = reinterpret_cast<Image_GL2D *>(imgFind->second.get());
-            glBindTexture(GL_TEXTURE_2D, image->textureID);
+        Image *image = currentSprite->currentCostumeImage;
+        if (image) {
+            Image_GL2D *glImage = reinterpret_cast<Image_GL2D *>(image);
+            glBindTexture(GL_TEXTURE_2D, glImage->textureID);
 
             const bool isSVG = currentSprite->costumes[currentSprite->currentCostume].isSVG;
             Render::calculateRenderPosition(currentSprite, isSVG);
@@ -145,6 +150,8 @@ void Renderer_GL2D::renderSprites() {
             params.y = currentSprite->renderInfo.renderY;
             params.rotation = currentSprite->renderInfo.renderRotation;
             params.scale = currentSprite->renderInfo.renderScaleY;
+            params.stretchX = std::abs(currentSprite->stretchX) * 0.01f;
+            params.stretchY = std::abs(currentSprite->stretchY) * 0.01f;
             params.flip = (currentSprite->rotationStyle == currentSprite->LEFT_RIGHT && currentSprite->rotation < 0);
 
             image->render(params);
@@ -163,8 +170,7 @@ void Renderer_GL2D::renderSprites() {
         Input::mousePointer.y = std::clamp((float)Input::mousePointer.y, -Scratch::projectHeight * 0.5f, Scratch::projectHeight * 0.5f);
     }
 
-    Render::renderMonitors();
-    Render::renderTouchControls();
+    MenuManager::render();
     glEnd2D();
     glFlush(GL_TRANS_MANUALSORT);
 #ifdef ENABLE_AUDIO
@@ -179,10 +185,18 @@ void Renderer_GL2D::drawBox(int w, int h, int x, int y, uint8_t colorR, uint8_t 
     glBoxFilled(x - w / 2, y - h / 2, x + w / 2, y + h / 2, Math::color(colorR, colorG, colorB, colorA));
 }
 
-void Renderer_GL2D::drawRoundedBox(int w, int h, int x, int y, int radius, uint8_t colorR, uint8_t colorG, uint8_t colorB, uint8_t colorA) {
+void Renderer_GL2D::drawRoundedBox(int w, int h, int x, int y, const CornerRadii &radii, uint8_t colorR, uint8_t colorG, uint8_t colorB, uint8_t colorA) {
     drawBox(w, h, x, y, colorR, colorG, colorB, colorA);
 }
 
+// as far as i know, GL2D does not support scissoring.
+void Renderer_GL2D::setClip(int x, int y, int w, int h) {
+}
+
+void Renderer_GL2D::clearClip() {
+}
+
 bool Renderer_GL2D::appShouldRun() {
+    if (OS::toExit) return false;
     return true;
 }

@@ -134,6 +134,9 @@ class Emitter {
     std::vector<bool> stringWritten_;
     std::vector<bool> fused_;
     BytecodeIndex fusedStringToValue_ = invalidBytecodeIndex;
+    BytecodeIndex fusedJoinPc_ = invalidBytecodeIndex;
+    StrEntry pendingJoinA_, pendingJoinB_;
+    uint32_t pendingJoinAPosition_ = 0, pendingJoinBPosition_ = 0;
     BytecodeIndex fuseEnd_ = 0;
 
     AbsState state_;
@@ -156,6 +159,14 @@ class Emitter {
         }
         return -1;
     }
+    void emitListEnd(lir::Int dst, const Runtime::ListLayout &layout) {
+        const lir::Word pointer = static_cast<lir::Word>(sizeof(void *));
+        lir::emitOp1(c_, lir::MOV, dst, 0, lir::MEM1(lir::R0), layout.items + pointer);
+        if (!layout.sizeBased) return;
+        lir::emitOp2(c_, lir::SHL, dst, 0, dst, 0, lir::IMM, layout.valueShift);
+        lir::emitOp2(c_, lir::ADD, dst, 0, dst, 0, lir::MEM1(lir::R0), layout.items);
+    }
+
     void emitHoistLoad() {
         if (active_ == nullptr || active_->hoistList < 0) return;
         const Runtime::ListLayout &layout = Runtime::listLayout();
@@ -163,7 +174,7 @@ class Emitter {
         lir::Jump *none = lir::emitCmp(c_, lir::EQUAL, lir::R0, 0, lir::IMM, 0);
         lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::MEM1(lir::R0), static_cast<lir::Word>(active_->hoistList) * static_cast<lir::Word>(sizeof(void *)));
         lir::Jump *missing = lir::emitCmp(c_, lir::EQUAL, lir::R0, 0, lir::IMM, 0);
-        lir::emitOp1(c_, lir::MOV, lir::S5, 0, lir::MEM1(lir::R0), layout.items + static_cast<lir::Word>(sizeof(void *)));
+        emitListEnd(lir::S5, layout);
         lir::emitOp1(c_, lir::MOV, lir::S4, 0, lir::MEM1(lir::R0), layout.items);
         lir::Jump *loaded = lir::emitJump(c_, lir::JUMP);
         lir::Label *zero = lir::emitLabel(c_);
@@ -319,12 +330,16 @@ class Emitter {
         lir::setLabel(done, lir::emitLabel(c_));
     }
 
+    bool profPcs_ = std::getenv("SE_PROF_PCS") != nullptr;
+    std::vector<std::pair<BytecodeIndex, lir::Label *>> pcLabels_;
     void addCold(std::function<void()> fn) {
         const Region *region = active_;
         InlineInstance *inlined = inline_;
-        cold_.push_back([this, region, inlined, fn = std::move(fn)]() {
+        const BytecodeIndex coldPc = currentPc_;
+        cold_.push_back([this, region, inlined, coldPc, fn = std::move(fn)]() {
             active_ = region;
             inline_ = inlined;
+            if (profPcs_) pcLabels_.push_back({coldPc, lir::emitLabel(c_)});
             fn();
             active_ = nullptr;
             inline_ = nullptr;
@@ -472,6 +487,20 @@ class Emitter {
         });
     }
 
+    void callPureHelper(void *fn, lir::Int argTypes) {
+        static const bool disabled = std::getenv("SE_JIT_NOPURECALL") != nullptr;
+        if (disabled || active_ == nullptr) {
+            callHelper(fn, argTypes);
+            return;
+        }
+        for (size_t i = 0; i < active_->slots.size(); i++)
+            lir::emitFOp1(c_, lir::MOV_F64, lir::MEM1(lir::S0), slotOffset(active_->slots[i]), lir::FR(firstPin + static_cast<int>(i)), 0);
+        lir::emitICall(c_, lir::CALL, argTypes, lir::IMM, reinterpret_cast<lir::Word>(fn));
+        for (size_t i = 0; i < active_->slots.size(); i++) {
+            if (poisonPins_) lir::emitFSet64(c_, lir::FR(firstPin + static_cast<int>(i)), -123456.789);
+            lir::emitFOp1(c_, lir::MOV_F64, lir::FR(firstPin + static_cast<int>(i)), 0, lir::MEM1(lir::S0), slotOffset(active_->slots[i]));
+        }
+    }
     void callHelper(void *fn, lir::Int argTypes) {
         emitSpill();
         lir::emitICall(c_, lir::CALL, argTypes, lir::IMM, reinterpret_cast<lir::Word>(fn));
@@ -525,10 +554,13 @@ class Emitter {
     void ensureVariableNumber(BytecodeIndex variable) {
         if (!stringWritten_[variable]) return;
         const uint32_t k = promoted(variable);
-        lir::Jump *holdsString = lir::emitCmp(c_, lir::EQUAL, lir::MEM1(lir::S0), dirtyOffset(k), lir::IMM, 4);
+        lir::Jump *holdsString = lir::emitCmp(c_, lir::EQUAL, lir::MEM1(lir::S0), dirtyOffset(k), lir::IMM, Dirty::String);
         lir::Label *back = lir::emitLabel(c_);
         addCold([this, holdsString, back, k]() {
             lir::setLabel(holdsString, lir::emitLabel(c_));
+            lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::IMM, reinterpret_cast<lir::Word>(&Runtime::stringNumberValid[k]));
+            lir::emitOp1(c_, lir::MOV_U8, lir::R0, 0, lir::MEM1(lir::R0), 0);
+            lir::setLabel(lir::emitCmp(c_, lir::NOT_EQUAL, lir::R0, 0, lir::IMM, 0), back);
             lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::S0, 0);
             lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::IMM, k);
             callHelper(reinterpret_cast<void *>(&Runtime::jitEnsureStringNumber), LIR_ARGS2V(P, W));
@@ -553,7 +585,31 @@ class Emitter {
         bool immediate = false;
         uint32_t slot = 0;
         double value = 0;
+        int reg = -1;
+        bool ordered = false;
     };
+    struct ItemShortcut {
+        lir::Jump *jump = nullptr;
+        std::vector<lir::Jump *> empty;
+        std::vector<lir::Jump *> shadow;
+        std::vector<lir::Jump *> constantKind;
+        uint32_t variable = 0;
+        uint32_t constId = 0;
+        bool numberLike = false;
+        bool emptyEqual = false;
+        int finiteOperand = -1;
+        bool guardOther = false;
+        AbsValue other;
+        uint32_t otherPosition = 0;
+        bool active() const { return jump != nullptr || !shadow.empty() || !constantKind.empty(); }
+    };
+    using Shortcuts = std::vector<ItemShortcut>;
+    void guardListItemNumber(const AbsValue &entry, uint32_t position, std::vector<lir::Jump *> &notPlain, ItemShortcut *shortcut = nullptr);
+    bool itemShortcutFor(BytecodeIndex compare, const AbsValue &other, bool otherIsLast, int otherIndex, ItemShortcut &out) const;
+    bool varShortcutFor(BytecodeIndex compare, uint32_t depth, int varIndex, ItemShortcut &out) const;
+    void emitShortcutCold(const ItemShortcut &shortcut, const Operand operands[2], const std::function<void(lir::Jump *, bool)> &outcome, std::vector<lir::Jump *> &toGeneral);
+    const Value *itemStringConstant(const AbsValue &item, const AbsValue &other) const;
+    void emitItemStringChecks(const AbsValue &item, uint32_t position, const Value &constant, const std::function<void(lir::Jump *, bool)> &outcome, std::vector<lir::Jump *> &general);
     void loadOperand(lir::Int reg, const Operand &operand);
     void emitCompareBranch(BytecodeCompareKind kind, bool jumpIfTrue, BytecodeIndex target, bool backEdge, Operand a, Operand b, const AbsState &atTarget);
     void emitCompareBranchFloat(BytecodeCompareKind kind, bool jumpIfTrue, BytecodeIndex target, bool backEdge, Operand a, Operand b, const AbsState &atTarget);
@@ -611,17 +667,48 @@ class Emitter {
     void emitCondition(const CondTree &tree, BytecodeIndex start);
     void emitCond(const CondTree &tree, int id, const CondTarget &whenTrue, const CondTarget &whenFalse, bool fallIsTrue);
     void emitLeaf(const CondTree &tree, const CondNode &node, const CondTarget &target, bool jumpIfTrue);
-    void emitLeafTest(BytecodeCompareKind kind, bool jumpIfTrue, Operand a, Operand b, const CondTarget &target, const std::vector<lir::Jump *> &notPlain = {}, const CompareDescriptor *general = nullptr);
-    void emitLeafTestFloat(BytecodeCompareKind kind, bool jumpIfTrue, Operand a, Operand b, const CondTarget &target, const std::vector<lir::Jump *> &notPlain, const CompareDescriptor *general);
+    void emitLeafTest(BytecodeCompareKind kind, bool jumpIfTrue, Operand a, Operand b, const CondTarget &target, const std::vector<lir::Jump *> &notPlain = {}, const CompareDescriptor *general = nullptr, const Shortcuts &shortcuts = {});
+    bool emitLeafItemString(BytecodeCompareKind kind, bool jumpIfTrue, uint32_t depth, const CondTarget &target);
+    void emitLeafTestFloat(BytecodeCompareKind kind, bool jumpIfTrue, Operand a, Operand b, const CondTarget &target, const std::vector<lir::Jump *> &notPlain, const CompareDescriptor *general, const Shortcuts &shortcuts = {});
     static bool guardable(const AbsValue &entry, const Code &code, const BytecodeChunk &chunk);
+    static bool numericTextConstant(const Value &constant);
     void routeJump(lir::Jump *jump, const CondTarget &target);
     void routeUnconditional(const CondTarget &target);
     void bindCondLabel(CondLabel &label);
     void emitNative(const BytecodeInstruction &instr, NativeShape shape);
     bool emitInlineMotion(const BytecodeInstruction &instr, NativeShape shape);
     void emitInlineMod(const BytecodeInstruction &instr);
-    bool guardPlainNumber(const AbsValue &entry, uint32_t position, std::vector<lir::Jump *> &notPlain);
+    bool guardPlainNumber(const AbsValue &entry, uint32_t position, std::vector<lir::Jump *> &notPlain, ItemShortcut *shortcut = nullptr);
     void emitListItemAddress(uint32_t slot, const Operand &index, std::vector<lir::Jump *> &slow);
+    bool valueToStringFeedsLetterOfJoin(BytecodeIndex pc) const;
+    bool listItemConsumedByCompare(BytecodeIndex item) const {
+        const auto &code = chunk_.instructions;
+        if (item + 2 >= code.size() || (code[item + 1].op != BytecodeOp::PushConstValue && code[item + 1].op != BytecodeOp::PushVarValue)) return false;
+        const BytecodeOp consumer = code[item + 2].op;
+        if (consumer != BytecodeOp::ValueEquals && consumer != BytecodeOp::ValueLess && consumer != BytecodeOp::ValueGreater) return false;
+        for (BytecodeIndex q = item + 1; q <= item + 2; q++) {
+            if (!plan_.supported[q] || analysis_.isBlockStart(q) || plan_.entryOf[q] >= 0) return false;
+            if (fused_[q] && leafCompare_ != item + 2) return false;
+        }
+        return true;
+    }
+    BytecodeIndex leafCompare_ = invalidBytecodeIndex;
+    struct CondItem {
+        bool valid = false;
+        BytecodeIndex start = 0, end = 0;
+        uint32_t depth = 0, numbers = 0;
+        AbsValue item;
+    };
+    CondItem condItem_;
+    bool condFirstLeaf_ = false;
+    bool sameOperandRange(BytecodeIndex a, BytecodeIndex b, BytecodeIndex length) const;
+    bool reusableItemRange(BytecodeIndex start, BytecodeIndex end) const;
+    BytecodeIndex leafDirect_ = invalidBytecodeIndex;
+    BytecodeIndex leafConst_ = invalidBytecodeIndex;
+    bool leafConstOperand(BytecodeIndex compare, BytecodeIndex rangeStart) const;
+    bool leafDirectOperands(BytecodeIndex compare, BytecodeIndex rangeStart) const;
+    bool skipLeafPush(BytecodeIndex pc) const { return (leafDirect_ != invalidBytecodeIndex && (pc + 1 == leafDirect_ || pc + 2 == leafDirect_)) || pc == leafConst_; }
+
     bool indexFed(BytecodeIndex item, uint32_t numbersAtItem, Operand &source) const {
         if (item < 1 || !Runtime::listLayout().ok || chunk_.instructions[item].op != BytecodeOp::ItemOfList || !plan_.supported[item] || analysis_.isBlockStart(item) || plan_.entryOf[item] >= 0) return false;
         if (!plan_.topValuesAreNumeric(item, 1)) return false;
@@ -649,6 +736,67 @@ class Emitter {
     bool emitInlineListAdd(const ListOpDescriptor &op, const AbsValue &item);
     bool emitConstantMod(const BytecodeInstruction &instr, double divisor);
     BytecodeIndex currentPc_ = 0;
+    BytecodeIndex nanFusedPc_ = invalidBytecodeIndex;
+    uint64_t uncheckedNumbers_ = 0;
+
+    static bool arithmeticShape(NativeShape shape) {
+        return shape == NativeShape::Add || shape == NativeShape::Subtract || shape == NativeShape::Multiply || shape == NativeShape::Divide;
+    }
+    bool canDeferNan(BytecodeIndex pc) {
+        static const bool disabled = std::getenv("SE_JIT_NODEFERNAN") != nullptr;
+        if (disabled || !nanToZeroFollows(pc) || state_.numbers < 2 || state_.numbers > 60) return false;
+        int above = 0;
+        const BytecodeIndex limit = std::min<BytecodeIndex>(static_cast<BytecodeIndex>(chunk_.instructions.size()), pc + 40);
+        for (BytecodeIndex q = pc + 2; q < limit; q++) {
+            if (analysis_.isBlockStart(q) || !plan_.supported[q] || plan_.entryOf[q] >= 0 || fused_[q]) return false;
+            const BytecodeInstruction &in = chunk_.instructions[q];
+            switch (in.op) {
+            case BytecodeOp::PushVarNumber:
+            case BytecodeOp::PushConstNumber:
+                above++;
+                break;
+            case BytecodeOp::MathOp:
+                if (in.b != static_cast<BytecodeIndex>(BytecodeMathOp::NanToZero)) return false;
+                break;
+            case BytecodeOp::CallNativeNumber:
+                if (!arithmeticShape(plan_.nativeShape(in))) return false;
+                if (above <= 1) return nanToZeroFollows(q);
+                above--;
+                break;
+            default:
+                return false;
+            }
+        }
+        return false;
+    }
+    bool allowedWhileUnchecked(const BytecodeInstruction &in) {
+        switch (in.op) {
+        case BytecodeOp::PushVarNumber:
+        case BytecodeOp::PushConstNumber:
+            return true;
+        case BytecodeOp::MathOp:
+            return in.b == static_cast<BytecodeIndex>(BytecodeMathOp::NanToZero);
+        case BytecodeOp::CallNativeNumber:
+            return arithmeticShape(plan_.nativeShape(in));
+        default:
+            return false;
+        }
+    }
+    void flushUncheckedNumbers() {
+        for (uint32_t i = 0; i < 64; i++) {
+            if (((uncheckedNumbers_ >> i) & 1) == 0) continue;
+            const uint32_t slot = numberSlot(i);
+            const lir::Int reg = readF(slot, lir::FR0);
+            nanToZero(reg);
+            commitF(slot, reg);
+        }
+        uncheckedNumbers_ = 0;
+    }
+    bool nanToZeroFollows(BytecodeIndex pc) const {
+        if (pc + 1 >= chunk_.instructions.size() || analysis_.isBlockStart(pc + 1)) return false;
+        const BytecodeInstruction &next = chunk_.instructions[pc + 1];
+        return next.op == BytecodeOp::MathOp && next.b == static_cast<BytecodeIndex>(BytecodeMathOp::NanToZero);
+    }
     ExitDescriptor &makeExit(BytecodeIndex pc, uint32_t result, const AbsState &state);
     uint32_t promoted(BytecodeIndex variable) const { return static_cast<uint32_t>(promotedIndex_[variable]); }
     double constantNumber(BytecodeIndex index) const { return chunk_.constants[index].get<double>(); }

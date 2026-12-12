@@ -1,4 +1,5 @@
 #include "text_sdl3.hpp"
+#include "batch_sdl3.hpp"
 #include <renderer.hpp>
 #include <renderer_sdl3.hpp>
 #include <vector>
@@ -11,6 +12,7 @@ TextObjectSDL3::TextObjectSDL3(std::string txt, double posX, double posY, std::s
 TextObjectSDL3::~TextObjectSDL3() = default;
 
 void TextObjectSDL3::uploadAtlas(FontGeneration &gen) {
+    gen.gpuBitsPerPixel = 32;
     if (!renderer && Render::getGlobalRenderer()) {
         renderer = static_cast<Renderer_SDL3 *>(Render::getGlobalRenderer())->Sdlrenderer;
     }
@@ -25,6 +27,7 @@ void TextObjectSDL3::uploadAtlas(FontGeneration &gen) {
     }
 
     if (gen.backendHandle) {
+        SDL3Batch::textureDestroyed((SDL_Texture *)gen.backendHandle);
         SDL_DestroyTexture((SDL_Texture *)gen.backendHandle);
         gen.backendHandle = nullptr;
     }
@@ -37,6 +40,7 @@ void TextObjectSDL3::uploadAtlas(FontGeneration &gen) {
 
     gen.backendHandle = tex;
     gen.destroyBackendHandle = [](void *handle) {
+        SDL3Batch::textureDestroyed((SDL_Texture *)handle);
         SDL_DestroyTexture((SDL_Texture *)handle);
     };
     gen.dirty = false;
@@ -54,11 +58,11 @@ void TextObjectSDL3::render(int xPos, int yPos) {
 
     SDL_Texture *tex = (SDL_Texture *)gen.backendHandle;
 
-    SDL_FColor col;
-    col.r = ((color >> 24) & 0xFF) / 255.0f;
-    col.g = ((color >> 16) & 0xFF) / 255.0f;
-    col.b = ((color >> 8) & 0xFF) / 255.0f;
-    col.a = (color & 0xFF) / 255.0f;
+    const SDL_FColor col = {
+        ((color >> 24) & 0xFF) / 255.0f,
+        ((color >> 16) & 0xFF) / 255.0f,
+        ((color >> 8) & 0xFF) / 255.0f,
+        (color & 0xFF) / 255.0f};
 
     float drawX = (float)xPos;
     float drawY = (float)yPos;
@@ -68,34 +72,27 @@ void TextObjectSDL3::render(int xPos, int yPos) {
     }
 
     const float lineHeight = (gen.ascent - gen.descent + gen.lineGap) * glyphScale;
-
-    std::vector<SDL_Vertex> verts;
-    std::vector<int> indices;
+    const BlockRotation rot = blockRotation(drawX, drawY);
 
     for (size_t li = 0; li < layoutLines.size(); ++li) {
         const auto &glyphs = layoutLines[li];
         if (glyphs.empty()) continue;
 
-        float lineX = drawX;
-        float lineY = drawY + (float)li * lineHeight + gen.ascent * glyphScale;
+        const float lineX = drawX;
+        const float lineY = drawY + (float)li * lineHeight + gen.ascent * glyphScale;
 
         for (const GlyphQuad &q : glyphs) {
-            float qx0 = lineX + q.x0 * glyphScale;
-            float qy0 = lineY + q.y0 * glyphScale;
-            float qx1 = lineX + q.x1 * glyphScale;
-            float qy1 = lineY + q.y1 * glyphScale;
+            const float qx0 = lineX + q.x0 * glyphScale;
+            const float qy0 = lineY + q.y0 * glyphScale;
+            const float qx1 = lineX + q.x1 * glyphScale;
+            const float qy1 = lineY + q.y1 * glyphScale;
 
-            int base = (int)verts.size();
-            verts.push_back({{qx0, qy0}, col, {q.s0, q.t0}});
-            verts.push_back({{qx1, qy0}, col, {q.s1, q.t0}});
-            verts.push_back({{qx1, qy1}, col, {q.s1, q.t1}});
-            verts.push_back({{qx0, qy1}, col, {q.s0, q.t1}});
+            SDL_FPoint pos[4] = {{qx0, qy0}, {qx1, qy0}, {qx1, qy1}, {qx0, qy1}};
+            for (SDL_FPoint &p : pos)
+                rot.apply(p.x, p.y);
+            const SDL_FPoint uv[4] = {{q.s0, q.t0}, {q.s1, q.t0}, {q.s1, q.t1}, {q.s0, q.t1}};
 
-            indices.insert(indices.end(), {base, base + 1, base + 2, base + 2, base + 3, base});
+            SDL3Batch::addQuad(tex, SDL_BLENDMODE_BLEND, pos, uv, col);
         }
-    }
-
-    if (!verts.empty()) {
-        SDL_RenderGeometry(renderer, tex, verts.data(), (int)verts.size(), indices.data(), (int)indices.size());
     }
 }
