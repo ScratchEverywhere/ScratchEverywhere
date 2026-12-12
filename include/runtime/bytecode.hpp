@@ -344,6 +344,10 @@ class SharedVector {
     void reserve(size_t count) { mutableData().reserve(count); }
     void push_back(const T &value) { mutableData().push_back(value); }
     void push_back(T &&value) { mutableData().push_back(std::move(value)); }
+    void clear() {
+        if (data_.use_count() > 1) data_ = std::make_shared<std::vector<T>>();
+        else data_->clear();
+    }
     size_t capacity() const { return data_->capacity(); }
     const void *storage() const { return data_.get(); }
 

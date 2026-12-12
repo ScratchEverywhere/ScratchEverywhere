@@ -319,7 +319,7 @@ void parseSb2Costumes(Sprite *sprite, const sejson::Value &object, bool isStage)
             costume.rotationCenterY = -6767.6767;
         }
 
-        sprite->costumeNameIndex.emplace(costume.name, sprite->costumes.size());
+        sprite->costumeNameIndex.mutate().emplace(costume.name, sprite->costumes.size());
         sprite->costumes.push_back(costume);
     }
 }
@@ -565,7 +565,7 @@ void Parser::parseSb2Scripts(Sprite *sprite, const sejson::Value &object) {
         Block *headBlock = parseSb2Block(firstBlock, sprite);
         if (!headBlock) continue;
 
-        sprite->hats[headBlock->opcode].push_back(headBlock);
+        sprite->hats.mutate()[headBlock->opcode].push_back(headBlock);
         headBlock->nextBlock = buildSb2BlockChain(blockList, sprite, nullptr, 1);
         Parser::setSubstackSb3(headBlock);
     }

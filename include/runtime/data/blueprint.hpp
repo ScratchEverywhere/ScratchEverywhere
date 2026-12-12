@@ -1,6 +1,7 @@
 #pragma once
 #include "bytecode.hpp"
 #include "runtime/data/entity_components.hpp"
+#include "shared_map.hpp"
 #include "small_string_map.hpp"
 #include "value.hpp"
 #include <functional>
@@ -524,12 +525,17 @@ class SE_EXPORT Sprite {
         return it == variablesByName.end() ? nullptr : it->second;
     }
     std::unordered_map<std::string, List> lists;
-    std::vector<Sound> sounds;
+    SharedVector<Sound> sounds;
     std::vector<Costume> costumes;
-    std::unordered_map<std::string, size_t> costumeNameIndex;
-    std::unordered_map<std::string, Broadcast> broadcasts;
+    SharedMap<std::string, size_t> costumeNameIndex;
+    SharedMap<std::string, Broadcast> broadcasts;
 
-    std::unordered_map<std::string, std::vector<Block *>> hats;
+    SharedMap<std::string, std::vector<Block *>> hats;
+    const std::vector<Block *> &hatsFor(const std::string &opcode) const {
+        static const std::vector<Block *> none;
+        const auto it = hats.find(opcode);
+        return it == hats.end() ? none : it->second;
+    }
     std::unordered_map<std::string, Block *> customHatBlock;
 
     std::unique_ptr<BytecodeChunk> bytecode;

@@ -348,7 +348,7 @@ void jsext::vm::registerNatives(js::Context &context) {
 
         ExtensionAssets::add(costume.fullName, bytes->data);
         for (Sprite *owner : owners) {
-            owner->costumeNameIndex.emplace(costume.name, owner->costumes.size());
+            owner->costumeNameIndex.mutate().emplace(costume.name, owner->costumes.size());
             owner->costumes.push_back(costume);
         }
         return costume.name;

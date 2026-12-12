@@ -284,7 +284,7 @@ Sprite *Parser::loadSpriteSb3(const sejson::Value &target, bool useBytecodeCache
                 newCostume.rotationCenterY = data["rotationCenterY"].get<double>();
                 if (Scratch::bitmapHalfQuality && !newCostume.isSVG && newCostume.bitmapResolution == 2) newCostume.rotationCenterY /= 2;
             } else newCostume.rotationCenterY = -6767.6767; // will get changed once costume image is loaded
-            newSprite->costumeNameIndex.emplace(newCostume.name, newSprite->costumes.size());
+            newSprite->costumeNameIndex.mutate().emplace(newCostume.name, newSprite->costumes.size());
             newSprite->costumes.push_back(newCostume);
             Parser::log("\t\t" + newCostume.name);
         }
@@ -296,7 +296,7 @@ Sprite *Parser::loadSpriteSb3(const sejson::Value &target, bool useBytecodeCache
             Broadcast newBroadcast;
             newBroadcast.id = id;
             newBroadcast.name = data;
-            newSprite->broadcasts[newBroadcast.id] = newBroadcast;
+            newSprite->broadcasts.mutate()[newBroadcast.id] = newBroadcast;
         }
     }
 
@@ -344,7 +344,7 @@ Sprite *Parser::loadSpriteSb3(const sejson::Value &target, bool useBytecodeCache
 
             newBlock->bytecodeOrdinal = static_cast<uint32_t>(Scratch::blocks.size());
             Scratch::blocks.push_back(newBlock);
-            newSprite->hats[opcode].push_back(newBlock);
+            newSprite->hats.mutate()[opcode].push_back(newBlock);
 
             if (!data.contains("next") || data["next"].is_null()) {
                 Parser::log("\t\t\t! No next block");

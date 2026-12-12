@@ -950,7 +950,7 @@ Sprite *loadSnapshot(const std::string &snapshot, BytecodeChunk &&chunk) {
         const bool halve = Scratch::bitmapHalfQuality && !costume.isSVG && costume.bitmapResolution == 2;
         costume.rotationCenterX = (halve && rawX != -6767.6767) ? rawX / 2 : rawX;
         costume.rotationCenterY = (halve && rawY != -6767.6767) ? rawY / 2 : rawY;
-        sprite->costumeNameIndex.emplace(costume.name, sprite->costumes.size());
+        sprite->costumeNameIndex.mutate().emplace(costume.name, sprite->costumes.size());
         sprite->costumes.push_back(std::move(costume));
     }
 
@@ -959,7 +959,7 @@ Sprite *loadSnapshot(const std::string &snapshot, BytecodeChunk &&chunk) {
         Broadcast broadcast;
         if (!readString(in, broadcast.id) || !readString(in, broadcast.name)) return nullptr;
         const std::string id = broadcast.id;
-        sprite->broadcasts[id] = std::move(broadcast);
+        sprite->broadcasts.mutate()[id] = std::move(broadcast);
     }
 
     auto &handlers = BlockExecutor::getHandlers();
@@ -1093,7 +1093,7 @@ Sprite *loadSnapshot(const std::string &snapshot, BytecodeChunk &&chunk) {
         for (uint32_t n = 0; n < hatCount; n++) {
             int32_t hat;
             if (!readI32(in, hat)) return nullptr;
-            if (Block *block = blockAt(hat)) sprite->hats[opcode].push_back(block);
+            if (Block *block = blockAt(hat)) sprite->hats.mutate()[opcode].push_back(block);
         }
     }
 
