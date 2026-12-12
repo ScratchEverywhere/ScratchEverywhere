@@ -8,6 +8,7 @@
 #include <sstream>
 
 extern "C" u32 __stacksize__ = 128 * 1024;
+extern "C" u32 __ctru_linear_heap_size = 20 * 1024 * 1024;
 
 namespace OS {
 bool toExit = false;

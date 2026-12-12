@@ -30,7 +30,7 @@ set(SE_HAS_CONTROLLER TRUE)
 option(SE_BUILD_CIA "Whether or not to build a .cia output." ON)
 set(SE_BANNERTOOL bannertool CACHE PATH "Path to bannertool executable")
 set(SE_MAKEROM makerom CACHE PATH "Path to makerom executable")
-set(SE_RAM 72 CACHE STRING "The amount of RAM to make available to SE! (MB)")
+set(SE_RAM 80 CACHE STRING "The amount of RAM to make available to SE! (MB)")
 
 macro(package_platform)
 	ctr_generate_smdh(OUTPUT "${SE_OUTPUT_NAME}.smdh" NAME "${SE_APP_NAME}" AUTHOR "${SE_APP_AUTHOR}" ICON "${CMAKE_CURRENT_SOURCE_DIR}/gfx/icon.png" DESCRIPTION "${SE_APP_DESCRIPTION}")
