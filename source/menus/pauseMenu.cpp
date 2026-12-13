@@ -51,6 +51,7 @@ void PauseMenu::pauseToggle(UI::Builder &b, const std::string &name, bool &value
 }
 
 void PauseMenu::callback(UI::Builder &b) {
+    IngameMenu::measureOverlay(b);
     if (slideDone) return;
     if (!slideStarted) {
         slideStarted = true;

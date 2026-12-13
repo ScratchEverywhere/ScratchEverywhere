@@ -481,6 +481,32 @@ void IngameMenu::overlayModule(UI::Builder &b, Overlay::Module module) {
     }
 }
 
+namespace {
+constexpr uint16_t LEFT_ID = 0xE1A0, RIGHT_ID = 0xE1A1;
+constexpr float PADDING = 8, GAP = 12;
+bool merged = false;
+float neededWidth = 0;
+float overlayScale = 1.0f;
+} // namespace
+
+void IngameMenu::measureOverlay(UI::Builder &b) {
+    if (!MenuManager::elements || overlayScale <= 0) return;
+    float left = -1, right = -1;
+    for (uint16_t i = 0; i < MenuManager::elements->count; i++) {
+        const UI::Element &e = MenuManager::elements->elements[i];
+        if (e.id == LEFT_ID) left = e.rect.w;
+        else if (e.id == RIGHT_ID) right = e.rect.w;
+    }
+    if (!merged && left >= 0 && right >= 0) neededWidth = (left + right) / overlayScale + GAP;
+    if (neededWidth <= 0) return;
+    const float available = Render::getWidth() / overlayScale - PADDING * 2;
+    const bool shouldMerge = merged ? neededWidth > available - 24 : neededWidth > available;
+    if (shouldMerge != merged) {
+        merged = shouldMerge;
+        b.dirty = true;
+    }
+}
+
 void IngameMenu::overlay(UI::Builder &b) {
     // custom scaling logic
     const float savedScale = b.scale;
@@ -488,18 +514,23 @@ void IngameMenu::overlay(UI::Builder &b) {
     b.scale = menuScale > 1.0f ? menuScale
                                : std::clamp(std::min(Render::getWidth() / 900.0f, Render::getHeight() / 600.0f), 0.5f, 1.0f);
 
-    const auto column = [&](Overlay::Side side) {
+    overlayScale = b.scale;
+
+    const auto column = [&](uint16_t id, Overlay::Side side, bool all) {
+        const UI::Align align = side == Overlay::Side::Right && !all ? UI::Align::End : UI::Align::Start;
         b.element({
                       .w = UI::Size::fit(),
                       .h = UI::Size::fit(),
                       .childDirection = UI::ChildDir::UpDown,
                       .childGap = 4,
-                      .hAlign = side == Overlay::Side::Right ? UI::Align::End : UI::Align::Start,
+                      .hAlign = align,
+                      .id = id,
                   },
                   [&] {
-                      overlayAlign = side == Overlay::Side::Right ? UI::Align::End : UI::Align::Start;
+                      overlayAlign = align;
                       for (const Overlay::Module module : Overlay::order()) {
-                          if (Overlay::placement(module).side != side || !Overlay::visible(module)) continue;
+                          if (!all && Overlay::placement(module).side != side) continue;
+                          if (!Overlay::visible(module)) continue;
                           overlayModule(b, module);
                       }
                   });
@@ -512,9 +543,13 @@ void IngameMenu::overlay(UI::Builder &b) {
                   .padding = UI::Padding::all(8),
               },
               [&] {
-                  column(Overlay::Side::Left);
+                  if (merged) {
+                      column(LEFT_ID, Overlay::Side::Left, true);
+                      return;
+                  }
+                  column(LEFT_ID, Overlay::Side::Left, false);
                   b.element({.w = UI::Size::grow(), .h = UI::Size::fixed(1)});
-                  column(Overlay::Side::Right);
+                  column(RIGHT_ID, Overlay::Side::Right, false);
               });
     b.scale = savedScale;
 }

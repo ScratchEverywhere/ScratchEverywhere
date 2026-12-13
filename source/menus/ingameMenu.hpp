@@ -23,8 +23,10 @@ class SE_EXPORT IngameMenu : public Menu {
 
   public:
     static void overlay(UI::Builder &b);
+    static void measureOverlay(UI::Builder &b);
 
     IngameMenu();
     ~IngameMenu() override;
     void build(UI::Builder &b) override;
+    void callback(UI::Builder &b) override { measureOverlay(b); }
 };
