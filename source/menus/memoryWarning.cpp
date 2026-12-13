@@ -50,28 +50,8 @@ const char *categoryKey(Category category) {
 }
 
 UI::Color categoryColorImpl(Category category) {
-    switch (category) {
-    case Category::Images:
-        return {255, 151, 46, 255};
-    case Category::Audio:
-        return {92, 201, 133, 255};
-    case Category::Fonts:
-        return {96, 165, 240, 255};
-    case Category::Project:
-        return {72, 214, 214, 255};
-    case Category::Code:
-        return {240, 112, 172, 255};
-    case Category::BytecodeData:
-        return {230, 200, 80, 255};
-    case Category::Graphics:
-        return {170, 130, 255, 255};
-    case Category::FreeHeap:
-        return {120, 150, 190, 255};
-    case Category::Unknown:
-    case Category::Count:
-        break;
-    }
-    return {176, 176, 188, 255};
+    const MemoryMonitor::Rgb c = MemoryMonitor::categoryColor(category);
+    return {c.r, c.g, c.b, 255};
 }
 
 int percentOf(size_t part, size_t whole) {
@@ -333,8 +313,6 @@ void buildForLanguage() {
     }
 }
 } // namespace
-
-UI::Color MemoryWarning::categoryColor(MemoryMonitor::Category category) { return categoryColorImpl(category); }
 #endif
 
 namespace {

@@ -6,7 +6,6 @@
 #include <cmath>
 #include <functional>
 #include <log.hpp>
-#include <memoryWarning.hpp>
 #include <memory_monitor.hpp>
 #include <overlay.hpp>
 #include <replay.hpp>
@@ -462,7 +461,8 @@ void IngameMenu::overlayModule(UI::Builder &b, Overlay::Module module) {
                         const MemoryMonitor::Segment &segment = memory.breakdown.segments[i];
                         if (segment.bytes == 0) continue;
                         const size_t weight = std::clamp<size_t>(segment.bytes * 1000 / memory.breakdown.total, 1, 1000);
-                        const UI::Color color = MemoryWarning::categoryColor(segment.category);
+                        const MemoryMonitor::Rgb rgb = MemoryMonitor::categoryColor(segment.category);
+                        const UI::Color color{rgb.r, rgb.g, rgb.b, 255};
                         b.element({.w = UI::Size::make(UI::SizeMode::Grow, static_cast<uint16_t>(weight)), .h = UI::Size::grow(), .color = color});
                     }
                 });

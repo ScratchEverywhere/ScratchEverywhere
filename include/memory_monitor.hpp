@@ -58,6 +58,11 @@ enum class Category : uint8_t {
 
 SE_EXPORT const char *categoryName(Category category);
 
+struct Rgb {
+    uint8_t r, g, b;
+};
+SE_EXPORT Rgb categoryColor(Category category);
+
 using ReporterFn = size_t (*)();
 
 SE_EXPORT void registerReporter(Category category, ReporterFn fn);
