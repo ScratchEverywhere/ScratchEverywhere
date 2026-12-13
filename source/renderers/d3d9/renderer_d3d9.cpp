@@ -866,6 +866,9 @@ void Renderer_D3D9::renderPenLayer() {
         IDirect3DDevice9_StretchRect(pDev, pPenLayerMSSurface, nullptr, pPenLayerSurface, nullptr, D3DTEXF_NONE);
     }
 
+    const D3DTEXTUREFILTERTYPE penFilter = drawW < static_cast<float>(penWidth) ? D3DTEXF_LINEAR : D3DTEXF_POINT;
+    IDirect3DDevice9_SetSamplerState(pDev, 0, D3DSAMP_MINFILTER, penFilter);
+    IDirect3DDevice9_SetSamplerState(pDev, 0, D3DSAMP_MAGFILTER, penFilter);
     IDirect3DDevice9_SetTexture(pDev, 0, pPenLayer);
     IDirect3DDevice9_SetFVF(pDev, FVF_TEXVERTEX);
     IDirect3DDevice9_DrawPrimitiveUP(pDev, D3DPT_TRIANGLEFAN, 2, v, sizeof(TEXVERTEX));

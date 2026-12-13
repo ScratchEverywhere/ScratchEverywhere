@@ -441,13 +441,14 @@ void Renderer_GX2::penDotFast(Sprite *sprite) {
 }
 
 void Renderer_GX2::penMoveAccurate(double x1, double y1, double x2, double y2, Sprite *sprite) {
+    const double penOffset = Render::penAlignOffset(sprite);
     if (!penTarget.valid) return;
 
     const double scale = penHeight / static_cast<double>(Scratch::projectHeight);
-    float px1 = static_cast<float>(x1 * scale + penWidth / 2.0);
-    float py1 = static_cast<float>(-y1 * scale + penHeight / 2.0);
-    float px2 = static_cast<float>(x2 * scale + penWidth / 2.0);
-    float py2 = static_cast<float>(-y2 * scale + penHeight / 2.0);
+    float px1 = static_cast<float>((x1 + penOffset) * scale + penWidth / 2.0);
+    float py1 = static_cast<float>(-(y1 + penOffset) * scale + penHeight / 2.0);
+    float px2 = static_cast<float>((x2 + penOffset) * scale + penWidth / 2.0);
+    float py2 = static_cast<float>(-(y2 + penOffset) * scale + penHeight / 2.0);
     float radius = static_cast<float>((sprite->penData.size / 2.0) * scale);
 
     if (!rectOverlapsPenCanvas(std::min(px1, px2) - radius, std::min(py1, py2) - radius,
@@ -464,11 +465,12 @@ void Renderer_GX2::penMoveAccurate(double x1, double y1, double x2, double y2, S
 }
 
 void Renderer_GX2::penDotAccurate(Sprite *sprite) {
+    const double penOffset = Render::penAlignOffset(sprite);
     if (!penTarget.valid) return;
 
     const double scale = penHeight / static_cast<double>(Scratch::projectHeight);
-    float px = static_cast<float>(sprite->xPosition * scale + penWidth / 2.0);
-    float py = static_cast<float>(-sprite->yPosition * scale + penHeight / 2.0);
+    float px = static_cast<float>((sprite->xPosition + penOffset) * scale + penWidth / 2.0);
+    float py = static_cast<float>(-(sprite->yPosition + penOffset) * scale + penHeight / 2.0);
     float radius = static_cast<float>((sprite->penData.size / 2.0) * scale);
 
     if (!rectOverlapsPenCanvas(px - radius, py - radius, px + radius, py + radius)) return;
@@ -706,7 +708,8 @@ void Renderer_GX2::renderPenLayer() {
     GX2Gfx::bindProgram(program);
     GX2Gfx::setBlend(GX2Gfx::Blend::Premultiplied);
     GX2Gfx::setSpriteUniforms(model, proj, params);
-    GX2Gfx::bindTexture(penTarget.texture, program.samplerLocation, GX2Gfx::Filter::Nearest);
+    const GX2Gfx::Filter penFilter = drawW < static_cast<float>(penWidth) ? GX2Gfx::Filter::Linear : GX2Gfx::Filter::Nearest;
+    GX2Gfx::bindTexture(penTarget.texture, program.samplerLocation, penFilter);
     GX2Gfx::drawUnitQuad();
 }
 

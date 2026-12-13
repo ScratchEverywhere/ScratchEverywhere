@@ -271,13 +271,14 @@ void Renderer_Metal::penDotFast(Sprite *sprite) {
 }
 
 void Renderer_Metal::penMoveAccurate(double x1, double y1, double x2, double y2, Sprite *sprite) {
+    const double penOffset = Render::penAlignOffset(sprite);
     if (!penTexture) return;
 
     const double scale = penHeight / static_cast<double>(Scratch::projectHeight);
-    const float px1 = static_cast<float>(x1 * scale + penWidth / 2.0);
-    const float py1 = static_cast<float>(-y1 * scale + penHeight / 2.0);
-    const float px2 = static_cast<float>(x2 * scale + penWidth / 2.0);
-    const float py2 = static_cast<float>(-y2 * scale + penHeight / 2.0);
+    const float px1 = static_cast<float>((x1 + penOffset) * scale + penWidth / 2.0);
+    const float py1 = static_cast<float>(-(y1 + penOffset) * scale + penHeight / 2.0);
+    const float px2 = static_cast<float>((x2 + penOffset) * scale + penWidth / 2.0);
+    const float py2 = static_cast<float>(-(y2 + penOffset) * scale + penHeight / 2.0);
     const float radius = static_cast<float>((sprite->penData.size / 2.0) * scale);
 
     if (!rectOverlapsCanvas(std::min(px1, px2) - radius, std::min(py1, py2) - radius,
@@ -293,11 +294,12 @@ void Renderer_Metal::penMoveAccurate(double x1, double y1, double x2, double y2,
 }
 
 void Renderer_Metal::penDotAccurate(Sprite *sprite) {
+    const double penOffset = Render::penAlignOffset(sprite);
     if (!penTexture) return;
 
     const double scale = penHeight / static_cast<double>(Scratch::projectHeight);
-    const float px = static_cast<float>(sprite->xPosition * scale + penWidth / 2.0);
-    const float py = static_cast<float>(-sprite->yPosition * scale + penHeight / 2.0);
+    const float px = static_cast<float>((sprite->xPosition + penOffset) * scale + penWidth / 2.0);
+    const float py = static_cast<float>(-(sprite->yPosition + penOffset) * scale + penHeight / 2.0);
     const float radius = static_cast<float>((sprite->penData.size / 2.0) * scale);
 
     if (!rectOverlapsCanvas(px - radius, py - radius, px + radius, py + radius, penWidth, penHeight)) return;
@@ -396,7 +398,8 @@ void Renderer_Metal::renderPenLayer() {
     SpriteParams params;
     params.texWidth = static_cast<float>(penWidth);
     params.texHeight = static_cast<float>(penHeight);
-    drawTexturedQuad(penTexture, false, SpriteBlend::Premultiplied, quad, params);
+    const bool smooth = drawW < static_cast<float>(penWidth);
+    drawTexturedQuad(penTexture, smooth, SpriteBlend::Premultiplied, quad, params);
 }
 
 void Renderer_Metal::preparePenColorQuery(float minX, float minY, float maxX, float maxY) {

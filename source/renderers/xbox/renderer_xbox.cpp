@@ -2096,7 +2096,7 @@ void Renderer_Xbox::renderPenLayer() {
         {{renderX + renderW, renderY + renderH}, {255, 255, 255, 255}, {u1, v1}},
         {{renderX, renderY + renderH}, {255, 255, 255, 255}, {u0, v1}}};
 
-    bindTexture(&s_penTexture, false);
+    bindTexture(&s_penTexture, renderW < static_cast<float>(Scratch::projectWidth));
     setBlendMode(NV2ABlendMode::Blend);
     drawTriangles(quad, 6);
 }

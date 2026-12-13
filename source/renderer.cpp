@@ -66,6 +66,11 @@ namespace Render {
 Renderers currentRenderer = Renderers::_count;
 float renderScale = 1.0f;
 
+double penAlignOffset(const Sprite *sprite) {
+    const double size = sprite->penData.size;
+    return (size == 1.0 || size == 3.0) ? 0.5 : 0.0;
+}
+
 void updateVsync() {
     if (!globalRenderer || !globalRenderer->window) return;
     WindowSE *window = globalRenderer->window;
