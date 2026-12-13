@@ -71,6 +71,7 @@ class SE_EXPORT WindowSE {
     virtual int getHeight() const = 0;
     virtual int getScreenWidth() const { return getWidth(); }
     virtual int getScreenHeight() const { return getHeight(); }
+    virtual void setTitle(const std::string &) {}
     virtual float getPixelDensity() const = 0;
     virtual void *getHandle() = 0;
     virtual void setVsync(bool enable) = 0;

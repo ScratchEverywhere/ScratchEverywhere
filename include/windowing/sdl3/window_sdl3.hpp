@@ -17,6 +17,7 @@ class SE_EXPORT WindowSDL3 : public WindowSE {
     int getHeight() const override;
     int getScreenWidth() const override;
     int getScreenHeight() const override;
+    void setTitle(const std::string &title) override;
     float getPixelDensity() const override;
     float getRefreshRate() const override;
     void *getHandle() override;

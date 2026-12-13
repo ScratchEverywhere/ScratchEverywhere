@@ -421,6 +421,11 @@ int Render::getScreenHeight() {
     return getHeight();
 }
 
+void Render::setWindowTitle(const std::string &title) {
+    if (globalRenderer && globalRenderer->window)
+        globalRenderer->window->setTitle(title);
+}
+
 float Render::getPixelDensity() {
     if (globalRenderer)
         return globalRenderer->getPixelDensity();

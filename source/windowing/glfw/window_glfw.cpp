@@ -248,6 +248,10 @@ int WindowGLFW::getScreenHeight() const {
     return getHeight();
 }
 
+void WindowGLFW::setTitle(const std::string &title) {
+    if (window) glfwSetWindowTitle(window, title.c_str());
+}
+
 float WindowGLFW::getPixelDensity() const {
     return 1.0f;
 }

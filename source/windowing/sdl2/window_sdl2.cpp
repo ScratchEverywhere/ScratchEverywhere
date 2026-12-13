@@ -453,6 +453,10 @@ int WindowSDL2::getScreenHeight() const {
     return getHeight();
 }
 
+void WindowSDL2::setTitle(const std::string &title) {
+    if (window) SDL_SetWindowTitle(window, title.c_str());
+}
+
 float WindowSDL2::getPixelDensity() const {
     return pixelDensity;
 }

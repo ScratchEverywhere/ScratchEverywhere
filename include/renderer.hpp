@@ -331,6 +331,11 @@ int getScreenWidth();
 int getScreenHeight();
 
 /**
+ * Sets the window title.
+ */
+void setWindowTitle(const std::string &title);
+
+/**
  * Gets the current display's pixel density (e.g. 1.0, 2.0, etc)
  */
 float getPixelDensity();

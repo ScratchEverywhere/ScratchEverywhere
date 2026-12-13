@@ -504,7 +504,7 @@ bool networkAllowed(LoadedFile &file) {
     }
 
 #ifdef ENABLE_MENU
-    std::string text = TranslationManager::getTranslation("ui.popup.jsNetwork");
+    std::string text = TranslationManager::getProjectTranslation("ui.popup.jsNetwork");
     const size_t at = text.find("{name}");
     if (at != std::string::npos) text.replace(at, 6, file.filename);
 
@@ -723,7 +723,7 @@ bool jsext::loadSource(const std::string &source, const std::string &filename) {
 #if defined(ENABLE_MENU) && (defined(WINDOWING_SDL3) || defined(WINDOWING_SDL2))
         std::string shown = url;
         if (shown.size() > 256) shown = shown.substr(0, 253) + "...";
-        std::string message = TranslationManager::getTranslation("ui.popup.jsOpenUrl");
+        std::string message = TranslationManager::getProjectTranslation("ui.popup.jsOpenUrl");
         const size_t at = message.find("{url}");
         if (at != std::string::npos) message.replace(at, 5, shown);
         if (Unzip::askAcceptOrCancel(message) != 1) return false;
@@ -1068,7 +1068,7 @@ bool jsext::approveRemoteUrls(const std::vector<std::string> &urls) {
         hostList += (i ? ", " : "") + hosts[i];
     if (hosts.size() > 3) hostList += " +" + std::to_string(hosts.size() - 3);
 
-    std::string text = TranslationManager::getTranslation("ui.popup.jsRemote");
+    std::string text = TranslationManager::getProjectTranslation("ui.popup.jsRemote");
     for (const auto &[key, value] : {std::pair<std::string, std::string>{"{count}", std::to_string(pending.size())}, {"{hosts}", hostList}}) {
         const size_t at = text.find(key);
         if (at != std::string::npos) text.replace(at, key.size(), value);

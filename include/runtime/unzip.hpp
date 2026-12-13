@@ -106,7 +106,7 @@ class SE_EXPORT Unzip {
     static void *getFileInSB3(const std::string &fileName, size_t *outSize = nullptr);
     static int openFile(std::istream *&file, ProjectFormat format);
     static bool load();
-
+    static std::string getProjectName();
     static int askAllowDeny(const std::string &text);
     static int askAcceptOrCancel(const std::string &text);
     static bool extractProject(const std::string &zipPath, const std::string &destFolder,

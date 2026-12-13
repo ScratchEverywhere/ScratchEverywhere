@@ -7,6 +7,7 @@
 #include "translation.hpp"
 #include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <cstring>
 #include <ctime>
 #include <errno.h>
@@ -78,6 +79,25 @@ std::unique_ptr<ProjectLoader> Unzip::loader;
 std::optional<ProjectFormat> Unzip::unpackedFormatHint;
 ProjectFormat Unzip::currentFormat = ProjectFormat::SB3;
 UnzipShared<bool> Unzip::UnpackedInSD = false;
+
+std::string Unzip::getProjectName() {
+    std::string path = filePath;
+    while (!path.empty() && (path.back() == '/' || path.back() == '\\'))
+        path.pop_back();
+
+    const size_t slash = path.find_last_of("/\\");
+    std::string name = slash == std::string::npos ? path : path.substr(slash + 1);
+
+    const size_t dot = name.find_last_of('.');
+    if (dot != std::string::npos && dot != 0) {
+        std::string extension = name.substr(dot);
+        for (char &c : extension)
+            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (extension == ".sb3" || extension == ".sb2" || extension == ".sb")
+            name.erase(dot);
+    }
+    return name;
+}
 
 ProjectFormat Unzip::detectFormat(const std::string &path) {
     if (Unzip::unpackedFormatHint.has_value()) {

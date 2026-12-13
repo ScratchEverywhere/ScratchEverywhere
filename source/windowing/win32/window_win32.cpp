@@ -508,6 +508,10 @@ int WindowWin32::getScreenHeight() const {
     return GetSystemMetrics(SM_CYSCREEN);
 }
 
+void WindowWin32::setTitle(const std::string &title) {
+    if (this->hWnd) SetWindowTextA(this->hWnd, title.c_str());
+}
+
 float WindowWin32::getPixelDensity() const {
     return 1.0;
 }

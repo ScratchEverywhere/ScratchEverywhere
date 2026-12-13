@@ -253,7 +253,7 @@ bool Scratch::startScratchProject() {
     };
 
     if (hasNativeExtensions) {
-        PopupMenu *popupMenu = popup(PopupType::AcceptOrCancel, TranslationManager::getTranslation("ui.popup.extensions"));
+        PopupMenu *popupMenu = popup(PopupType::AcceptOrCancel, TranslationManager::getProjectTranslation("ui.popup.extensions"));
 
         while (Render::appShouldRun() && popupMenu->accepted == -1) {
             renderMenu();
@@ -313,6 +313,7 @@ bool Scratch::startScratchProject() {
 
 void Scratch::cleanupScratchProject() {
     Replay::end();
+    Render::setWindowTitle("Scratch Everywhere!");
 #ifdef SE_JIT
     BytecodeJit::shutdownBackground();
 #endif

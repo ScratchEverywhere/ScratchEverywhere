@@ -42,6 +42,9 @@
 
 void Scratch::initializeScratchProject() {
     if (!Replay::begin()) shouldStop = true;
+    const std::string projectName = Unzip::getProjectName();
+    Render::setWindowTitle(projectName.empty() ? "Scratch Everywhere!" : projectName);
+
     Parser::loadUsernameFromSettings();
 #ifdef ENABLE_CLOUDVARS
     if (cloudProject) Parser::initCloud();
