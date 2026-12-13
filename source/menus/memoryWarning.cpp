@@ -36,6 +36,8 @@ const char *categoryKey(Category category) {
         return "ui.memory.category.project";
     case Category::Code:
         return "ui.memory.category.code";
+    case Category::BytecodeData:
+        return "ui.memory.category.bytecodeData";
     case Category::Graphics:
         return "ui.memory.category.graphics";
     case Category::FreeHeap:
@@ -59,6 +61,8 @@ UI::Color categoryColorImpl(Category category) {
         return {72, 214, 214, 255};
     case Category::Code:
         return {240, 112, 172, 255};
+    case Category::BytecodeData:
+        return {230, 200, 80, 255};
     case Category::Graphics:
         return {170, 130, 255, 255};
     case Category::FreeHeap:

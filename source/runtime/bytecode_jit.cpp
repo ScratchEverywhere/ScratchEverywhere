@@ -1,8 +1,8 @@
 #ifdef ENABLE_JS_EXTENSIONS
 #include <jsext/manager.hpp>
 #endif
-#include "bytecode_jit.hpp"
 #include "bytecode_disassembler.hpp"
+#include "bytecode_jit.hpp"
 #include <fstream>
 
 #ifdef SE_JIT
@@ -46,6 +46,8 @@ struct ProgramCache {
     std::unordered_map<const BytecodeChunk *, BytecodeAnalysis *> byChunk;
 };
 
+std::atomic<size_t> cachedAnalysisBytes{0};
+
 std::vector<BytecodeProgramAnalysis::Input> currentInputs() {
     std::vector<BytecodeProgramAnalysis::Input> inputs;
     for (Sprite *sprite : Scratch::sprites) {
@@ -76,8 +78,12 @@ BytecodeAnalysis *programAnalysisFor(const BytecodeChunk &chunk, std::shared_ptr
         }
         cache.byChunk.clear();
         cache.inputs = now;
-        cache.program = std::make_shared<BytecodeProgramAnalysis>(now, std::move(environment));
+        cache.program = std::shared_ptr<BytecodeProgramAnalysis>(new BytecodeProgramAnalysis(now, std::move(environment)), [](BytecodeProgramAnalysis *program) {
+            cachedAnalysisBytes.fetch_sub(program->memoryBytes(), std::memory_order_relaxed);
+            delete program;
+        });
         cache.program->run();
+        cachedAnalysisBytes.fetch_add(cache.program->memoryBytes(), std::memory_order_relaxed);
         for (size_t i = 0; i < now.size(); i++)
             cache.byChunk[now[i].chunk] = cache.program->chunks()[i].get();
     }
@@ -340,6 +346,10 @@ Background &background() {
 } // namespace
 
 namespace BytecodeJit {
+
+size_t analysisBytes() {
+    return cachedAnalysisBytes.load(std::memory_order_relaxed);
+}
 
 size_t codeBytes() {
     return BytecodeJitInternal::liveCodeBytes().load(std::memory_order_relaxed);

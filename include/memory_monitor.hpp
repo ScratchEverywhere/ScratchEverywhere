@@ -49,6 +49,7 @@ enum class Category : uint8_t {
     Fonts,
     Project,
     Code, // JIT
+    BytecodeData,
     Graphics,
     FreeHeap, // freed by the app but still held by the allocator
     Unknown,

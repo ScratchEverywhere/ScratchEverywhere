@@ -252,6 +252,8 @@ const char *categoryName(Category category) {
         return "Project data";
     case Category::Code:
         return "JIT code";
+    case Category::BytecodeData:
+        return "Bytecode data";
     case Category::Graphics:
         return "Graphics";
     case Category::FreeHeap:

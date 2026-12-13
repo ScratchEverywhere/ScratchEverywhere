@@ -179,6 +179,7 @@
   "ui.memory.category.fonts": "Fonts",
   "ui.memory.category.project": "Project data",
   "ui.memory.category.code": "JIT code",
+  "ui.memory.category.bytecodeData": "Bytecode data",
   "ui.memory.category.graphics": "Graphics",
   "ui.memory.category.freeHeap": "Free heap",
   "ui.memory.category.unknown": "Unknown",
