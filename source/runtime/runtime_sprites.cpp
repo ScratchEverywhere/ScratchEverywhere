@@ -205,9 +205,11 @@ void Scratch::setSize(Sprite *sprite, double requestedPercent) {
         return;
     }
 
+    if (sprite->spriteWidthExact <= 0 || sprite->spriteHeightExact <= 0) loadCurrentCostumeImage(sprite);
+
     double minScale;
     double maxScale;
-    if (sprite->spriteWidth < 1 || sprite->spriteHeight < 1) {
+    if (sprite->currentCostumeImage == nullptr || sprite->costumes.empty()) {
         minScale = 0.01;
         maxScale = 18.0;
     } else {

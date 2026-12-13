@@ -93,7 +93,7 @@ void BlockExecutor::executeWhenGreaterThanHats() {
             std::transform(menu.begin(), menu.end(), menu.begin(), ::tolower);
 
             double current = 0;
-            if (menu == "timer") current = BlockExecutor::timer.getTimeMs() / 1000.0;
+            if (menu == "timer") current = BlockExecutor::timerSeconds();
             else if (menu == "loudness") current = SoundPlayer::getLoudness();
 
             double threshold = 0;

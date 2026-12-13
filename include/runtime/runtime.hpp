@@ -125,6 +125,7 @@ class SE_EXPORT Scratch {
 
     static int projectWidth;
     static int projectHeight;
+    static std::unordered_map<std::string, std::string> unresolvedVariableNames;
     static int FPS;
     static int cloneCount;
     static int maxClones;

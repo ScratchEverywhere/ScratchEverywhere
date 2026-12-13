@@ -122,6 +122,39 @@ void logBytecodeAnalysis() {
 } // namespace
 #endif
 
+static std::string resolveReferenceSb3(Sprite *sprite, const std::string &id, const std::string &name, bool list) {
+    Sprite *stage = Scratch::stageSprite;
+    if (list) {
+        if (sprite->lists.count(id) != 0 || (stage != nullptr && stage->lists.count(id) != 0)) return id;
+        for (const auto &[listId, existing] : sprite->lists)
+            if (existing.name == name) return listId;
+        if (stage != nullptr && stage != sprite) {
+            for (const auto &[listId, existing] : stage->lists)
+                if (existing.name == name) return listId;
+        }
+        return id;
+    }
+    if (sprite->variables.count(id) != 0 || (stage != nullptr && stage->variables.count(id) != 0)) return id;
+    for (const auto &[variableId, existing] : sprite->variables)
+        if (existing.name == name) return variableId;
+    if (stage != nullptr && stage != sprite) {
+        for (const auto &[variableId, existing] : stage->variables)
+            if (existing.name == name) return variableId;
+    }
+    Scratch::unresolvedVariableNames.emplace(id, name);
+    return id;
+}
+
+static void resolveFieldReferencesSb3(Sprite *sprite, size_t firstBlock) {
+    for (size_t i = firstBlock; i < Scratch::blocks.size(); i++) {
+        Block *block = Scratch::blocks[i];
+        for (auto &[name, field] : block->fields) {
+            if (field.id.empty() || (name != "VARIABLE" && name != "LIST")) continue;
+            field.id = resolveReferenceSb3(sprite, field.id, field.value, name == "LIST");
+        }
+    }
+}
+
 static sejson::Value sb3InputPrimitive(const sejson::Value &inputValue) {
     if (!inputValue.is_array()) return inputValue;
     return inputValue[1];
@@ -164,18 +197,18 @@ Sprite *Parser::loadSpriteSb3(const sejson::Value &target, bool useBytecodeCache
         newSprite->volume = target["volume"].get<double>();
     }
     if (target.contains("x")) {
-        newSprite->xPosition = target["x"].get<float>();
+        newSprite->xPosition = target["x"].get<double>();
     }
     if (target.contains("y")) {
-        newSprite->yPosition = target["y"].get<float>();
+        newSprite->yPosition = target["y"].get<double>();
     }
     if (target.contains("size")) {
-        newSprite->size = target["size"].get<float>();
+        newSprite->size = target["size"].get<double>();
     } else {
         newSprite->size = 100;
     }
     if (target.contains("direction")) {
-        newSprite->rotation = target["direction"].get<float>();
+        newSprite->rotation = target["direction"].get<double>();
     } else {
         newSprite->rotation = 90;
     }
@@ -429,6 +462,7 @@ Sprite *Parser::loadSpriteSb3(const sejson::Value &target, bool useBytecodeCache
             }
         }
 
+        resolveFieldReferencesSb3(newSprite, blockOrdinalBase);
         resolveVariableTypes(newSprite);
         if (Scratch::useBytecode) {
             // While a project loads the bytecode cache decides; a sprite added later is always compiled.
@@ -755,9 +789,10 @@ void Parser::loadInputsSb3(Block &block, Sprite *newSprite, const std::string &b
                 block.inputs.push_back({inputName, ParsedInput(Value::fromJson(sb3InputPrimitive(inputValue)))});
                 block.inputMap[inputName] = &block.inputs.back().second;
             } else if (variableReference) {
-                block.inputs.push_back({inputName, ParsedInput(inputValue[2].get<std::string>())});
+                const bool listReference = inputValue[0].get<int>() == 13;
+                block.inputs.push_back({inputName, ParsedInput(resolveReferenceSb3(newSprite, inputValue[2].get<std::string>(), inputValue[1].get<std::string>(), listReference))});
                 block.inputMap[inputName] = &block.inputs.back().second;
-                if (inputValue[0].get<int>() == 13) block.inputs.back().second.list = true;
+                if (listReference) block.inputs.back().second.list = true;
                 Parser::log(indentStr + "\t" + inputName + ": var[" + inputValue[1].get<std::string>() + "]");
             } else {
                 if (inputValue.is_string() && blockDatas.contains(inputValue.get<std::string>()) && blockDatas[inputValue.get<std::string>()].contains("opcode")) {

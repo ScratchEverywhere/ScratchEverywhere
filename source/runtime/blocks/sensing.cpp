@@ -4,6 +4,7 @@
 #include <cmath>
 #include <collision.hpp>
 #include <input.hpp>
+#include <replay.hpp>
 #include <types.hpp>
 #include <utility>
 #include <value.hpp>
@@ -63,8 +64,15 @@ SCRATCH_BYTECODE_BLOCK(sensing, setdragmode) {
     return true;
 }
 
+double BlockExecutor::timerSeconds() {
+#ifdef SE_REPLAY_SUPPORTED
+    if (Replay::clockNs.load(std::memory_order_relaxed) >= 0) return timer.getTimeMsDouble() / 1000.0;
+#endif
+    return timer.getTimeMs() / 1000.0;
+}
+
 SCRATCH_BLOCK_POSITIONAL_SPRITE_N(sensing, timer) {
-    return BlockExecutor::timer.getTimeMs() / 1000.0;
+    return BlockExecutor::timerSeconds();
 }
 SCRATCH_BLOCK_DOUBLE(sensing, timer) {
     *outValue = block_sensing_timer_pos_(sprite);
@@ -359,6 +367,9 @@ SCRATCH_BLOCK_BOOLEAN(sensing, mousedown) {
 SCRATCH_BLOCK_SIGNATURE(sensing, mousedown);
 
 SCRATCH_BLOCK_POSITIONAL_SPRITE_S(sensing, username) {
+#ifdef SE_REPLAY_SUPPORTED
+    if (Replay::replaying()) return "";
+#endif
 #ifdef ENABLE_CLOUDVARS
     if (Scratch::cloudProject) return Scratch::cloudUsername;
 #endif

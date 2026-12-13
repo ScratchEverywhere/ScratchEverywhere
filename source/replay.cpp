@@ -319,6 +319,7 @@ void applyEvent(const sejson::Value &e) {
     } else if (type == "mouse") {
         if (e.contains("x")) Input::mousePointer.x = static_cast<int>(std::lround(e["x"].get<double>()));
         if (e.contains("y")) Input::mousePointer.y = static_cast<int>(std::lround(e["y"].get<double>()));
+        Input::clampMouseToStage();
         Input::mousePointer.isMoving = true;
         if (e.contains("down")) {
             Input::mousePointer.isPressed = e["down"].get<bool>();
@@ -484,10 +485,9 @@ std::pair<bool, bool> stepFrame() {
     }
 
     const int f = frameIndex;
-    const int64_t intervalMs = static_cast<int64_t>(1000.0 / framerate);
     constexpr int64_t EPOCH_2025_01_01_12 = 1735732800000LL;
-    Replay::clockNs.store(1000000000000LL + static_cast<int64_t>(f) * static_cast<int64_t>(1000000000.0 / framerate));
-    TimeSE::setVirtualUnixMs(EPOCH_2025_01_01_12 + static_cast<int64_t>(f) * intervalMs);
+    Replay::clockNs.store(1000000000000LL + std::llround(static_cast<double>(f) * 1000000000.0 / framerate));
+    TimeSE::setVirtualUnixMs(static_cast<double>(EPOCH_2025_01_01_12) + static_cast<double>(f) * 1000.0 / framerate);
 
     scriptMsAtFrameStart.store(scriptMs);
     inFrame.store(true);

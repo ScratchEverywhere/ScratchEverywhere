@@ -460,7 +460,7 @@ class SE_EXPORT Sprite {
     bool toDelete;
     bool shouldDoSpriteClick = false;
     int currentCostume;
-    Image *currentCostumeImage;
+    Image *currentCostumeImage = nullptr;
     double xPosition;
     double yPosition;
     double rotation;

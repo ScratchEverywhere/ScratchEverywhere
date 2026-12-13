@@ -856,10 +856,10 @@ Sprite *loadSnapshot(const std::string &snapshot, BytecodeChunk &&chunk) {
     sprite->currentCostume = i32;
     if (!readDouble(in, volume) || !readDouble(in, x) || !readDouble(in, y) || !readDouble(in, size) || !readDouble(in, rotation)) return nullptr;
     sprite->volume = static_cast<float>(volume);
-    sprite->xPosition = static_cast<float>(x);
-    sprite->yPosition = static_cast<float>(y);
-    sprite->size = static_cast<float>(size);
-    sprite->rotation = static_cast<float>(rotation);
+    sprite->xPosition = x;
+    sprite->yPosition = y;
+    sprite->size = size;
+    sprite->rotation = rotation;
     if (!readI32(in, i32) || !readU8(in, u8) || !readBool(in, shouldClick) || !readString(in, stageConfig)) return nullptr;
     sprite->layer = i32;
     sprite->rotationStyle = static_cast<Sprite::RotationStyle>(u8);

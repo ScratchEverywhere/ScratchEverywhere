@@ -304,7 +304,8 @@ Variable *resolveOrCreateVariable(BytecodeThread &thread, BytecodeIndex slot) {
     const std::string &id = variableIdAt(thread, slot);
     Variable &newVar = thread.sprite->variables[id];
     newVar.id = id;
-    newVar.name = id;
+    const auto named = Scratch::unresolvedVariableNames.find(id);
+    newVar.name = named != Scratch::unresolvedVariableNames.end() ? named->second : id;
     const_cast<BytecodeLinkTable *>(thread.link)->variables[slot] = &newVar;
     return &newVar;
 }

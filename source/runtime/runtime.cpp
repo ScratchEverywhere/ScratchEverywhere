@@ -84,6 +84,7 @@ bool Scratch::hasNativeExtensions = false;
 
 double Scratch::tempo = 60;
 
+std::unordered_map<std::string, std::string> Scratch::unresolvedVariableNames;
 int Scratch::projectWidth = 480;
 int Scratch::projectHeight = 360;
 int Scratch::cloneCount;
@@ -392,6 +393,7 @@ void Scratch::cleanupScratchProject() {
     blocks.shrink_to_fit();
     sprites.shrink_to_fit();
     stageSprite = nullptr;
+    unresolvedVariableNames.clear();
     answer.clear();
     customUsername.clear();
     projectWidth = 480;
