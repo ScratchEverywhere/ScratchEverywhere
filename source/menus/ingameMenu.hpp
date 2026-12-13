@@ -18,6 +18,7 @@ class SE_EXPORT IngameMenu : public Menu {
     void listVariable(UI::Builder &b, const Value &item, size_t index, float gutterW);
     UI::TextEdit askEdit;
     void askMenu(UI::Builder &b);
+    void replayBadge(UI::Builder &b);
 
   public:
     IngameMenu();

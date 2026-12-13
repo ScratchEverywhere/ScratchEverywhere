@@ -4,6 +4,7 @@
 #include <audio.hpp>
 #include <input.hpp>
 #include <renderer.hpp>
+#include <replay.hpp>
 #ifdef ENABLE_MENU
 #include <menuManager.hpp>
 #endif
@@ -16,6 +17,7 @@
 
 // ToDo: That could be optimized, but it works for now and i want to move on to other stuff
 void BlockExecutor::executeKeyHats() {
+    if (Replay::suppressingRealInput()) return;
     TouchControls::update();
     Input::applyShiftedKeys();
 
@@ -112,6 +114,7 @@ void BlockExecutor::executeWhenGreaterThanHats() {
 }
 
 void BlockExecutor::doSpriteClicking() {
+    if (Replay::suppressingRealInput()) return;
     // Pointer edges are shared with menu input, even when project clicks stop.
     if (Input::mousePointer.isPressed) Input::mousePointer.heldFrames++;
     else Input::mousePointer.heldFrames = 0;

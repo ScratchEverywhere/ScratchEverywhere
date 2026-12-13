@@ -22,6 +22,7 @@ enum class MenuId : uint8_t {
     GroupPickerMenu,
     NewsMenu,
     NewsPostMenu,
+    ReplaysMenu,
 };
 
 enum class Presentation : uint8_t {

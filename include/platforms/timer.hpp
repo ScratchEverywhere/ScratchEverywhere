@@ -11,9 +11,11 @@ class SE_EXPORT Timer {
   public:
     Timer(const bool autoStart = true, const bool realTime = false);
 
+    inline static int64_t (*clockSource)() = nullptr;
+
     static void setVirtualClock(int64_t ns) { virtualNs = ns; }
-    static bool virtualClockActive() { return virtualNs >= 0; }
-    static int64_t virtualClockNs() { return virtualNs; }
+    static bool virtualClockActive() { return clockSource != nullptr || virtualNs >= 0; }
+    static int64_t virtualClockNs() { return clockSource ? clockSource() : virtualNs; }
     /**
      * Starts the clock.
      */

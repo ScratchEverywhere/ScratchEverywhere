@@ -57,6 +57,7 @@ bool BytecodeExecutor::fastPass(const BytecodeThread &thread) {
         if (fastPassesLeft == 0) return false;
         fastPassesLeft--;
         fastPassesTaken++;
+        Replay::onFastPass(fastPassesTaken);
         return true;
     }
     if (fastPassTimer == nullptr) return false;

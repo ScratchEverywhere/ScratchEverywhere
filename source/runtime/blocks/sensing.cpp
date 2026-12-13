@@ -70,7 +70,7 @@ double BlockExecutor::timerSeconds() {
 }
 
 SCRATCH_BLOCK_POSITIONAL_SPRITE_N(sensing, timer) {
-    return BlockExecutor::timerSeconds();
+    return Replay::timerReading(BlockExecutor::timerSeconds());
 }
 SCRATCH_BLOCK_DOUBLE(sensing, timer) {
     *outValue = block_sensing_timer_pos_(sprite);
@@ -365,12 +365,14 @@ SCRATCH_BLOCK_BOOLEAN(sensing, mousedown) {
 SCRATCH_BLOCK_SIGNATURE(sensing, mousedown);
 
 SCRATCH_BLOCK_POSITIONAL_SPRITE_S(sensing, username) {
-    if (Replay::replaying()) return "";
+    if (Replay::replaying()) return Replay::username("");
+    std::string name;
 #ifdef ENABLE_CLOUDVARS
-    if (Scratch::cloudProject) return Scratch::cloudUsername;
+    if (Scratch::cloudProject) name = Scratch::cloudUsername;
+    else
 #endif
-    if (Scratch::useCustomUsername) return Scratch::customUsername;
-    return OS::getUsername();
+        name = Scratch::useCustomUsername ? Scratch::customUsername : OS::getUsername();
+    return Replay::username(name);
 }
 SCRATCH_BLOCK_STRING(sensing, username) {
     *outValue = block_sensing_username_pos_(sprite);

@@ -4,8 +4,10 @@
 #include "groupPickerMenu.hpp"
 #include "menuManager.hpp"
 #include "os.hpp"
+#include "replaysMenu.hpp"
 #include "settings.hpp"
 #include "unpackMenu.hpp"
+#include <replay.hpp>
 #include <unzip.hpp>
 
 ProjectSettingsMenu::ProjectSettingsMenu() : editingDefaults(true) {
@@ -29,6 +31,7 @@ std::string ProjectSettingsMenu::fallbackString(const std::string &key, const st
 }
 
 ProjectSettingsMenu::ProjectSettingsMenu(const std::string &projectPath) {
+    Replay::armRecording(false);
     userDefaults = SettingsManager::getProjectDefaults();
     json = SettingsManager::getProjectSettings(projectPath.substr(0, projectPath.size() - 4));
     this->projectPath = projectPath;
@@ -70,6 +73,18 @@ void ProjectSettingsMenu::info(UI::Builder &b, const std::string &text) {
         .scale = 0.8,
         .color = {255, 255, 255, 255},
     });
+}
+
+void ProjectSettingsMenu::launch(bool unpackDefault) {
+    SettingsManager::addRecentProject(projectPath);
+    if (isToggled("unpack", unpackDefault)) {
+        MenuManager::unloadMenu(MenuId::UnpackMenu);
+        MenuManager::loadedMenus[MenuId::UnpackMenu] = std::make_unique<UnpackMenu>(projectPath);
+        MenuManager::changeMenu(MenuId::UnpackMenu);
+        return;
+    }
+    Unzip::filePath = OS::getScratchFolderLocation() + projectPath;
+    MenuManager::projectPendingLoad = true;
 }
 
 void ProjectSettingsMenu::goBack() {
@@ -150,18 +165,8 @@ void ProjectSettingsMenu::build(UI::Builder &b) {
                                                   .vAlign = UI::Align::Center,
                                                   .style = UI::StyleId::Button,
                                                   .onClick = [&, unpackDefault] {
-                                                      SettingsManager::addRecentProject(projectPath);
-                                                      if (isToggled("unpack", unpackDefault)) {
-                                                          MenuManager::unloadMenu(MenuId::UnpackMenu);
-                                                          MenuManager::loadedMenus[MenuId::UnpackMenu] = std::make_unique<UnpackMenu>(projectPath);
-                                                          MenuManager::changeMenu(MenuId::UnpackMenu);
-                                                          return;
-                                                      } else {
-                                                          Unzip::filePath = OS::getScratchFolderLocation() + projectPath;
-                                                          MenuManager::projectPendingLoad = true;
-                                                      }
-
-                                                      return;
+                                                      Replay::cancelPending();
+                                                      launch(unpackDefault);
                                                   },
                                               },
                                               [&] {
@@ -197,6 +202,12 @@ void ProjectSettingsMenu::build(UI::Builder &b) {
                                             hasCachedIcon = false;
                                         });
                                     }
+
+                                    button(b, "ui.replays.open", [this, unpackHard] {
+                                        MenuManager::unloadMenu(MenuId::ReplaysMenu);
+                                        MenuManager::loadedMenus[MenuId::ReplaysMenu] = std::make_unique<ReplaysMenu>(projectPath, [this, unpackHard] { launch(fallbackBool("unpack", unpackHard)); });
+                                        MenuManager::changeMenu(MenuId::ReplaysMenu);
+                                    });
 
                                     section(b, "ui.menu.projectSettings"); // no double title
                                 }
@@ -234,6 +245,8 @@ void ProjectSettingsMenu::build(UI::Builder &b) {
                                 toggle(b, "accurateCollision", "ui.settings.collisionMode", collisionDefault);
 
                                 toggle(b, "warpTimer", "ui.settings.warp", warpDefault);
+
+                                if (!editingDefaults) flagToggle(b, "recordReplay", "ui.settings.recordReplay", Replay::recordingArmed(), [](bool on) { Replay::armRecording(on); });
 
                                 if (!isToggled("unpack", unpackDefault))
                                     toggle(b, "sb3InRam", "ui.settings.keepProjectInRam", ramDefault);

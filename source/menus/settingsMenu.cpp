@@ -1,7 +1,7 @@
 #include "settingsMenu.hpp"
-#include "memoryWarning.hpp"
 #include "discord.hpp"
 #include "input.hpp"
+#include "memoryWarning.hpp"
 #include "menuManager.hpp"
 #include "os.hpp"
 #include "projectSettings.hpp"
@@ -56,6 +56,33 @@ void SettingsMenu::toggle(UI::Builder &b, const std::string &jsonKey, const std:
                       .h = UI::Size::fixed(32),
                       .style = style,
                       .id = static_cast<uint16_t>(0x8000 | (std::hash<std::string>{}(jsonKey) & 0x7FFF)),
+                  });
+                  b.text({.translation = name,
+                          .color = {255, 255, 255, 255},
+                          .hAlign = UI::Align::Start});
+              });
+}
+
+// for toggles that aren't saved
+void SettingsMenu::flagToggle(UI::Builder &b, const std::string &id, const std::string &name, bool value, std::function<void(bool)> onChange) {
+    b.element({.flags = UI::Flag::Focusable,
+               .w = UI::Size::fit(),
+               .h = UI::Size::fit(),
+               .childDirection = UI::ChildDir::LeftRight,
+               .childGap = 5,
+               .padding = UI::Padding::axis(5, 5),
+               .vAlign = UI::Align::Center,
+               .style = UI::StyleId::TransparentButton,
+               .onClick = [value, onChange, &b] {
+                   if (onChange) onChange(!value);
+                   b.dirty = true;
+               }},
+              [&] {
+                  b.element({
+                      .w = UI::Size::fixed(48),
+                      .h = UI::Size::fixed(32),
+                      .style = value ? UI::StyleId::TogglePressed : UI::StyleId::Toggle,
+                      .id = static_cast<uint16_t>(0x8000 | (std::hash<std::string>{}(id) & 0x7FFF)),
                   });
                   b.text({.translation = name,
                           .color = {255, 255, 255, 255},

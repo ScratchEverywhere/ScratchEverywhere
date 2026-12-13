@@ -1,5 +1,6 @@
 #include "runtime.hpp"
 #include "audiostack.hpp"
+#include "replay.hpp"
 #include "blockExecutor.hpp"
 #include "bytecode_executor.hpp"
 #include "bytecode_jit.hpp"
@@ -311,6 +312,7 @@ bool Scratch::startScratchProject() {
 }
 
 void Scratch::cleanupScratchProject() {
+    Replay::end();
 #ifdef SE_JIT
     BytecodeJit::shutdownBackground();
 #endif

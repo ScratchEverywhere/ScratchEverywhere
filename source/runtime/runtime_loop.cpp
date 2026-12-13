@@ -41,6 +41,7 @@
 #endif
 
 void Scratch::initializeScratchProject() {
+    if (!Replay::begin()) shouldStop = true;
     Parser::loadUsernameFromSettings();
 #ifdef ENABLE_CLOUDVARS
     if (cloudProject) Parser::initCloud();
@@ -77,7 +78,6 @@ std::pair<bool, bool> Scratch::stepScratchProject(ScriptThread &monitorDisplayTh
         OS::toExit = true;
         return std::make_pair(false, false);
     }
-    if (Replay::replaying()) return Replay::stepFrame();
 #ifdef ENABLE_MENU
     const bool browserProject = projectType == ProjectType::UNEMBEDDED || (projectType == ProjectType::UNZIPPED && Unzip::UnpackedInSD);
     if (MenuManager::currentMenu == MenuId::PauseMenu) {
@@ -103,6 +103,7 @@ std::pair<bool, bool> Scratch::stepScratchProject(ScriptThread &monitorDisplayTh
     }
 #endif
 #endif
+    if (Replay::replaying()) return Replay::stepFrame(monitorDisplayThread);
 
     bool forcedStep = false;
 #ifdef ENABLE_INSPECTOR
@@ -159,7 +160,7 @@ std::pair<bool, bool> Scratch::stepScratchProject(ScriptThread &monitorDisplayTh
             Input::getInput();
             BlockExecutor::executeWhenGreaterThanHats();
         }
-        Replay::recordFrameInputs();
+        Replay::recordFrameInputs(checkFPS);
         static const bool diagStall = std::getenv("SE_DIAG_STALL") != nullptr;
         Timer diagTimer(false);
         if (diagStall) diagTimer.start();

@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <cmath>
 #include <log.hpp>
+#include <replay.hpp>
+#include <translation.hpp>
 #include <runtime.hpp>
 
 namespace {
@@ -357,6 +359,55 @@ void IngameMenu::askMenu(UI::Builder &b) {
               });
 }
 
+static std::string clockText(double seconds) {
+    const int total = static_cast<int>(seconds);
+    char text[16];
+    std::snprintf(text, sizeof(text), "%d:%02d", total / 60, total % 60);
+    return text;
+}
+
+void IngameMenu::replayBadge(UI::Builder &b) {
+    const Replay::Status status = Replay::status();
+    if (status.mode == Replay::Status::Mode::Idle) return;
+    const bool recording = status.mode == Replay::Status::Mode::Recording;
+    constexpr uint16_t barWidth = 110;
+
+    b.element({
+                  .flags = UI::Flag::Floating,
+                  .w = UI::Size::fit(),
+                  .h = UI::Size::fit(),
+                  .x = 8,
+                  .y = 8,
+                  .childDirection = UI::ChildDir::UpDown,
+                  .childGap = 4,
+                  .padding = UI::Padding::axis(8, 5),
+                  .color = {0, 0, 0, 150},
+              },
+              [&] {
+                  b.element({
+                                .w = UI::Size::fit(),
+                                .h = UI::Size::fit(),
+                                .childDirection = UI::ChildDir::LeftRight,
+                                .childGap = 6,
+                                .vAlign = UI::Align::Center,
+                            },
+                            [&] {
+                                if (recording) b.element({.w = UI::Size::fixed(10), .h = UI::Size::fixed(10), .color = {230, 50, 50, 255}});
+                                const std::string label = recording ? "REC " + clockText(status.seconds)
+                                                                    : clockText(status.seconds) + " / " + clockText(status.totalSeconds);
+                                b.text({.text = label, .fontId = 1, .scale = 0.8, .color = kWhite});
+                            });
+                  if (!recording && status.divergedAt >= 0)
+                      b.text({.text = TranslationManager::getTranslation("ui.replay.diverged") + " " + std::to_string(status.divergedAt), .fontId = 1, .scale = 0.7, .color = {255, 190, 90, 255}});
+                  if (!recording && status.totalFrames > 0) {
+                      const float progress = std::clamp(static_cast<float>(status.frame) / status.totalFrames, 0.0f, 1.0f);
+                      b.element({.w = UI::Size::fixed(barWidth), .h = UI::Size::fixed(4), .color = {255, 255, 255, 70}}, [&] {
+                          b.element({.w = UI::Size::fixed(static_cast<uint16_t>(barWidth * progress)), .h = UI::Size::grow(), .color = {110, 220, 130, 255}});
+                      });
+                  }
+              });
+}
+
 void IngameMenu::build(UI::Builder &b) {
     scale = Render::renderScale;
 
@@ -397,6 +448,8 @@ void IngameMenu::build(UI::Builder &b) {
                       else if (var.mode == "slider") variableSlider(b, var, x, y);
                       else variableNormal(b, var, x, y);
                   }
+
+                  replayBadge(b);
 
                   if (Input::isTextInputActive()) {
                       b.scale = menuScale;

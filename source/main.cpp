@@ -74,6 +74,8 @@ enum class MenuStep { Running,
                       Quit };
 
 static void beginMainMenu() {
+    Replay::cancelPending();
+    Replay::armRecording(false);
     Unzip::filePath = "";
     if (!MenuManager::initMainMenu()) return;
 #ifdef SE_FILE_DROP
@@ -360,6 +362,8 @@ int main(int argc, char **argv) {
         } else if (arg == "--replay-budget" && i + 1 < argc) {
             char *endPtr;
             replayBudget = std::strtod(argv[++i], &endPtr);
+        } else if (arg == "--replay-realtime") {
+            Replay::setCliRealTime(true);
         } else if (arg == "--record" && i + 1 < argc) {
             recordFile = argv[++i];
         } else if (arg == "--glcore") {
@@ -515,11 +519,6 @@ int main(int argc, char **argv) {
         }
     }
 #endif
-
-    if (!Replay::begin()) {
-        exitApp();
-        return 1;
-    }
 
 #ifdef __EMSCRIPTEN__
     emscripten_set_main_loop(mainLoop, 0, 1);

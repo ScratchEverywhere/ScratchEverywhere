@@ -160,6 +160,7 @@ class SE_EXPORT Mixer {
     static void stopSound(std::string name);
     static bool isSoundPlaying(std::string name);
     static void setAllStreamsPaused(bool paused);
+    static void setPlaybackSpeed(float speed);
     static void setPitch(std::string name, float pitch);
     static void setPan(std::string name, float pan);
     static void setSoundVolume(std::string name, float volume);

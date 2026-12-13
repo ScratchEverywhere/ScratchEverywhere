@@ -539,6 +539,11 @@ int Mixer::sf2_seq = 0;
 std::unordered_map<int, float> Mixer::notes;
 bool Mixer::musicInitialized = false;
 std::atomic<bool> Mixer::musicPaused{false};
+#ifndef __NDS__
+static std::atomic<float> playbackSpeed{1.0f};
+#else
+static volatile float playbackSpeed = 1.0f;
+#endif
 
 namespace {
 #if defined(__NDS__) || defined(__3DS__) || defined(__PSP__) || defined(GAMECUBE)
@@ -767,11 +772,16 @@ void Mixer::requestSound(short *output, int frames) {
         snapshot.stream = s;
         snapshot.channels = s->channels;
         snapshot.rate = s->rate;
-        snapshot.volume = s->config.volume / 100.0f;
+#ifndef __NDS__
+        const float speed = playbackSpeed.load(std::memory_order_relaxed);
+#else
+        const float speed = playbackSpeed;
+#endif
+        snapshot.volume = speed > 0 ? s->config.volume / 100.0f : 0.0f;
         snapshot.pan = std::clamp(s->config.pan / 100.0f, -1.0f, 1.0f);
         // Scratch's pitch effect ranges from -360 to +360 semitones, i.e. 1/8x to 8x.
         // Clamp here as well so malformed settings cannot trigger callback-time allocation.
-        snapshot.pitch = std::clamp(s->config.pitch, 0.125f, 8.0f);
+        snapshot.pitch = std::clamp(s->config.pitch * (speed > 0 ? speed : 8.0f), 0.125f, 8.0f);
 #ifndef __NDS__
         snapshot.initiallyPaused = s->paused.load(std::memory_order_relaxed) || s->userPaused.load(std::memory_order_relaxed);
 #else
@@ -1024,6 +1034,14 @@ bool Mixer::isSoundPlaying(std::string name) {
     return b;
 #endif
     return false;
+}
+
+void Mixer::setPlaybackSpeed(float speed) {
+#ifndef __NDS__
+    playbackSpeed.store(speed, std::memory_order_relaxed);
+#else
+    playbackSpeed = speed;
+#endif
 }
 
 void Mixer::setPitch(std::string name, float pitch) {

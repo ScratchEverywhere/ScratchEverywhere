@@ -7,6 +7,7 @@
 #include "projectTile.hpp"
 #include "settings.hpp"
 #include "types.hpp"
+#include <replay.hpp>
 #include <translation.hpp>
 #include <unzip.hpp>
 #include <version_config.h>
@@ -108,6 +109,8 @@ void MainMenu::build(UI::Builder &b) {
                                         const std::string shown = project.substr(slash == std::string::npos ? 0 : slash + 1);
                                         ProjectTile::build(b, shown.substr(0, shown.size() - 4), iconPath, [project] {
                                             SettingsManager::addRecentProject(project);
+                                            Replay::cancelPending();
+                                            Replay::armRecording(false);
                                             Unzip::filePath = OS::getScratchFolderLocation() + project;
                                             MenuManager::projectPendingLoad = true;
                                         });

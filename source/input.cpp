@@ -7,6 +7,7 @@
 #include <keyboard.hpp>
 #include <log.hpp>
 #include <renderer.hpp>
+#include <replay.hpp>
 #include <settings.hpp>
 #include <string>
 #include <textInputMenu.hpp>
@@ -185,9 +186,11 @@ void Input::endTextInput() {
 }
 
 std::string Input::openSoftwareKeyboard(const char *hintText) {
-    if (const char *automatic = std::getenv("SE_AUTOANSWER"); automatic != nullptr) return automatic;
-    if (globalInputDevice) return globalInputDevice->openSoftwareKeyboard(hintText);
-    return "";
+    std::string answer;
+    if (const char *automatic = std::getenv("SE_AUTOANSWER"); automatic != nullptr) answer = automatic;
+    else if (globalInputDevice) answer = globalInputDevice->openSoftwareKeyboard(hintText);
+    Replay::recordAnswer(answer);
+    return answer;
 }
 
 void Input::setClipboardText(const std::string &text) {

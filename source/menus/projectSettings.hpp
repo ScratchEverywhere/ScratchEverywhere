@@ -15,6 +15,7 @@ class SE_EXPORT ProjectSettingsMenu : public SettingsMenu {
 
     void saveDefaults();
     void goBack();
+    void launch(bool unpackDefault);
     bool fallbackBool(const std::string &key, bool builtIn);
     std::string fallbackString(const std::string &key, const std::string &builtIn);
 
