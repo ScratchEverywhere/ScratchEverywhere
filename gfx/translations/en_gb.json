@@ -152,7 +152,7 @@
   "ui.overlay.fps.average": "avg",
   "ui.overlay.fps.low": "low",
   "ui.overlay.fps.high": "high",
-  "ui.overlay.option.fpsAdvanced": "Average, low and high",
+  "ui.overlay.option.fpsAdvanced": "Average, low, and high",
   "ui.overlay.option.memoryBar": "Memory bar",
   "ui.loading.images": "Loading images",
   "ui.loading.opening": "Opening Scratch project",
