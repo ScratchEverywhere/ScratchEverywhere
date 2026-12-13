@@ -168,6 +168,7 @@ void Input::applyShiftedKeys() {
 
 void Input::getInput() {
     if (globalInputDevice) globalInputDevice->getInput();
+    Input::applyShiftedKeys();
 }
 
 void Input::startTextInput(const std::string &hintText, bool numberKeyboard) {
