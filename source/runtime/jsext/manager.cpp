@@ -39,6 +39,11 @@
 #ifdef ENABLE_MENU
 #include <popupMenu.hpp>
 #endif
+#if defined(WINDOWING_SDL3)
+#include <SDL3/SDL_misc.h>
+#elif defined(WINDOWING_SDL2)
+#include <SDL_misc.h>
+#endif
 #include <runtime.hpp>
 #include <sstream>
 #include <translation.hpp>
@@ -661,6 +666,16 @@ std::string storagePath(const std::string &filename) {
     return OS::getScratchFolderLocation() + "extension-data/" + safe + ".json";
 }
 
+#if defined(ENABLE_MENU) && (defined(WINDOWING_SDL3) || defined(WINDOWING_SDL2))
+bool openExternalURL(const std::string &url) {
+#if defined(WINDOWING_SDL3)
+    return !url.empty() && SDL_OpenURL(url.c_str());
+#else
+    return !url.empty() && SDL_OpenURL(url.c_str()) == 0;
+#endif
+}
+#endif
+
 } // namespace
 
 static void pumpFile(const std::shared_ptr<LoadedFile> &file);
@@ -689,6 +704,33 @@ bool jsext::loadSource(const std::string &source, const std::string &filename) {
     file->context.defineNative("__se.now", [](const std::vector<js::Scalar> &) -> js::Scalar {
         static Timer clock;
         return clock.getTimeMsDouble();
+    });
+
+    file->context.defineNative("__se.canOpenUrl", [](const std::vector<js::Scalar> &) -> js::Scalar {
+#if defined(ENABLE_MENU) && (defined(WINDOWING_SDL3) || defined(WINDOWING_SDL2))
+        return true;
+#else
+        return false;
+#endif
+    });
+    file->context.defineNative("__se.openUrl", [](const std::vector<js::Scalar> &args) -> js::Scalar {
+        const auto *rawUrl = args.empty() ? nullptr : std::get_if<std::string>(&args[0]);
+        if (!rawUrl) return false;
+        std::string url = *rawUrl;
+        url.erase(0, url.find_first_not_of(" \t\r\n"));
+        url.erase(url.find_last_not_of(" \t\r\n") + 1);
+        if (url.empty()) return false;
+#if defined(ENABLE_MENU) && (defined(WINDOWING_SDL3) || defined(WINDOWING_SDL2))
+        std::string shown = url;
+        if (shown.size() > 256) shown = shown.substr(0, 253) + "...";
+        std::string message = TranslationManager::getTranslation("ui.popup.jsOpenUrl");
+        const size_t at = message.find("{url}");
+        if (at != std::string::npos) message.replace(at, 5, shown);
+        if (Unzip::askAcceptOrCancel(message) != 1) return false;
+        return openExternalURL(url);
+#else
+        return false;
+#endif
     });
 
     LoadedFile *rawFile = file.get();

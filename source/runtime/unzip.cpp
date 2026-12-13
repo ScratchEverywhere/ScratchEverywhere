@@ -250,15 +250,16 @@ SE_Mutex &promptMutex() {
 }
 std::string promptText;
 std::atomic<int> promptState{0};
+std::atomic<int> promptType{static_cast<int>(PopupType::AllowDenyRemember)};
 std::atomic<int> promptAnswer{0};
 std::atomic<bool> mainThreadServesPrompts{false};
 
-int showPopup(const std::string &message) {
+int showPopup(PopupType type, const std::string &message) {
     const MenuId previous = MenuManager::currentMenu;
     const bool couldChangeTabs = MenuManager::canChangeTabs;
 
     MenuManager::unloadMenu(MenuId::PopupMenu);
-    auto created = std::make_unique<PopupMenu>(PopupType::AllowDenyRemember, message);
+    auto created = std::make_unique<PopupMenu>(type, message);
     PopupMenu *popup = created.get();
     MenuManager::loadedMenus[MenuId::PopupMenu] = std::move(created);
     MenuManager::changeMenu(MenuId::PopupMenu);
@@ -278,24 +279,13 @@ int showPopup(const std::string &message) {
     return answer == -1 ? 0 : answer;
 }
 
-void servePrompt() {
-    if (promptState.load() != 1) return;
-    promptMutex().lock();
-    const std::string text = promptText;
-    promptMutex().unlock();
-    promptAnswer = showPopup(text);
-    promptState = 2;
-}
-} // namespace
-#endif
-
-int Unzip::askAllowDeny(const std::string &text) {
-#ifdef ENABLE_MENU
+int askPopup(PopupType type, const std::string &text) {
     if (Render::currentRenderer == Renderers::Headless) return 0;
-    if (!mainThreadServesPrompts.load()) return showPopup(text);
+    if (!mainThreadServesPrompts.load()) return showPopup(type, text);
 
     promptMutex().lock();
     promptText = text;
+    promptType = static_cast<int>(type);
     promptMutex().unlock();
     promptState = 1;
     while (promptState.load() != 2)
@@ -303,7 +293,34 @@ int Unzip::askAllowDeny(const std::string &text) {
     const int answer = promptAnswer.load();
     promptState = 0;
     return answer;
+}
+
+void servePrompt() {
+    if (promptState.load() != 1) return;
+    promptMutex().lock();
+    const std::string text = promptText;
+    const PopupType type = static_cast<PopupType>(promptType.load());
+    promptMutex().unlock();
+    promptAnswer = showPopup(type, text);
+    promptState = 2;
+}
+} // namespace
+#endif
+
+int Unzip::askAllowDeny(const std::string &text) {
+#ifdef ENABLE_MENU
+    return askPopup(PopupType::AllowDenyRemember, text);
 #else
+    (void)text;
+    return 0;
+#endif
+}
+
+int Unzip::askAcceptOrCancel(const std::string &text) {
+#ifdef ENABLE_MENU
+    return askPopup(PopupType::AcceptOrCancel, text);
+#else
+    (void)text;
     return 0;
 #endif
 }

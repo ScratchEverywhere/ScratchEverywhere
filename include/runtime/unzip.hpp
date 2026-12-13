@@ -108,6 +108,7 @@ class SE_EXPORT Unzip {
     static bool load();
 
     static int askAllowDeny(const std::string &text);
+    static int askAcceptOrCancel(const std::string &text);
     static bool extractProject(const std::string &zipPath, const std::string &destFolder,
                                const std::function<bool(size_t done, size_t total)> &progress = nullptr);
     static bool deleteProjectFolder(const std::string &directory);
