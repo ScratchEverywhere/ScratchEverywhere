@@ -11,6 +11,7 @@
 #include <filesystem.hpp>
 #include <fstream>
 #include <input.hpp>
+#include <overlay.hpp>
 #include <log.hpp>
 #include <map>
 #include <os.hpp>
@@ -1156,6 +1157,7 @@ std::pair<bool, bool> stepFrame(ScriptThread &monitorThread) {
         inFrame = true;
     }
     Timer frameTimer(true, true);
+    if (interactive) Overlay::beginFrame();
 
     while (nextEvent < events.size() && events[nextEvent].frame <= f)
         applyEvent(events[nextEvent++].data);
@@ -1182,6 +1184,7 @@ std::pair<bool, bool> stepFrame(ScriptThread &monitorThread) {
     BytecodeExecutor::fastPassesLeft = -1;
     clockWindow = false;
     BlockExecutor::cleanupSprites();
+    if (interactive) Overlay::endScripts();
     if (ran != wanted) drifted++;
 
     {
@@ -1236,7 +1239,9 @@ std::pair<bool, bool> stepFrame(ScriptThread &monitorThread) {
     const bool everyFrame = realTime && SPEEDS[speedIndex] > 0 && SPEEDS[speedIndex] <= 2;
     if (interactive && (stepping || everyFrame || renderTimer.getTimeMsDouble() >= 100.0)) {
         renderTimer.start();
+        Overlay::beginRender();
         renderFrame(monitorThread);
+        Overlay::endRender();
     }
 
     if (stepsRemaining > 0 && --stepsRemaining == 0) {

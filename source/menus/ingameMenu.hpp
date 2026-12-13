@@ -1,5 +1,6 @@
 #pragma once
 #include "menuManager.hpp"
+#include <overlay.hpp>
 #include <renderer.hpp>
 #include <string>
 #include <unordered_map>
@@ -18,7 +19,8 @@ class SE_EXPORT IngameMenu : public Menu {
     void listVariable(UI::Builder &b, const Value &item, size_t index, float gutterW);
     UI::TextEdit askEdit;
     void askMenu(UI::Builder &b);
-    void replayBadge(UI::Builder &b);
+    void overlay(UI::Builder &b);
+    void overlayModule(UI::Builder &b, Overlay::Module module);
 
   public:
     IngameMenu();

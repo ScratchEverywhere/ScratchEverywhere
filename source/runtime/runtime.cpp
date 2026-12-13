@@ -112,7 +112,6 @@ std::string Scratch::runtimeOverride;
 bool Scratch::bytecodeCacheTooNew = false;
 bool Scratch::highQualitySvgs = true;
 
-Timer Scratch::fpsTimer(false);
 
 double Scratch::counter = 0;
 
@@ -286,7 +285,6 @@ bool Scratch::startScratchProject() {
     initializeScratchProject();
     Discord::setPlaying(Unzip::filePath);
     wasmMonitorThread = new ScriptThread;
-    toggleDebugVars(debugVars);
     projectStepping = true;
     return stepProjectOnce();
 #else
@@ -297,7 +295,6 @@ bool Scratch::startScratchProject() {
     initializeScratchProject();
     Discord::setPlaying(Unzip::filePath);
     ScriptThread monitorDisplayThread;
-    toggleDebugVars(debugVars);
     while (true) {
         code = stepScratchProject(monitorDisplayThread);
         if (!code.first) {

@@ -4,10 +4,12 @@
 #include "types.hpp"
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <log.hpp>
+#include <overlay.hpp>
 #include <replay.hpp>
-#include <translation.hpp>
 #include <runtime.hpp>
+#include <translation.hpp>
 
 namespace {
 
@@ -366,45 +368,112 @@ static std::string clockText(double seconds) {
     return text;
 }
 
-void IngameMenu::replayBadge(UI::Builder &b) {
-    const Replay::Status status = Replay::status();
-    if (status.mode == Replay::Status::Mode::Idle) return;
-    const bool recording = status.mode == Replay::Status::Mode::Recording;
-    constexpr uint16_t barWidth = 110;
+namespace {
 
+constexpr UI::Color kOverlayBackground{0, 0, 0, 150};
+
+void overlayPanel(UI::Builder &b, const std::function<void()> &content) {
     b.element({
-                  .flags = UI::Flag::Floating,
                   .w = UI::Size::fit(),
                   .h = UI::Size::fit(),
-                  .x = 8,
-                  .y = 8,
                   .childDirection = UI::ChildDir::UpDown,
                   .childGap = 4,
                   .padding = UI::Padding::axis(8, 5),
-                  .color = {0, 0, 0, 150},
+                  .color = kOverlayBackground,
+              },
+              content);
+}
+
+void overlayText(UI::Builder &b, const std::string &text, float scale = 0.8f, UI::Color color = kWhite) {
+    b.text({.text = text, .fontId = 0, .scale = scale, .color = color});
+}
+
+void overlayLine(UI::Builder &b, const std::string &name, const std::string &value) {
+    overlayPanel(b, [&] { overlayText(b, name + " " + value); });
+}
+
+} // namespace
+
+void IngameMenu::overlayModule(UI::Builder &b, Overlay::Module module) {
+    using Overlay::Module;
+    const Overlay::Stats &stats = Overlay::stats();
+
+    switch (module) {
+    case Module::Recording:
+    case Module::Replay: {
+        const Replay::Status status = Replay::status();
+        const bool recording = status.mode == Replay::Status::Mode::Recording;
+        if (status.mode == Replay::Status::Mode::Idle || recording != (module == Module::Recording)) return;
+        constexpr uint16_t barWidth = 110;
+        overlayPanel(b, [&] {
+            b.element({
+                          .w = UI::Size::fit(),
+                          .h = UI::Size::fit(),
+                          .childDirection = UI::ChildDir::LeftRight,
+                          .childGap = 6,
+                          .vAlign = UI::Align::Center,
+                      },
+                      [&] {
+                          if (recording) b.element({.w = UI::Size::fixed(10), .h = UI::Size::fixed(10), .color = {230, 50, 50, 255}});
+                          overlayText(b, recording ? "REC " + clockText(status.seconds)
+                                                   : clockText(status.seconds) + " / " + clockText(status.totalSeconds));
+                      });
+            if (!recording && status.divergedAt >= 0)
+                overlayText(b, TranslationManager::getTranslation("ui.replay.diverged") + " " + std::to_string(status.divergedAt), 0.7f, {255, 190, 90, 255});
+            if (!recording && status.totalFrames > 0) {
+                const float progress = std::clamp(static_cast<float>(status.frame) / status.totalFrames, 0.0f, 1.0f);
+                b.element({.w = UI::Size::fixed(barWidth), .h = UI::Size::fixed(4), .color = {255, 255, 255, 70}}, [&] {
+                    b.element({.w = UI::Size::fixed(static_cast<uint16_t>(barWidth * progress)), .h = UI::Size::grow(), .color = {110, 220, 130, 255}});
+                });
+            }
+        });
+        break;
+    }
+    case Module::FPS: {
+        double fps = stats.fps;
+        if (Scratch::FPS > 0 && !Scratch::turbo) fps = std::min(fps, static_cast<double>(Scratch::FPS));
+        overlayLine(b, TranslationManager::getTranslation("ui.overlay.fps"), std::to_string(static_cast<int>(fps + 0.5)));
+        break;
+    }
+    case Module::ScriptTime:
+        overlayLine(b, TranslationManager::getTranslation("ui.overlay.script"), Overlay::formatMs(stats.scriptMs));
+        break;
+    case Module::FrameTime:
+        overlayLine(b, TranslationManager::getTranslation("ui.overlay.frame"),
+                    Overlay::formatMs(stats.frameMs) + " (" + TranslationManager::getTranslation("ui.overlay.render") + " " + Overlay::formatMs(stats.renderMs) + ")");
+        break;
+    default:
+        break;
+    }
+}
+
+void IngameMenu::overlay(UI::Builder &b) {
+    const auto column = [&](Overlay::Side side) {
+        b.element({
+                      .w = UI::Size::fit(),
+                      .h = UI::Size::fit(),
+                      .childDirection = UI::ChildDir::UpDown,
+                      .childGap = 4,
+                  },
+                  [&] {
+                      for (size_t i = 0; i < Overlay::MODULE_COUNT; i++) {
+                          const auto module = static_cast<Overlay::Module>(i);
+                          if (Overlay::placement(module).side != side || !Overlay::visible(module)) continue;
+                          overlayModule(b, module);
+                      }
+                  });
+    };
+
+    b.element({
+                  .w = UI::Size::grow(),
+                  .h = UI::Size::fit(),
+                  .childDirection = UI::ChildDir::LeftRight,
+                  .padding = UI::Padding::all(8),
               },
               [&] {
-                  b.element({
-                                .w = UI::Size::fit(),
-                                .h = UI::Size::fit(),
-                                .childDirection = UI::ChildDir::LeftRight,
-                                .childGap = 6,
-                                .vAlign = UI::Align::Center,
-                            },
-                            [&] {
-                                if (recording) b.element({.w = UI::Size::fixed(10), .h = UI::Size::fixed(10), .color = {230, 50, 50, 255}});
-                                const std::string label = recording ? "REC " + clockText(status.seconds)
-                                                                    : clockText(status.seconds) + " / " + clockText(status.totalSeconds);
-                                b.text({.text = label, .fontId = 1, .scale = 0.8, .color = kWhite});
-                            });
-                  if (!recording && status.divergedAt >= 0)
-                      b.text({.text = TranslationManager::getTranslation("ui.replay.diverged") + " " + std::to_string(status.divergedAt), .fontId = 1, .scale = 0.7, .color = {255, 190, 90, 255}});
-                  if (!recording && status.totalFrames > 0) {
-                      const float progress = std::clamp(static_cast<float>(status.frame) / status.totalFrames, 0.0f, 1.0f);
-                      b.element({.w = UI::Size::fixed(barWidth), .h = UI::Size::fixed(4), .color = {255, 255, 255, 70}}, [&] {
-                          b.element({.w = UI::Size::fixed(static_cast<uint16_t>(barWidth * progress)), .h = UI::Size::grow(), .color = {110, 220, 130, 255}});
-                      });
-                  }
+                  column(Overlay::Side::Left);
+                  b.element({.w = UI::Size::grow(), .h = UI::Size::fixed(1)});
+                  column(Overlay::Side::Right);
               });
 }
 
@@ -429,6 +498,8 @@ void IngameMenu::build(UI::Builder &b) {
                   .childDirection = UI::ChildDir::UpDown,
               },
               [&] {
+                  overlay(b);
+
                   b.element({
                       .w = UI::Size::grow(),
                       .h = UI::Size::grow(),
@@ -448,8 +519,6 @@ void IngameMenu::build(UI::Builder &b) {
                       else if (var.mode == "slider") variableSlider(b, var, x, y);
                       else variableNormal(b, var, x, y);
                   }
-
-                  replayBadge(b);
 
                   if (Input::isTextInputActive()) {
                       b.scale = menuScale;
