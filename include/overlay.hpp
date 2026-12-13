@@ -14,6 +14,10 @@ enum class Module : uint8_t {
     Memory,
     ScriptTime,
     FrameTime,
+    Sprites,
+    Runtime,
+    Passes,
+    Turbo,
     Count,
 };
 
@@ -48,6 +52,7 @@ struct Stats {
     double scriptMs = 0;
     double renderMs = 0;
     double frameMs = 0;
+    int passes = 0;
 };
 
 constexpr size_t MODULE_COUNT = static_cast<size_t>(Module::Count);
@@ -72,6 +77,7 @@ SE_EXPORT void beginFrame(bool shown = true);
 SE_EXPORT void endScripts();
 SE_EXPORT void beginRender();
 SE_EXPORT void endRender();
+SE_EXPORT void setPasses(int passes);
 
 SE_EXPORT std::string formatMs(double ms);
 

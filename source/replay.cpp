@@ -1184,7 +1184,10 @@ std::pair<bool, bool> stepFrame(ScriptThread &monitorThread) {
     BytecodeExecutor::fastPassesLeft = -1;
     clockWindow = false;
     BlockExecutor::cleanupSprites();
-    if (interactive) Overlay::endScripts();
+    if (interactive) {
+        Overlay::endScripts();
+        Overlay::setPasses(ran);
+    }
     if (ran != wanted) drifted++;
 
     {

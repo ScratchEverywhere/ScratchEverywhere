@@ -156,14 +156,17 @@ std::pair<bool, bool> Scratch::stepScratchProject(ScriptThread &monitorDisplayTh
         BlockExecutor::runThreads();
         BytecodeExecutor::runThreads();
         Replay::recordPass();
+        int passes = 1;
         if (morePasses) {
             while ((!forceRedraw || Scratch::turbo) && !shouldStop && work.getTimeMsDouble() < workMs && (!BytecodeExecutor::threads.empty() || !BlockExecutor::threads.empty())) {
                 forceRedraw = false;
                 BlockExecutor::runThreads();
                 BytecodeExecutor::runThreads();
                 Replay::recordPass();
+                passes++;
             }
         }
+        Overlay::setPasses(passes);
         BytecodeExecutor::fastPassTimer = nullptr;
         Replay::recordFrameEnd();
         if (diagStall) {

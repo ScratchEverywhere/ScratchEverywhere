@@ -11,6 +11,7 @@
 #include <overlay.hpp>
 #include <replay.hpp>
 #include <runtime.hpp>
+#include <runtime/bytecode_executor.hpp>
 #include <translation.hpp>
 
 namespace {
@@ -475,6 +476,25 @@ void IngameMenu::overlayModule(UI::Builder &b, Overlay::Module module) {
     case Module::FrameTime:
         overlayLine(b, TranslationManager::getTranslation("ui.overlay.frame"),
                     Overlay::formatMs(stats.frameMs) + " (" + TranslationManager::getTranslation("ui.overlay.render") + " " + Overlay::formatMs(stats.renderMs) + ")");
+        break;
+    case Module::Sprites:
+        overlayLine(b, TranslationManager::getTranslation("ui.overlay.sprites"),
+                    std::to_string(Scratch::sprites.size() - Scratch::cloneCount) + "  " + TranslationManager::getTranslation("ui.overlay.clones") + " " +
+                        std::to_string(Scratch::cloneCount) + "/" + std::to_string(Scratch::maxClones));
+        break;
+    case Module::Runtime: {
+        const char *backend = !Scratch::useBytecode ? "Interpreter" : Scratch::useJit ? "JIT"
+                                                                                      : "Bytecode";
+        overlayLine(b, TranslationManager::getTranslation("ui.overlay.runtime"),
+                    std::string(backend) + "  " + TranslationManager::getTranslation("ui.overlay.threads") + " " +
+                        std::to_string(BlockExecutor::threads.size() + BytecodeExecutor::threads.size()));
+        break;
+    }
+    case Module::Passes:
+        overlayLine(b, TranslationManager::getTranslation("ui.overlay.passes"), std::to_string(stats.passes));
+        break;
+    case Module::Turbo:
+        if (Scratch::turbo) overlayText(b, TranslationManager::getTranslation("ui.overlay.turbo"));
         break;
     default:
         break;

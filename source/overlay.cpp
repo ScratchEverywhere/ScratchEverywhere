@@ -17,11 +17,15 @@ const std::array<Placement, MODULE_COUNT> defaultPlacements = {{
     {Mode::DebugOnly, Side::Left}, // Memory
     {Mode::DebugOnly, Side::Left}, // ScriptTime
     {Mode::DebugOnly, Side::Left}, // FrameTime
+    {Mode::Never, Side::Left},     // Sprites
+    {Mode::Never, Side::Left},     // Runtime
+    {Mode::Never, Side::Left},     // Passes
+    {Mode::Never, Side::Left},     // Turbo
 }};
-const std::array<const char *, MODULE_COUNT> keys = {"recording", "replay", "fps", "memory", "script", "frame"};
+const std::array<const char *, MODULE_COUNT> keys = {"recording", "replay", "fps", "memory", "script", "frame", "sprites", "runtime", "passes", "turbo"};
 
 std::array<Placement, MODULE_COUNT> placements = defaultPlacements;
-std::array<Module, MODULE_COUNT> drawOrder = {Module::Recording, Module::Replay, Module::FPS, Module::Memory, Module::ScriptTime, Module::FrameTime};
+std::array<Module, MODULE_COUNT> drawOrder = {Module::Recording, Module::Replay, Module::FPS, Module::Memory, Module::ScriptTime, Module::FrameTime, Module::Sprites, Module::Runtime, Module::Passes, Module::Turbo};
 
 const char *modeKey(Mode mode) { return mode == Mode::Always ? "always" : mode == Mode::DebugOnly ? "debug"
                                                                                                   : "never"; }
@@ -110,7 +114,7 @@ bool shift(Module module, int direction) {
 void resetLayout() {
     currentOptions = {};
     placements = defaultPlacements;
-    drawOrder = {Module::Recording, Module::Replay, Module::FPS, Module::Memory, Module::ScriptTime, Module::FrameTime};
+    drawOrder = {Module::Recording, Module::Replay, Module::FPS, Module::Memory, Module::ScriptTime, Module::FrameTime, Module::Sprites, Module::Runtime, Module::Passes, Module::Turbo};
 }
 
 void load() {
@@ -190,6 +194,8 @@ static void recordFps(double fps) {
     shown.fpsLow = low;
     shown.fpsHigh = high;
 }
+
+void setPasses(int passes) { shown.passes = passes; }
 
 void beginFrame(bool isShown) {
     if (!timingNeeded()) {
