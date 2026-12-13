@@ -150,6 +150,22 @@ bool Input::hasConnectedGamepad() {
 #endif
 }
 
+void Input::applyShiftedKeys() {
+    static constexpr std::pair<char, char> shifted[] = {
+        {'1', '!'}, {'2', '@'}, {'3', '#'}, {'4', '$'}, {'5', '%'}, {'6', '^'}, {'7', '&'}, {'8', '*'}, {'9', '('}, {'0', ')'}, {'-', '_'}, {'=', '+'}, {'[', '{'}, {']', '}'}, {'\\', '|'}, {';', ':'}, {'\'', '"'}, {',', '<'}, {'.', '>'}, {'/', '?'}, {'`', '~'}};
+
+    if (std::find(Input::inputKeys.begin(), Input::inputKeys.end(), "shift") == Input::inputKeys.end()) return;
+    for (std::string &key : Input::inputKeys) {
+        if (key.size() != 1) continue;
+        for (const auto &[base, symbol] : shifted) {
+            if (key[0] == base) {
+                key[0] = symbol;
+                break;
+            }
+        }
+    }
+}
+
 void Input::getInput() {
     if (globalInputDevice) globalInputDevice->getInput();
 }

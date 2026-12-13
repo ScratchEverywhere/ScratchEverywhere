@@ -92,6 +92,7 @@ class SE_EXPORT Input {
 
     static std::vector<std::string> inputButtons;
     static std::vector<std::string> inputKeys;
+    static void applyShiftedKeys();
     static std::map<std::string, std::string> inputControls;
     static std::vector<std::string> inputBuffer;
     static std::unordered_map<std::string, int> keyHeldDuration;
