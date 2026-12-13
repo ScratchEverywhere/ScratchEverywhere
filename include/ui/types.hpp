@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <renderer.hpp>
 
 namespace UI {
 
@@ -118,7 +119,11 @@ class Scaling {
         const int effectiveHeight = std::min(height, (width * 3) / 4);
         if (effectiveHeight <= 360) return std::clamp((effectiveHeight - 120) / 240.0f, 0.5f, 1.0f);
         if (effectiveHeight <= 720) return 1.0f;
-        return effectiveHeight / 720.0f;
+        float scale = effectiveHeight / 720.0f;
+#if !defined(__3DS__) && !defined(__NDS__) && !defined(__PSP__)
+        scale *= Render::getPixelDensity();
+#endif
+        return scale;
     }
 };
 
