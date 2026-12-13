@@ -176,8 +176,7 @@ void Emitter::emitCompareBranchFloat(BytecodeCompareKind kind, bool jumpIfTrue, 
 }
 
 bool Emitter::fusableBranch(BytecodeIndex pc, bool &jumpIfTrue, BytecodeIndex &jumpPc) const {
-    static const bool disabled = std::getenv("SE_JIT_NOFUSE") != nullptr;
-    if (disabled || suppressFusion_) return false;
+    if (suppressFusion_) return false;
     const size_t count = chunk_.instructions.size();
     bool negated = false;
     for (BytecodeIndex q = pc + 1; q < count; q++) {
@@ -308,8 +307,6 @@ bool Emitter::parseCondition(BytecodeIndex jump, CondTree &tree, BytecodeIndex &
 }
 
 void Emitter::buildConditions() {
-    static const bool disabled = std::getenv("SE_JIT_NOCOND") != nullptr;
-    if (disabled) return;
     const size_t count = chunk_.instructions.size();
     for (BytecodeIndex pc = 0; pc < count; pc++) {
         const BytecodeOp op = chunk_.instructions[pc].op;
@@ -448,18 +445,16 @@ void Emitter::emitLeafTestFloat(BytecodeCompareKind kind, bool jumpIfTrue, Opera
 }
 
 bool Emitter::itemShortcutFor(BytecodeIndex compare, const AbsValue &other, bool otherIsLast, int otherIndex, ItemShortcut &out) const {
-    static const bool disabled = std::getenv("SE_JIT_NOITEMSHORT") != nullptr;
-    static const bool noFinite = std::getenv("SE_JIT_NOFINITESHORT") != nullptr;
     const Runtime::ListLayout &layout = Runtime::listLayout();
     const uint16_t endianProbe = 1;
     const bool little = *reinterpret_cast<const uint8_t *>(&endianProbe) == 1;
-    if (disabled || !layout.ok || layout.flags != layout.tag + 1 || !little || layout.numericMask == 0) return false;
+    if (!layout.ok || layout.flags != layout.tag + 1 || !little || layout.numericMask == 0) return false;
     uint32_t index;
     if (other.kind == ValueEntry::Constant) {
         index = other.constant;
     } else if (other.kind == ValueEntry::Number && otherIsLast && compare >= 1 && chunk_.instructions[compare - 1].op == BytecodeOp::PushConstValue && chunk_.instructions[compare - 1].a == other.constant) {
         index = other.constant;
-    } else if (!noFinite && (other.kind == ValueEntry::VarValue || other.kind == ValueEntry::Number || other.kind == ValueEntry::Temp)) {
+    } else if ((other.kind == ValueEntry::VarValue || other.kind == ValueEntry::Number || other.kind == ValueEntry::Temp)) {
         out.constId = 0;
         out.numberLike = true;
         out.emptyEqual = false;
@@ -483,10 +478,9 @@ bool Emitter::itemShortcutFor(BytecodeIndex compare, const AbsValue &other, bool
 }
 
 bool Emitter::varShortcutFor(BytecodeIndex compare, uint32_t depth, int varIndex, ItemShortcut &out) const {
-    static const bool disabled = std::getenv("SE_JIT_NOVARSHORT") != nullptr;
     const AbsValue &var = state_.values[depth - 2 + varIndex];
     const AbsValue &other = state_.values[depth - 1 - varIndex];
-    if (disabled || var.kind != ValueEntry::VarValue || var.constant >= code_.promoted.size()) return false;
+    if (var.kind != ValueEntry::VarValue || var.constant >= code_.promoted.size()) return false;
     if (!itemShortcutFor(compare, other, varIndex == 0, 1 - varIndex, out)) return false;
     out.variable = var.constant;
     out.guardOther = out.finiteOperand >= 0 && varIndex == 0;
@@ -495,24 +489,17 @@ bool Emitter::varShortcutFor(BytecodeIndex compare, uint32_t depth, int varIndex
     return true;
 }
 
-bool Emitter::typedItemNumbers() {
-    static const bool disabled = std::getenv("SE_JIT_NOTYPEDITEM") != nullptr;
-    return !disabled;
-}
-
 bool Emitter::itemRetryOk() const {
-    static const bool disabled = std::getenv("SE_JIT_NOITEMRETRY") != nullptr;
     const Runtime::ListLayout &layout = Runtime::listLayout();
     const uint16_t endianProbe = 1;
     const bool little = *reinterpret_cast<const uint8_t *>(&endianProbe) == 1;
-    return !disabled && layout.ok && layout.flags == layout.tag + 1 && little && layout.numericMask != 0;
+    return layout.ok && layout.flags == layout.tag + 1 && little && layout.numericMask != 0;
 }
 
 bool Emitter::tempShortcutFor(uint32_t depth, int side, BytecodeCompareKind kind, ItemShortcut &out) const {
-    static const bool disabled = std::getenv("SE_JIT_NOTEMPRETRY") != nullptr;
     const AbsValue &temp = state_.values[depth - 2 + side];
     const AbsValue &other = state_.values[depth - 1 - side];
-    if (disabled || temp.kind != ValueEntry::Temp || !itemRetryOk()) return false;
+    if (temp.kind != ValueEntry::Temp || !itemRetryOk()) return false;
     out.tempPosition = static_cast<int>(depth - 2 + side);
     out.equality = false;
     out.booleanRetry = kind == BytecodeCompareKind::Equals;
@@ -645,8 +632,7 @@ void Emitter::emitShortcutCold(const ItemShortcut &shortcut, const Operand opera
 }
 
 const Value *Emitter::itemStringConstant(const AbsValue &item, const AbsValue &other) const {
-    static const bool disabled = std::getenv("SE_JIT_NOITEMSHORT") != nullptr;
-    if (disabled || item.kind != ValueEntry::ListItem || other.kind != ValueEntry::Constant || other.constant >= chunk_.constants.size()) return nullptr;
+    if (item.kind != ValueEntry::ListItem || other.kind != ValueEntry::Constant || other.constant >= chunk_.constants.size()) return nullptr;
     const Runtime::ListLayout &layout = Runtime::listLayout();
     const uint16_t endianProbe = 1;
     const bool little = *reinterpret_cast<const uint8_t *>(&endianProbe) == 1;
@@ -720,8 +706,7 @@ bool Emitter::emitLeafItemString(BytecodeCompareKind kind, bool jumpIfTrue, uint
 }
 
 int Emitter::textConstantSide(BytecodeCompareKind kind, uint32_t depth) const {
-    static const bool disabled = std::getenv("SE_JIT_NOTEXTCONST") != nullptr;
-    if (disabled || kind != BytecodeCompareKind::Equals || depth < 2) return -1;
+    if (kind != BytecodeCompareKind::Equals || depth < 2) return -1;
     for (int side = 0; side < 2; side++) {
         const AbsValue &text = state_.values[depth - 2 + side], &other = state_.values[depth - 1 - side];
         if (text.kind != ValueEntry::Constant || text.constant >= chunk_.constants.size()) continue;
@@ -781,8 +766,7 @@ bool Emitter::emitLeafTextConstant(BytecodeCompareKind kind, bool jumpIfTrue, ui
 }
 
 bool Emitter::numericTextConstant(const Value &constant) {
-    static const bool disabled = std::getenv("SE_JIT_NONUMTEXT") != nullptr;
-    if (disabled || !constant.isString() || !constant.isNumeric()) return false;
+    if (!constant.isString() || !constant.isNumeric()) return false;
     double number;
     if (!constant.plainNumber(number) || number != number) return false;
     const std::string_view text = StringPool::get(constant.stringId());
@@ -811,8 +795,7 @@ bool Emitter::guardable(const AbsValue &entry, const Code &code, const BytecodeC
 }
 
 bool Emitter::leafDirectOperands(BytecodeIndex compare, BytecodeIndex rangeStart) const {
-    static const bool disabled = std::getenv("SE_JIT_NOLEAFDIRECT") != nullptr;
-    if (disabled || compare < 2 || compare - 2 < rangeStart) return false;
+    if (compare < 2 || compare - 2 < rangeStart) return false;
     const BytecodeOp op = chunk_.instructions[compare].op;
     if (op != BytecodeOp::ValueEquals && op != BytecodeOp::ValueLess && op != BytecodeOp::ValueGreater) return false;
     if (analysis_.isBlockStart(compare) || analysis_.isBlockStart(compare - 1)) return false;
@@ -841,8 +824,7 @@ bool Emitter::leafDirectOperands(BytecodeIndex compare, BytecodeIndex rangeStart
 }
 
 bool Emitter::leafConstOperand(BytecodeIndex compare, BytecodeIndex rangeStart) const {
-    static const bool disabled = std::getenv("SE_JIT_NOLEAFCONST") != nullptr;
-    if (disabled || compare < 2 || compare - 1 <= rangeStart) return false;
+    if (compare < 2 || compare - 1 <= rangeStart) return false;
     const BytecodeOp op = chunk_.instructions[compare].op;
     if (op != BytecodeOp::ValueEquals && op != BytecodeOp::ValueLess && op != BytecodeOp::ValueGreater) return false;
     if (analysis_.isBlockStart(compare) || analysis_.isBlockStart(compare - 1)) return false;
@@ -856,8 +838,7 @@ bool Emitter::leafConstOperand(BytecodeIndex compare, BytecodeIndex rangeStart) 
 }
 
 bool Emitter::reusableItemRange(BytecodeIndex start, BytecodeIndex end) const {
-    static const bool disabled = std::getenv("SE_JIT_NOITEMREUSE") != nullptr;
-    if (disabled || end < start + 2 || chunk_.instructions[end - 1].op != BytecodeOp::ItemOfList) return false;
+    if (end < start + 2 || chunk_.instructions[end - 1].op != BytecodeOp::ItemOfList) return false;
     for (BytecodeIndex q = start; q < end; q++) {
         if (!plan_.supported[q] || plan_.entryOf[q] >= 0 || analysis_.isBlockStart(q)) return false;
         const BytecodeOp op = chunk_.instructions[q].op;
@@ -1072,7 +1053,7 @@ void Emitter::emitCondition(const CondTree &tree, BytecodeIndex start) {
 void Emitter::guardListItemNumber(const AbsValue &entry, uint32_t position, std::vector<lir::Jump *> &notPlain, ItemShortcut *shortcut) {
     const Runtime::ListLayout &layout = Runtime::listLayout();
     emitListItemAddress(entry.constant, Operand{false, valueSlot(position), 0}, shortcut != nullptr ? shortcut->empty : notPlain);
-    lir::emitOp1(c_, typedItemNumbers() ? lir::MOV_U8 : lir::MOV_U16, lir::R2, 0, lir::MEM1(lir::R1), layout.tag);
+    lir::emitOp1(c_, lir::MOV_U8, lir::R2, 0, lir::MEM1(lir::R1), layout.tag);
     lir::Jump *other = lir::emitCmp(c_, lir::NOT_EQUAL, lir::R2, 0, lir::IMM, layout.numberTag);
     if (shortcut != nullptr) shortcut->jump = other;
     else notPlain.push_back(other);
@@ -1128,7 +1109,7 @@ bool Emitter::guardPlainNumber(const AbsValue &entry, uint32_t position, std::ve
         const bool little = *reinterpret_cast<const uint8_t *>(&endianProbe) == 1;
         if (!layout.ok || layout.flags != layout.tag + 1 || !little) return false;
         emitListItemAddress(entry.constant, Operand{false, valueSlot(position), 0}, shortcut != nullptr ? shortcut->empty : notPlain);
-        lir::emitOp1(c_, typedItemNumbers() ? lir::MOV_U8 : lir::MOV_U16, lir::R2, 0, lir::MEM1(lir::R1), layout.tag);
+        lir::emitOp1(c_, lir::MOV_U8, lir::R2, 0, lir::MEM1(lir::R1), layout.tag);
         lir::Jump *other = lir::emitCmp(c_, lir::NOT_EQUAL, lir::R2, 0, lir::IMM, layout.numberTag);
         if (shortcut != nullptr) shortcut->jump = other;
         else notPlain.push_back(other);

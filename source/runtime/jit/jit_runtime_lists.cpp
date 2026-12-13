@@ -63,15 +63,21 @@ void LIR_FUNC jitListDeleteAny(Context *ctx, const ListOpDescriptor *op) {
 void LIR_FUNC jitListItemAny(Context *ctx, const ListOpDescriptor *op) {
     const List *list = listAt(*ctx->thread, op->list);
     const Value index = materializeEntry(ctx, op->item, op->itemPosition);
-    Value item;
+    static const Value empty;
+    const Value *source = &empty;
     if (list != nullptr && !list->items.empty()) {
         const size_t position = bytecodeResolveListIndex(index, list->items.size());
-        if (position < list->items.size()) item = list->items[position];
+        if (position < list->items.size()) source = &list->items[position];
     }
-    ctx->slots[ctx->code->slotValues + op->indexPosition] = item.numberRaw();
-    temps[op->indexPosition] = std::move(item);
-    tempLazy[op->indexPosition] = 0;
     ctx->tempHigh = std::max(ctx->tempHigh, op->indexPosition + 1);
+    if (source->isRealNumber()) {
+        ctx->slots[ctx->code->slotValues + op->indexPosition] = source->numberRaw();
+        tempLazy[op->indexPosition] = 1;
+        return;
+    }
+    temps[op->indexPosition] = *source;
+    ctx->slots[ctx->code->slotValues + op->indexPosition] = temps[op->indexPosition].numberRaw();
+    tempLazy[op->indexPosition] = 0;
 }
 
 void LIR_FUNC jitResolveListIndex(Context *ctx, const ListOpDescriptor *op) {
@@ -104,13 +110,13 @@ void LIR_FUNC jitStoreShadow(Context *ctx, const ShadowDescriptor *shadow) {
     else shadowValues[shadow->variable] = materializeEntry(ctx, shadow->entry, shadow->position);
     const Value &stored = shadowValues[shadow->variable];
     ctx->numericTagged[shadow->variable] = stored.isDouble() && !stored.isNaN() ? 1 : 0;
-    if (stored.isBoolean() && !booleansUntagged()) {
+    if (stored.isBoolean()) {
         ctx->slots[ctx->code->slotValues + shadow->position] = stored.asBoolean() ? 1.0 : 0.0;
         ctx->numericTagged[shadow->variable] = booleanTagged;
     }
     if (stored.isString() && ctx->code->strictNaN[shadow->variable]) {
         double text;
-        if (stored.plainNumber(text) && text == text && !numericStringsUntagged()) {
+        if (stored.plainNumber(text) && text == text) {
             ctx->slots[ctx->code->slotValues + shadow->position] = text;
             ctx->numericTagged[shadow->variable] = 2;
         }
@@ -124,7 +130,7 @@ BytecodeJitLir::Word LIR_FUNC jitPushVarBoolean(Context *ctx, BytecodeJitLir::Wo
 
 void LIR_FUNC jitStoreBoolean(Context *ctx, BytecodeJitLir::Word k, BytecodeJitLir::Word value) {
     ctx->slots[ctx->code->slotVariables + k] = value != 0 ? 1.0 : 0.0;
-    ctx->numericTagged[k] = booleansUntagged() ? 0 : booleanTagged;
+    ctx->numericTagged[k] = booleanTagged;
     shadowValues[k] = Value(value != 0);
     ctx->shadowUsed[k >> 6] |= uint64_t(1) << (k & 63);
     ctx->dirty[k] = Dirty::Shadow;

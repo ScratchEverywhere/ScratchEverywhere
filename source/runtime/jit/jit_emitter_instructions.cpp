@@ -493,9 +493,8 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
         call.wantsValue = instr.op == BytecodeOp::CallProcedureValue;
         call.calleeEntry = static_cast<uint32_t>(plan_.entryOf[proc.entryInstruction]);
         call.leanKinds = state_.strings.empty();
-        static const bool noBooleans = std::getenv("SE_JIT_NOLEANBOOL") != nullptr;
         for (const AbsValue &value : state_.values) {
-            if (value.kind == ValueEntry::Boolean && !noBooleans) continue;
+            if (value.kind == ValueEntry::Boolean) continue;
             if (value.kind != ValueEntry::Number && value.kind != ValueEntry::Constant && value.kind != ValueEntry::Temp && value.kind != ValueEntry::Argument && value.kind != ValueEntry::VarValue && value.kind != ValueEntry::Opaque && value.kind != ValueEntry::Like) call.leanKinds = false;
         }
         call.proc = &proc;
@@ -509,7 +508,7 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
             if (value.kind == ValueEntry::Opaque || value.kind == ValueEntry::Like || value.kind == ValueEntry::Temp || value.kind == ValueEntry::Argument || value.kind == ValueEntry::VarValue) call.checks.push_back({i, value.constant, static_cast<uint8_t>(value.kind)});
         }
         {
-            static const bool disabled = !nativeFrames || std::getenv("SE_JIT_NOFASTCALL") != nullptr;
+            const bool disabled = !nativeFrames;
             const std::vector<AbsValue> &values = state_.values;
             call.nativeChecks = !disabled && call.leanKinds && call.values <= 40 && call.numbers <= 16 && call.booleans <= 16;
             if (call.leanKinds && values.size() >= call.argCount) {
@@ -592,7 +591,7 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
         ret.pc = pc;
         ret.isReturn = instr.op == BytecodeOp::Return;
         {
-            static const bool disabled = !nativeFrames || std::getenv("SE_JIT_NOFASTCALL") != nullptr;
+            const bool disabled = !nativeFrames;
             if (ret.isReturn && !state_.values.empty()) {
                 if (state_.values.back().kind == ValueEntry::Number) {
                     ret.resultMode = 1;
@@ -648,8 +647,8 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
             op.itemPosition = depth - 1;
             std::vector<lir::Jump *> notPlain;
             const AbsValue &index = state_.values[depth - 1];
-            static const bool noResolve = std::getenv("SE_JIT_NORESOLVE") != nullptr;
-            if (!noResolve && listItemConsumedByCompare(pc) && Runtime::listLayout().ok && ((index.kind == ValueEntry::VarValue && index.constant < code_.promoted.size()) || index.kind == ValueEntry::Temp)) {
+            const bool argumentIndex = index.kind == ValueEntry::Argument && index.constant < Runtime::maxTypedArguments;
+            if (listItemConsumedByCompare(pc) && Runtime::listLayout().ok && ((index.kind == ValueEntry::VarValue && index.constant < code_.promoted.size()) || index.kind == ValueEntry::Temp || argumentIndex)) {
                 guardPlainNumber(index, depth - 1, notPlain);
                 if (index.kind == ValueEntry::VarValue) moveF(valueSlot(depth - 1), variableSlot(index.constant));
                 lir::Label *resolved = lir::emitLabel(c_);
@@ -665,7 +664,7 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
                 state_.values.back().constant = instr.a;
                 return;
             }
-            const bool guardable = index.kind == ValueEntry::Temp || (index.kind == ValueEntry::VarValue && index.constant < code_.promoted.size());
+            const bool guardable = index.kind == ValueEntry::Temp || (index.kind == ValueEntry::VarValue && index.constant < code_.promoted.size()) || argumentIndex;
             bool inlined = false;
             if (guardable) {
                 guardPlainNumber(index, depth - 1, notPlain);

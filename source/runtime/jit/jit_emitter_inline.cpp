@@ -25,12 +25,6 @@ constexpr size_t maxInlineDepth = 3;
 void Emitter::computeInlinable() {
     const size_t procedures = chunk_.procedures.size();
     inlineInfo_.assign(procedures, InlineInfo{});
-    static const bool enabled = [] {
-        const char *env = std::getenv("SE_JIT_INLINE");
-        return env == nullptr || std::string(env) != "0";
-    }();
-    if (!enabled) return;
-
     const BytecodeJitIR::Function &f = hir_.function;
     std::vector<BytecodeJitIR::BlockId> entryBlock(procedures, BytecodeJitIR::noBlock);
     for (const BytecodeJitIR::EntryPoint &entry : f.entries)

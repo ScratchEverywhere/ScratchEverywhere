@@ -198,13 +198,6 @@ class Emitter {
     }
 
     bool emitFrameExit(BytecodeIndex pc, uint32_t result, const std::vector<BytecodeJitIR::ValueId> &frame, const std::function<FrameLocation(BytecodeJitIR::ValueId)> &locate);
-    static long lowerLimit() {
-        static const long limit = [] {
-            const char *value = std::getenv("SE_JIT_LOWER");
-            return value != nullptr ? std::atol(value) : 1000000L;
-        }();
-        return limit;
-    }
     bool lowerBlock(BytecodeJitIR::BlockId blockId);
     void surveyLowering() const;
     bool testFrameExit(BytecodeIndex pc, bool conditional = false);
@@ -214,8 +207,7 @@ class Emitter {
     void emitEntryCounterNormalization(BytecodeIndex pc);
 
     bool entryOnlyRepeatAt(BytecodeIndex pc) const {
-        static const bool disabled = std::getenv("SE_JIT_NOREPEATNORM") != nullptr;
-        if (disabled || !wide || pc < 1 || pc >= chunk_.instructions.size() || chunk_.instructions[pc].op != BytecodeOp::RepeatCheck || chunk_.instructions[pc - 1].op != BytecodeOp::ConvertNumberToValue || !plan_.supported[pc - 1] || analysis_.isBlockStart(pc - 1)) return false;
+        if (!wide || pc < 1 || pc >= chunk_.instructions.size() || chunk_.instructions[pc].op != BytecodeOp::RepeatCheck || chunk_.instructions[pc - 1].op != BytecodeOp::ConvertNumberToValue || !plan_.supported[pc - 1] || analysis_.isBlockStart(pc - 1)) return false;
         for (BytecodeIndex q = 0; q < pc; q++) {
             if (plan_.supported[q] && isJump(chunk_.instructions[q].op) && chunk_.instructions[q].a == pc) return false;
         }
@@ -225,8 +217,7 @@ class Emitter {
     int poolIndex(double value) {
         uint64_t bits;
         std::memcpy(&bits, &value, sizeof bits);
-        static const bool disabled = std::getenv("SE_JIT_NOPOOL") != nullptr;
-        if (bits == 0 || disabled) return -1;
+        if (bits == 0) return -1;
         for (size_t i = 0; i < code_.pool.size(); i++) {
             uint64_t other;
             std::memcpy(&other, &code_.pool[i], sizeof other);
@@ -488,8 +479,7 @@ class Emitter {
     }
 
     void callPureHelper(void *fn, lir::Int argTypes) {
-        static const bool disabled = std::getenv("SE_JIT_NOPURECALL") != nullptr;
-        if (disabled || active_ == nullptr) {
+        if (active_ == nullptr) {
             callHelper(fn, argTypes);
             return;
         }
@@ -615,7 +605,6 @@ class Emitter {
     void emitShortcutCold(const ItemShortcut &shortcut, const Operand operands[2], const std::function<void(lir::Jump *, bool)> &outcome, std::vector<lir::Jump *> &toGeneral, const std::function<void()> &retry = {}, const std::function<void()> &retryJump = {});
     bool tempShortcutFor(uint32_t depth, int side, BytecodeCompareKind kind, ItemShortcut &out) const;
     bool itemRetryOk() const;
-    static bool typedItemNumbers();
     const Value *itemStringConstant(const AbsValue &item, const AbsValue &other) const;
     void emitItemStringChecks(const AbsValue &item, uint32_t position, const Value &constant, const std::function<void(lir::Jump *, bool)> &outcome, std::vector<lir::Jump *> &general);
     void loadOperand(lir::Int reg, const Operand &operand);
@@ -755,8 +744,7 @@ class Emitter {
         return shape == NativeShape::Add || shape == NativeShape::Subtract || shape == NativeShape::Multiply || shape == NativeShape::Divide;
     }
     bool canDeferNan(BytecodeIndex pc) {
-        static const bool disabled = std::getenv("SE_JIT_NODEFERNAN") != nullptr;
-        if (disabled || !nanToZeroFollows(pc) || state_.numbers < 2 || state_.numbers > 60) return false;
+        if (!nanToZeroFollows(pc) || state_.numbers < 2 || state_.numbers > 60) return false;
         int above = 0;
         const BytecodeIndex limit = std::min<BytecodeIndex>(static_cast<BytecodeIndex>(chunk_.instructions.size()), pc + 40);
         for (BytecodeIndex q = pc + 2; q < limit; q++) {

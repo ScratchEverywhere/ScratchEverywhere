@@ -30,8 +30,7 @@ struct Num {
 } // namespace
 
 bool Emitter::lowerBlock(BytecodeJitIR::BlockId blockId) {
-    const long limit = lowerLimit();
-    if (limit <= 0 || lowered_ >= static_cast<uint32_t>(limit) || !shadowSupported) return false;
+    if (!shadowSupported) return false;
     namespace IR = BytecodeJitIR;
     const std::vector<IR::Block> &blocks = hir_.function.blocks;
     const IR::Block &head = blocks[blockId];

@@ -109,15 +109,7 @@ inline double fromBits(int64_t bits) {
 
 Variable *resolveOrCreateVariable(BytecodeThread &thread, BytecodeIndex slot);
 double rawVariableNumber(const Variable *var);
-inline bool booleansUntagged() {
-    static const bool disabled = std::getenv("SE_JIT_NOBOOLTAG") != nullptr;
-    return disabled;
-}
 inline constexpr uint8_t booleanTagged = 3;
-inline bool numericStringsUntagged() {
-    static const bool disabled = std::getenv("SE_JIT_NOSTRTAG") != nullptr;
-    return disabled;
-}
 const ListLayout &listLayout();
 
 struct StringLayout {

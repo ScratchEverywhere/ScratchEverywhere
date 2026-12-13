@@ -269,7 +269,6 @@ BytecodeJitLir::Word LIR_FUNC jitEnter(Context *ctx, BytecodeJitLir::Word entryI
     std::memset(ctx->dirty, 0, code.promoted.size() * sizeof(int64_t));
     std::memset(ctx->plainLoaded, 0, code.promoted.size());
     std::memset(ctx->numericTagged, 0, code.promoted.size());
-    const bool tagBooleans = !booleansUntagged(), tagStrings = !numericStringsUntagged();
     for (uint32_t k : entry.loadVariables) {
         const Variable *var = variableAt(thread, code.promoted[k]);
         const double number = rawVariableNumber(var);
@@ -293,9 +292,9 @@ BytecodeJitLir::Word LIR_FUNC jitEnter(Context *ctx, BytecodeJitLir::Word entryI
                     ctx->plainLoaded[k] = 1;
                     ctx->loadedNumber[k] = number;
                 }
-            } else if (tagStrings && code.strictNaN[k] && value.isString()) {
+            } else if (code.strictNaN[k] && value.isString()) {
                 if (value.numericFast()) ctx->numericTagged[k] = 2;
-            } else if (tagBooleans && value.isBoolean()) {
+            } else if (value.isBoolean()) {
                 ctx->numericTagged[k] = booleanTagged;
             }
         } else if (index == 1) {
@@ -309,7 +308,7 @@ BytecodeJitLir::Word LIR_FUNC jitEnter(Context *ctx, BytecodeJitLir::Word entryI
                 ctx->slots[code.slotVariables + k] = text;
                 ctx->numericTagged[k] = 2;
             }
-        } else if (tagBooleans && index == 3) {
+        } else if (index == 3) {
             ctx->numericTagged[k] = booleanTagged;
         }
     }
@@ -499,11 +498,6 @@ bool argumentBoxed(const NativeFrame &frame, uint32_t index) {
     return index < 32 && (((frame.call->argNumbers & ~frame.argNumbers) >> index) & 1) != 0;
 }
 
-static bool boxingArguments() {
-    static const bool disabled = std::getenv("SE_JIT_NOBOXARGS") != nullptr;
-    return !disabled;
-}
-
 bool lazyCall(Context *ctx, const CallDescriptor *call) {
     BytecodeThread &thread = *ctx->thread;
     if (!(thread.withoutScreenRefresh || call->procWarp)) return false;
@@ -567,7 +561,7 @@ bool lazyCall(Context *ctx, const CallDescriptor *call) {
             }
             if (i >= kept && ((call->argBoxed >> (i - kept)) & 1) != 0) continue;
             if (how < 0) {
-                if (i < kept || !boxingArguments()) return false;
+                if (i < kept) return false;
                 boxed |= 1u << (i - kept);
                 continue;
             }
@@ -965,17 +959,6 @@ BytecodeJitLir::Word LIR_FUNC jitPreempt(Context *ctx, BytecodeJitLir::Word targ
                 baseline.loopTried[head] = 1;
                 BytecodeJit::requestTierUp(*ctx->chunk, *ctx->thread->link, head);
                 switchCode = ready();
-            }
-        }
-    }
-    static const bool checkNaN = std::getenv("SE_JIT_CHECKNAN") != nullptr;
-    if (checkNaN) {
-        for (uint32_t k = 0; k < ctx->code->promoted.size(); k++) {
-            if (ctx->dirty[k] == Dirty::Untouched) continue;
-            const double number = ctx->slots[ctx->code->slotVariables + k];
-            if (number != number) {
-                Log::logCritical("JIT: a promoted variable's slot holds NaN (variable " + std::to_string(k) + ")", true);
-                std::abort();
             }
         }
     }

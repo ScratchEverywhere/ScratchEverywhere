@@ -138,11 +138,6 @@ class SlotForwarder {
 } // namespace
 
 void optimize(Builder &b) {
-    static const bool enabled = [] {
-        const char *value = std::getenv("SE_JIT_LIROPT");
-        return value == nullptr || std::string(value) != "0";
-    }();
-    if (!enabled) return;
     SlotForwarder forwarder;
     forwarder.run(b);
 }
