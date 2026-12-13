@@ -65,9 +65,7 @@ SCRATCH_BYTECODE_BLOCK(sensing, setdragmode) {
 }
 
 double BlockExecutor::timerSeconds() {
-#ifdef SE_REPLAY_SUPPORTED
-    if (Replay::clockNs.load(std::memory_order_relaxed) >= 0) return timer.getTimeMsDouble() / 1000.0;
-#endif
+    if (Timer::virtualClockActive()) return timer.getTimeMsDouble() / 1000.0;
     return timer.getTimeMs() / 1000.0;
 }
 
@@ -367,9 +365,7 @@ SCRATCH_BLOCK_BOOLEAN(sensing, mousedown) {
 SCRATCH_BLOCK_SIGNATURE(sensing, mousedown);
 
 SCRATCH_BLOCK_POSITIONAL_SPRITE_S(sensing, username) {
-#ifdef SE_REPLAY_SUPPORTED
     if (Replay::replaying()) return "";
-#endif
 #ifdef ENABLE_CLOUDVARS
     if (Scratch::cloudProject) return Scratch::cloudUsername;
 #endif

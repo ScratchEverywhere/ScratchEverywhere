@@ -1,27 +1,21 @@
 #include "replay.hpp"
 
-#ifdef SE_REPLAY_SUPPORTED
-
 #include "blockExecutor.hpp"
 #include "bytecode_executor.hpp"
 #include "runtime.hpp"
 #include <algorithm>
-#include <charconv>
-#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <input.hpp>
 #include <log.hpp>
-#include <mutex>
 #include <os.hpp>
 #include <se_json.hpp>
 #include <set>
-#include <thread>
+#include <thread.hpp>
+#include <timer.hpp>
 #include <vector>
-
-using Clock = std::chrono::steady_clock;
 
 namespace {
 
@@ -82,14 +76,29 @@ bool finished = false;
 double scriptMs = 0, hashMs = 0;
 double drawMsFrame = 0, drawMsTotal = 0; // time inside DrawScopes: this frame, and all frames
 int drifted = 0;
-Clock::time_point wallStart;
+Timer wallStart(false, true);
 std::string finalHash = "unfinished";
 std::vector<std::string> checkpoints;
 
-std::mutex outputMutex;
-std::atomic<bool> inFrame{false};
-std::atomic<double> scriptMsAtFrameStart{0};
-std::atomic<int> framesDone{0};
+SE_Mutex outputMutex;
+bool mutexReady = false;
+bool inFrame = false;
+double scriptMsAtFrameStart = 0;
+int framesDone = 0;
+
+class Lock {
+  public:
+    Lock() {
+        if (!mutexReady) {
+            outputMutex.init();
+            mutexReady = true;
+        }
+        outputMutex.lock();
+    }
+    ~Lock() { outputMutex.unlock(); }
+    Lock(const Lock &) = delete;
+    Lock &operator=(const Lock &) = delete;
+};
 
 std::set<std::string> heldKeys;
 std::set<std::string> pulseKeys;
@@ -102,8 +111,11 @@ std::string jsNumber(double n) {
     if (std::isinf(n)) return n < 0 ? "-Infinity" : "Infinity";
     if (n == 0) return "0";
     char buffer[64];
-    auto result = std::to_chars(buffer, buffer + sizeof(buffer), n, std::chars_format::scientific);
-    std::string text(buffer, result.ptr);
+    for (int precision = 0; precision < 17; precision++) {
+        std::snprintf(buffer, sizeof(buffer), "%.*e", precision, n);
+        if (std::strtod(buffer, nullptr) == n) break;
+    }
+    std::string text(buffer);
     const bool negative = text[0] == '-';
     if (negative) text.erase(0, 1);
     const size_t ePos = text.find('e');
@@ -227,10 +239,6 @@ std::string stateHash() {
     return out;
 }
 
-double msSince(Clock::time_point t) {
-    return std::chrono::duration<double, std::milli>(Clock::now() - t).count();
-}
-
 std::string num(double v) {
     char b[32];
     std::snprintf(b, sizeof(b), "%.3f", v);
@@ -248,7 +256,7 @@ void emitResult(const std::string &hash, int frames, const std::string &bound, d
 }
 
 void fail(const std::string &message) {
-    std::lock_guard<std::mutex> lock(outputMutex);
+    Lock lock;
     if (finished) return;
     finished = true;
     std::printf("[PROJECT] %s | error | %s\n[PROJECT] DONE\n", replayId.c_str(), message.c_str());
@@ -257,14 +265,14 @@ void fail(const std::string &message) {
 
 void watchdog() {
     for (;;) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
-        std::lock_guard<std::mutex> lock(outputMutex);
+        SE_Thread::sleep(100);
+        Lock lock;
         if (finished) return;
-        if (!started || !inFrame.load()) continue;
-        if (msSince(wallStart) < budgetMs + 3000) continue;
+        if (!started || !inFrame) continue;
+        if (wallStart.getTimeMsDouble() < budgetMs + 3000) continue;
         finished = true;
-        const int reached = framesDone.load();
-        scriptMs = scriptMsAtFrameStart.load();
+        const int reached = framesDone;
+        scriptMs = scriptMsAtFrameStart;
         const std::string bound = std::to_string(reached + 1) + ":" + num(scriptMs + 3000);
         emitResult("unfinished", reached, bound, scriptMs);
         std::_Exit(0);
@@ -272,13 +280,11 @@ void watchdog() {
 }
 
 void finishReplay() {
-    std::lock_guard<std::mutex> lock(outputMutex);
+    Lock lock;
     if (finished) return;
     finished = true;
-    const double frameMs = msSince(wallStart) - hashMs;
+    const double frameMs = wallStart.getTimeMsDouble() - hashMs;
     emitResult(finalHash, frameIndex, "", frameMs);
-    std::fflush(stdout);
-    std::_Exit(0);
 }
 
 class ReplayInput : public InputDevice {
@@ -392,17 +398,16 @@ namespace Replay {
 static int drawDepth = 0;
 
 DrawScope::DrawScope() {
-    counted = replayActive && inFrame.load();
+    counted = replayActive && inFrame;
     active = counted && drawDepth == 0;
     if (counted) drawDepth++;
-    if (active) startNs = std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now().time_since_epoch()).count();
+    if (active) timer.start();
 }
 
 DrawScope::~DrawScope() {
     if (counted) drawDepth--;
     if (!active) return;
-    const int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now().time_since_epoch()).count();
-    drawMsFrame += static_cast<double>(now - startNs) / 1e6;
+    drawMsFrame += timer.getTimeMsDouble();
 }
 
 bool replaying() { return replayActive; }
@@ -462,7 +467,8 @@ bool begin() {
     srand(1);
     fastRandomSeed(1);
     fastRandomSeedSfc32(1);
-    std::thread(watchdog).detach();
+    static SE_Thread watchdogThread;
+    if (watchdogThread.create([](void *) { watchdog(); }, nullptr, 64 * 1024, 1, -2, "replay watchdog")) watchdogThread.detach();
     return true;
 }
 
@@ -473,11 +479,11 @@ std::pair<bool, bool> stepFrame() {
     }
     if (!started) {
         started = true;
-        wallStart = Clock::now();
+        wallStart.start();
     }
 
     const bool outOfFrames = frameIndex >= totalFrames;
-    const bool outOfBudget = frameIndex > 0 && msSince(wallStart) >= budgetMs;
+    const bool outOfBudget = frameIndex > 0 && wallStart.getTimeMsDouble() >= budgetMs;
     if (outOfFrames || outOfBudget) {
         finishReplay();
         OS::toExit = true;
@@ -486,12 +492,15 @@ std::pair<bool, bool> stepFrame() {
 
     const int f = frameIndex;
     constexpr int64_t EPOCH_2025_01_01_12 = 1735732800000LL;
-    Replay::clockNs.store(1000000000000LL + std::llround(static_cast<double>(f) * 1000000000.0 / framerate));
+    Timer::setVirtualClock(1000000000000LL + std::llround(static_cast<double>(f) * 1000000000.0 / framerate));
     TimeSE::setVirtualUnixMs(static_cast<double>(EPOCH_2025_01_01_12) + static_cast<double>(f) * 1000.0 / framerate);
 
-    scriptMsAtFrameStart.store(scriptMs);
-    inFrame.store(true);
-    const auto frameStart = Clock::now();
+    {
+        Lock lock;
+        scriptMsAtFrameStart = scriptMs;
+        inFrame = true;
+    }
+    Timer frameTimer(true, true);
 
     while (nextEvent < events.size() && events[nextEvent].frame <= f)
         applyEvent(events[nextEvent++].data);
@@ -514,23 +523,26 @@ std::pair<bool, bool> stepFrame() {
     if (ran != wanted) drifted++;
 
     {
-        const double frameElapsed = msSince(frameStart);
+        const double frameElapsed = frameTimer.getTimeMsDouble();
         const double drawThisFrame = std::min(drawMsFrame, frameElapsed);
         scriptMs += frameElapsed - drawThisFrame;
         drawMsTotal += drawThisFrame;
         drawMsFrame = 0;
     }
-    inFrame.store(false);
     frameIndex++;
-    framesDone.store(frameIndex);
+    {
+        Lock lock;
+        inFrame = false;
+        framesDone = frameIndex;
+    }
 
     const bool last = frameIndex == totalFrames;
     const bool atCheckpoint = last || std::find(std::begin(CHECKPOINT_FRAMES), std::end(CHECKPOINT_FRAMES), frameIndex) != std::end(CHECKPOINT_FRAMES);
     if (atCheckpoint) {
-        const auto hashStart = Clock::now();
+        Timer hashTimer(true, true);
         const std::string hash = stateHash();
-        hashMs += msSince(hashStart);
-        std::lock_guard<std::mutex> lock(outputMutex);
+        hashMs += hashTimer.getTimeMsDouble();
+        Lock lock;
         checkpoints.push_back(std::to_string(frameIndex) + ":" + num(scriptMs) + ":" + hash);
         finalHash = hash;
     }
@@ -610,5 +622,3 @@ void finishRecording() {
 }
 
 } // namespace Replay
-
-#endif

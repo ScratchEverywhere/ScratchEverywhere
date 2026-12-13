@@ -5,9 +5,15 @@
 class SE_EXPORT Timer {
   private:
     uint64_t startTime;
+    bool realTime;
+    inline static int64_t virtualNs = -1;
 
   public:
-    Timer(const bool autoStart = true);
+    Timer(const bool autoStart = true, const bool realTime = false);
+
+    static void setVirtualClock(int64_t ns) { virtualNs = ns; }
+    static bool virtualClockActive() { return virtualNs >= 0; }
+    static int64_t virtualClockNs() { return virtualNs; }
     /**
      * Starts the clock.
      */
