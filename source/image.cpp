@@ -28,6 +28,10 @@ static bool hasSVGExtension(const std::string &path) {
            std::tolower(static_cast<unsigned char>(path[offset + 3])) == 'g';
 }
 
+static bool defaultSmoothScaling(bool isSVG) {
+    return isSVG && Render::currentRenderer != Renderers::SDL1;
+}
+
 #ifdef ENABLE_BITMAP
 #if defined(__WIIU__) || defined(__XBOX__)
 #define STBI_NO_THREAD_LOCALS
@@ -870,6 +874,7 @@ nonstd::expected<void, std::string> Image::init(std::string filePath, bool fromS
 
     const bool isSVG = hasSVGExtension(filePath);
     isSVGImage = isSVG;
+    smoothScaling = defaultSmoothScaling(isSVG);
 
     nonstd::expected<std::vector<unsigned char>, std::string> buffer = nonstd::make_unexpected(std::string());
     if (const auto *extra = fromScratchProject ? ExtensionAssets::find(projectAssetName) : nullptr) {
@@ -968,6 +973,7 @@ nonstd::expected<void, std::string> Image::init(std::string filePath, ZipArchive
 
     const bool isSVG = hasSVGExtension(filePath);
     isSVGImage = isSVG;
+    smoothScaling = defaultSmoothScaling(isSVG);
 
     if (isSVG) {
         std::vector<unsigned char> buffer(file_size + 1);
