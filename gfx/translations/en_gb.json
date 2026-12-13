@@ -85,7 +85,7 @@
   "ui.settings.audioEngine": "Audio Backend",
   "ui.unpack.wait": "Unpacking Project, this may take a few minutes.",
   "ui.unpack.warning": "Do not turn off the device",
-    "ui.safeArea.directions": "Adjust safe area until all boxes are fully visible.",
+  "ui.safeArea.directions": "Adjust safe area until all boxes are fully visible.",
   "ui.pause.unpause": "Unpause Project",
   "ui.pause.exit": "Exit Project",
   "ui.pause.flag": "Click Green Flag",
