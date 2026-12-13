@@ -31,7 +31,7 @@ void labelBold(UI::Builder &b, const std::string &s, float fontScale, UI::Color 
 
 void label(UI::Builder &b, const std::string &s, float fontScale, UI::Color color,
            UI::Align hAlign = UI::Align::Start) {
-    b.text({.text = s, .fontId = 1, .scale = fontScale, .color = color, .hAlign = hAlign});
+    b.text({.text = s, .fontId = 0, .scale = fontScale, .color = color, .hAlign = hAlign});
 }
 
 void minWidth(UI::Builder &b, float w) {
@@ -335,7 +335,7 @@ void IngameMenu::askMenu(UI::Builder &b) {
                                     .id = 3,
                                     .padding = UI::Padding::axis(8, 4),
                                     .style = UI::StyleId::AskTextInput,
-                                    .fontId = 1,
+                                    .fontId = 0,
                                     .scale = 0.75,
                                     .textColor = {0, 0, 0, 255},
                                     .selectionColor = {170, 205, 255, 255},
@@ -395,10 +395,10 @@ void IngameMenu::replayBadge(UI::Builder &b) {
                                 if (recording) b.element({.w = UI::Size::fixed(10), .h = UI::Size::fixed(10), .color = {230, 50, 50, 255}});
                                 const std::string label = recording ? "REC " + clockText(status.seconds)
                                                                     : clockText(status.seconds) + " / " + clockText(status.totalSeconds);
-                                b.text({.text = label, .fontId = 1, .scale = 0.8, .color = kWhite});
+                                b.text({.text = label, .fontId = 0, .scale = 0.8, .color = kWhite});
                             });
                   if (!recording && status.divergedAt >= 0)
-                      b.text({.text = TranslationManager::getTranslation("ui.replay.diverged") + " " + std::to_string(status.divergedAt), .fontId = 1, .scale = 0.7, .color = {255, 190, 90, 255}});
+                      b.text({.text = TranslationManager::getTranslation("ui.replay.diverged") + " " + std::to_string(status.divergedAt), .fontId = 0, .scale = 0.7, .color = {255, 190, 90, 255}});
                   if (!recording && status.totalFrames > 0) {
                       const float progress = std::clamp(static_cast<float>(status.frame) / status.totalFrames, 0.0f, 1.0f);
                       b.element({.w = UI::Size::fixed(barWidth), .h = UI::Size::fixed(4), .color = {255, 255, 255, 70}}, [&] {
