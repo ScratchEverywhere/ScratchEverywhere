@@ -482,6 +482,12 @@ void IngameMenu::overlayModule(UI::Builder &b, Overlay::Module module) {
 }
 
 void IngameMenu::overlay(UI::Builder &b) {
+    // custom scaling logic
+    const float savedScale = b.scale;
+    const float menuScale = UI::Scaling::forViewport(Render::getWidth(), Render::getHeight());
+    b.scale = menuScale > 1.0f ? menuScale
+                               : std::clamp(std::min(Render::getWidth() / 900.0f, Render::getHeight() / 600.0f), 0.5f, 1.0f);
+
     const auto column = [&](Overlay::Side side) {
         b.element({
                       .w = UI::Size::fit(),
@@ -510,6 +516,7 @@ void IngameMenu::overlay(UI::Builder &b) {
                   b.element({.w = UI::Size::grow(), .h = UI::Size::fixed(1)});
                   column(Overlay::Side::Right);
               });
+    b.scale = savedScale;
 }
 
 void IngameMenu::build(UI::Builder &b) {

@@ -19,10 +19,11 @@ class SE_EXPORT IngameMenu : public Menu {
     void listVariable(UI::Builder &b, const Value &item, size_t index, float gutterW);
     UI::TextEdit askEdit;
     void askMenu(UI::Builder &b);
-    void overlay(UI::Builder &b);
-    void overlayModule(UI::Builder &b, Overlay::Module module);
+    static void overlayModule(UI::Builder &b, Overlay::Module module);
 
   public:
+    static void overlay(UI::Builder &b);
+
     IngameMenu();
     ~IngameMenu() override;
     void build(UI::Builder &b) override;
