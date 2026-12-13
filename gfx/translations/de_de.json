@@ -49,5 +49,10 @@
   "ui.popup.bytecodeCacheTooNew": "Dieses entpackte Projekt stammt aus einer neueren Version von Scratch Everywhere! Bitte entpacke es erneut oder verwende die nicht-entpackte Version.",
   "version.prefix.alpha": "Alpha-Build",
   "version.prefix.dev": "Dev-Build",
-  "ui.settings.discord": "Discord-Aktivitätsstatus"
+  "ui.settings.discord": "Discord-Aktivitätsstatus",
+  "ui.menu.project": "Projekt",
+  "ui.menu.projects": "Projekte",
+  "ui.menu.info": "Info",
+  "ui.action.back": "Zurück",
+  "ui.action.cancel": "Stornieren"
 }
