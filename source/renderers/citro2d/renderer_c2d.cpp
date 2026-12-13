@@ -23,7 +23,6 @@ static C3D_RenderTarget *topScreenRightEye = nullptr;
 static C3D_RenderTarget *bottomScreen = nullptr;
 constexpr u32 clrWhite = C2D_Color32f(1, 1, 1, 1);
 constexpr u32 clrBlack = C2D_Color32f(0, 0, 0, 1);
-constexpr u32 clrGreen = C2D_Color32f(0, 0, 1, 1);
 static bool isConsoleInit = false;
 
 #define OBJ_OFFSET(value) (Render::renderMode == Render::BOTH_SCREENS) ? -value : 0.0f
@@ -538,13 +537,6 @@ void Renderer_C2D::renderSprites() {
             drawBlackBars(screenWidth, screenHeight);
         }
         MenuManager::render();
-
-        if (Input::mousePointer.isMoving) {
-            C2D_DrawRectSolid((Input::mousePointer.x * Render::renderScale) + (screenWidth * 0.5f),
-                              (Input::mousePointer.y * -1 * Render::renderScale) + (screenHeight * 0.5f), 1, 5, 5, clrGreen);
-            Input::mousePointer.x = std::clamp((float)Input::mousePointer.x, -Scratch::projectWidth * 0.5f, Scratch::projectWidth * 0.5f);
-            Input::mousePointer.y = std::clamp((float)Input::mousePointer.y, -Scratch::projectHeight * 0.5f, Scratch::projectHeight * 0.5f);
-        }
 
         if (use_slider) {
             C2D_SceneBegin(topScreenRightEye);

@@ -558,17 +558,6 @@ void Renderer_SDL3::renderSprites() {
     MenuManager::render();
     Render::renderTouchControls();
 
-#if !defined(PLATFORM_HAS_MOUSE) && !defined(PLATFORM_HAS_TOUCH)
-    if (Input::mousePointer.isMoving) {
-        const float cx = (Input::mousePointer.x * Render::renderScale) + (window->getWidth() * 0.5f);
-        const float cy = (Input::mousePointer.y * -1 * Render::renderScale) + (window->getHeight() * 0.5f);
-        Input::mousePointer.x = std::clamp((float)Input::mousePointer.x, -Scratch::projectWidth * 0.5f, Scratch::projectWidth * 0.5f);
-        Input::mousePointer.y = std::clamp((float)Input::mousePointer.y, -Scratch::projectHeight * 0.5f, Scratch::projectHeight * 0.5f);
-        const SDL_FColor blue = {0.0f, 0.0f, 1.0f, 1.0f};
-        SDL3Batch::addFilledRect({cx, cy, 5, 5}, blue);
-    }
-#endif
-
     SDL3Batch::bindTarget();
     SDL_RenderPresent(Sdlrenderer);
 }

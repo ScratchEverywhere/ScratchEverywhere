@@ -214,6 +214,10 @@ void ProjectSettingsMenu::build(UI::Builder &b) {
                                 dropdown(b, "onScreenControls", "ui.settings.onScreenControls", {"auto", "on", "off"}, fallbackString("onScreenControls", "auto"));
 #endif
 
+#if !defined(PLATFORM_HAS_MOUSE) && !defined(PLATFORM_HAS_TOUCH)
+                                toggle(b, "mouseMode", "ui.settings.mouseMode", fallbackBool("mouseMode", true));
+#endif
+
                                 toggle(b, "debugVars", "ui.settings.fps", fpsDefault);
 #if defined(__3DS__) || defined(__NDS__)
                                 toggle(b, "bottomScreen", "ui.settings.bottom", fallbackBool("bottomScreen", false));

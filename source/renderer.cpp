@@ -2,6 +2,7 @@
 #include <platforms/xbox/backend_names.hpp>
 #endif
 #include "renderer.hpp"
+#include "input.hpp"
 #include "settings.hpp"
 #include <algorithm>
 #include <cmath>
@@ -64,6 +65,18 @@ Renderer::Renderer() {}
 namespace Render {
 Renderers currentRenderer = Renderers::_count;
 float renderScale = 1.0f;
+
+Render::VirtualCursor Render::getVirtualCursor(float screenWidth, float screenHeight) {
+    VirtualCursor cursor;
+    if (!Input::mousePointer.isMoving) return cursor;
+    Input::clampMouseToStage();
+    cursor.visible = true;
+    cursor.x = static_cast<int>(Input::mousePointer.x * renderScale + screenWidth * 0.5f);
+    cursor.y = static_cast<int>(-Input::mousePointer.y * renderScale + screenHeight * 0.5f);
+    cursor.outer = std::max(7, static_cast<int>(std::lround(7.0f * renderScale)) | 1); // keep it odd so it centres on a pixel
+    cursor.inner = cursor.outer - 2;
+    return cursor;
+}
 RenderModes renderMode = Render::TOP_SCREEN_ONLY;
 
 std::unordered_map<std::string, Monitor> monitors;
@@ -396,6 +409,14 @@ void Render::renderSprites() {
 void Render::renderPenLayer() {
     if (globalRenderer)
         globalRenderer->renderPenLayer();
+}
+
+void Render::renderVirtualCursor() {
+    if (!globalRenderer) return;
+    const VirtualCursor cursor = getVirtualCursor(globalRenderer->getWidth(), globalRenderer->getHeight());
+    if (!cursor.visible) return;
+    globalRenderer->drawBox(cursor.outer, cursor.outer, cursor.x, cursor.y, 0, 0, 0, 255);
+    globalRenderer->drawBox(cursor.inner, cursor.inner, cursor.x, cursor.y, 255, 255, 255, 255);
 }
 
 void Render::renderTouchControls() {

@@ -1,4 +1,5 @@
 #include "input.hpp"
+#include "gamepad_config.hpp"
 #include "menuManager.hpp"
 #include <algorithm>
 #include <cstdlib>
@@ -249,6 +250,7 @@ void Input::clearInputWindowHandle() {
 
 void Input::applyControls(std::string controlsFilePath) {
     Input::inputControls.clear();
+    GamepadConfig::setCustomControls(false);
 
     if (controlsFilePath != "" && Scratch::projectType == ProjectType::UNEMBEDDED) {
         // Load controls from file
@@ -289,6 +291,7 @@ void Input::applyControls(std::string controlsFilePath) {
                     }
                 }
                 file.close();
+                GamepadConfig::setCustomControls(true);
                 return;
             } else {
                 Log::logWarning("settings file does not contain controls.");
@@ -307,7 +310,7 @@ void Input::applyControls(std::string controlsFilePath) {
 
 void Input::buttonPress(std::string button) {
     Input::inputButtons.push_back(button);
-    if (Input::inputControls.find(button) != Input::inputControls.end()) {
+    if (!GamepadConfig::overridesKeys() && Input::inputControls.find(button) != Input::inputControls.end()) {
         Input::inputKeys.push_back(Input::inputControls[button]);
     }
 }

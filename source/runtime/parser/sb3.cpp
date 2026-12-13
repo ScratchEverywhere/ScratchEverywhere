@@ -4,6 +4,7 @@
 #include "blockExecutor.hpp"
 #include "bytecode_cache.hpp"
 #include "bytecode_compiler.hpp"
+#include "gamepad_config.hpp"
 #include "parser.hpp"
 #include "types.hpp"
 #include "zip_project_loader.hpp"
@@ -598,11 +599,19 @@ void Parser::loadSpritesSb3(const sejson::Value &json) {
 }
 
 void Parser::loadAdvancedProjectSettingsSb3(const sejson::Value &json) {
+    GamepadConfig::clear();
     if (!json.contains("comments")) return;
 
     sejson::Doc configDoc;
+    std::string twconfigText;
+    std::string gamepadText;
 
     for (const auto &[id, data] : json["comments"].items()) {
+        if (!data["text"].is_string()) continue;
+        if (gamepadText.empty() && GamepadConfig::isGamepadComment(data["text"].get<std::string>())) {
+            if (GamepadConfig::parseComment(data["text"].get<std::string>())) gamepadText = data["text"].get<std::string>();
+        }
+
         std::size_t settingsFind = data["text"].get<std::string>().find("_twconfig_");
         if (settingsFind == std::string::npos) continue;
 
@@ -647,9 +656,15 @@ void Parser::loadAdvancedProjectSettingsSb3(const sejson::Value &json) {
         sejson::Doc parsed = sejson::Doc::parse(cleaned_json);
         if (parsed) {
             configDoc = std::move(parsed);
-            BytecodeCache::noteStageConfig(text);
+            twconfigText = text;
             break;
         }
+    }
+
+    if (!twconfigText.empty() || !gamepadText.empty()) {
+        std::string cached = twconfigText;
+        if (!gamepadText.empty() && gamepadText != twconfigText) cached += (cached.empty() ? "" : "\n") + gamepadText;
+        BytecodeCache::noteStageConfig(cached);
     }
     const sejson::Value config = configDoc.root();
     // set advanced project settings properties
@@ -726,6 +741,9 @@ void Parser::loadAdvancedProjectSettingsSb3(const sejson::Value &json) {
     if (!withoutScreenRefreshLimit.is_null() && withoutScreenRefreshLimit.is_boolean())
         Scratch::warpTimer = withoutScreenRefreshLimit.get<bool>();
     else Scratch::warpTimer = true;
+
+    const auto mouseMode = Unzip::getSetting("mouseMode");
+    GamepadConfig::setMouseModeEnabled(mouseMode.is_null() || !mouseMode.is_boolean() || mouseMode.get<bool>());
 
     if (infClones) Scratch::maxClones = std::numeric_limits<int>::max();
     else Scratch::maxClones = 300;

@@ -1,4 +1,5 @@
 #include "bytecode_cache.hpp"
+#include "gamepad_config.hpp"
 #include "parser.hpp"
 #include "sb2_specmap.hpp"
 #include "types.hpp"
@@ -432,6 +433,9 @@ void loadAdvancedProjectSettingsSb2() {
     } else {
         Render::renderMode = Render::TOP_SCREEN_ONLY;
     }
+
+    const auto mouseMode = Unzip::getSetting("mouseMode");
+    GamepadConfig::setMouseModeEnabled(mouseMode.is_null() || !mouseMode.is_boolean() || mouseMode.get<bool>());
 
     auto accuratePen = Unzip::getSetting("accuratePen");
     if (!accuratePen.is_null()) {

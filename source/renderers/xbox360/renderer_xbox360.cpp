@@ -202,11 +202,6 @@ void Renderer_Xbox360::beginFrame(int, int r, int g, int b) {
 }
 void Renderer_Xbox360::endFrame(bool) {
     if (!hasFrameBegan) return;
-    if (Input::mousePointer.isMoving) {
-        auto cursor = Input::getTouchPosition();
-        drawBox(12, 12, cursor[0], cursor[1], 0, 0, 0, 255);
-        drawBox(8, 8, cursor[0], cursor[1], 255, 255, 255, 255);
-    }
     const size_t activeClockSlot = clockSlot_;
     const bool recordEndClock = frameClockOpen_ && frameClocks_;
     if (recordEndClock) {

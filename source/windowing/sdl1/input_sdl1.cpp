@@ -3,6 +3,7 @@
 #include <blockExecutor.hpp>
 #include <cctype>
 #include <cstddef>
+#include <gamepad_config.hpp>
 #include <input_sdl1.hpp>
 #include <map>
 #include <renderer.hpp>
@@ -30,7 +31,9 @@ extern bool cloudProject;
 extern bool useCustomUsername;
 extern std::string customUsername;
 
-InputDevice_SDL1::InputDevice_SDL1() {}
+InputDevice_SDL1::InputDevice_SDL1() {
+    GamepadConfig::setBackendSupported(true);
+}
 InputDevice_SDL1::~InputDevice_SDL1() {}
 
 std::array<int, 2> InputDevice_SDL1::getTouchPosition() {
@@ -59,6 +62,7 @@ void InputDevice_SDL1::getInput() {
     Input::inputButtons.clear();
     Input::inputKeys.clear();
     Input::mousePointer.isPressed = false;
+    Input::mousePointer.isMoving = false;
 
 #ifdef PLATFORM_HAS_KEYBOARD
     int numkeys;
@@ -116,18 +120,8 @@ void InputDevice_SDL1::getInput() {
         if (SDL_JoystickGetButton(controller, 1)) Input::buttonPress("B");
         if (SDL_JoystickGetButton(controller, 2)) Input::buttonPress("X");
         if (SDL_JoystickGetButton(controller, 3)) Input::buttonPress("Y");
-        if (SDL_JoystickGetButton(controller, 4)) {
-            Input::buttonPress("shoulderL");
-#if !defined(PLATFORM_HAS_MOUSE) && !defined(PLATFORM_HAS_TOUCH)
-            Input::mousePointer.isMoving = true;
-#endif
-        } else Input::mousePointer.isMoving = false;
-        if (SDL_JoystickGetButton(controller, 5)) {
-            Input::buttonPress("shoulderR");
-#if !defined(PLATFORM_HAS_MOUSE) && !defined(PLATFORM_HAS_TOUCH)
-            if (SDL_JoystickGetButton(controller, 4)) Input::mousePointer.isPressed = true;
-#endif
-        }
+        if (SDL_JoystickGetButton(controller, 4)) Input::buttonPress("shoulderL");
+        if (SDL_JoystickGetButton(controller, 5)) Input::buttonPress("shoulderR");
         if (SDL_JoystickGetButton(controller, 7)) Input::buttonPress("start");
         if (SDL_JoystickGetButton(controller, 6)) Input::buttonPress("back");
         if (SDL_JoystickGetButton(controller, 8)) Input::buttonPress("LeftStickPressed");
@@ -145,23 +139,7 @@ void InputDevice_SDL1::getInput() {
         if (joyRightY > CONTROLLER_DEADZONE_Y) Input::buttonPress("RightStickDown");
         if (joyRightY < -CONTROLLER_DEADZONE_Y) Input::buttonPress("RightStickUp");
         if (SDL_JoystickGetAxis(controller, 4) > CONTROLLER_DEADZONE_TRIGGER) Input::buttonPress("LT");
-        if (SDL_JoystickGetAxis(controller, 5) > CONTROLLER_DEADZONE_TRIGGER) {
-            Input::buttonPress("RT");
-#if !defined(PLATFORM_HAS_MOUSE) && !defined(PLATFORM_HAS_TOUCH)
-            if (SDL_JoystickGetButton(controller, 4)) Input::mousePointer.isPressed = true;
-#endif
-        }
-
-#if !defined(PLATFORM_HAS_MOUSE) && !defined(PLATFORM_HAS_TOUCH)
-        if (SDL_JoystickGetButton(controller, 4)) {
-            if (joyLeftX > CONTROLLER_DEADZONE_X) Input::mousePointer.x += 3;
-            if (joyLeftX < -CONTROLLER_DEADZONE_X) Input::mousePointer.x -= 3;
-            if (joyLeftY > CONTROLLER_DEADZONE_Y) Input::mousePointer.y -= 3;
-            if (joyLeftY < -CONTROLLER_DEADZONE_Y) Input::mousePointer.y += 3;
-        }
-        Input::mousePointer.x = std::clamp((float)Input::mousePointer.x, -Scratch::projectWidth * 0.5f, Scratch::projectWidth * 0.5f);
-        Input::mousePointer.y = std::clamp((float)Input::mousePointer.y, -Scratch::projectHeight * 0.5f, Scratch::projectHeight * 0.5f);
-#endif
+        if (SDL_JoystickGetAxis(controller, 5) > CONTROLLER_DEADZONE_TRIGGER) Input::buttonPress("RT");
 
         Input::leftJoystick.first = joyLeftX / 32767.0f;
         Input::leftJoystick.second = joyLeftY / 32767.0f;
@@ -169,6 +147,12 @@ void InputDevice_SDL1::getInput() {
         Input::rightJoystick.second = joyRightY / 32767.0f;
     }
 
+#endif
+
+#if !defined(PLATFORM_HAS_MOUSE) && !defined(PLATFORM_HAS_TOUCH)
+    GamepadConfig::updateFromButtons(true);
+#else
+    GamepadConfig::updateFromButtons();
 #endif
 
     if (!Input::inputKeys.empty()) Input::inputKeys.push_back("any");
@@ -196,6 +180,7 @@ void InputDevice_SDL1::getInput() {
     }
 #endif
 
+    GamepadConfig::applyCursor();
     BlockExecutor::doSpriteClicking();
 }
 

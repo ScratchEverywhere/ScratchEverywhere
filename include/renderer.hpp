@@ -183,6 +183,16 @@ extern Renderer *globalRenderer;
 // namespace with legacy stuff because I'm too lazy to change the API too much
 
 namespace Render {
+struct VirtualCursor {
+    bool visible = false;
+    int x = 0;
+    int y = 0;
+    int outer = 7;
+    int inner = 5;
+};
+SE_EXPORT VirtualCursor getVirtualCursor(float screenWidth, float screenHeight);
+SE_EXPORT void renderVirtualCursor();
+
 extern Renderers currentRenderer;
 extern float renderScale;
 

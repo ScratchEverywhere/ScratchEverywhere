@@ -504,6 +504,7 @@ void MenuManager::render() {
 
     if (!slide.active) builder.input();
     UI::Painter::render(elements.get());
+    Render::renderVirtualCursor();
 
     static bool oldCanChangeTabs = false;
     static bool oldNavMode = false;

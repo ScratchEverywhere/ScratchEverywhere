@@ -4,6 +4,7 @@
 #include "input_cocoa.hpp"
 #include "window_cocoa.hpp"
 #include <blockExecutor.hpp>
+#include <gamepad_config.hpp>
 #include <input_strings.hpp>
 #include <renderer.hpp>
 
@@ -12,7 +13,9 @@ CocoaInputState &cocoaInputState() {
     return state;
 }
 
-InputDevice_Cocoa::InputDevice_Cocoa() {}
+InputDevice_Cocoa::InputDevice_Cocoa() {
+    GamepadConfig::setBackendSupported(true);
+}
 InputDevice_Cocoa::~InputDevice_Cocoa() {}
 
 std::array<int, 2> InputDevice_Cocoa::getTouchPosition() {
@@ -102,6 +105,7 @@ void InputDevice_Cocoa::getInput() {
     Input::inputButtons.clear();
     Input::inputKeys.clear();
     Input::mousePointer.isPressed = false;
+    Input::mousePointer.isMoving = false;
 
     CocoaInputState &state = cocoaInputState();
 
@@ -111,6 +115,8 @@ void InputDevice_Cocoa::getInput() {
     @autoreleasepool {
         pollGamepad();
     }
+
+    GamepadConfig::updateFromButtons();
 
     if (!Input::inputKeys.empty()) Input::inputKeys.push_back("any");
     BlockExecutor::executeKeyHats();
@@ -131,6 +137,7 @@ void InputDevice_Cocoa::getInput() {
         Input::mousePointer.mouseButton = Input::Mouse::LEFT;
     }
 
+    GamepadConfig::applyCursor();
     BlockExecutor::doSpriteClicking();
 }
 
