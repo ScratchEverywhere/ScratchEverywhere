@@ -107,6 +107,7 @@ struct Element {
     uint16_t id = 0;
 
     int16_t ox = 0, oy = 0; // scroll offsets
+    int16_t shiftX = 0, shiftY = 0;
     uint16_t clipOwner = NONE;
     Rect rect;
 
@@ -137,6 +138,7 @@ struct ElementProps {
     Color color;
     uint8_t style = StyleId::None;
     uint16_t id = 0;
+    int16_t shiftX = 0, shiftY = 0;
     std::function<void()> onClick = nullptr;
     std::function<void(const DragPoint &)> onDrag = nullptr;
 
@@ -155,6 +157,8 @@ struct ElementProps {
         e.color = p.color;
         e.style = p.style;
         e.id = p.id;
+        e.shiftX = Scaling::i16(p.shiftX, k);
+        e.shiftY = Scaling::i16(p.shiftY, k);
         e.rect = {Scaling::i16(p.x, k), Scaling::i16(p.y, k), 0, 0};
         return e;
     }

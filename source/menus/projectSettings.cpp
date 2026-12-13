@@ -137,7 +137,7 @@ void ProjectSettingsMenu::build(UI::Builder &b) {
                   .w = UI::Size::grow(),
                   .h = UI::Size::grow(),
                   .childGap = 15,
-                  .padding = {5, 5, 15, 0},
+                  .padding = {5, 5, 15, 5},
                   .hAlign = UI::Align::Center,
                   .vAlign = UI::Align::Center,
               },

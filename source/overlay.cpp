@@ -69,6 +69,24 @@ void moveTo(Module module, size_t position) {
     else if (index > position) std::rotate(drawOrder.begin() + position, drawOrder.begin() + index, drawOrder.begin() + index + 1);
 }
 
+const char *key(Module module) { return keys[static_cast<size_t>(module)]; }
+
+bool shift(Module module, int direction) {
+    const Side side = placement(module).side;
+    auto it = std::find(drawOrder.begin(), drawOrder.end(), module);
+    for (;;) {
+        if (direction < 0) {
+            if (it == drawOrder.begin()) return false;
+            --it;
+        } else {
+            if (++it == drawOrder.end()) return false;
+        }
+        if (placement(*it).side != side) continue;
+        moveTo(module, static_cast<size_t>(it - drawOrder.begin()));
+        return true;
+    }
+}
+
 void resetLayout() {
     placements = defaultPlacements;
     drawOrder = {Module::Recording, Module::Replay, Module::FPS, Module::ScriptTime, Module::FrameTime};

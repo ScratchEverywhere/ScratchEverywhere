@@ -40,6 +40,8 @@ SE_EXPORT bool visible(Module module);
 
 SE_EXPORT const std::array<Module, MODULE_COUNT> &order();
 SE_EXPORT void moveTo(Module module, size_t position);
+SE_EXPORT const char *key(Module module);
+SE_EXPORT bool shift(Module module, int direction);
 
 SE_EXPORT void load();
 SE_EXPORT void save();
