@@ -456,8 +456,7 @@ void IngameMenu::overlay(UI::Builder &b) {
                       .childGap = 4,
                   },
                   [&] {
-                      for (size_t i = 0; i < Overlay::MODULE_COUNT; i++) {
-                          const auto module = static_cast<Overlay::Module>(i);
+                      for (const Overlay::Module module : Overlay::order()) {
                           if (Overlay::placement(module).side != side || !Overlay::visible(module)) continue;
                           overlayModule(b, module);
                       }

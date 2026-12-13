@@ -59,7 +59,7 @@
   "ui.settings.fast": "Fast",
   "ui.settings.on": "ON",
   "ui.settings.off": "OFF",
-  "ui.settings.fps": "Show FPS",
+  "ui.settings.debugOverlay": "Debug Overlay",
   "ui.settings.keepProjectInRam": "Keep Project In RAM",
   "ui.settings.warp": "Warp Timer",
   "ui.settings.recordReplay": "Record a Replay",

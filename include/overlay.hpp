@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include <cstdint>
 #include <se_export.hpp>
 #include <string>
@@ -36,6 +37,13 @@ constexpr size_t MODULE_COUNT = static_cast<size_t>(Module::Count);
 
 SE_EXPORT Placement &placement(Module module);
 SE_EXPORT bool visible(Module module);
+
+SE_EXPORT const std::array<Module, MODULE_COUNT> &order();
+SE_EXPORT void moveTo(Module module, size_t position);
+
+SE_EXPORT void load();
+SE_EXPORT void save();
+SE_EXPORT void resetLayout();
 
 SE_EXPORT const Stats &stats();
 

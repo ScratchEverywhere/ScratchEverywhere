@@ -130,7 +130,7 @@ void ProjectSettingsMenu::build(UI::Builder &b) {
     const bool svgDefault = fallbackBool("highQualitySvgs", unpackHard);
     const bool penDefault = fallbackBool("accuratePen", true);
     const bool warpDefault = fallbackBool("warpTimer", true);
-    const bool fpsDefault = fallbackBool("debugVars", false);
+    const bool overlayDefault = fallbackBool("debugVars", false);
     const std::string runtimeDefault = fallbackString("runtime", runtimeHard);
 
     b.element({
@@ -229,7 +229,7 @@ void ProjectSettingsMenu::build(UI::Builder &b) {
                                 toggle(b, "mouseMode", "ui.settings.mouseMode", fallbackBool("mouseMode", true));
 #endif
 
-                                toggle(b, "debugVars", "ui.settings.fps", fpsDefault);
+                                toggle(b, "debugVars", "ui.settings.debugOverlay", overlayDefault);
 #if defined(__3DS__) || defined(__NDS__)
                                 toggle(b, "bottomScreen", "ui.settings.bottom", fallbackBool("bottomScreen", false));
 #endif

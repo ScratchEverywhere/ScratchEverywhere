@@ -69,6 +69,8 @@ void Scratch::initializeScratchProject() {
 
     TouchControls::init();
 
+    Overlay::load();
+
     if (!Replay::replaying()) Scratch::greenFlagClicked();
 }
 

@@ -3,19 +3,33 @@
 #include <cstdio>
 #include <overlay.hpp>
 #include <runtime.hpp>
+#include <settings.hpp>
 #include <timer.hpp>
 
 namespace Overlay {
 
 namespace {
 
-std::array<Placement, MODULE_COUNT> placements = {{
+const std::array<Placement, MODULE_COUNT> defaultPlacements = {{
     {Mode::Always, Side::Left},    // Recording
     {Mode::Always, Side::Left},    // Replay
     {Mode::DebugOnly, Side::Left}, // FPS
     {Mode::DebugOnly, Side::Left}, // ScriptTime
     {Mode::DebugOnly, Side::Left}, // FrameTime
 }};
+const std::array<const char *, MODULE_COUNT> keys = {"recording", "replay", "fps", "script", "frame"};
+
+std::array<Placement, MODULE_COUNT> placements = defaultPlacements;
+std::array<Module, MODULE_COUNT> drawOrder = {Module::Recording, Module::Replay, Module::FPS, Module::ScriptTime, Module::FrameTime};
+
+const char *modeKey(Mode mode) { return mode == Mode::Always ? "always" : mode == Mode::DebugOnly ? "debug"
+                                                                                                  : "never"; }
+Mode modeFromKey(const std::string &key, Mode fallback) {
+    if (key == "never") return Mode::Never;
+    if (key == "always") return Mode::Always;
+    if (key == "debug") return Mode::DebugOnly;
+    return fallback;
+}
 
 Stats shown;
 Timer frameClock(false, true);
@@ -44,6 +58,69 @@ bool visible(Module module) {
 }
 
 const Stats &stats() { return shown; }
+
+const std::array<Module, MODULE_COUNT> &order() { return drawOrder; }
+
+void moveTo(Module module, size_t position) {
+    position = std::min(position, MODULE_COUNT - 1);
+    const auto from = std::find(drawOrder.begin(), drawOrder.end(), module);
+    const size_t index = static_cast<size_t>(from - drawOrder.begin());
+    if (index < position) std::rotate(drawOrder.begin() + index, drawOrder.begin() + index + 1, drawOrder.begin() + position + 1);
+    else if (index > position) std::rotate(drawOrder.begin() + position, drawOrder.begin() + index, drawOrder.begin() + index + 1);
+}
+
+void resetLayout() {
+    placements = defaultPlacements;
+    drawOrder = {Module::Recording, Module::Replay, Module::FPS, Module::ScriptTime, Module::FrameTime};
+}
+
+void load() {
+    resetLayout();
+    const sejson::Mut config = SettingsManager::getConfigSettings();
+    const sejson::Mut saved = config["Overlay"];
+    if (!saved.is_object()) return;
+
+    const sejson::Mut modules = saved["modules"];
+    if (modules.is_object()) {
+        for (size_t i = 0; i < MODULE_COUNT; i++) {
+            const sejson::Mut entry = modules[keys[i]];
+            if (!entry.is_object()) continue;
+            Placement &p = placements[i];
+            p.mode = modeFromKey(entry["mode"].get<std::string>(), p.mode);
+            if (entry["side"].is_string()) p.side = entry["side"].get<std::string>() == "right" ? Side::Right : Side::Left;
+        }
+    }
+
+    sejson::Mut savedOrder = saved["order"];
+    if (!savedOrder.is_array()) return;
+    std::vector<Module> next;
+    for (size_t i = 0; i < savedOrder.size(); i++) {
+        const std::string key = savedOrder[i].get<std::string>();
+        for (size_t m = 0; m < MODULE_COUNT; m++) {
+            const Module module = static_cast<Module>(m);
+            if (key == keys[m] && std::find(next.begin(), next.end(), module) == next.end()) next.push_back(module);
+        }
+    }
+    for (const Module module : drawOrder)
+        if (std::find(next.begin(), next.end(), module) == next.end()) next.push_back(module);
+    std::copy(next.begin(), next.end(), drawOrder.begin());
+}
+
+void save() {
+    sejson::Mut config = SettingsManager::getConfigSettings();
+    sejson::Mut saved = sejson::Mut::object();
+    sejson::Mut modules = saved["modules"].set_object();
+    for (size_t i = 0; i < MODULE_COUNT; i++) {
+        sejson::Mut entry = modules[keys[i]].set_object();
+        entry["mode"] = modeKey(placements[i].mode);
+        entry["side"] = placements[i].side == Side::Right ? "right" : "left";
+    }
+    sejson::Mut savedOrder = saved["order"].set_array();
+    for (const Module module : drawOrder)
+        savedOrder.push_back(std::string(keys[static_cast<size_t>(module)]));
+    config["Overlay"] = saved;
+    SettingsManager::saveConfigSettings(config);
+}
 
 void beginFrame(bool isShown) {
     if (!timingNeeded()) {
