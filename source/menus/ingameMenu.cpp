@@ -33,7 +33,7 @@ void labelBold(UI::Builder &b, const std::string &s, float fontScale, UI::Color 
 
 void label(UI::Builder &b, const std::string &s, float fontScale, UI::Color color,
            UI::Align hAlign = UI::Align::Start) {
-    b.text({.text = s, .fontId = 1, .scale = fontScale, .color = color, .hAlign = hAlign});
+    b.text({.text = s, .fontId = 0, .scale = fontScale, .color = color, .hAlign = hAlign});
 }
 
 void minWidth(UI::Builder &b, float w) {
@@ -337,7 +337,7 @@ void IngameMenu::askMenu(UI::Builder &b) {
                                     .id = 3,
                                     .padding = UI::Padding::axis(8, 4),
                                     .style = UI::StyleId::AskTextInput,
-                                    .fontId = 1,
+                                    .fontId = 0,
                                     .scale = 0.75,
                                     .textColor = {0, 0, 0, 255},
                                     .selectionColor = {170, 205, 255, 255},
