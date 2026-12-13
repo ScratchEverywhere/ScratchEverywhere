@@ -54,5 +54,8 @@
   "ui.menu.projects": "Projekte",
   "ui.menu.info": "Info",
   "ui.action.back": "Zurück",
-  "ui.action.cancel": "Stornieren"
+  "ui.action.cancel": "Stornieren",
+  "ui.sort.label": "Sortieren",
+  "ui.menu.menu": "Menü",
+  "ui.menu.advanced": "Fortschrittlich"
 }
