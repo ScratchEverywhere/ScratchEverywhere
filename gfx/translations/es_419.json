@@ -131,5 +131,6 @@
   "ui.memory.pool.cdram": "Memoria de gráficos",
   "ui.memory.pool.secondary": "Memoria separada",
   "ui.memory.usage": "{used} de {total} utilizado ({percent}), {available} libres",
-  "ui.popup.lowMemory": "La memoria está casi llena. El proyecto podría fallar o funcionar mal."
+  "ui.popup.lowMemory": "La memoria está casi llena. El proyecto podría fallar o funcionar mal.",
+  "ui.pause.speed": "Velocidad"
 }
