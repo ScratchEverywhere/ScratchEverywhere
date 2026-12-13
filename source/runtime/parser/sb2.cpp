@@ -416,6 +416,7 @@ Sprite *parseSb2Object(const sejson::Value &object, bool isStage) {
 
 void loadAdvancedProjectSettingsSb2() {
     Scratch::FPS = 30;
+    Render::updateVsync();
     Scratch::turbo = false;
     Scratch::hqpen = false;
     Scratch::projectWidth = 480;

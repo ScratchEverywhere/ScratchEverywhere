@@ -73,6 +73,7 @@ class SE_EXPORT WindowSE {
     virtual void *getHandle() = 0;
     virtual void setVsync(bool enable) = 0;
     virtual bool getVsync() const = 0;
+    virtual float getRefreshRate() const { return 0.0f; }
 };
 
 WindowSE *createWindow(int width, int height, const std::string &title, WindowingBackends backend = WindowingBackends::_default);

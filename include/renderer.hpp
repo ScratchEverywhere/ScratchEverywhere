@@ -190,6 +190,7 @@ struct VirtualCursor {
     int outer = 7;
     int inner = 5;
 };
+SE_EXPORT void updateVsync();
 SE_EXPORT VirtualCursor getVirtualCursor(float screenWidth, float screenHeight);
 SE_EXPORT void renderVirtualCursor();
 

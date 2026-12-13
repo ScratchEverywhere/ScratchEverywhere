@@ -182,6 +182,7 @@ void Scratch::setFramerate(int fps) {
     fps = std::clamp(fps, 0, 250);
     if (fps == 0) fps = Render::currentRenderer == Renderers::SDL2 ? 255 : 60;
     FPS = fps;
+    Render::updateVsync();
 }
 
 void Scratch::setHighQualityPen(bool enabled) {

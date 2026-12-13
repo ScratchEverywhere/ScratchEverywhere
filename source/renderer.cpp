@@ -1,8 +1,8 @@
 #ifdef __XBOX__
 #include <platforms/xbox/backend_names.hpp>
 #endif
-#include "renderer.hpp"
 #include "input.hpp"
+#include "renderer.hpp"
 #include "settings.hpp"
 #include <algorithm>
 #include <cmath>
@@ -65,6 +65,15 @@ Renderer::Renderer() {}
 namespace Render {
 Renderers currentRenderer = Renderers::_count;
 float renderScale = 1.0f;
+
+void updateVsync() {
+    if (!globalRenderer || !globalRenderer->window) return;
+    WindowSE *window = globalRenderer->window;
+    const int refreshRate = static_cast<int>(std::lround(window->getRefreshRate()));
+    const bool requested = Scratch::FPS >= 999;
+    const bool vsync = requested || (refreshRate > 0 && Scratch::FPS <= refreshRate);
+    window->setVsync(vsync);
+}
 
 VirtualCursor getVirtualCursor(float screenWidth, float screenHeight) {
     VirtualCursor cursor;

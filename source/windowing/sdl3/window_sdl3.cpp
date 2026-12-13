@@ -412,6 +412,11 @@ float WindowSDL3::getPixelDensity() const {
     return pixelDensity;
 }
 
+float WindowSDL3::getRefreshRate() const {
+    const SDL_DisplayMode *mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window));
+    return mode ? mode->refresh_rate : 0.0f;
+}
+
 void *WindowSDL3::getHandle() {
     return window;
 }

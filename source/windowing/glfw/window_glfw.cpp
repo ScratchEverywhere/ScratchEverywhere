@@ -236,6 +236,13 @@ float WindowGLFW::getPixelDensity() const {
     return 1.0f;
 }
 
+float WindowGLFW::getRefreshRate() const {
+    GLFWmonitor *monitor = glfwGetWindowMonitor(window);
+    if (!monitor) monitor = glfwGetPrimaryMonitor();
+    const GLFWvidmode *mode = monitor ? glfwGetVideoMode(monitor) : nullptr;
+    return mode ? static_cast<float>(mode->refreshRate) : 0.0f;
+}
+
 void *WindowGLFW::getHandle() {
     return window;
 }

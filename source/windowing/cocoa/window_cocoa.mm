@@ -717,6 +717,14 @@ float WindowCocoa::getPixelDensity() const {
     return pixelDensity;
 }
 
+float WindowCocoa::getRefreshRate() const {
+    if (!impl) return 0.0f;
+    NSScreen *screen = impl->window.screen ?: NSScreen.mainScreen;
+    if (!screen) return 0.0f;
+    if (@available(macOS 12.0, *)) return static_cast<float>(screen.maximumFramesPerSecond);
+    return 0.0f;
+}
+
 void *WindowCocoa::getHandle() {
     return impl ? (__bridge void *)impl->window : nullptr;
 }
