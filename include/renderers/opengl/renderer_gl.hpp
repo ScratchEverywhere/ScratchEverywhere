@@ -14,6 +14,10 @@
 #endif
 #endif
 
+#ifndef GL_GENERATE_MIPMAP
+#define GL_GENERATE_MIPMAP 0x8191
+#endif
+
 class SE_EXPORT Renderer_GL : public Renderer {
   public:
     Renderer_GL();
