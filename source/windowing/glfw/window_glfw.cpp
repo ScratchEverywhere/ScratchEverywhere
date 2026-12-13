@@ -232,6 +232,22 @@ int WindowGLFW::getHeight() const {
     return height;
 }
 
+int WindowGLFW::getScreenWidth() const {
+    GLFWmonitor *monitor = window ? glfwGetWindowMonitor(window) : nullptr;
+    if (!monitor) monitor = glfwGetPrimaryMonitor();
+    if (const GLFWvidmode *mode = monitor ? glfwGetVideoMode(monitor) : nullptr)
+        if (mode->width > 0) return mode->width;
+    return getWidth();
+}
+
+int WindowGLFW::getScreenHeight() const {
+    GLFWmonitor *monitor = window ? glfwGetWindowMonitor(window) : nullptr;
+    if (!monitor) monitor = glfwGetPrimaryMonitor();
+    if (const GLFWvidmode *mode = monitor ? glfwGetVideoMode(monitor) : nullptr)
+        if (mode->height > 0) return mode->height;
+    return getHeight();
+}
+
 float WindowGLFW::getPixelDensity() const {
     return 1.0f;
 }

@@ -19,6 +19,8 @@ class SE_EXPORT WindowWin32 : public WindowSE {
 
     int getWidth() const override;
     int getHeight() const override;
+    int getScreenWidth() const override;
+    int getScreenHeight() const override;
     float getPixelDensity() const override;
     void *getHandle() override;
 

@@ -320,6 +320,17 @@ int getWidth();
 int getHeight();
 
 /**
+ * Gets the physical width of the display the window is shown on.
+ * Falls back to the window width when the backend cannot query it.
+ */
+int getScreenWidth();
+/**
+ * Gets the physical height of the display the window is shown on.
+ * Falls back to the window height when the backend cannot query it.
+ */
+int getScreenHeight();
+
+/**
  * Gets the current display's pixel density (e.g. 1.0, 2.0, etc)
  */
 float getPixelDensity();

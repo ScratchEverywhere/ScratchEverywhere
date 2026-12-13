@@ -232,6 +232,18 @@ int WindowSDL1::getHeight() const {
     return height;
 }
 
+int WindowSDL1::getScreenWidth() const {
+    if (const SDL_VideoInfo *info = SDL_GetVideoInfo())
+        if (info->current_w > 0) return info->current_w;
+    return getWidth();
+}
+
+int WindowSDL1::getScreenHeight() const {
+    if (const SDL_VideoInfo *info = SDL_GetVideoInfo())
+        if (info->current_h > 0) return info->current_h;
+    return getHeight();
+}
+
 float WindowSDL1::getPixelDensity() const {
     return 1.0f;
 }

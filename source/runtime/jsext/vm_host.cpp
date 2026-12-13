@@ -493,8 +493,11 @@ void jsext::vm::registerNatives(js::Context &context) {
                 bytes.data[y * mask->width + x] = mask->getPixel(static_cast<int>(x), static_cast<int>(y)) ? 1 : 0;
         return bytes;
     });
-    context.defineNative("__se.screen", [](const std::vector<Scalar> &) -> Scalar {
+    context.defineNative("__se.window", [](const std::vector<Scalar> &) -> Scalar {
         return sejson::Mut::object({{"width", Render::getWidth()}, {"height", Render::getHeight()}}).dump();
+    });
+    context.defineNative("__se.screen", [](const std::vector<Scalar> &) -> Scalar {
+        return sejson::Mut::object({{"width", Render::getScreenWidth()}, {"height", Render::getScreenHeight()}}).dump();
     });
     context.defineNative("__se.vm.requestRedraw", [](const std::vector<Scalar> &) -> Scalar {
         Scratch::forceRedraw = true;

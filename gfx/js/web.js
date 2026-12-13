@@ -744,6 +744,18 @@
 	define("URLSearchParams", URLSearchParams);
 
 	const screenSize = () => JSON.parse(host.screen());
+	const windowSize = () =>
+		typeof host.window === "function"
+			? JSON.parse(host.window())
+			: screenSize();
+	define("devicePixelRatio", 1);
+	for (const [name, key] of [["innerWidth", "width"], ["innerHeight", "height"]]) {
+		Object.defineProperty(g, name, {
+			get: () => windowSize()[key],
+			configurable: true,
+			enumerable: true,
+		});
+	}
 	define("screen", {
 		get width() {
 			return screenSize().width;

@@ -408,6 +408,24 @@ int WindowSDL3::getHeight() const {
     return height;
 }
 
+int WindowSDL3::getScreenWidth() const {
+    if (window) {
+        const SDL_DisplayID display = SDL_GetDisplayForWindow(window);
+        if (const SDL_DisplayMode *mode = display ? SDL_GetDesktopDisplayMode(display) : nullptr)
+            if (mode->w > 0) return mode->w;
+    }
+    return getWidth();
+}
+
+int WindowSDL3::getScreenHeight() const {
+    if (window) {
+        const SDL_DisplayID display = SDL_GetDisplayForWindow(window);
+        if (const SDL_DisplayMode *mode = display ? SDL_GetDesktopDisplayMode(display) : nullptr)
+            if (mode->h > 0) return mode->h;
+    }
+    return getHeight();
+}
+
 float WindowSDL3::getPixelDensity() const {
     return pixelDensity;
 }

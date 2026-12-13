@@ -409,6 +409,18 @@ int Render::getHeight() {
     return 0;
 }
 
+int Render::getScreenWidth() {
+    if (globalRenderer && globalRenderer->window)
+        return globalRenderer->window->getScreenWidth();
+    return getWidth();
+}
+
+int Render::getScreenHeight() {
+    if (globalRenderer && globalRenderer->window)
+        return globalRenderer->window->getScreenHeight();
+    return getHeight();
+}
+
 float Render::getPixelDensity() {
     if (globalRenderer)
         return globalRenderer->getPixelDensity();

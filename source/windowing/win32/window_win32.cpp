@@ -490,6 +490,24 @@ int WindowWin32::getHeight() const {
     return this->height;
 }
 
+int WindowWin32::getScreenWidth() const {
+    MONITORINFO info{};
+    info.cbSize = sizeof(info);
+    const HMONITOR monitor = MonitorFromWindow(this->hWnd, MONITOR_DEFAULTTONEAREST);
+    if (monitor && GetMonitorInfo(monitor, &info))
+        return info.rcMonitor.right - info.rcMonitor.left;
+    return GetSystemMetrics(SM_CXSCREEN);
+}
+
+int WindowWin32::getScreenHeight() const {
+    MONITORINFO info{};
+    info.cbSize = sizeof(info);
+    const HMONITOR monitor = MonitorFromWindow(this->hWnd, MONITOR_DEFAULTTONEAREST);
+    if (monitor && GetMonitorInfo(monitor, &info))
+        return info.rcMonitor.bottom - info.rcMonitor.top;
+    return GetSystemMetrics(SM_CYSCREEN);
+}
+
 float WindowWin32::getPixelDensity() const {
     return 1.0;
 }
