@@ -14,13 +14,14 @@ const std::array<Placement, MODULE_COUNT> defaultPlacements = {{
     {Mode::Always, Side::Left},    // Recording
     {Mode::Always, Side::Left},    // Replay
     {Mode::DebugOnly, Side::Left}, // FPS
+    {Mode::DebugOnly, Side::Left}, // Memory
     {Mode::DebugOnly, Side::Left}, // ScriptTime
     {Mode::DebugOnly, Side::Left}, // FrameTime
 }};
-const std::array<const char *, MODULE_COUNT> keys = {"recording", "replay", "fps", "script", "frame"};
+const std::array<const char *, MODULE_COUNT> keys = {"recording", "replay", "fps", "memory", "script", "frame"};
 
 std::array<Placement, MODULE_COUNT> placements = defaultPlacements;
-std::array<Module, MODULE_COUNT> drawOrder = {Module::Recording, Module::Replay, Module::FPS, Module::ScriptTime, Module::FrameTime};
+std::array<Module, MODULE_COUNT> drawOrder = {Module::Recording, Module::Replay, Module::FPS, Module::Memory, Module::ScriptTime, Module::FrameTime};
 
 const char *modeKey(Mode mode) { return mode == Mode::Always ? "always" : mode == Mode::DebugOnly ? "debug"
                                                                                                   : "never"; }
@@ -31,12 +32,29 @@ Mode modeFromKey(const std::string &key, Mode fallback) {
     return fallback;
 }
 
+Options currentOptions;
+Memory sampled;
+Timer memoryClock(false, true);
+bool memorySampledOnce = false;
+
+constexpr size_t FPS_SAMPLES = 240;
+constexpr double FPS_WINDOW_MS = 2000.0;
+struct FpsSample {
+    double atMs = 0;
+    double fps = 0;
+};
+std::array<FpsSample, FPS_SAMPLES> fpsRing{};
+size_t fpsHead = 0, fpsCount = 0;
+Timer fpsWindowClock(true, true);
+
 Stats shown;
 Timer frameClock(false, true);
 Timer scriptClock(false, true);
 Timer renderClock(false, true);
 bool haveFrame = false;
 double scriptAccumMs = 0;
+
+bool memoryNeeded() { return visible(Module::Memory) && MemoryMonitor::isSupported(); }
 
 bool timingNeeded() {
     return visible(Module::FPS) || visible(Module::ScriptTime) || visible(Module::FrameTime);
@@ -45,6 +63,8 @@ bool timingNeeded() {
 } // namespace
 
 Placement &placement(Module module) { return placements[static_cast<size_t>(module)]; }
+Options &options() { return currentOptions; }
+const Memory &memory() { return sampled; }
 
 bool visible(Module module) {
     switch (placement(module).mode) {
@@ -88,8 +108,9 @@ bool shift(Module module, int direction) {
 }
 
 void resetLayout() {
+    currentOptions = {};
     placements = defaultPlacements;
-    drawOrder = {Module::Recording, Module::Replay, Module::FPS, Module::ScriptTime, Module::FrameTime};
+    drawOrder = {Module::Recording, Module::Replay, Module::FPS, Module::Memory, Module::ScriptTime, Module::FrameTime};
 }
 
 void load() {
@@ -97,6 +118,12 @@ void load() {
     const sejson::Mut config = SettingsManager::getConfigSettings();
     const sejson::Mut saved = config["Overlay"];
     if (!saved.is_object()) return;
+
+    const sejson::Mut savedOptions = saved["options"];
+    if (savedOptions.is_object()) {
+        if (savedOptions["fpsAdvanced"].is_boolean()) currentOptions.fpsAdvanced = savedOptions["fpsAdvanced"].get<bool>();
+        if (savedOptions["memoryBar"].is_boolean()) currentOptions.memoryBar = savedOptions["memoryBar"].get<bool>();
+    }
 
     const sejson::Mut modules = saved["modules"];
     if (modules.is_object()) {
@@ -133,11 +160,35 @@ void save() {
         entry["mode"] = modeKey(placements[i].mode);
         entry["side"] = placements[i].side == Side::Right ? "right" : "left";
     }
+    sejson::Mut savedOptions = saved["options"].set_object();
+    savedOptions["fpsAdvanced"] = currentOptions.fpsAdvanced;
+    savedOptions["memoryBar"] = currentOptions.memoryBar;
     sejson::Mut savedOrder = saved["order"].set_array();
     for (const Module module : drawOrder)
         savedOrder.push_back(std::string(keys[static_cast<size_t>(module)]));
     config["Overlay"] = saved;
     SettingsManager::saveConfigSettings(config);
+}
+
+static void recordFps(double fps) {
+    const double now = fpsWindowClock.getTimeMsDouble();
+    fpsRing[fpsHead] = {now, fps};
+    fpsHead = (fpsHead + 1) % FPS_SAMPLES;
+    fpsCount = std::min(fpsCount + 1, FPS_SAMPLES);
+
+    double sum = 0, low = fps, high = fps;
+    size_t used = 0;
+    for (size_t i = 0; i < fpsCount; i++) {
+        const FpsSample &s = fpsRing[(fpsHead + FPS_SAMPLES - 1 - i) % FPS_SAMPLES];
+        if (now - s.atMs > FPS_WINDOW_MS) break;
+        sum += s.fps;
+        low = std::min(low, s.fps);
+        high = std::max(high, s.fps);
+        used++;
+    }
+    shown.fpsAverage = used ? sum / static_cast<double>(used) : fps;
+    shown.fpsLow = low;
+    shown.fpsHigh = high;
 }
 
 void beginFrame(bool isShown) {
@@ -149,7 +200,10 @@ void beginFrame(bool isShown) {
     if (isShown) {
         if (haveFrame) {
             const double dt = frameClock.getTimeMsDouble();
-            if (dt > 0) shown.fps = 1000.0 / dt;
+            if (dt > 0) {
+                shown.fps = 1000.0 / dt;
+                if (currentOptions.fpsAdvanced && visible(Module::FPS)) recordFps(shown.fps);
+            }
         }
         frameClock.start();
         haveFrame = true;
@@ -166,7 +220,23 @@ void beginRender() {
     if (haveFrame) renderClock.start();
 }
 
+static void sampleMemory() {
+    if (!memoryNeeded()) {
+        memorySampledOnce = false;
+        return;
+    }
+    if (memorySampledOnce && !memoryClock.hasElapsed(500)) return;
+    memorySampledOnce = true;
+    memoryClock.start();
+    const OS::MemoryStats &stats = MemoryMonitor::lastStats();
+    sampled.valid = true;
+    sampled.processBytes = stats.processBytes;
+    sampled.availableBytes = stats.availableBytes;
+    if (currentOptions.memoryBar) sampled.breakdown = MemoryMonitor::breakdown(stats);
+}
+
 void endRender() {
+    sampleMemory();
     if (!haveFrame) return;
     shown.renderMs = renderClock.getTimeMsDouble();
     shown.scriptMs = scriptAccumMs;

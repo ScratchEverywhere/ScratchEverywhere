@@ -10,10 +10,12 @@ class SE_EXPORT OverlayMenu : public SettingsMenu {
     static constexpr size_t N = Overlay::MODULE_COUNT;
 
     Timer frameTimer;
-    std::array<float, N> shiftCol{}, shiftRow{};
-    std::array<size_t, N> lastCol{}, lastRow{};
-    float rowStride = 100.0f;
+    std::array<float, N> shiftCol{}, shiftY{};
+    std::array<size_t, N> lastCol{};
+    std::array<float, N> lastY{}, height{};
     float columnStride = 400.0f;
+
+    float slotY(Overlay::Module module) const;
 
     void reordered();
     void measure(UI::Builder &b);

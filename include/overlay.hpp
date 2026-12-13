@@ -1,6 +1,7 @@
 #pragma once
 #include <array>
 #include <cstdint>
+#include <memory_monitor.hpp>
 #include <se_export.hpp>
 #include <string>
 
@@ -10,6 +11,7 @@ enum class Module : uint8_t {
     Recording,
     Replay,
     FPS,
+    Memory,
     ScriptTime,
     FrameTime,
     Count,
@@ -26,8 +28,23 @@ struct Placement {
     Side side;
 };
 
+struct Options {
+    bool fpsAdvanced = false;
+    bool memoryBar = false;
+};
+
+struct Memory {
+    bool valid = false;
+    size_t processBytes = 0;
+    size_t availableBytes = 0;
+    MemoryMonitor::Breakdown breakdown;
+};
+
 struct Stats {
     double fps = 0;
+    double fpsAverage = 0;
+    double fpsLow = 0;
+    double fpsHigh = 0;
     double scriptMs = 0;
     double renderMs = 0;
     double frameMs = 0;
@@ -36,6 +53,8 @@ struct Stats {
 constexpr size_t MODULE_COUNT = static_cast<size_t>(Module::Count);
 
 SE_EXPORT Placement &placement(Module module);
+SE_EXPORT Options &options();
+SE_EXPORT const Memory &memory();
 SE_EXPORT bool visible(Module module);
 
 SE_EXPORT const std::array<Module, MODULE_COUNT> &order();

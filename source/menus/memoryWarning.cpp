@@ -47,7 +47,7 @@ const char *categoryKey(Category category) {
     return "ui.memory.category.unknown";
 }
 
-UI::Color categoryColor(Category category) {
+UI::Color categoryColorImpl(Category category) {
     switch (category) {
     case Category::Images:
         return {255, 151, 46, 255};
@@ -129,7 +129,7 @@ class WarningMenu : public SettingsMenu {
                                         b.element({
                                             .w = UI::Size::make(UI::SizeMode::Grow, static_cast<uint16_t>(weight)),
                                             .h = UI::Size::grow(),
-                                            .color = categoryColor(segment.category),
+                                            .color = categoryColorImpl(segment.category),
                                         });
                                     }
                                 });
@@ -155,7 +155,7 @@ class WarningMenu : public SettingsMenu {
                                                       b.element({
                                                           .w = UI::Size::fixed(10),
                                                           .h = UI::Size::fixed(10),
-                                                          .color = categoryColor(segment.category),
+                                                          .color = categoryColorImpl(segment.category),
                                                       });
                                                       b.text({
                                                           .text = segmentText(segment, breakdown.total),
@@ -329,6 +329,8 @@ void buildForLanguage() {
     }
 }
 } // namespace
+
+UI::Color MemoryWarning::categoryColor(MemoryMonitor::Category category) { return categoryColorImpl(category); }
 #endif
 
 namespace {

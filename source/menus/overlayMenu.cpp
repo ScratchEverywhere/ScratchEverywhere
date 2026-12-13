@@ -30,19 +30,7 @@ Overlay::Mode nextMode(Overlay::Mode mode) {
     }
 }
 
-struct Slot {
-    size_t column, row;
-};
-
-Slot slotOf(Overlay::Module module) {
-    const Overlay::Side side = Overlay::placement(module).side;
-    size_t row = 0;
-    for (const Overlay::Module other : Overlay::order()) {
-        if (other == module) break;
-        if (Overlay::placement(other).side == side) row++;
-    }
-    return {side == Overlay::Side::Right ? size_t(1) : size_t(0), row};
-}
+size_t columnOf(Overlay::Module module) { return Overlay::placement(module).side == Overlay::Side::Right ? 1 : 0; }
 
 uint16_t rowId(Overlay::Module module) { return static_cast<uint16_t>(0xE000 + static_cast<uint16_t>(module)); }
 uint16_t columnId(Overlay::Side side) { return static_cast<uint16_t>(0xE0F0 + (side == Overlay::Side::Right ? 1 : 0)); }
@@ -51,11 +39,21 @@ uint16_t columnId(Overlay::Side side) { return static_cast<uint16_t>(0xE0F0 + (s
 
 OverlayMenu::OverlayMenu() : frameTimer(true, true) {
     Overlay::load();
+    height.fill(100.0f);
     for (size_t i = 0; i < N; i++) {
-        const Slot slot = slotOf(static_cast<Overlay::Module>(i));
-        lastCol[i] = slot.column;
-        lastRow[i] = slot.row;
+        lastCol[i] = columnOf(static_cast<Overlay::Module>(i));
+        lastY[i] = slotY(static_cast<Overlay::Module>(i));
     }
+}
+
+float OverlayMenu::slotY(Overlay::Module module) const {
+    const size_t column = columnOf(module);
+    float y = 0;
+    for (const Overlay::Module other : Overlay::order()) {
+        if (other == module) break;
+        if (columnOf(other) == column) y += height[static_cast<size_t>(other)] + ROW_GAP;
+    }
+    return y;
 }
 
 OverlayMenu::~OverlayMenu() {
@@ -63,18 +61,20 @@ OverlayMenu::~OverlayMenu() {
 
 void OverlayMenu::reordered() {
     for (size_t i = 0; i < N; i++) {
-        const Slot slot = slotOf(static_cast<Overlay::Module>(i));
-        shiftCol[i] += static_cast<float>(lastCol[i]) - static_cast<float>(slot.column);
-        shiftRow[i] += static_cast<float>(lastRow[i]) - static_cast<float>(slot.row);
-        lastCol[i] = slot.column;
-        lastRow[i] = slot.row;
+        const auto module = static_cast<Overlay::Module>(i);
+        const size_t column = columnOf(module);
+        const float y = slotY(module);
+        shiftCol[i] += static_cast<float>(lastCol[i]) - static_cast<float>(column);
+        shiftY[i] += lastY[i] - y;
+        lastCol[i] = column;
+        lastY[i] = y;
     }
 }
 
 void OverlayMenu::measure(UI::Builder &b) {
     if (!MenuManager::elements || b.scale <= 0) return;
-    float leftX = 0, rightX = 0, rowH = 0;
-    bool haveLeft = false, haveRight = false, haveRow = false;
+    float leftX = 0, rightX = 0;
+    bool haveLeft = false, haveRight = false;
     for (uint16_t i = 0; i < MenuManager::elements->count; i++) {
         const UI::Element &e = MenuManager::elements->elements[i];
         if (e.id == columnId(Overlay::Side::Left)) {
@@ -83,13 +83,13 @@ void OverlayMenu::measure(UI::Builder &b) {
         } else if (e.id == columnId(Overlay::Side::Right)) {
             rightX = e.rect.x;
             haveRight = true;
-        } else if (!haveRow && e.id >= 0xE000 && e.id < 0xE000 + N) {
-            rowH = e.rect.h;
-            haveRow = true;
+        } else if (e.id >= 0xE000 && e.id < 0xE000 + N) {
+            height[e.id - 0xE000] = e.rect.h / b.scale;
         }
     }
     if (haveLeft && haveRight) columnStride = std::fabs(rightX - leftX) / b.scale;
-    if (haveRow) rowStride = rowH / b.scale + ROW_GAP;
+    for (size_t i = 0; i < N; i++)
+        lastY[i] = slotY(static_cast<Overlay::Module>(i));
 }
 
 void OverlayMenu::callback(UI::Builder &b) {
@@ -98,11 +98,11 @@ void OverlayMenu::callback(UI::Builder &b) {
     measure(b);
     const float ease = std::min(1.0f, static_cast<float>(dt) * 14.0f);
     for (size_t i = 0; i < N; i++) {
-        if (shiftCol[i] == 0.0f && shiftRow[i] == 0.0f) continue;
+        if (shiftCol[i] == 0.0f && shiftY[i] == 0.0f) continue;
         shiftCol[i] -= shiftCol[i] * ease;
-        shiftRow[i] -= shiftRow[i] * ease;
+        shiftY[i] -= shiftY[i] * ease;
         if (std::fabs(shiftCol[i]) < 0.01f) shiftCol[i] = 0.0f;
-        if (std::fabs(shiftRow[i]) < 0.01f) shiftRow[i] = 0.0f;
+        if (std::fabs(shiftY[i]) < 0.5f) shiftY[i] = 0.0f;
         b.dirty = true;
     }
     if (MenuManager::backPressed()) MenuManager::changeMenu(MenuId::GlobalSettingsMenu);
@@ -141,7 +141,7 @@ void OverlayMenu::buildRow(UI::Builder &b, Overlay::Module module) {
                   .color = {86, 54, 83, 255},
                   .id = rowId(module),
                   .shiftX = static_cast<int16_t>(std::lround(shiftCol[index] * columnStride)),
-                  .shiftY = static_cast<int16_t>(std::lround(shiftRow[index] * rowStride)),
+                  .shiftY = static_cast<int16_t>(std::lround(shiftY[index])),
               },
               [&] {
                   b.element({
@@ -177,6 +177,16 @@ void OverlayMenu::buildRow(UI::Builder &b, Overlay::Module module) {
                                     reordered();
                                 });
                             });
+                  if (module == Overlay::Module::FPS)
+                      flagToggle(b, "overlay.fpsAdvanced", "ui.overlay.option.fpsAdvanced", Overlay::options().fpsAdvanced, [](bool value) {
+                          Overlay::options().fpsAdvanced = value;
+                          Overlay::save();
+                      });
+                  if (module == Overlay::Module::Memory)
+                      flagToggle(b, "overlay.memoryBar", "ui.overlay.option.memoryBar", Overlay::options().memoryBar, [](bool value) {
+                          Overlay::options().memoryBar = value;
+                          Overlay::save();
+                      });
               });
 }
 
@@ -200,7 +210,7 @@ void OverlayMenu::build(UI::Builder &b) {
                   .w = UI::Size::grow(),
                   .h = UI::Size::grow(),
                   .childGap = 15,
-                  .padding = {5, 5, 15, 0},
+                  .padding = {5, 5, 15, 5},
                   .hAlign = UI::Align::Center,
                   .vAlign = UI::Align::Center,
               },

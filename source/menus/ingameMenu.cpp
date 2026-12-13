@@ -6,6 +6,8 @@
 #include <cmath>
 #include <functional>
 #include <log.hpp>
+#include <memoryWarning.hpp>
+#include <memory_monitor.hpp>
 #include <overlay.hpp>
 #include <replay.hpp>
 #include <runtime.hpp>
@@ -372,6 +374,8 @@ namespace {
 
 constexpr UI::Color kOverlayBackground{0, 0, 0, 150};
 
+UI::Align overlayAlign = UI::Align::Start;
+
 void overlayPanel(UI::Builder &b, const std::function<void()> &content) {
     b.element({
                   .w = UI::Size::fit(),
@@ -379,6 +383,7 @@ void overlayPanel(UI::Builder &b, const std::function<void()> &content) {
                   .childDirection = UI::ChildDir::UpDown,
                   .childGap = 4,
                   .padding = UI::Padding::axis(8, 5),
+                  .hAlign = overlayAlign,
                   .color = kOverlayBackground,
               },
               content);
@@ -430,9 +435,38 @@ void IngameMenu::overlayModule(UI::Builder &b, Overlay::Module module) {
         break;
     }
     case Module::FPS: {
-        double fps = stats.fps;
-        if (Scratch::FPS > 0 && !Scratch::turbo) fps = std::min(fps, static_cast<double>(Scratch::FPS));
-        overlayLine(b, TranslationManager::getTranslation("ui.overlay.fps"), std::to_string(static_cast<int>(fps + 0.5)));
+        const auto shownFps = [](double fps) {
+            if (Scratch::FPS > 0 && !Scratch::turbo) fps = std::min(fps, static_cast<double>(Scratch::FPS));
+            return std::to_string(static_cast<int>(fps + 0.5));
+        };
+        overlayPanel(b, [&] {
+            overlayText(b, TranslationManager::getTranslation("ui.overlay.fps") + " " + shownFps(stats.fps));
+            if (Overlay::options().fpsAdvanced)
+                overlayText(b, TranslationManager::getTranslation("ui.overlay.fps.average") + " " + shownFps(stats.fpsAverage) + "  " + TranslationManager::getTranslation("ui.overlay.fps.low") + " " + shownFps(stats.fpsLow) + "  " + TranslationManager::getTranslation("ui.overlay.fps.high") + " " + shownFps(stats.fpsHigh),
+                            0.65f, {220, 220, 220, 255});
+        });
+        break;
+    }
+    case Module::Memory: {
+        const Overlay::Memory &memory = Overlay::memory();
+        if (!memory.valid) return;
+        constexpr uint16_t barWidth = 140;
+        overlayPanel(b, [&] {
+            std::string text = TranslationManager::getTranslation("ui.overlay.memory") + " " + MemoryMonitor::formatBytes(memory.processBytes);
+            if (memory.availableBytes > 0) text += " (" + MemoryMonitor::formatBytes(memory.availableBytes) + " " + TranslationManager::getTranslation("ui.overlay.memory.free") + ")";
+            overlayText(b, text);
+            if (Overlay::options().memoryBar && memory.breakdown.total > 0) {
+                b.element({.w = UI::Size::fixed(barWidth), .h = UI::Size::fixed(6), .childDirection = UI::ChildDir::LeftRight, .childGap = 1}, [&] {
+                    for (size_t i = 0; i < memory.breakdown.count; i++) {
+                        const MemoryMonitor::Segment &segment = memory.breakdown.segments[i];
+                        if (segment.bytes == 0) continue;
+                        const size_t weight = std::clamp<size_t>(segment.bytes * 1000 / memory.breakdown.total, 1, 1000);
+                        const UI::Color color = MemoryWarning::categoryColor(segment.category);
+                        b.element({.w = UI::Size::make(UI::SizeMode::Grow, static_cast<uint16_t>(weight)), .h = UI::Size::grow(), .color = color});
+                    }
+                });
+            }
+        });
         break;
     }
     case Module::ScriptTime:
@@ -454,8 +488,10 @@ void IngameMenu::overlay(UI::Builder &b) {
                       .h = UI::Size::fit(),
                       .childDirection = UI::ChildDir::UpDown,
                       .childGap = 4,
+                      .hAlign = side == Overlay::Side::Right ? UI::Align::End : UI::Align::Start,
                   },
                   [&] {
+                      overlayAlign = side == Overlay::Side::Right ? UI::Align::End : UI::Align::Start;
                       for (const Overlay::Module module : Overlay::order()) {
                           if (Overlay::placement(module).side != side || !Overlay::visible(module)) continue;
                           overlayModule(b, module);
