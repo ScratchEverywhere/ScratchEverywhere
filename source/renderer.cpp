@@ -66,7 +66,7 @@ namespace Render {
 Renderers currentRenderer = Renderers::_count;
 float renderScale = 1.0f;
 
-Render::VirtualCursor Render::getVirtualCursor(float screenWidth, float screenHeight) {
+VirtualCursor getVirtualCursor(float screenWidth, float screenHeight) {
     VirtualCursor cursor;
     if (!Input::mousePointer.isMoving) return cursor;
     Input::clampMouseToStage();
