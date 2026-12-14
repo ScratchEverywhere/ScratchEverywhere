@@ -148,6 +148,10 @@ bool InputDevice_SDL3::hasConnectedGamepad() {
 #endif
 }
 
+bool InputDevice_SDL3::supportsSampling() const {
+    return true;
+}
+
 void InputDevice_SDL3::getInput() {
     Input::inputButtons.clear();
     Input::inputKeys.clear();
@@ -250,10 +254,14 @@ void InputDevice_SDL3::getInput() {
         padState.axes[2] = axis(SDL_GAMEPAD_AXIS_RIGHTX);
         padState.axes[3] = axis(SDL_GAMEPAD_AXIS_RIGHTY);
     }
+    if (Input::sampling) {
+        GamepadConfig::sample(padState);
+    } else {
 #if !defined(PLATFORM_HAS_MOUSE) && !defined(PLATFORM_HAS_TOUCH)
-    if (!GamepadConfig::isActive()) GamepadConfig::updateDefaultCursor(padState);
+        if (!GamepadConfig::isActive()) GamepadConfig::updateDefaultCursor(padState);
 #endif
-    GamepadConfig::update(padState);
+        GamepadConfig::update(padState);
+    }
 
     Input::leftJoystick.first = joyLeftX / 32767.0f;
     Input::leftJoystick.second = joyLeftY / 32767.0f;

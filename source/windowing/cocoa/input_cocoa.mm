@@ -101,6 +101,10 @@ static void pollGamepad() {
     Input::rightJoystick = {rightX, rightY};
 }
 
+bool InputDevice_Cocoa::supportsSampling() const {
+    return true;
+}
+
 void InputDevice_Cocoa::getInput() {
     Input::inputButtons.clear();
     Input::inputKeys.clear();
@@ -116,7 +120,8 @@ void InputDevice_Cocoa::getInput() {
         pollGamepad();
     }
 
-    GamepadConfig::updateFromButtons();
+    if (Input::sampling) GamepadConfig::sampleFromButtons();
+    else GamepadConfig::updateFromButtons();
 
     if (!Input::inputKeys.empty()) Input::inputKeys.push_back("any");
     BlockExecutor::executeKeyHats();

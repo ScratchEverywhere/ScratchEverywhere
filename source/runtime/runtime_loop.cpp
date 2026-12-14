@@ -64,6 +64,7 @@ void Scratch::initializeScratchProject() {
 
     Scratch::tempo = 60;
     Interpolation::reset();
+    Input::clearLatched();
 
     if (Render::currentRenderer == Renderers::Citro2D) {
         // Render first before running any blocks, otherwise 3DS rendering may get weird
@@ -127,6 +128,8 @@ std::pair<bool, bool> Scratch::stepScratchProject(ScriptThread &monitorDisplayTh
     const bool interpolating = Interpolation::enabled();
     const bool checkFPS = forcedStep || (interpolating ? Interpolation::stepDue() : Render::checkFramerate());
     if (Scratch::turbo) forceRedraw = false;
+
+    if (!checkFPS) Input::sample();
 
     if (interpolating && !checkFPS) {
         if (Interpolation::extraFrameDue()) {

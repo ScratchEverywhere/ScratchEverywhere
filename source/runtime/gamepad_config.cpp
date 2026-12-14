@@ -305,7 +305,8 @@ bool GamepadConfig::overridesKeys() {
     return isActive() && !customControls;
 }
 
-void GamepadConfig::updateFromButtons(bool allowMouseMode, bool useAnalogSticks) {
+static GamepadConfig::State stateFromButtons(bool useAnalogSticks) {
+    using namespace GamepadConfig;
     const bool swapFaceButtons = Input::getControllerType() == ControllerType::Nintendo;
 
     State state;
@@ -325,9 +326,36 @@ void GamepadConfig::updateFromButtons(bool allowMouseMode, bool useAnalogSticks)
         for (int i = 0; i < AxisCount; i++)
             if (std::abs(analog[i]) > 0.0f) state.axes[i] = std::clamp(analog[i], -1.0f, 1.0f);
     }
+    return state;
+}
 
+void GamepadConfig::updateFromButtons(bool allowMouseMode, bool useAnalogSticks) {
+    const State state = stateFromButtons(useAnalogSticks);
     if (allowMouseMode && !isActive()) updateDefaultCursor(state);
     update(state);
+}
+
+void GamepadConfig::sampleFromButtons(bool useAnalogSticks) {
+    sample(stateFromButtons(useAnalogSticks));
+}
+
+void GamepadConfig::sample(const State &state) {
+    if (!isActive()) return;
+
+    const float deadzone = std::clamp(Input::controllerDeadzonePercent() / 100.0f, 0.05f, 0.95f);
+    bool mouseDown = false;
+    auto apply = [&](const Mapping &mapping, float value, bool isAxis) {
+        if (mapping.type == MappingType::Key || mapping.type == MappingType::MouseDown) mouseDown |= applyMapping(mapping, value, isAxis, deadzone, 0.0f);
+    };
+    for (int i = 0; i < ButtonCount; i++)
+        apply(active->buttons[i], state.buttons[i], false);
+    for (int i = 0; i < AxisCount; i++)
+        apply(active->axes[i], state.axes[i], true);
+
+    if (mouseDown) {
+        Input::mousePointer.isPressed = true;
+        Input::mousePointer.mouseButton = Input::Mouse::LEFT;
+    }
 }
 
 void GamepadConfig::setMouseModeEnabled(bool enabled) {
@@ -399,7 +427,7 @@ void GamepadConfig::update(const State &state) {
 }
 
 void GamepadConfig::applyCursor() {
-    if (!isActive()) return;
+    if (!isActive() || Input::sampling) return;
     if (cursorMovedThisFrame) {
         Input::mousePointer.x = static_cast<int>(cursorX);
         Input::mousePointer.y = static_cast<int>(cursorY);

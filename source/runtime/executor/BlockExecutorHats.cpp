@@ -20,6 +20,11 @@ void BlockExecutor::executeKeyHats() {
     if (Replay::suppressingRealInput()) return;
     TouchControls::update();
     Input::applyShiftedKeys();
+    if (Input::sampling) {
+        Input::latchKeys();
+        return;
+    }
+    Input::applyLatchedKeys();
 
     for (const auto &key : Input::keyHeldDuration) {
         if (std::find(Input::inputKeys.begin(), Input::inputKeys.end(), key.first) == Input::inputKeys.end()) {
@@ -115,6 +120,11 @@ void BlockExecutor::executeWhenGreaterThanHats() {
 
 void BlockExecutor::doSpriteClicking() {
     if (Replay::suppressingRealInput()) return;
+    if (Input::sampling) {
+        Input::latchMouse();
+        return;
+    }
+    Input::applyLatchedMouse();
     // Pointer edges are shared with menu input, even when project clicks stop.
     if (Input::mousePointer.isPressed) Input::mousePointer.heldFrames++;
     else Input::mousePointer.heldFrames = 0;

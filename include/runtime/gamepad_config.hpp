@@ -31,6 +31,10 @@ SE_EXPORT void updateFromButtons(bool allowMouseMode = false, bool useAnalogStic
 
 SE_EXPORT void update(const State &state);
 
+SE_EXPORT void sample(const State &state);
+
+SE_EXPORT void sampleFromButtons(bool useAnalogSticks = true);
+
 SE_EXPORT void setMouseModeEnabled(bool enabled);
 
 SE_EXPORT void updateDefaultCursor(const State &state);
