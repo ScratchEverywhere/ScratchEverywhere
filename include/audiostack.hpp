@@ -1,4 +1,4 @@
-#if defined(__NDS__)
+#if defined(__NDS__) || defined(__PLAYDATE__)
 #define NO_VORBIS
 #define NO_MP3
 #define NO_MUSIC

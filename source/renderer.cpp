@@ -46,6 +46,9 @@
 #ifdef RENDERER_GL2D
 #include "renderer_gl2d.hpp"
 #endif
+#ifdef RENDERER_PLAYDATE
+#include "renderer_playdate.hpp"
+#endif
 #ifdef RENDERER_D3D9
 #include "renderer_d3d9.hpp"
 #endif
@@ -144,6 +147,9 @@ const std::vector<std::string> Render::getAvailableRenderers() {
 #endif
 #ifdef RENDERER_GL2D
     add(Renderers::GL2D);
+#endif
+#ifdef RENDERER_PLAYDATE
+    add(Renderers::Playdate);
 #endif
 #ifdef RENDERER_XBOX360
     add(Renderers::Xbox360);
@@ -298,6 +304,15 @@ bool Render::init() {
 #ifdef RENDERER_GL2D
             Render::currentRenderer = Renderers::GL2D;
             globalRenderer = new Renderer_GL2D;
+            break;
+#else
+            continue;
+#endif
+        }
+        case Renderers::Playdate: {
+#ifdef RENDERER_PLAYDATE
+            Render::currentRenderer = Renderers::Playdate;
+            globalRenderer = new Renderer_Playdate;
             break;
 #else
             continue;

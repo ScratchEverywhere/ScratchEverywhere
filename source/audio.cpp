@@ -25,6 +25,9 @@
 #ifdef AUDIO_NDS
 #include "audio_nds.hpp"
 #endif
+#ifdef AUDIO_PLAYDATE
+#include "audio_playdate.hpp"
+#endif
 #ifdef AUDIO_WIIU
 #include "audio_wiiu.hpp"
 #endif
@@ -76,6 +79,9 @@ const std::vector<std::string> SoundPlayer::getAvailableAudioBackends() {
 #endif
 #ifdef AUDIO_NDS
     add(AudioBackends::NDS);
+#endif
+#ifdef AUDIO_PLAYDATE
+    add(AudioBackends::Playdate);
 #endif
 #ifdef AUDIO_WIIU
     add(AudioBackends::WiiU);
@@ -190,6 +196,15 @@ bool SoundPlayer::init() {
 #ifdef AUDIO_NDS
             currentSoundBackend = AudioBackends::NDS;
             globalSoundDevice = new SoundDevice_NDS;
+            break;
+#else
+            continue;
+#endif
+        }
+        case AudioBackends::Playdate: {
+#ifdef AUDIO_PLAYDATE
+            currentSoundBackend = AudioBackends::Playdate;
+            globalSoundDevice = new SoundDevice_Playdate;
             break;
 #else
             continue;

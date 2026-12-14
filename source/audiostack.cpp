@@ -567,7 +567,7 @@ struct MixerStreamSnapshot {
 std::array<MixerStreamSnapshot, MAX_MIXER_STREAMS> mixerSnapshot{};
 std::array<float, MIX_CHUNK_FRAMES * 2> mixerBuffer{};
 SoundStream *retiredStreams = nullptr; // intrusive queue, protected by Mixer::mutex
-#if defined(ENABLE_AUDIO) && !defined(__NDS__)
+#if defined(ENABLE_AUDIO) && !defined(__NDS__) && !defined(__PLAYDATE__)
 std::mutex mixerCallbackMutex; // serializes use of the shared, allocation-free callback workspace
 #endif
 } // namespace
@@ -754,7 +754,7 @@ void Mixer::requestSound(short *output, int frames) {
 // The workspace and each stream resampler are shared across callbacks. Serialize only
 // audio callbacks, not runtime controls, so they cannot race without holding Mixer::mutex
 // during potentially slow decoding/resampling.
-#ifndef __NDS__
+#if !defined(__NDS__) && !defined(__PLAYDATE__)
     std::lock_guard<std::mutex> callbackLock(mixerCallbackMutex);
 #endif
 

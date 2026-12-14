@@ -33,7 +33,7 @@ static bool defaultSmoothScaling(bool isSVG) {
 }
 
 #ifdef ENABLE_BITMAP
-#if defined(__WIIU__) || defined(__XBOX__)
+#if defined(__WIIU__) || defined(__XBOX__) || defined(__PLAYDATE__)
 #define STBI_NO_THREAD_LOCALS
 #endif
 #define STB_IMAGE_IMPLEMENTATION
@@ -66,6 +66,9 @@ static bool defaultSmoothScaling(bool isSVG) {
 #endif
 #if defined(RENDERER_GL2D)
 #include <image_gl2d.hpp>
+#endif
+#if defined(RENDERER_PLAYDATE)
+#include <image_playdate.hpp>
 #endif
 #if defined(RENDERER_OPENGL_CORE)
 #include <image_gl_core.hpp>
@@ -235,6 +238,11 @@ nonstd::expected<std::shared_ptr<Image>, std::string> createImageFromFile(std::s
         rawImg = new Image_GL2D(filePath, fromScratchProject, bitmapHalfQuality, scale);
         break;
 #endif
+#if defined(RENDERER_PLAYDATE)
+    case Renderers::Playdate:
+        rawImg = new Image_Playdate(filePath, fromScratchProject, bitmapHalfQuality, scale);
+        break;
+#endif
 #if defined(RENDERER_OPENGL_CORE)
     case Renderers::OpenGLCore:
         rawImg = new Image_GLCore(filePath, fromScratchProject, bitmapHalfQuality, scale);
@@ -343,6 +351,11 @@ nonstd::expected<std::shared_ptr<Image>, std::string> createImageFromZip(std::st
 #if defined(RENDERER_GL2D)
     case Renderers::GL2D:
         rawImg = new Image_GL2D(filePath, zip, bitmapHalfQuality, scale);
+        break;
+#endif
+#if defined(RENDERER_PLAYDATE)
+    case Renderers::Playdate:
+        rawImg = new Image_Playdate(filePath, zip, bitmapHalfQuality, scale);
         break;
 #endif
 #if defined(RENDERER_OPENGL_CORE)
