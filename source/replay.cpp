@@ -335,8 +335,8 @@ void emitResult(const std::string &hash, int frames, const std::string &bound, d
     for (const auto &c : checkpoints)
         checks += (checks.empty() ? "" : ",") + c;
     if (!bound.empty()) checks += (checks.empty() ? "" : ",") + bound;
-    std::printf("[PROJECT] %s | %s | %s | %s | %d/%d | %d | %s | %s\n", replayId.c_str(), num(scriptMs).c_str(), num(drawMsTotal).c_str(), num(frameMs).c_str(), frames, totalFrames, drifted, hash.c_str(), checks.c_str());
-    std::printf("[PROJECT] DONE\n");
+    printf("[PROJECT] %s | %s | %s | %s | %d/%d | %d | %s | %s\n", replayId.c_str(), num(scriptMs).c_str(), num(drawMsTotal).c_str(), num(frameMs).c_str(), frames, totalFrames, drifted, hash.c_str(), checks.c_str());
+    printf("[PROJECT] DONE\n");
     std::fflush(stdout);
 }
 
@@ -344,7 +344,7 @@ void fail(const std::string &message) {
     Lock lock;
     if (finished) return;
     finished = true;
-    std::printf("[PROJECT] %s | error | %s\n[PROJECT] DONE\n", replayId.c_str(), message.c_str());
+    printf("[PROJECT] %s | error | %s\n[PROJECT] DONE\n", replayId.c_str(), message.c_str());
     std::fflush(stdout);
 }
 
