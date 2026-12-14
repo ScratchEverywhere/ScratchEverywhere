@@ -24,6 +24,7 @@
 #include <settings.hpp>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <timer.hpp>
 #include <vector>
 
 #ifdef RENDERER_XBOX
@@ -344,6 +345,49 @@ int Unzip::askAcceptOrCancel(const std::string &text) {
     return 0;
 #endif
 }
+
+#ifdef __PLAYDATE__
+namespace {
+enum class LoadStage { Open,
+                       Images,
+                       Finish };
+LoadStage loadStage = LoadStage::Open;
+size_t nextImageSprite = 0;
+constexpr int StepBudgetMs = 1500;
+} // namespace
+
+void Unzip::beginStagedLoad() {
+    Unzip::threadFinished = false;
+    Unzip::projectOpened = 0;
+    loadStage = LoadStage::Open;
+    nextImageSprite = 0;
+}
+
+Unzip::LoadStep Unzip::stepStagedLoad() {
+    switch (loadStage) {
+    case LoadStage::Open:
+        openScratchProject(nullptr);
+        if (projectOpened != 1) return LoadStep::Failed;
+        setLoadingState(TranslationManager::getTranslation("ui.loading.images"));
+        loadStage = LoadStage::Images;
+        return LoadStep::Working;
+    case LoadStage::Images: {
+        Timer budget;
+        while (nextImageSprite < Scratch::sprites.size()) {
+            Scratch::loadCurrentCostumeImage(Scratch::sprites[nextImageSprite++]);
+            if (budget.hasElapsed(StepBudgetMs)) return LoadStep::Working;
+        }
+        loadStage = LoadStage::Finish;
+        return LoadStep::Working;
+    }
+    case LoadStage::Finish:
+        MenuManager::changeMenu(MenuId::Ingame);
+        UI::Theme::loadIngameFonts();
+        return LoadStep::Done;
+    }
+    return LoadStep::Failed;
+}
+#endif
 
 bool Unzip::load() {
     Unzip::threadFinished = false;

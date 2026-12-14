@@ -198,6 +198,9 @@ void mainLoop() {
     if (Scratch::nextProject) {
         Log::log(Unzip::filePath);
         if (MenuManager::loadProject()) {
+#if defined(__PLAYDATE__) && defined(ENABLE_MENU)
+            menuActive = true;
+#endif
             goto skipCheck;
         }
 

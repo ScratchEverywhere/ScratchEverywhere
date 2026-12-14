@@ -8,11 +8,11 @@
 #include "mainMenu.hpp"
 #include "memoryWarning.hpp"
 #include "newsMenu.hpp"
+#include "overlayMenu.hpp"
 #include "pauseMenu.hpp"
 #include "projectMenu.hpp"
 #include "projectSettings.hpp"
 #include "renderer.hpp"
-#include "overlayMenu.hpp"
 #include "safeAreaMenu.hpp"
 #include "settings.hpp"
 #include "settingsMenu.hpp"
@@ -442,6 +442,10 @@ MenuId MenuManager::activeTab() {
     return root == MenuId::None ? currentMenu : root;
 }
 
+#ifdef __PLAYDATE__
+static void stepProjectLoad();
+#endif
+
 void MenuManager::render() {
     tickMenuMusic();
     Menu *menu = loadedMenus[currentMenu].get();
@@ -525,6 +529,9 @@ void MenuManager::render() {
     if (projectPendingLoad) {
         loadProject();
     }
+#ifdef __PLAYDATE__
+    stepProjectLoad();
+#endif
 }
 
 void MenuManager::buildMenuBar(UI::Builder &b) {
@@ -601,6 +608,33 @@ void MenuManager::buildMenuBar(UI::Builder &b) {
               });
 }
 
+#ifdef __PLAYDATE__
+static bool projectLoading = false;
+static int loadingFramesShown = 0;
+
+static void stepProjectLoad() {
+    if (!projectLoading) return;
+    if (loadingFramesShown++ < 2) return;
+
+    switch (Unzip::stepStagedLoad()) {
+    case Unzip::LoadStep::Working:
+        return;
+    case Unzip::LoadStep::Failed:
+        projectLoading = false;
+        Log::logError("Could not load project: " + Unzip::filePath + ".");
+        MenuManager::isProjectLoaded = false;
+        MenuManager::cleanup();
+        MenuManager::initMainMenu();
+        return;
+    case Unzip::LoadStep::Done:
+        projectLoading = false;
+        MenuManager::isProjectLoaded = true;
+        Unzip::cacheProjectIcon();
+        return;
+    }
+}
+#endif
+
 bool MenuManager::loadProject() {
     projectPendingLoad = false;
     cleanup();
@@ -608,6 +642,13 @@ bool MenuManager::loadProject() {
     deinitMenuMusic();
     Mixer::cleanupAudio();
 
+#ifdef __PLAYDATE__
+    Unzip::beginStagedLoad();
+    projectLoading = true;
+    loadingFramesShown = 0;
+    changeMenu(MenuId::LoadingMenu);
+    return true;
+#else
     if (!Unzip::load()) {
         Log::logError("Could not load project: " + Unzip::filePath + ".");
         isProjectLoaded = false;
@@ -616,6 +657,7 @@ bool MenuManager::loadProject() {
     isProjectLoaded = true;
     Unzip::cacheProjectIcon();
     return true;
+#endif
 }
 
 void MenuManager::cleanup() {

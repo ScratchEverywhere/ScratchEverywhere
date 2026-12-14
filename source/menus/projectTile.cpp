@@ -1,7 +1,9 @@
 #include "projectTile.hpp"
 #include <image.hpp>
 
-#if defined(ENABLE_SVG) && !defined(__NDS__)
+#if defined(__PLAYDATE__)
+static const std::string defaultIcon = "gfx/menu/default-icon.png";
+#elif defined(ENABLE_SVG) && !defined(__NDS__)
 static const std::string defaultIcon = "gfx/menu/default-icon.svg";
 #else
 static const std::string defaultIcon;

@@ -90,7 +90,7 @@ version=${SE_APP_VERSION}
 
 	set(SE_PDX_ASSETS "${CMAKE_CURRENT_BINARY_DIR}/pdx/romfs")
 	file(REMOVE_RECURSE "${SE_PDX_ASSETS}")
-	list(FILTER GFXFILES EXCLUDE REGEX ".*/gfx/(ingame/scratch\\.sf2|menu/mm_splash\\.ogg|menu/logo\\.svg)$")
+	list(FILTER GFXFILES EXCLUDE REGEX ".*/gfx/(ingame/scratch\\.sf2|menu/mm_splash\\.ogg|menu/logo\\.svg|menu/default-icon\\.svg)$")
 	foreach(file IN LISTS GFXFILES)
 		file(RELATIVE_PATH _rel "${CMAKE_CURRENT_SOURCE_DIR}/gfx" "${file}")
 		configure_file("${file}" "${SE_PDX_ASSETS}/gfx/${_rel}" COPYONLY)

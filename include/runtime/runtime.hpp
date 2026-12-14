@@ -143,7 +143,7 @@ class SE_EXPORT Scratch {
     static bool warpTimer;
     static bool highQualitySvgs;
 
-#if defined(__NDS__) || defined(GAMECUBE) || defined(__PSP__)
+#if defined(__NDS__) || defined(GAMECUBE) || defined(__PSP__) || defined(__PLAYDATE__)
     constexpr static bool bitmapHalfQuality = true;
 #else
     constexpr static bool bitmapHalfQuality = false;
