@@ -912,11 +912,14 @@
 	});
 
 	runtime.extensionManager = vm.extensionManager;
-	runtime.interpolationEnabled = false;
+	Object.defineProperty(runtime, "interpolationEnabled", {
+		enumerable: true,
+		get: () => engineOptions().interpolation,
+	});
 	runtime.setInterpolation = (enabled) => {
 		enabled = !!enabled;
-		if (enabled === runtime.interpolationEnabled) return;
-		runtime.interpolationEnabled = enabled;
+		if (enabled === engineOptions().interpolation) return;
+		setOption("interpolation", enabled);
 		host.vmEmit("INTERPOLATION_CHANGED", enabled);
 	};
 	runtime.frameLoop = {

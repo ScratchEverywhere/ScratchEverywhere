@@ -97,6 +97,7 @@ class SE_EXPORT Scratch {
 
     static void setStageSize(int width, int height);
     static void setFramerate(int fps);
+    static void setInterpolation(bool enabled);
     static void setHighQualityPen(bool enabled);
 
     static Sprite *createClone(Sprite *original);
@@ -127,6 +128,7 @@ class SE_EXPORT Scratch {
     static int cloneCount;
     static int maxClones;
     static bool turbo;
+    static bool interpolation;
     static bool fencing;
     static bool hqpen;
     static bool accuratePen;

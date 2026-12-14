@@ -447,6 +447,7 @@ void jsext::vm::registerNatives(js::Context &context) {
                                {"miscLimits", Scratch::miscellaneousLimits},
                                {"maxClones", Scratch::maxClones >= 1000000000 ? -1 : Scratch::maxClones},
                                {"turbo", Scratch::turbo},
+                               {"interpolation", Scratch::interpolation},
                                {"hqpen", Scratch::hqpen},
                                {"fps", Scratch::FPS}})
             .dump();
@@ -458,6 +459,7 @@ void jsext::vm::registerNatives(js::Context &context) {
         else if (name == "miscLimits") Scratch::miscellaneousLimits = value != 0;
         else if (name == "maxClones") Scratch::maxClones = value < 0 || value >= 1e9 ? std::numeric_limits<int>::max() : std::max(0, static_cast<int>(value));
         else if (name == "turbo") Scratch::turbo = value != 0;
+        else if (name == "interpolation") Scratch::setInterpolation(value != 0);
         else if (name == "hqpen") Scratch::setHighQualityPen(value != 0);
         else if (name == "fps") Scratch::setFramerate(static_cast<int>(value));
         else return false;

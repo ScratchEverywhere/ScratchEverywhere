@@ -2,6 +2,7 @@
 #include <platforms/xbox/backend_names.hpp>
 #endif
 #include "input.hpp"
+#include "interpolation.hpp"
 #include "renderer.hpp"
 #include "settings.hpp"
 #include <algorithm>
@@ -638,8 +639,9 @@ void Render::calculateRenderPosition(Sprite *sprite, const bool isSVG) {
         info.oldX = xPos;
         info.oldY = yPos;
 
-        float spriteX = Scratch::hqpen ? xPos : std::round(xPos);
-        float spriteY = Scratch::hqpen ? yPos : std::round(yPos);
+        const bool subpixel = Scratch::hqpen || Interpolation::enabled();
+        float spriteX = subpixel ? xPos : std::round(xPos);
+        float spriteY = subpixel ? yPos : std::round(yPos);
 
         const float rotCenterX = costume.rotationCenterX * 2.0f;
         const float rotCenterY = costume.rotationCenterY * 2.0f;
@@ -690,7 +692,7 @@ void Render::setRenderScale() {
     renderScale = std::min(static_cast<float>(screenWidth) / Scratch::projectWidth,
                            static_cast<float>(screenHeight) / Scratch::projectHeight);
     if (renderMode == BOTH_SCREENS) renderScale = 1.0f;
-    if (renderMode == BOTH_SCREENS || Scratch::hqpen) PixelSnap::setGrid(1.0f, 0.0f, 0.0f);
+    if (renderMode == BOTH_SCREENS || Scratch::hqpen || Interpolation::enabled()) PixelSnap::setGrid(1.0f, 0.0f, 0.0f);
     else PixelSnap::setGrid(renderScale, screenWidth * 0.5f, screenHeight * 0.5f);
     forceUpdateSpritePosition();
 }

@@ -677,6 +677,7 @@ void Parser::loadAdvancedProjectSettingsSb3(const sejson::Value &json) {
         }
 
         Scratch::turbo = config.value("turbo", false);
+        Scratch::interpolation = config.value("interpolation", false);
         Scratch::hqpen = config.value("hq", false);
         Scratch::projectWidth = config.value("width", 480);
         Scratch::projectHeight = config.value("height", 360);

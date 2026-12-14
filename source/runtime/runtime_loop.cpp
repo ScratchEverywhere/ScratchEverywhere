@@ -4,11 +4,10 @@
 #include "audiostack.hpp"
 #include "blockExecutor.hpp"
 #include "bytecode_executor.hpp"
+#include "interpolation.hpp"
 #include "memoryWarning.hpp"
 #include "menuManager.hpp"
-#include <overlay.hpp>
 #include "parser/parser.hpp"
-#include <memory_monitor.hpp>
 #include "replay.hpp"
 #include "runtime.hpp"
 #include "translation.hpp"
@@ -19,7 +18,9 @@
 #include <input.hpp>
 #include <iostream>
 #include <log.hpp>
+#include <memory_monitor.hpp>
 #include <os.hpp>
+#include <overlay.hpp>
 #include <renderer.hpp>
 #include <speech_manager.hpp>
 #include <touch_controls.hpp>
@@ -62,6 +63,7 @@ void Scratch::initializeScratchProject() {
 #endif
 
     Scratch::tempo = 60;
+    Interpolation::reset();
 
     if (Render::currentRenderer == Renderers::Citro2D) {
         // Render first before running any blocks, otherwise 3DS rendering may get weird
@@ -121,8 +123,25 @@ std::pair<bool, bool> Scratch::stepScratchProject(ScriptThread &monitorDisplayTh
     }
 #endif
 
-    const bool checkFPS = forcedStep || Render::checkFramerate();
+    Interpolation::refresh();
+    const bool interpolating = Interpolation::enabled();
+    const bool checkFPS = forcedStep || (interpolating ? Interpolation::stepDue() : Render::checkFramerate());
     if (Scratch::turbo) forceRedraw = false;
+
+    if (interpolating && !checkFPS) {
+        if (Interpolation::extraFrameDue()) {
+#ifdef ENABLE_CUSTOM_EXTENSIONS
+            extensions::runUpdateFunctions(extensions::PRE_RENDER);
+#endif
+            Interpolation::apply();
+            Render::renderSprites();
+            Interpolation::restore();
+#ifdef ENABLE_CUSTOM_EXTENSIONS
+            extensions::runUpdateFunctions(extensions::POST_RENDER);
+#endif
+        }
+        return std::make_pair(true, false);
+    }
 
     if (!forceRedraw || checkFPS) {
         forceRedraw = false;
@@ -132,6 +151,7 @@ std::pair<bool, bool> Scratch::stepScratchProject(ScriptThread &monitorDisplayTh
 #endif
 
         Overlay::beginFrame(checkFPS);
+        if (interpolating && checkFPS) Interpolation::beginStep();
 
 #ifdef ENABLE_CUSTOM_EXTENSIONS
         extensions::runUpdateFunctions(extensions::PRE_UPDATE);
@@ -223,11 +243,14 @@ std::pair<bool, bool> Scratch::stepScratchProject(ScriptThread &monitorDisplayTh
             speechManager->update();
         }
         if (checkFPS) {
+            if (interpolating) Interpolation::endStep();
 #ifdef ENABLE_CUSTOM_EXTENSIONS
             extensions::runUpdateFunctions(extensions::PRE_RENDER);
 #endif
 
+            Interpolation::apply();
             Render::renderSprites();
+            Interpolation::restore();
             MenuManager::builder.dirty = true; // TODO: way of not having to do this every frame
             Scratch::flushCostumeImages();
             MemoryMonitor::update();

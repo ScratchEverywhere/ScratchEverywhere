@@ -418,6 +418,7 @@ void loadAdvancedProjectSettingsSb2() {
     Scratch::FPS = 30;
     Render::updateVsync();
     Scratch::turbo = false;
+    Scratch::interpolation = false;
     Scratch::hqpen = false;
     Scratch::projectWidth = 480;
     Scratch::projectHeight = 360;

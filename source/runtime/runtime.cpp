@@ -92,6 +92,7 @@ int Scratch::cloneCount;
 int Scratch::maxClones = 300;
 int Scratch::FPS = 30;
 bool Scratch::turbo = false;
+bool Scratch::interpolation = false;
 bool Scratch::hqpen = false;
 bool Scratch::fencing = true;
 bool Scratch::miscellaneousLimits = true;
@@ -404,6 +405,7 @@ void Scratch::cleanupScratchProject() {
     counter = 0;
     hasNativeExtensions = false;
     turbo = false;
+    interpolation = false;
     hqpen = false;
     fencing = true;
     miscellaneousLimits = true;
