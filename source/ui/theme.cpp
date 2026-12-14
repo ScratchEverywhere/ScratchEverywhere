@@ -148,10 +148,11 @@ static void loadPlaydateTheme() {
     p.scrimLight = {0, 0, 0, 96};
     p.scrollbar = white;
     p.selection = {128, 128, 128, 255};
+    p.monochrome = true;
 
     const auto outlined = [&](CornerRadii round, uint8_t border = 2) {
         return Style{
-            .normal = {.color = black, .round = round, .borderColor = white, .borderThickness = border},
+            .normal = {.color = black, .textColor = white, .round = round, .borderColor = white, .borderThickness = border},
             .focused = {.color = white, .textColor = black, .round = round, .borderColor = white, .borderThickness = border},
             .pressed = {.color = white, .textColor = black, .round = round, .borderColor = white, .borderThickness = border},
             .has = StateFlag::Pressed | StateFlag::Focused,
@@ -160,7 +161,7 @@ static void loadPlaydateTheme() {
     };
     const auto card = [&](CornerRadii round, uint8_t border) {
         return Style{
-            .normal = {.color = white, .round = round},
+            .normal = {.color = white, .textColor = black, .round = round},
             .focused = {.color = black, .textColor = white, .round = round, .borderColor = white, .borderThickness = border},
             .pressed = {.color = black, .textColor = white, .round = round, .borderColor = white, .borderThickness = border},
             .has = StateFlag::Pressed | StateFlag::Focused,
@@ -173,7 +174,7 @@ static void loadPlaydateTheme() {
     s[StyleId::TabPressed] = {.normal = {.color = white, .textColor = black, .round = CornerRadii::bottom(6)}, .fadeMs = 0};
     s[StyleId::Button] = outlined(CornerRadii::all(4));
     s[StyleId::TransparentButton] = outlined(CornerRadii::all(4), 0);
-    s[StyleId::TransparentButton].normal = {.color = clear, .round = CornerRadii::all(4)};
+    s[StyleId::TransparentButton].normal = {.color = clear, .textColor = white, .round = CornerRadii::all(4)};
     s[StyleId::ProjectButton] = card(CornerRadii::all(4), 6);
     s[StyleId::PageButton] = card(CornerRadii::all(2), 4);
 
@@ -204,6 +205,9 @@ static void loadPlaydateTheme() {
 
     s[StyleId::KeyboardBackground] = {.normal = {.color = black}};
     s[StyleId::KeyboardKey] = card(CornerRadii::all(2), 2);
+
+    for (Style &style : s)
+        style.borderInside = true;
 }
 #endif
 

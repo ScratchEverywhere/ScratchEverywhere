@@ -46,6 +46,8 @@ struct Style {
     bool tint = false;
     uint8_t fadeMs = 40;
 
+    bool borderInside = false;
+
     const StateStyle &get(uint8_t state) const {
         if ((state & StateFlag::Pressed) && (has & StateFlag::Pressed)) return pressed;
         if ((state & (StateFlag::Focused | StateFlag::Pressed)) && (has & StateFlag::Focused)) return focused;
@@ -81,6 +83,8 @@ struct Palette {
     Color scrimLight = {0, 0, 0, 70};
 
     Color scrollbar = {156, 105, 156, 150};
+
+    bool monochrome = false;
 };
 
 class Theme {

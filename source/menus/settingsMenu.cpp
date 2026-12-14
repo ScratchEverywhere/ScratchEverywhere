@@ -341,7 +341,7 @@ void GlobalSettingsMenu::build(UI::Builder &b) {
                                     return;
                                 });
 
-#if !defined(__3DS__) && !defined(__NDS__) && !defined(VITA) && !defined(__PSP__)
+#if !defined(__3DS__) && !defined(__NDS__) && !defined(VITA) && !defined(__PSP__) && !defined(__PLAYDATE__)
                                 button(b, "ui.settings.safeArea", [&] {
                                     MenuManager::canChangeTabs = false;
                                     MenuManager::changeMenu(MenuId::SafeAreaMenu);

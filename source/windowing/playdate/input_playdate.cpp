@@ -43,6 +43,17 @@ void InputDevice_Playdate::getInput() {
     if (held & kButtonA) Input::buttonPress("A");
     if (held & kButtonB) Input::buttonPress("B");
 
+    constexpr float CrankDegreesPerClick = 50.0f;
+    static float crankAccumulated = 0.0f;
+    crankAccumulated += se_pd->system->getCrankChange();
+    if (crankAccumulated >= CrankDegreesPerClick) {
+        crankAccumulated -= CrankDegreesPerClick;
+        Input::buttonPress("shoulderR");
+    } else if (crankAccumulated <= -CrankDegreesPerClick) {
+        crankAccumulated += CrankDegreesPerClick;
+        Input::buttonPress("shoulderL");
+    }
+
     GamepadConfig::State padState;
     padState.buttons[0] = (held & kButtonA) ? 1.0f : 0.0f;
     padState.buttons[1] = (held & kButtonB) ? 1.0f : 0.0f;

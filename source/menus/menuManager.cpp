@@ -557,6 +557,7 @@ void MenuManager::buildMenuBar(UI::Builder &b) {
                                         .imagePath = imagePath,
                                         .scale = 0.5f,
                                         .hAlign = UI::Align::Center,
+                                        .mono = true,
                                     });
                                 });
                   };

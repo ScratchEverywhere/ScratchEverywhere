@@ -39,6 +39,7 @@ struct ImageProps {
     bool fitBox = false;
     Align hAlign = Align::Start;
     Anim anim = {};
+    bool mono = false;
 };
 
 struct ScrollState {

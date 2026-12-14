@@ -124,7 +124,7 @@ void OverlayMenu::arrow(UI::Builder &b, bool down, Overlay::Module module) {
                    b.dirty = true;
                }},
               [&] {
-                  b.image({.imagePath = down ? "gfx/menu/chevron-down.svg" : "gfx/menu/chevron-up.svg", .fitSize = 24, .hAlign = UI::Align::Center});
+                  b.image({.imagePath = down ? "gfx/menu/chevron-down.svg" : "gfx/menu/chevron-up.svg", .fitSize = 24, .hAlign = UI::Align::Center, .anim = {}, .mono = true});
               });
 }
 

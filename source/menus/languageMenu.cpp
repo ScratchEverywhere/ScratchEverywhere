@@ -40,7 +40,7 @@ void LanguageMenu::build(UI::Builder &b) {
                                     button(b, lang.name, [&] {
                                         sejson::Mut &json = reinterpret_cast<GlobalSettingsMenu *>(MenuManager::loadedMenus[MenuId::GlobalSettingsMenu].get())->json;
 
-#if !defined(__PC__) && !defined(__3DS__) && !defined(__NDS__) && !defined(VITA) && !defined(__PSP__)
+#if !defined(__PC__) && !defined(__3DS__) && !defined(__NDS__) && !defined(VITA) && !defined(__PSP__) && !defined(__PLAYDATE__)
                                         const bool safeareaMenuEnabled = true;
 #else
                                         const bool safeareaMenuEnabled = false;

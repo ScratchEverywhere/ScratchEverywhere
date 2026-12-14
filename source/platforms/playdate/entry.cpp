@@ -94,7 +94,7 @@ extern "C" int eventHandler(PlaydateAPI *playdate, PDSystemEvent event, uint32_t
     switch (event) {
     case kEventInit:
         se_pd = playdate;
-        playdate->display->setRefreshRate(0);
+        playdate->display->setRefreshRate(50);
         playdate->system->setUpdateCallback(update, nullptr);
         break;
     default:

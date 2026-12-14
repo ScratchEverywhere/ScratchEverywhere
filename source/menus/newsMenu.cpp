@@ -30,7 +30,7 @@ void NewsUI::chevronButton(UI::Builder &b, bool down, const std::string &label, 
               [&] {
 #if defined(ENABLE_SVG) && !defined(__NDS__)
                   if (!down) b.text({.text = label, .fontId = 1, .scale = 0.8f, .color = accent, .hAlign = UI::Align::Center});
-                  b.image({.imagePath = down ? "gfx/menu/chevron-down.svg" : "gfx/menu/chevron-up.svg", .fitSize = 32, .hAlign = UI::Align::Center});
+                  b.image({.imagePath = down ? "gfx/menu/chevron-down.svg" : "gfx/menu/chevron-up.svg", .fitSize = 32, .hAlign = UI::Align::Center, .anim = {}, .mono = true});
                   if (down) b.text({.text = label, .fontId = 1, .scale = 0.8f, .color = accent, .hAlign = UI::Align::Center});
 #else
         b.text({.text = (down ? "v " : "^ ") + label, .fontId = 1, .scale = 0.8f, .color = accent, .hAlign = UI::Align::Center});

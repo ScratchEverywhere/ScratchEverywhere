@@ -1,5 +1,6 @@
 #pragma once
 #include "nonstd/expected.hpp"
+#include <playdate.hpp>
 #include <renderer.hpp>
 #include <se_export.hpp>
 
@@ -41,4 +42,18 @@ class SE_EXPORT Renderer_Playdate : public Renderer {
     void penDotAccurate(Sprite *sprite) override;
     void penStamp(Sprite *sprite) override;
     void penClear() override;
+    void cleanupPen() override;
+
+    void drawRotatedBox(int w, int h, int x, int y, float angleDeg, uint8_t colorR = 0, uint8_t colorG = 0, uint8_t colorB = 0, uint8_t colorA = 255) override;
+
+  private:
+    void getStageRect(int &x, int &y, int &w, int &h);
+    void drawBlackBars();
+    void penLine(double x1, double y1, double x2, double y2, Sprite *sprite);
+    void penDot(Sprite *sprite);
+
+    LCDBitmap *penBitmap = nullptr;
+    int penWidth = 0;
+    int penHeight = 0;
+    double penScale = 1.0;
 };

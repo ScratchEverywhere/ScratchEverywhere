@@ -1,6 +1,7 @@
 #pragma once
 #include "nonstd/expected.hpp"
 #include <image.hpp>
+#include <playdate.hpp>
 #include <se_export.hpp>
 
 class SE_EXPORT Image_Playdate : public Image {
@@ -16,5 +17,15 @@ class SE_EXPORT Image_Playdate : public Image {
 
     void *getNativeTexture() override;
 
+    size_t gpuBytes() const override;
+
     nonstd::expected<void, std::string> refreshTexture() override;
+
+  private:
+    LCDBitmap *bitmap = nullptr;
+    LCDBitmap *flippedBitmap = nullptr;
+
+    nonstd::expected<void, std::string> setInitialTexture();
+    void freeBitmaps();
+    LCDBitmap *getFlipped();
 };
