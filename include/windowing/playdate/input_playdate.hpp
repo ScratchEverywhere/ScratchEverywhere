@@ -13,4 +13,8 @@ class SE_EXPORT InputDevice_Playdate : public InputDevice {
 
     void getInput() override;
     bool supportsSampling() const override;
+
+    void startTextInput(const std::string &hintText = "", bool numberKeyboard = false) override;
+    bool isTextInputActive() override;
+    void endTextInput() override;
 };

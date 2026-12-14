@@ -4,6 +4,7 @@
 #include "os.hpp"
 #include "projectMenu.hpp"
 #include "projectSettings.hpp"
+#include <log.hpp>
 #include <memory>
 #include <translation.hpp>
 #include <unzip.hpp>
@@ -30,6 +31,7 @@ void GroupPickerMenu::moveTo(const std::string &group) {
 
     std::string err;
     if (!Unzip::moveProject(projectPath, newPath, err)) {
+        Log::logError("Failed to move project '" + projectPath + "' to '" + newPath + "': " + err);
         error = TranslationManager::getTranslation(err == "exists" ? "ui.groups.exists" : "ui.groups.failed");
         MenuManager::loadedMenus[MenuId::ProjectSettingsMenu] = std::make_unique<ProjectSettingsMenu>(projectPath);
         return;
@@ -66,10 +68,12 @@ void GroupPickerMenu::build(UI::Builder &b) {
                                 .id = 0xF023},
                             [&] {
                                 button(b, "ui.groups.new", [this] {
-                                    const std::string name = Unzip::sanitizeGroupName(Input::openSoftwareKeyboard(TranslationManager::getTranslation("ui.groups.enterName").c_str()));
-                                    if (name.empty()) return;
-                                    if (name == currentGroup) return;
-                                    moveTo(name); }, true);
+                                    Input::requestText(TranslationManager::getTranslation("ui.groups.enterName"), [this](const std::string &answer) {
+                                        const std::string name = Unzip::sanitizeGroupName(answer);
+                                        if (name.empty()) return;
+                                        if (name == currentGroup) return;
+                                        moveTo(name);
+                                    }); }, true);
 
                                 if (!currentGroup.empty()) button(b, "ui.groups.none", [this] { moveTo(""); }, true);
 

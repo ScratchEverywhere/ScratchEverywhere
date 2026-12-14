@@ -78,6 +78,7 @@ void Renderer_Playdate::beginFrame(int screen, int colorR, int colorG, int color
 void Renderer_Playdate::endFrame(bool shouldFlush) {
     hasFrameBegan = false;
     se_pd->graphics->clearClipRect();
+    Playdate::drawKeyboardOverlay();
     Playdate::displayDirty = true;
 }
 

@@ -11,4 +11,8 @@ constexpr int ScreenHeight = LCD_ROWS;
 
 extern bool appRunning;
 extern bool displayDirty;
+
+void registerLua();
+
+void drawKeyboardOverlay();
 } // namespace Playdate

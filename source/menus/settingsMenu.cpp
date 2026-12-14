@@ -275,17 +275,19 @@ void GlobalSettingsMenu::changeProjectPath() {
 
 #endif
 
+    applyProjectPath(newPath.empty() ? projectsPath : newPath);
+
 #else
 
-    const std::string newPath = Input::openSoftwareKeyboard(projectsPath.c_str());
+    Input::requestText(projectsPath, [this, projectsPath](const std::string &answer) {
+        applyProjectPath(answer.empty() ? projectsPath : answer);
+    }, projectsPath);
 
 #endif
+}
 
-    if (newPath.length() > 0) {
-        projectsPath = newPath;
-    }
-
-    json["ProjectsPath"] = projectsPath;
+void GlobalSettingsMenu::applyProjectPath(const std::string &path) {
+    json["ProjectsPath"] = path;
 
     // uhhh what do these do? are these even needed in new UI? err
     OS::customProjectsPath = nullptr;
@@ -406,23 +408,25 @@ void GlobalSettingsMenu::build(UI::Builder &b) {
 
                                 toggle(b, "EnableUsername", "ui.settings.username", false);
                                 if (isToggled("EnableUsername")) {
-                                    button(b, "ui.settings.name", [&] {
-                                        std::string username = json.contains("Username") && json["Username"].is_string() ? json["Username"].get<std::string>() : "";
-                                        std::string newUsername = Input::openSoftwareKeyboard(username.c_str());
-                                        // You could also use regex here, Idk what would be more sensible
-                                        // std::regex_match(s, std::regex("(?=.*[A-Za-z0-9_])[A-Za-z0-9_ ]+"))
-                                        if (newUsername.length() <= 9) {
-                                            bool hasNonSpace = false;
-                                            for (char c : newUsername) {
-                                                if (std::isalnum(static_cast<unsigned char>(c)) || c == '_') {
-                                                    hasNonSpace = true;
-                                                } else if (!std::isspace(static_cast<unsigned char>(c))) {
-                                                    break;
+                                    button(b, "ui.settings.name", [this] {
+                                        const std::string username = json.contains("Username") && json["Username"].is_string() ? json["Username"].get<std::string>() : "";
+                                        Input::requestText(username, [this, username](const std::string &newUsername) {
+                                            std::string result = username;
+                                            // You could also use regex here, Idk what would be more sensible
+                                            // std::regex_match(s, std::regex("(?=.*[A-Za-z0-9_])[A-Za-z0-9_ ]+"))
+                                            if (newUsername.length() <= 9) {
+                                                bool hasNonSpace = false;
+                                                for (char c : newUsername) {
+                                                    if (std::isalnum(static_cast<unsigned char>(c)) || c == '_') {
+                                                        hasNonSpace = true;
+                                                    } else if (!std::isspace(static_cast<unsigned char>(c))) {
+                                                        break;
+                                                    }
                                                 }
+                                                if (hasNonSpace) result = newUsername;
                                             }
-                                            if (hasNonSpace) username = newUsername;
-                                        }
-                                        json["Username"] = username;
+                                            json["Username"] = result;
+                                        }, username);
                                     });
                                 }
 #ifdef ENABLE_DECTALK

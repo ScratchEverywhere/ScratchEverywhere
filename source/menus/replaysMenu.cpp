@@ -30,10 +30,11 @@ void ReplaysMenu::callback(UI::Builder &b) {
 }
 
 void ReplaysMenu::rename(size_t index) {
-    const std::string name = Input::openSoftwareKeyboard(TranslationManager::getTranslation("ui.replays.enterName").c_str());
-    if (name.empty() || index >= recordings.size()) return;
-    if (Replay::renameRecording(recordings[index].path, name).empty()) return;
-    refresh();
+    Input::requestText(TranslationManager::getTranslation("ui.replays.enterName"), [this, index](const std::string &name) {
+        if (name.empty() || index >= recordings.size()) return;
+        if (Replay::renameRecording(recordings[index].path, name).empty()) return;
+        refresh();
+    });
 }
 
 void ReplaysMenu::play(const Replay::Recording &recording) {

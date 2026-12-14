@@ -499,15 +499,17 @@ void ProjectMenu::buildProjects(UI::Builder &b) {
 
                   if (currentFolder.empty()) {
                       actionButton("ui.groups.new", [this] {
-                          const std::string name = Unzip::sanitizeGroupName(Input::openSoftwareKeyboard(TranslationManager::getTranslation("ui.groups.enterName").c_str()));
-                          if (name.empty()) return;
-                          const auto err = FileSystem::createDirectory(OS::getScratchFolderLocation() + name + "/");
-                          if (!err.has_value()) {
-                              Log::logError("Failed to create group: " + err.error());
-                              return;
-                          }
-                          targetFolder = "";
-                          request(true, false, true);
+                          Input::requestText(TranslationManager::getTranslation("ui.groups.enterName"), [this](const std::string &answer) {
+                              const std::string name = Unzip::sanitizeGroupName(answer);
+                              if (name.empty()) return;
+                              const auto err = FileSystem::createDirectory(OS::getScratchFolderLocation() + name + "/");
+                              if (!err.has_value()) {
+                                  Log::logError("Failed to create group: " + err.error());
+                                  return;
+                              }
+                              targetFolder = "";
+                              request(true, false, true);
+                          });
                       });
                   } else if (groupIsEmpty) {
                       actionButton("ui.groups.delete", [this] { deleteCurrentGroup(); });

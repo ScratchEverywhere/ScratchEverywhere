@@ -42,6 +42,7 @@ class SE_EXPORT GlobalSettingsMenu : public SettingsMenu {
     long cacheBytes = 0;
 
     void changeProjectPath();
+    void applyProjectPath(const std::string &path);
 
   public:
     GlobalSettingsMenu();

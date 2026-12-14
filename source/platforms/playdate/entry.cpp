@@ -95,13 +95,26 @@ int update(void *) {
 }
 } // namespace
 
+int luaUpdate(lua_State *) {
+    update(nullptr);
+    return 0;
+}
+
 extern "C" int eventHandler(PlaydateAPI *playdate, PDSystemEvent event, uint32_t arg) {
     (void)arg;
     switch (event) {
     case kEventInit:
         se_pd = playdate;
         playdate->display->setRefreshRate(50);
-        playdate->system->setUpdateCallback(update, nullptr);
+        break;
+    case kEventInitLua:
+        Playdate::registerLua();
+        {
+            const char *err = nullptr;
+            if (!playdate->lua->addFunction(luaUpdate, "se_update", &err)) {
+                playdate->system->logToConsole("Could not register se_update: %s", err ? err : "?");
+            }
+        }
         break;
     case kEventTerminate:
         if (booted && stackBase && Playdate::appRunning) callOnStack(runShutdown);

@@ -59,6 +59,8 @@ bundleID=io.github.scratcheverywhere.playdate
 version=${SE_APP_VERSION}
 ")
 
+	configure_file("${CMAKE_CURRENT_SOURCE_DIR}/source/platforms/playdate/main.lua" "${SE_PDX_DIR}/main.lua" COPYONLY)
+
 	if(SE_PLAYDATE_DEVICE)
 		file(READ "${PLAYDATE_SDK_PATH}/C_API/buildsupport/link_map.ld" _pd_ld)
 		string(REPLACE "SECTIONS\n{" "SECTIONS\n{\n\tPROVIDE(__exidx_start = 0);\n\tPROVIDE(__exidx_end = 0);" _pd_ld "${_pd_ld}")

@@ -1,9 +1,141 @@
 #include "input_playdate.hpp"
+#include <algorithm>
 #include <blockExecutor.hpp>
 #include <gamepad_config.hpp>
 #include <input.hpp>
+#include <log.hpp>
 #include <playdate.hpp>
 #include <renderer.hpp>
+#include <string>
+#include <vector>
+
+namespace {
+bool keyboardOpen = false;
+int keyboardLeft = Playdate::ScreenWidth;
+std::string keyboardHint;
+
+int onKeyboardLeft(lua_State *) {
+    keyboardLeft = se_pd->lua->getArgInt(1);
+    return 0;
+}
+
+int onKeyboardChanged(lua_State *) {
+    if (!keyboardOpen) return 0;
+    const char *text = se_pd->lua->getArgString(1);
+    Input::inputText = text ? text : "";
+    return 0;
+}
+
+int onKeyboardClosed(lua_State *) {
+    if (!keyboardOpen) return 0;
+    Input::textAccepted = se_pd->lua->getArgBool(1) != 0;
+    const char *text = se_pd->lua->getArgString(2);
+    Input::inputText = text ? text : "";
+    keyboardOpen = false;
+    return 0;
+}
+} // namespace
+
+void Playdate::registerLua() {
+    const char *err = nullptr;
+    if (!se_pd->lua->addFunction(onKeyboardChanged, "se_keyboardChanged", &err) ||
+        !se_pd->lua->addFunction(onKeyboardClosed, "se_keyboardClosed", &err) ||
+        !se_pd->lua->addFunction(onKeyboardLeft, "se_keyboardLeft", &err))
+        se_pd->system->logToConsole("Could not register the keyboard bridge: %s", err ? err : "?");
+}
+
+static std::vector<std::string> wrapText(LCDFont *font, const std::string &text, int maxWidth) {
+    const auto *gfx = se_pd->graphics;
+    std::vector<std::string> lines;
+    size_t start = 0;
+    while (start < text.size()) {
+        size_t end = start;
+        size_t lastSpace = std::string::npos;
+        while (end < text.size()) {
+            size_t next = end + 1;
+            while (next < text.size() && (static_cast<unsigned char>(text[next]) & 0xC0) == 0x80)
+                next++;
+            if (end > start && gfx->getTextWidth(font, text.c_str() + start, next - start, kUTF8Encoding, 0) > maxWidth) break;
+            if (text[end] == ' ') lastSpace = end;
+            end = next;
+        }
+        if (end < text.size() && lastSpace != std::string::npos && lastSpace > start) end = lastSpace + 1;
+        lines.push_back(text.substr(start, end - start));
+        start = end;
+    }
+    if (lines.empty()) lines.emplace_back();
+    return lines;
+}
+
+void Playdate::drawKeyboardOverlay() {
+    if (!keyboardOpen) return;
+    const int width = std::min(keyboardLeft, Playdate::ScreenWidth) - 8;
+    if (width < 60) return;
+
+    static LCDFont *font = nullptr;
+    if (!font) {
+        const char *err = nullptr;
+        font = se_pd->graphics->loadFont("/System/Fonts/Roobert-11-Medium.pft", &err);
+        if (!font) font = se_pd->graphics->loadFont("/System/Fonts/Roobert-10-Bold.pft", &err);
+    }
+    if (!font) return;
+
+    const auto *gfx = se_pd->graphics;
+    const int lineHeight = gfx->getFontHeight(font);
+    constexpr int Padding = 8;
+    const int textWidth = width - Padding * 2;
+
+    const std::vector<std::string> hint = keyboardHint.empty() ? std::vector<std::string>() : wrapText(font, keyboardHint, textWidth);
+    std::vector<std::string> text = wrapText(font, Input::inputText + "|", textWidth);
+
+    const int maxLines = std::max(2, (Playdate::ScreenHeight - Padding * 4) / lineHeight);
+    size_t hintLines = std::min<size_t>(hint.size(), maxLines / 2);
+    const size_t textRoom = maxLines - hintLines;
+    if (text.size() > textRoom) text.erase(text.begin(), text.end() - textRoom);
+
+    const int lineCount = static_cast<int>(hintLines + text.size());
+    const int boxHeight = lineCount * lineHeight + Padding * 2 + (hintLines ? Padding : 0);
+    const int y = (Playdate::ScreenHeight - boxHeight) / 2;
+
+    gfx->clearClipRect();
+    gfx->setDrawMode(kDrawModeCopy);
+    gfx->fillRect(4, y, width, boxHeight, kColorWhite);
+    gfx->drawRect(4, y, width, boxHeight, kColorBlack);
+    gfx->setFont(font);
+
+    int lineY = y + Padding;
+    for (size_t i = 0; i < hintLines; i++, lineY += lineHeight)
+        gfx->drawText(hint[i].c_str(), hint[i].size(), kUTF8Encoding, 4 + Padding, lineY);
+    if (hintLines) lineY += Padding;
+    for (const std::string &line : text) {
+        gfx->drawText(line.c_str(), line.size(), kUTF8Encoding, 4 + Padding, lineY);
+        lineY += lineHeight;
+    }
+}
+
+void InputDevice_Playdate::startTextInput(const std::string &hintText, bool) {
+    if (keyboardOpen) return;
+    keyboardHint = hintText;
+    const char *err = nullptr;
+    se_pd->lua->pushString(Input::inputText.c_str());
+    if (!se_pd->lua->callFunction("se_showKeyboard", 1, &err)) {
+        Log::logError(std::string("Could not open the system keyboard: ") + (err ? err : "?"));
+        return;
+    }
+    Input::textAccepted = false;
+    keyboardOpen = true;
+}
+
+bool InputDevice_Playdate::isTextInputActive() {
+    return keyboardOpen;
+}
+
+void InputDevice_Playdate::endTextInput() {
+    if (!keyboardOpen) return;
+    keyboardOpen = false;
+    const char *err = nullptr;
+    se_pd->lua->callFunction("se_hideKeyboard", 0, &err);
+}
 
 InputDevice_Playdate::InputDevice_Playdate() {
     GamepadConfig::setBackendSupported(true);
@@ -32,6 +164,8 @@ void InputDevice_Playdate::getInput() {
     Input::inputKeys.clear();
     Input::mousePointer.isPressed = false;
     Input::mousePointer.isMoving = false;
+
+    if (keyboardOpen) return;
 
     PDButtons held = static_cast<PDButtons>(0);
     se_pd->system->getButtonState(&held, nullptr, nullptr);
