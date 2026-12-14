@@ -46,7 +46,11 @@ std::unique_ptr<UI::Pool> MenuManager::elements;
 #ifdef __NDS__
 static const std::string defaultMusicPath = "gfx/nds/mm_ds.wav";
 #else
+#ifdef __PLAYDATE__
+static const std::string defaultMusicPath = "gfx/menu/mm_splash.mp3";
+#else
 static const std::string defaultMusicPath = "gfx/menu/mm_splash.ogg";
+#endif
 #endif
 
 #if defined(ENABLE_AUDIO) && defined(ENABLE_DOWNLOAD) && !defined(NO_VORBIS) && !defined(__NDS__)
@@ -167,7 +171,7 @@ void MenuManager::initMenuMusic() {
 #endif
 
     auto settings = SettingsManager::getConfigSettings();
-    if (!(settings.contains("MenuMusic") && settings["MenuMusic"].is_boolean() && !settings["MenuMusic"].get<bool>())) {
+    if (Mixer::audioEnabled && !(settings.contains("MenuMusic") && settings["MenuMusic"].is_boolean() && !settings["MenuMusic"].get<bool>())) {
         SoundStream *strm = new SoundStream(musicPath, false, musicOnDisk);
         if (strm->error.has_value() && musicOnDisk) {
             Log::log(strm->error.value());

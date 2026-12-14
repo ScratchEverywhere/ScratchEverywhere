@@ -7,6 +7,7 @@
 #include "projectSettings.hpp"
 #include "renderer.hpp"
 #include "theme.hpp"
+#include <audiostack.hpp>
 #include <algorithm>
 #include <filesystem.hpp>
 #include <log.hpp>
@@ -350,6 +351,12 @@ void GlobalSettingsMenu::build(UI::Builder &b) {
                                     return;
                                 });
 #endif
+
+                                toggle(b, "EnableAudio", "ui.settings.audio", true, [](bool enabled) {
+                                    Mixer::setAudioEnabled(enabled);
+                                    if (enabled) MenuManager::initMenuMusic();
+                                    else MenuManager::deinitMenuMusic();
+                                });
 
                                 toggle(b, "MenuMusic", "ui.settings.music", true, [](bool enabled) {
                                     if (enabled) MenuManager::initMenuMusic();

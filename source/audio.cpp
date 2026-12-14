@@ -1,4 +1,5 @@
 #include "audio.hpp"
+#include "audiostack.hpp"
 #include "log.hpp"
 #include "renderer.hpp"
 #include "settings.hpp"
@@ -113,6 +114,7 @@ const std::vector<std::string> SoundPlayer::getAvailableAudioBackends() {
 
 bool SoundPlayer::init() {
     const auto j = SettingsManager::getConfigSettings();
+    Mixer::audioEnabled = !(j.contains("EnableAudio") && j["EnableAudio"].is_boolean() && !j["EnableAudio"].get<bool>());
     uint8_t startIndex = 0;
     bool found = false;
 

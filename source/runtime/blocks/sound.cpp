@@ -27,7 +27,7 @@ bool Scratch::resolveSoundName(Sprite *sprite, const Value &soundValue, std::str
 
 void Scratch::startSoundUntilDone(Sprite *sprite, const std::string &fullName) {
 #ifdef ENABLE_AUDIO
-    if (Mixer::hasLoadFailed(fullName)) return;
+    if (!Mixer::audioEnabled || Mixer::hasLoadFailed(fullName)) return;
     SoundStream *strm;
     if (Scratch::projectType == ProjectType::UNZIPPED)
         strm = new SoundStream(fullName);
@@ -111,7 +111,7 @@ SCRATCH_BLOCK(sound, play) {
         soundFound = true;
     }
 
-    if (soundFound && !Mixer::hasLoadFailed(soundFullName)) {
+    if (soundFound && Mixer::audioEnabled && !Mixer::hasLoadFailed(soundFullName)) {
         SoundStream *strm;
         if (Scratch::projectType == ProjectType::UNZIPPED)
             strm = new SoundStream(soundFullName, false);

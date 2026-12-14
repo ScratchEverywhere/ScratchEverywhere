@@ -1,3 +1,4 @@
+#ifndef __PLAYDATE__
 #include "nonstd/expected.hpp"
 #include <extension_assets.hpp>
 #define DR_MP3_IMPLEMENTATION
@@ -546,7 +547,7 @@ static volatile float playbackSpeed = 1.0f;
 #endif
 
 namespace {
-#if defined(__NDS__) || defined(__3DS__) || defined(__PSP__) || defined(GAMECUBE)
+#if defined(__NDS__) || defined(__3DS__) || defined(__PSP__) || defined(GAMECUBE) || defined(__PLAYDATE__)
 constexpr size_t MAX_MIXER_STREAMS = 32;
 constexpr int MIX_CHUNK_FRAMES = 512;
 #else
@@ -1215,3 +1216,4 @@ bool Mixer::isInstrumentPlaying(int channel) {
 #endif
     return 0;
 }
+#endif

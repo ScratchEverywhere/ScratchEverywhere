@@ -71,6 +71,7 @@
   "ui.settings.name": "Change Username",
   "ui.settings.path": "Custom Project Path",
   "ui.settings.changePath": "Change Project Path",
+  "ui.settings.audio": "Audio",
   "ui.settings.music": "Menu Music",
   "ui.settings.seasonal": "Seasonal Features",
   "ui.settings.cache": "Clear Cache",
