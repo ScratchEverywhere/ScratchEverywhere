@@ -6,6 +6,7 @@
 
 int main(int argc, char **argv);
 void mainLoop();
+void playdateShutdown();
 
 extern "C" {
 PlaydateAPI *se_pd = nullptr;
@@ -31,6 +32,11 @@ const char *stopReason = "Scratch Everywhere has stopped.";
 
 uintptr_t runMain(void *) {
     return static_cast<uintptr_t>(main(0, nullptr));
+}
+
+uintptr_t runShutdown(void *) {
+    playdateShutdown();
+    return 0;
 }
 
 uintptr_t runFrame(void *) {
@@ -96,6 +102,9 @@ extern "C" int eventHandler(PlaydateAPI *playdate, PDSystemEvent event, uint32_t
         se_pd = playdate;
         playdate->display->setRefreshRate(50);
         playdate->system->setUpdateCallback(update, nullptr);
+        break;
+    case kEventTerminate:
+        if (booted && stackBase && Playdate::appRunning) callOnStack(runShutdown);
         break;
     default:
         break;

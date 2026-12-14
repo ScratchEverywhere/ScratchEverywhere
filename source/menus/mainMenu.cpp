@@ -54,10 +54,18 @@ MainMenu::~MainMenu() {
 }
 
 void MainMenu::build(UI::Builder &b) {
-#if defined(__NDS__) || defined(__PSP__) || defined(GAMECUBE) || defined(__3DS__)
+#if defined(__NDS__) || defined(__PSP__) || defined(GAMECUBE) || defined(__3DS__) || defined(__PLAYDATE__)
     const std::string logoPath = "gfx/menu/logo.png";
 #else
     const std::string logoPath = "gfx/menu/logo.svg";
+#endif
+
+#ifdef __PLAYDATE__
+    const float logoScale = 1.0f / b.scale;
+    const UI::Anim logoAnim = {};
+#else
+    const float logoScale = 1.25f;
+    const UI::Anim logoAnim = {.pulse = 0.03f, .pulseHz = 0.5f};
 #endif
 
     b.element({
@@ -76,8 +84,8 @@ void MainMenu::build(UI::Builder &b) {
                   b.element({.padding = {24, 24, 0, 10}, .hAlign = UI::Align::Center}, [&] {
                       b.image({
                           .imagePath = logoPath,
-                          .scale = 1.25,
-                          .anim = {.pulse = 0.03f, .pulseHz = 0.5f},
+                          .scale = logoScale,
+                          .anim = logoAnim,
                       });
                   });
                   b.element({.padding = {48, 48, 0, 44}, .hAlign = UI::Align::Center}, [&] {

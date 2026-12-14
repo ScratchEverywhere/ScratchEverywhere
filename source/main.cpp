@@ -81,6 +81,12 @@ static void quitApp() {
 #endif
 }
 
+#ifdef __PLAYDATE__
+void playdateShutdown() {
+    quitApp();
+}
+#endif
+
 #ifdef ENABLE_MENU
 enum class MenuStep { Running,
                       Loaded,
