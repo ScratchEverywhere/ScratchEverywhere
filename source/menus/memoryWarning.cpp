@@ -36,6 +36,8 @@ const char *categoryKey(Category category) {
         return "ui.memory.category.project";
     case Category::Code:
         return "ui.memory.category.code";
+    case Category::BytecodeData:
+        return "ui.memory.category.bytecodeData";
     case Category::Graphics:
         return "ui.memory.category.graphics";
     case Category::FreeHeap:
@@ -47,27 +49,9 @@ const char *categoryKey(Category category) {
     return "ui.memory.category.unknown";
 }
 
-UI::Color categoryColor(Category category) {
-    switch (category) {
-    case Category::Images:
-        return {255, 151, 46, 255};
-    case Category::Audio:
-        return {92, 201, 133, 255};
-    case Category::Fonts:
-        return {96, 165, 240, 255};
-    case Category::Project:
-        return {72, 214, 214, 255};
-    case Category::Code:
-        return {240, 112, 172, 255};
-    case Category::Graphics:
-        return {170, 130, 255, 255};
-    case Category::FreeHeap:
-        return {120, 150, 190, 255};
-    case Category::Unknown:
-    case Category::Count:
-        break;
-    }
-    return {176, 176, 188, 255};
+UI::Color categoryColorImpl(Category category) {
+    const MemoryMonitor::Rgb c = MemoryMonitor::categoryColor(category);
+    return {c.r, c.g, c.b, 255};
 }
 
 int percentOf(size_t part, size_t whole) {
@@ -129,7 +113,7 @@ class WarningMenu : public SettingsMenu {
                                         b.element({
                                             .w = UI::Size::make(UI::SizeMode::Grow, static_cast<uint16_t>(weight)),
                                             .h = UI::Size::grow(),
-                                            .color = categoryColor(segment.category),
+                                            .color = categoryColorImpl(segment.category),
                                         });
                                     }
                                 });
@@ -155,7 +139,7 @@ class WarningMenu : public SettingsMenu {
                                                       b.element({
                                                           .w = UI::Size::fixed(10),
                                                           .h = UI::Size::fixed(10),
-                                                          .color = categoryColor(segment.category),
+                                                          .color = categoryColorImpl(segment.category),
                                                       });
                                                       b.text({
                                                           .text = segmentText(segment, breakdown.total),

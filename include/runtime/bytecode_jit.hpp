@@ -28,6 +28,8 @@ SE_EXPORT bool enabled();
 
 SE_EXPORT size_t codeBytes();
 
+SE_EXPORT size_t analysisBytes();
+
 SE_EXPORT void compile(const BytecodeChunk &chunk, const BytecodeLinkTable &link);
 
 SE_EXPORT bool tierUp(const BytecodeChunk &chunk, const BytecodeLinkTable &link, BytecodeIndex head);

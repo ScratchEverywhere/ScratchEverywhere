@@ -252,6 +252,8 @@ const char *categoryName(Category category) {
         return "Project data";
     case Category::Code:
         return "JIT code";
+    case Category::BytecodeData:
+        return "Bytecode data";
     case Category::Graphics:
         return "Graphics";
     case Category::FreeHeap:
@@ -298,6 +300,31 @@ void fillHeapStats(OS::MemoryStats &s) {
 #endif
 }
 } // namespace
+
+Rgb categoryColor(Category category) {
+    switch (category) {
+    case Category::Images:
+        return {255, 151, 46};
+    case Category::Audio:
+        return {92, 201, 133};
+    case Category::Fonts:
+        return {96, 165, 240};
+    case Category::Project:
+        return {72, 214, 214};
+    case Category::Code:
+        return {240, 112, 172};
+    case Category::BytecodeData:
+        return {230, 200, 80};
+    case Category::Graphics:
+        return {170, 130, 255};
+    case Category::FreeHeap:
+        return {120, 150, 190};
+    case Category::Unknown:
+    case Category::Count:
+        break;
+    }
+    return {176, 176, 188};
+}
 
 Breakdown breakdown(const OS::MemoryStats &polled, bool includeFreeHeap) {
     OS::MemoryStats stats = polled;

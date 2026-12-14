@@ -49,6 +49,7 @@ enum class Category : uint8_t {
     Fonts,
     Project,
     Code, // JIT
+    BytecodeData,
     Graphics,
     FreeHeap, // freed by the app but still held by the allocator
     Unknown,
@@ -56,6 +57,11 @@ enum class Category : uint8_t {
 };
 
 SE_EXPORT const char *categoryName(Category category);
+
+struct Rgb {
+    uint8_t r, g, b;
+};
+SE_EXPORT Rgb categoryColor(Category category);
 
 using ReporterFn = size_t (*)();
 

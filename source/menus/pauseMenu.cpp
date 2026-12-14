@@ -1,4 +1,5 @@
 #include "pauseMenu.hpp"
+#include "ingameMenu.hpp"
 #include "menuManager.hpp"
 #include "translation.hpp"
 #include <algorithm>
@@ -50,6 +51,7 @@ void PauseMenu::pauseToggle(UI::Builder &b, const std::string &name, bool &value
 }
 
 void PauseMenu::callback(UI::Builder &b) {
+    IngameMenu::measureOverlay(b);
     if (slideDone) return;
     if (!slideStarted) {
         slideStarted = true;
@@ -191,6 +193,9 @@ void PauseMenu::build(UI::Builder &b) {
                                                       true);
                                               });
                                 });
+                  });
+                  b.element({.w = UI::Size::grow(), .h = UI::Size::grow(), .childDirection = UI::ChildDir::UpDown}, [&] {
+                      IngameMenu::overlay(b);
                   });
               });
 }

@@ -112,6 +112,8 @@ void Pool::resolveScroll() {
                 e.oy += state->y;
             }
         }
+        e.ox -= e.shiftX;
+        e.oy -= e.shiftY;
     }
 }
 

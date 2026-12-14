@@ -93,6 +93,8 @@ class SE_EXPORT BytecodeAnalysis {
 
     std::string report() const;
 
+    size_t memoryBytes() const;
+
     BytecodeValueType variableTypeBefore(BytecodeIndex pc, BytecodeIndex variableSlot) const;
 
   private:
@@ -168,6 +170,7 @@ class SE_EXPORT BytecodeProgramAnalysis {
     const std::vector<Input> &inputs() const { return inputs_; }
     const std::vector<std::unique_ptr<BytecodeAnalysis>> &chunks() const { return analyses_; }
     BytecodeAnalysisStats totalStats() const;
+    size_t memoryBytes() const;
     int rounds() const { return rounds_; }
 
     std::string variableReport() const;

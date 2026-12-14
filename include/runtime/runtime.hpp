@@ -116,9 +116,6 @@ class SE_EXPORT Scratch {
     static bool releaseProjectArchive();
     static size_t projectMemoryBytes();
 
-    static void createDebugMonitor(const std::string &name, int x, int y);
-    static void toggleDebugVars(const bool enabled);
-
     static bool hasNativeExtensions;
 
     static double tempo;
@@ -158,8 +155,6 @@ class SE_EXPORT Scratch {
     static bool nextProject;
     static Value dataNextProject;
     static std::string newBroadcast;
-
-    static Timer fpsTimer;
 
 #ifdef ENABLE_MENU
     static PauseMenu *pauseMenu;

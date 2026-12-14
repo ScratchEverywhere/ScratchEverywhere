@@ -12,6 +12,7 @@
 #include "projectMenu.hpp"
 #include "projectSettings.hpp"
 #include "renderer.hpp"
+#include "overlayMenu.hpp"
 #include "safeAreaMenu.hpp"
 #include "settings.hpp"
 #include "settingsMenu.hpp"
@@ -316,6 +317,10 @@ void MenuManager::changeMenu(MenuId id) {
         }
         case MenuId::SafeAreaMenu: {
             loadedMenus[id] = std::make_unique<SafeAreaMenu>();
+            break;
+        }
+        case MenuId::OverlayMenu: {
+            loadedMenus[id] = std::make_unique<OverlayMenu>();
             break;
         }
         default: {

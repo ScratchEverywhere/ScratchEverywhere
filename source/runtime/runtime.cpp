@@ -1,6 +1,5 @@
 #include "runtime.hpp"
 #include "audiostack.hpp"
-#include "replay.hpp"
 #include "blockExecutor.hpp"
 #include "bytecode_executor.hpp"
 #include "bytecode_jit.hpp"
@@ -8,6 +7,7 @@
 #include "discord.hpp"
 #include "math.hpp"
 #include "menuManager.hpp"
+#include "replay.hpp"
 #include "settings.hpp"
 #include "translation.hpp"
 #include "types.hpp"
@@ -112,8 +112,6 @@ std::string Scratch::runtimeOverride;
 bool Scratch::bytecodeCacheTooNew = false;
 bool Scratch::highQualitySvgs = true;
 
-Timer Scratch::fpsTimer(false);
-
 double Scratch::counter = 0;
 
 bool Scratch::nextProject = false;
@@ -168,7 +166,7 @@ void registerMemoryReporters() {
     });
     MemoryMonitor::registerReporter(Category::Audio, [] { return Mixer::memoryBytes(); });
     MemoryMonitor::registerReporter(Category::Fonts, [] { return FontManager::memoryBytes() + (gpuIsInProcess() ? FontManager::gpuBytes() : 0); });
-    MemoryMonitor::registerReporter(Category::Project, [] { return Scratch::projectMemoryBytes(); });
+    MemoryMonitor::registerReporter(Category::Project, [] { return Scratch::projectMemoryBytes() + (Scratch::sb3InRam ? Unzip::zipBuffer.capacity() : size_t(0)); });
     MemoryMonitor::registerSecondaryReporter(Category::Images, [] {
         size_t bytes = 0;
         forEachImage([&](const Image &image) { bytes += image.gpuBytes(); });
@@ -178,6 +176,7 @@ void registerMemoryReporters() {
     MemoryMonitor::registerSecondaryReporter(Category::Audio, [] { return globalSoundDevice ? globalSoundDevice->secondaryMemoryBytes() : size_t(0); });
 #ifdef SE_JIT
     MemoryMonitor::registerReporter(Category::Code, [] { return BytecodeJit::codeBytes(); });
+    MemoryMonitor::registerReporter(Category::BytecodeData, [] { return BytecodeJit::analysisBytes(); });
 #endif
 }
 } // namespace
@@ -286,7 +285,6 @@ bool Scratch::startScratchProject() {
     initializeScratchProject();
     Discord::setPlaying(Unzip::filePath);
     wasmMonitorThread = new ScriptThread;
-    toggleDebugVars(debugVars);
     projectStepping = true;
     return stepProjectOnce();
 #else
@@ -297,7 +295,6 @@ bool Scratch::startScratchProject() {
     initializeScratchProject();
     Discord::setPlaying(Unzip::filePath);
     ScriptThread monitorDisplayThread;
-    toggleDebugVars(debugVars);
     while (true) {
         code = stepScratchProject(monitorDisplayThread);
         if (!code.first) {

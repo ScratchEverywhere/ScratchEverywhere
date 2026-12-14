@@ -313,7 +313,7 @@ void GlobalSettingsMenu::build(UI::Builder &b) {
                   .w = UI::Size::grow(),
                   .h = UI::Size::grow(),
                   .childGap = 15,
-                  .padding = {5, 5, 15, 0},
+                  .padding = {5, 5, 15, 5},
               },
               [&] {
                   b.text({.translation = "ui.menu.settings", .scale = 1.15, .color = {255, 255, 255, 255}, .hAlign = UI::Align::Center});
@@ -391,6 +391,11 @@ void GlobalSettingsMenu::build(UI::Builder &b) {
                                           });
 
                                 section(b, "ui.menu.project");
+
+                                button(b, "ui.settings.overlay", [&] {
+                                    MenuManager::changeMenu(MenuId::OverlayMenu);
+                                    return;
+                                });
 
                                 button(b, "ui.settings.projectDefaults", [&] {
                                     MenuManager::unloadMenu(MenuId::ProjectSettingsMenu);

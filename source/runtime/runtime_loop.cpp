@@ -6,6 +6,7 @@
 #include "bytecode_executor.hpp"
 #include "memoryWarning.hpp"
 #include "menuManager.hpp"
+#include <overlay.hpp>
 #include "parser/parser.hpp"
 #include <memory_monitor.hpp>
 #include "replay.hpp"
@@ -71,9 +72,9 @@ void Scratch::initializeScratchProject() {
 
     TouchControls::init();
 
-    if (!Replay::replaying()) Scratch::greenFlagClicked();
+    Overlay::load();
 
-    if (debugVars) fpsTimer.start();
+    if (!Replay::replaying()) Scratch::greenFlagClicked();
 }
 
 std::pair<bool, bool> Scratch::stepScratchProject(ScriptThread &monitorDisplayThread) {
@@ -130,27 +131,7 @@ std::pair<bool, bool> Scratch::stepScratchProject(ScriptThread &monitorDisplayTh
         Parser::updateCloud();
 #endif
 
-        float currentFPS;
-        if (debugVars) {
-            double frameTimeMs = fpsTimer.getTimeMsDouble();
-            fpsTimer.start();
-            currentFPS = (frameTimeMs > 0) ? (1000.0f / frameTimeMs) : 0;
-        }
-
-        Timer scriptTimer(false);
-        if (debugVars) scriptTimer.start();
-
-#ifdef __XBOX__
-        // Bypasses the NXDK's broken std::to_string(double) implementation
-        auto formatMs = [](double timeMs) -> std::string {
-            int ms = static_cast<int>(timeMs);
-            int us = static_cast<int>((timeMs - ms) * 1000.0);
-            std::string usStr = std::to_string(std::abs(us));
-            if (usStr.length() == 1) usStr = "00" + usStr;
-            else if (usStr.length() == 2) usStr = "0" + usStr;
-            return std::to_string(ms) + "." + usStr + " ms";
-        };
-#endif
+        Overlay::beginFrame(checkFPS);
 
 #ifdef ENABLE_CUSTOM_EXTENSIONS
         extensions::runUpdateFunctions(extensions::PRE_UPDATE);
@@ -178,14 +159,17 @@ std::pair<bool, bool> Scratch::stepScratchProject(ScriptThread &monitorDisplayTh
         BlockExecutor::runThreads();
         BytecodeExecutor::runThreads();
         Replay::recordPass();
+        int passes = 1;
         if (morePasses) {
             while ((!forceRedraw || Scratch::turbo) && !shouldStop && work.getTimeMsDouble() < workMs && (!BytecodeExecutor::threads.empty() || !BlockExecutor::threads.empty())) {
                 forceRedraw = false;
                 BlockExecutor::runThreads();
                 BytecodeExecutor::runThreads();
                 Replay::recordPass();
+                passes++;
             }
         }
+        Overlay::setPasses(passes);
         BytecodeExecutor::fastPassTimer = nullptr;
         Replay::recordFrameEnd();
         if (diagStall) {
@@ -230,14 +214,8 @@ std::pair<bool, bool> Scratch::stepScratchProject(ScriptThread &monitorDisplayTh
         Inspector::processCommands();
 #endif
 
-#ifdef __XBOX__
-        if (debugVars) stageSprite->variables["SE!__ScriptTime"].value = Value(formatMs(scriptTimer.getTimeMsDouble()));
-#else
-        if (debugVars) stageSprite->variables["SE!__ScriptTime"].value = Value(std::to_string(scriptTimer.getTimeMsDouble()) + " ms");
-#endif
-
-        Timer renderTimer(false);
-        if (debugVars) renderTimer.start();
+        Overlay::endScripts();
+        if (checkFPS) Overlay::beginRender();
 
         BlockExecutor::updateMonitors(&monitorDisplayThread);
         SpeechManager *speechManager = Render::getSpeechManager();
@@ -254,8 +232,6 @@ std::pair<bool, bool> Scratch::stepScratchProject(ScriptThread &monitorDisplayTh
             Scratch::flushCostumeImages();
             MemoryMonitor::update();
             if (MemoryMonitor::takePendingWarning() && MemoryWarning::show()) shouldStop = true;
-
-            if (debugVars) stageSprite->variables["SE!__FPS"].value = Value(std::to_string(std::clamp(static_cast<int>(currentFPS), 0, FPS)));
 
 #ifdef ENABLE_CUSTOM_EXTENSIONS
             extensions::runUpdateFunctions(extensions::POST_RENDER);
@@ -301,11 +277,7 @@ std::pair<bool, bool> Scratch::stepScratchProject(ScriptThread &monitorDisplayTh
             shouldStop = false;
             return std::make_pair(false, true);
         }
-#ifdef __XBOX__
-        if (debugVars) stageSprite->variables["SE!__RenderTime"].value = Value(formatMs(renderTimer.getTimeMsDouble()));
-#else
-        if (debugVars) stageSprite->variables["SE!__RenderTime"].value = Value(std::to_string(renderTimer.getTimeMsDouble()) + " ms");
-#endif
+        if (checkFPS) Overlay::endRender();
     }
 
     return std::make_pair(true, false);
@@ -374,44 +346,4 @@ void Scratch::stopClicked() {
         Scratch::sprites[i]->layer = (Scratch::sprites.size() - 1) - i;
     }
     BlockExecutor::sortSprites = false;
-}
-
-void Scratch::createDebugMonitor(const std::string &name, int x, int y) {
-    Variable newVariable;
-    newVariable.id = name;
-    newVariable.name = name;
-    newVariable.value = Value(0);
-
-    stageSprite->variables[newVariable.id] = newVariable;
-
-    Monitor newMonitor;
-    newMonitor.displayName = newVariable.name;
-    newMonitor.id = newVariable.id;
-    newMonitor.opcode = "data_variable";
-    newMonitor.parameters["VARIABLE"] = newVariable.name;
-    newMonitor.visible = true;
-    newMonitor.x = x;
-    newMonitor.y = y;
-    newMonitor.spriteName = "";
-    newMonitor.mode = "67"; // i dont think this matters
-
-    Render::monitors[newMonitor.id] = newMonitor;
-}
-
-void Scratch::toggleDebugVars(const bool enabled) {
-    if (enabled) {
-        createDebugMonitor("SE!__FPS", 0, 0);
-        createDebugMonitor("SE!__ScriptTime", 0, 30);
-        createDebugMonitor("SE!__RenderTime", 0, 60);
-        debugVars = true;
-    } else if (!enabled && debugVars) {
-        stageSprite->variablesByNameFor = static_cast<size_t>(-1);
-        stageSprite->variables.erase("SE!__FPS");
-        stageSprite->variables.erase("SE!__ScriptTime");
-        stageSprite->variables.erase("SE!__RenderTime");
-        Render::monitors.erase("SE!__FPS");
-        Render::monitors.erase("SE!__ScriptTime");
-        Render::monitors.erase("SE!__RenderTime");
-        debugVars = false;
-    }
 }
