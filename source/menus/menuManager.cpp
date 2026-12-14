@@ -378,7 +378,7 @@ static void buildSlideStage(UI::Builder &b) {
                        .y = static_cast<int16_t>(std::lround(safe.y / b.scale)),
                        .id = stageScrollId},
                       [&] {
-                          buildSlidePage(b, slide.second, UI::Size::fixed(pageWidth), pageHeight, {118, 75, 114, 255});
+                          buildSlidePage(b, slide.second, UI::Size::fixed(pageWidth), pageHeight, UI::Theme::palette.page);
                       });
         });
         return;
@@ -468,14 +468,14 @@ void MenuManager::render() {
                                 .w = UI::Size::grow(),
                                 .h = UI::Size::grow(),
                                 .childDirection = UI::ChildDir::UpDown,
-                                .color = {68, 44, 66, 255},
+                                .color = UI::Theme::palette.background,
                             },
                             [&] {
                                 builder.element({
                                                     .w = UI::Size::grow(),
                                                     .h = UI::Size::grow(),
                                                     .childDirection = UI::ChildDir::UpDown,
-                                                    .color = {118, 75, 114, 255},
+                                                    .color = UI::Theme::palette.page,
                                                 },
                                                 [&] {
                                                     if (slide.active) buildSlideStage(builder);
@@ -578,7 +578,7 @@ void MenuManager::buildMenuBar(UI::Builder &b) {
                                     b.text({
                                         .text = tooltip,
                                         .fontId = 0,
-                                        .color = {255, 255, 255, 255},
+                                        .color = UI::Theme::palette.text,
                                         .hAlign = UI::Align::Center,
                                     });
                                 });

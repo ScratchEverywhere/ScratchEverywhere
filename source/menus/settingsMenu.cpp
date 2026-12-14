@@ -58,7 +58,7 @@ void SettingsMenu::toggle(UI::Builder &b, const std::string &jsonKey, const std:
                       .id = static_cast<uint16_t>(0x8000 | (std::hash<std::string>{}(jsonKey) & 0x7FFF)),
                   });
                   b.text({.translation = name,
-                          .color = {255, 255, 255, 255},
+                          .color = UI::Theme::palette.text,
                           .hAlign = UI::Align::Start});
               });
 }
@@ -85,7 +85,7 @@ void SettingsMenu::flagToggle(UI::Builder &b, const std::string &id, const std::
                       .id = static_cast<uint16_t>(0x8000 | (std::hash<std::string>{}(id) & 0x7FFF)),
                   });
                   b.text({.translation = name,
-                          .color = {255, 255, 255, 255},
+                          .color = UI::Theme::palette.text,
                           .hAlign = UI::Align::Start});
               });
 }
@@ -108,7 +108,7 @@ void SettingsMenu::button(UI::Builder &b, const std::string &name, std::function
                }},
               [&] {
                   b.text({.translation = name,
-                          .color = {255, 255, 255, 255},
+                          .color = UI::Theme::palette.text,
                           .hAlign = fullWidth ? UI::Align::Start : UI::Align::Center});
               });
 }
@@ -141,7 +141,7 @@ void SettingsMenu::dropdown(UI::Builder &b, const std::string &jsonKey, const st
                }},
               [&] {
                   b.text({.translation = name,
-                          .color = {255, 255, 255, 255}});
+                          .color = UI::Theme::palette.text});
                   b.element({
                                 .w = UI::Size::fit(),
                                 .h = UI::Size::fit(),
@@ -152,7 +152,7 @@ void SettingsMenu::dropdown(UI::Builder &b, const std::string &jsonKey, const st
                                 b.text({
                                     .text = current,
                                     .fontId = 1,
-                                    .color = {255, 255, 255, 255},
+                                    .color = UI::Theme::palette.text,
                                     .hAlign = UI::Align::Center,
                                 });
                             });
@@ -160,7 +160,7 @@ void SettingsMenu::dropdown(UI::Builder &b, const std::string &jsonKey, const st
                       .text = std::to_string(index + 1) + " / " + std::to_string(options.size()),
                       .fontId = 1,
                       .scale = 0.95,
-                      .color = {255, 255, 255, 255},
+                      .color = UI::Theme::palette.text,
 
                   });
               });
@@ -174,11 +174,11 @@ void SettingsMenu::section(UI::Builder &b, const std::string &name) {
                   .childGap = 5,
               },
               [&] {
-                  b.text({.translation = name, .scale = 1.15, .color = {255, 255, 255, 255}});
+                  b.text({.translation = name, .scale = 1.15, .color = UI::Theme::palette.text});
                   b.element({
                       .w = UI::Size::grow(),
                       .h = UI::Size::fixed(2),
-                      .color = {255, 255, 255, 255},
+                      .color = UI::Theme::palette.text,
                   });
               });
 }
@@ -316,7 +316,7 @@ void GlobalSettingsMenu::build(UI::Builder &b) {
                   .padding = {5, 5, 15, 5},
               },
               [&] {
-                  b.text({.translation = "ui.menu.settings", .scale = 1.15, .color = {255, 255, 255, 255}, .hAlign = UI::Align::Center});
+                  b.text({.translation = "ui.menu.settings", .scale = 1.15, .color = UI::Theme::palette.text, .hAlign = UI::Align::Center});
 
                   b.element({.flags = UI::Flag::ScrollY,
                              .w = UI::Size::grow(),
@@ -374,7 +374,7 @@ void GlobalSettingsMenu::build(UI::Builder &b) {
                                                   .text = {"Cache size: " + cacheSize},
                                                   .fontId = 1,
                                                   .scale = 0.75,
-                                                  .color = {255, 255, 255, 255},
+                                                  .color = UI::Theme::palette.text,
                                               });
 
                                               button(b, "ui.settings.cache", [&] {

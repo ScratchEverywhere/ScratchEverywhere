@@ -144,8 +144,28 @@ void Painter::drawField(const Pool &pool, Renderer *renderer, const Element &e, 
     renderer->setClip(clip.x, clip.y, clip.w, clip.h);
 }
 
+static Color resolveTextColor(const Pool &pool, const Element &e) {
+    for (uint16_t p = e.parent; p != NONE; p = pool.elements[p].parent) {
+        const Element &parent = pool.elements[p];
+        if (parent.style == StyleId::None) continue;
+        const StateStyle &style = Theme::get(parent.style).get(parent.state);
+        return style.textColor.a > 0 ? style.textColor : e.color;
+    }
+    return e.color;
+}
+
 void Painter::drawText(const Pool &pool, const Element &e, const Rect &bounds) {
     const auto &text = pool.texts[e.payloadId];
+
+    const Color wanted = resolveTextColor(pool, e);
+    if (!e.hasShown) {
+        e.shownColor = e.color;
+        e.hasShown = true;
+    }
+    if (wanted.r != e.shownColor.r || wanted.g != e.shownColor.g || wanted.b != e.shownColor.b || wanted.a != e.shownColor.a) {
+        text->setColor(Math::color(wanted.r, wanted.g, wanted.b, wanted.a));
+        e.shownColor = wanted;
+    }
     const Anim &anim = pool.textAnims[e.payloadId];
     if (!anim.active()) {
         text->render(bounds.x, bounds.y);
@@ -234,7 +254,7 @@ void Painter::drawScrollbars(Renderer *renderer, const Pool &pool) {
         const int centerX = bounds.x + bounds.w - SCROLLBAR_MARGIN - SCROLLBAR_WIDTH + SCROLLBAR_WIDTH / 2;
         const int centerY = thumbTop + thumbHeight / 2;
 
-        renderer->drawRoundedBox(SCROLLBAR_WIDTH, thumbHeight, centerX, centerY, SCROLLBAR_WIDTH / 2, 156, 105, 156, 150);
+        renderer->drawRoundedBox(SCROLLBAR_WIDTH, thumbHeight, centerX, centerY, SCROLLBAR_WIDTH / 2, Theme::palette.scrollbar.r, Theme::palette.scrollbar.g, Theme::palette.scrollbar.b, Theme::palette.scrollbar.a);
     }
 }
 

@@ -96,7 +96,7 @@ class WarningMenu : public SettingsMenu {
                               .text = title,
                               .fontId = 0,
                               .scale = 0.6f,
-                              .color = {255, 255, 255, 255},
+                              .color = UI::Theme::palette.text,
                           });
                       }
                       b.element({
@@ -145,7 +145,7 @@ class WarningMenu : public SettingsMenu {
                                                           .text = segmentText(segment, breakdown.total),
                                                           .fontId = 0,
                                                           .scale = 0.6f,
-                                                          .color = {255, 255, 255, 255},
+                                                          .color = UI::Theme::palette.text,
                                                       });
                                                   });
                                     }
@@ -172,7 +172,7 @@ class WarningMenu : public SettingsMenu {
                                         .text = TranslationManager::getTranslation("ui.popup.lowMemory") + "\n" + usage,
                                         .fontId = 0,
                                         .scale = 0.8f,
-                                        .color = {255, 255, 255, 255},
+                                        .color = UI::Theme::palette.text,
                                         .hAlign = UI::Align::Center,
                                     });
                                 });
@@ -220,14 +220,14 @@ struct Resident {
                             .w = UI::Size::grow(),
                             .h = UI::Size::grow(),
                             .childDirection = UI::ChildDir::UpDown,
-                            .color = {68, 44, 66, 255},
+                            .color = UI::Theme::palette.background,
                         },
                         [&] {
                             builder.element({
                                                 .w = UI::Size::grow(),
                                                 .h = UI::Size::grow(),
                                                 .childDirection = UI::ChildDir::UpDown,
-                                                .color = {118, 75, 114, 255},
+                                                .color = UI::Theme::palette.page,
                                             },
                                             [&] { menu.build(builder); });
                         });

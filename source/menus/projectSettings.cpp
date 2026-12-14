@@ -71,7 +71,7 @@ void ProjectSettingsMenu::info(UI::Builder &b, const std::string &text) {
         .text = text,
         .fontId = 1,
         .scale = 0.8,
-        .color = {255, 255, 255, 255},
+        .color = UI::Theme::palette.text,
     });
 }
 
@@ -142,7 +142,7 @@ void ProjectSettingsMenu::build(UI::Builder &b) {
                   .vAlign = UI::Align::Center,
               },
               [&] {
-                  b.text({.translation = editingDefaults ? "ui.settings.projectDefaults" : "ui.menu.project", .scale = 1.15, .color = {255, 255, 255, 255}, .hAlign = UI::Align::Center});
+                  b.text({.translation = editingDefaults ? "ui.settings.projectDefaults" : "ui.menu.project", .scale = 1.15, .color = UI::Theme::palette.text, .hAlign = UI::Align::Center});
                   button(b, "ui.action.back", [this] { goBack(); });
 
                   b.element({.flags = UI::Flag::ScrollY,
@@ -172,7 +172,7 @@ void ProjectSettingsMenu::build(UI::Builder &b) {
                                               [&] {
                                                   b.text({
                                                       .translation = "ui.menu.play",
-                                                      .color = {255, 255, 255, 255},
+                                                      .color = UI::Theme::palette.text,
                                                       .hAlign = UI::Align::Center,
                                                   });
                                               });

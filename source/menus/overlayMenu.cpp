@@ -138,7 +138,7 @@ void OverlayMenu::buildRow(UI::Builder &b, Overlay::Module module) {
                   .childDirection = UI::ChildDir::UpDown,
                   .childGap = 6,
                   .padding = UI::Padding::all(8),
-                  .color = {86, 54, 83, 255},
+                  .color = UI::Theme::palette.panel,
                   .id = rowId(module),
                   .shiftX = static_cast<int16_t>(std::lround(shiftCol[index] * columnStride)),
                   .shiftY = static_cast<int16_t>(std::lround(shiftY[index])),
@@ -152,7 +152,7 @@ void OverlayMenu::buildRow(UI::Builder &b, Overlay::Module module) {
                                 .vAlign = UI::Align::Center,
                             },
                             [&] {
-                                b.text({.translation = std::string("ui.overlay.module.") + Overlay::key(module), .color = {255, 255, 255, 255}});
+                                b.text({.translation = std::string("ui.overlay.module.") + Overlay::key(module), .color = UI::Theme::palette.text});
                                 b.element({.w = UI::Size::grow(), .h = UI::Size::fixed(1)});
                                 arrow(b, false, module);
                                 arrow(b, true, module);
@@ -199,7 +199,7 @@ void OverlayMenu::buildColumn(UI::Builder &b, Overlay::Side side) {
                   .id = columnId(side),
               },
               [&] {
-                  b.text({.translation = side == Overlay::Side::Right ? "ui.overlay.right" : "ui.overlay.left", .fontId = 1, .scale = 0.8, .color = {255, 255, 255, 255}});
+                  b.text({.translation = side == Overlay::Side::Right ? "ui.overlay.right" : "ui.overlay.left", .fontId = 1, .scale = 0.8, .color = UI::Theme::palette.text});
                   for (const Overlay::Module module : Overlay::order())
                       if (Overlay::placement(module).side == side) buildRow(b, module);
               });
@@ -215,7 +215,7 @@ void OverlayMenu::build(UI::Builder &b) {
                   .vAlign = UI::Align::Center,
               },
               [&] {
-                  b.text({.translation = "ui.settings.overlay", .scale = 1.15, .color = {255, 255, 255, 255}, .hAlign = UI::Align::Center});
+                  b.text({.translation = "ui.settings.overlay", .scale = 1.15, .color = UI::Theme::palette.text, .hAlign = UI::Align::Center});
                   button(b, "ui.action.back", [] { MenuManager::changeMenu(MenuId::GlobalSettingsMenu); });
 
                   b.element({.flags = UI::Flag::ScrollY,
@@ -226,7 +226,7 @@ void OverlayMenu::build(UI::Builder &b) {
                              .hAlign = UI::Align::Start,
                              .id = 0xF027},
                             [&] {
-                                b.text({.translation = "ui.overlay.hint", .fontId = 1, .scale = 0.8, .color = {220, 220, 220, 255}, .hAlign = UI::Align::Center});
+                                b.text({.translation = "ui.overlay.hint", .fontId = 1, .scale = 0.8, .color = UI::Theme::palette.textMuted, .hAlign = UI::Align::Center});
 
                                 b.element({.w = UI::Size::grow(), .h = UI::Size::fit(), .childDirection = UI::ChildDir::LeftRight, .childGap = 10},
                                           [&] {

@@ -85,14 +85,14 @@ void MainMenu::build(UI::Builder &b) {
                           .text = splash,
                           .fontId = 0,
                           .scale = 1.0f,
-                          .color = {0, 0, 0, 255},
+                          .color = UI::Theme::palette.textOnCard,
                           .hAlign = UI::Align::Center,
-                          .anim = {.pulse = 0.03f, .pulseHz = 1.0f, .swingDeg = 6.0f, .swingHz = 0.2f, .label = {219, 144, 226, 255}},
+                          .anim = {.pulse = 0.03f, .pulseHz = 1.0f, .swingDeg = 6.0f, .swingHz = 0.2f, .label = UI::Theme::palette.accent},
                       });
                   });
 
                   if (!recentProjects.empty()) {
-                      b.text({.translation = "ui.menu.recentlyPlayed", .fontId = 0, .scale = 0.9f, .color = {255, 255, 255, 255}, .hAlign = UI::Align::Center});
+                      b.text({.translation = "ui.menu.recentlyPlayed", .fontId = 0, .scale = 0.9f, .color = UI::Theme::palette.text, .hAlign = UI::Align::Center});
                       b.element({.flags = UI::Flag::EqualRowHeight,
                                  .w = UI::Size::grow(),
                                  .h = UI::Size::fit(),
@@ -126,6 +126,6 @@ void MainMenu::build(UI::Builder &b) {
         });
     }
     b.element({.padding = UI::Padding::axis(10, 3), .hAlign = UI::Align::End}, [&] {
-        b.text({.text = version, .fontId = 1, .scale = 0.75, .color = {255, 255, 255, 255}, .hAlign = UI::Align::End});
+        b.text({.text = version, .fontId = 1, .scale = 0.75, .color = UI::Theme::palette.text, .hAlign = UI::Align::End});
     });
 }

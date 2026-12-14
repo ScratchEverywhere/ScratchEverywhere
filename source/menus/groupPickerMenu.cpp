@@ -52,9 +52,9 @@ void GroupPickerMenu::build(UI::Builder &b) {
                   .vAlign = UI::Align::Center,
               },
               [&] {
-                  b.text({.text = TranslationManager::getTranslation("ui.groups.choose"), .scale = 1.15, .color = {255, 255, 255, 255}, .hAlign = UI::Align::Center});
+                  b.text({.text = TranslationManager::getTranslation("ui.groups.choose"), .scale = 1.15, .color = UI::Theme::palette.text, .hAlign = UI::Align::Center});
                   if (!error.empty())
-                      b.text({.text = error, .fontId = 1, .scale = 0.8, .color = {255, 120, 120, 255}, .hAlign = UI::Align::Center});
+                      b.text({.text = error, .fontId = 1, .scale = 0.8, .color = UI::Theme::palette.textError, .hAlign = UI::Align::Center});
 
                   b.element({
                                 .flags = UI::Flag::ScrollY,

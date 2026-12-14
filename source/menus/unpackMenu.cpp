@@ -147,7 +147,7 @@ void UnpackMenu::build(UI::Builder &b) {
               [&] {
                   b.text({
                       .translation = "ui.unpack.wait",
-                      .color = {255, 255, 255, 255},
+                      .color = UI::Theme::palette.text,
                       .hAlign = UI::Align::Center,
                   });
 
@@ -171,13 +171,13 @@ void UnpackMenu::build(UI::Builder &b) {
                           .text = std::to_string(doneFiles) + " / " + std::to_string(totalFiles),
                           .fontId = 1,
                           .scale = 0.85f,
-                          .color = {255, 255, 255, 255},
+                          .color = UI::Theme::palette.text,
                           .hAlign = UI::Align::Center,
                       });
                   }
                   b.text({
                       .translation = "ui.unpack.warning",
-                      .color = {255, 255, 255, 255},
+                      .color = UI::Theme::palette.text,
                       .hAlign = UI::Align::Center,
                   });
 
@@ -194,7 +194,7 @@ void UnpackMenu::build(UI::Builder &b) {
                             [&] {
                                 b.text({
                                     .translation = "ui.action.cancel",
-                                    .color = {255, 255, 255, 255},
+                                    .color = UI::Theme::palette.text,
                                     .hAlign = UI::Align::Center,
                                 });
                             });

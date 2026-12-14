@@ -445,7 +445,7 @@ void ProjectMenu::buildProjects(UI::Builder &b) {
     std::string title = std::to_string(shown.size()) + " " + TranslationManager::getTranslation("ui.menu.projects");
     if (!currentFolder.empty() && !searching) title = currentFolder.substr(0, currentFolder.size() - 1) + " - " + title;
     if (awaitingList) title += " ...";
-    b.text({.text = title, .scale = 1.15, .color = {255, 255, 255, 255}, .hAlign = UI::Align::Center});
+    b.text({.text = title, .scale = 1.15, .color = UI::Theme::palette.text, .hAlign = UI::Align::Center});
 
     const auto actionButton = [&](const std::string &label, std::function<void()> onClick) {
         b.element({.flags = UI::Flag::Focusable,
@@ -460,15 +460,15 @@ void ProjectMenu::buildProjects(UI::Builder &b) {
                        b.dirty = true;
                    }},
                   [&] {
-                      b.text({.text = TranslationManager::getTranslation(label), .color = {255, 255, 255, 255}, .hAlign = UI::Align::Center});
+                      b.text({.text = TranslationManager::getTranslation(label), .color = UI::Theme::palette.text, .hAlign = UI::Align::Center});
                   });
     };
 
     const bool groupIsEmpty = !searching && !currentFolder.empty() && entryCount() == 0;
     if (groupIsEmpty)
-        b.text({.text = TranslationManager::getTranslation("ui.groups.empty"), .fontId = 1, .scale = 0.85, .color = {255, 255, 255, 255}, .hAlign = UI::Align::Center});
+        b.text({.text = TranslationManager::getTranslation("ui.groups.empty"), .fontId = 1, .scale = 0.85, .color = UI::Theme::palette.text, .hAlign = UI::Align::Center});
     else if (searching && shown.empty())
-        b.text({.text = TranslationManager::getTranslation("ui.search.noResults"), .fontId = 1, .scale = 0.85, .color = {255, 255, 255, 255}, .hAlign = UI::Align::Center});
+        b.text({.text = TranslationManager::getTranslation("ui.search.noResults"), .fontId = 1, .scale = 0.85, .color = UI::Theme::palette.text, .hAlign = UI::Align::Center});
 
     b.element({.w = UI::Size::grow(),
                .h = UI::Size::fit(),
@@ -538,7 +538,7 @@ void ProjectMenu::buildProjects(UI::Builder &b) {
                                          b.dirty = true;
                                      }},
                                     [&] {
-                                        b.text({.text = folders[folderIndex], .fontId = 1, .color = {255, 255, 255, 255}, .hAlign = UI::Align::Center});
+                                        b.text({.text = folders[folderIndex], .fontId = 1, .color = UI::Theme::palette.text, .hAlign = UI::Align::Center});
                                     });
                           continue;
                       }
@@ -576,12 +576,12 @@ void ProjectMenu::buildProjects(UI::Builder &b) {
                                                       },
                                                   },
                                                   [&] {
-                                                      b.text({.text = "<", .color = {0, 0, 0, 255}, .hAlign = UI::Align::Center});
+                                                      b.text({.text = "<", .color = UI::Theme::palette.textOnCard, .hAlign = UI::Align::Center});
                                                   });
 
                                     b.text({
                                         .text = "Page " + std::to_string(page + 1) + "/" + std::to_string(maxPages),
-                                        .color = {255, 255, 255, 255},
+                                        .color = UI::Theme::palette.text,
                                     });
 
                                     if (page != maxPages - 1)
@@ -596,7 +596,7 @@ void ProjectMenu::buildProjects(UI::Builder &b) {
                                                       },
                                                   },
                                                   [&] {
-                                                      b.text({.text = ">", .color = {0, 0, 0, 255}, .hAlign = UI::Align::Center});
+                                                      b.text({.text = ">", .color = UI::Theme::palette.textOnCard, .hAlign = UI::Align::Center});
                                                   });
                                 }
                             });
@@ -605,9 +605,9 @@ void ProjectMenu::buildProjects(UI::Builder &b) {
 
 void ProjectMenu::noProjects(UI::Builder &b) {
     b.image({.imagePath = "gfx/menu/noProjects.svg", .hAlign = UI::Align::Center});
-    b.text({.translation = "ui.projects.noProjects", .color = {255, 255, 255, 255}});
-    b.text({.translation = "ui.projects.path", .color = {255, 255, 255, 255}});
-    b.text({.text = OS::getScratchFolderLocation(), .color = {255, 255, 255, 255}, .hAlign = UI::Align::Start});
+    b.text({.translation = "ui.projects.noProjects", .color = UI::Theme::palette.text});
+    b.text({.translation = "ui.projects.path", .color = UI::Theme::palette.text});
+    b.text({.text = OS::getScratchFolderLocation(), .color = UI::Theme::palette.text, .hAlign = UI::Align::Start});
 }
 
 void ProjectMenu::build(UI::Builder &b) {
@@ -621,7 +621,7 @@ void ProjectMenu::build(UI::Builder &b) {
               },
               [&] {
                   if (!everLoaded) {
-                      b.text({.translation = "ui.news.loading", .fontId = 1, .color = {255, 255, 255, 255}, .hAlign = UI::Align::Center});
+                      b.text({.translation = "ui.news.loading", .fontId = 1, .color = UI::Theme::palette.text, .hAlign = UI::Align::Center});
                   } else if (projectFiles.empty() && folders.empty() && currentFolder.empty()) {
                       noProjects(b);
                   } else {

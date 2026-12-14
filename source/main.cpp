@@ -103,9 +103,9 @@ static MenuStep stepMainMenu() {
     // TODO: move these somewhere else?
     Input::getInput();
 #ifdef __3DS__
-    Render::beginFrame(0, 68, 44, 66);
+    Render::beginFrame(0, UI::Theme::palette.background.r, UI::Theme::palette.background.g, UI::Theme::palette.background.b);
 #endif
-    Render::beginFrame(1, 68, 44, 66);
+    Render::beginFrame(1, UI::Theme::palette.background.r, UI::Theme::palette.background.g, UI::Theme::palette.background.b);
     MenuManager::render();
     Render::endFrame(false);
 
