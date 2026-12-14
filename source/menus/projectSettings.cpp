@@ -75,6 +75,22 @@ void ProjectSettingsMenu::info(UI::Builder &b, const std::string &text) {
     });
 }
 
+bool ProjectSettingsMenu::unpackByDefault() const {
+    const bool isSb3 = projectPath.size() >= 4 && projectPath.compare(projectPath.size() - 4, 4, ".sb3") == 0;
+#if defined(__PC__) || defined(__SWITCH__) || defined(__WIIU__) || defined(__PS4__) // TODO: maybe add more platforms?
+    return editingDefaults || isSb3;
+#elif defined(__PLAYDATE__)
+    return isSb3;
+#else
+    return false;
+#endif
+}
+
+void ProjectSettingsMenu::play(const std::string &projectPath) {
+    ProjectSettingsMenu settings(projectPath);
+    settings.launch(settings.fallbackBool("unpack", settings.unpackByDefault()));
+}
+
 void ProjectSettingsMenu::launch(bool unpackDefault) {
     SettingsManager::addRecentProject(projectPath);
     if (isToggled("unpack", unpackDefault)) {
@@ -98,15 +114,16 @@ void ProjectSettingsMenu::callback(UI::Builder &b) {
 
 void ProjectSettingsMenu::build(UI::Builder &b) {
 
-#if defined(__NDS__) || defined(__3DS__) || defined(__PSP__)
+#if defined(__NDS__) || defined(__3DS__) || defined(__PSP__) || defined(__PLAYDATE__)
     constexpr bool collisionHard = false;
 #else
     constexpr bool collisionHard = true;
 #endif
-#if defined(__PC__) || defined(__SWITCH__) || defined(__WIIU__) || defined(__PS4__) // TODO: maybe add more platforms?
-    const bool unpackHard = editingDefaults || (projectPath.size() >= 4 && projectPath.compare(projectPath.size() - 4, 4, ".sb3") == 0);
+    const bool unpackHard = unpackByDefault();
+#ifdef __PLAYDATE__
+    constexpr bool svgHard = false;
 #else
-    const bool unpackHard = false;
+    const bool svgHard = unpackHard;
 #endif
 #if defined(__NDS__) || defined(GAMECUBE) || defined(__PSP__) || defined(__XBOX__)
     const bool ramHard = false;
@@ -127,7 +144,7 @@ void ProjectSettingsMenu::build(UI::Builder &b) {
     const bool collisionDefault = fallbackBool("accurateCollision", collisionHard);
     const bool unpackDefault = fallbackBool("unpack", unpackHard);
     const bool ramDefault = fallbackBool("sb3InRam", ramHard);
-    const bool svgDefault = fallbackBool("highQualitySvgs", unpackHard);
+    const bool svgDefault = fallbackBool("highQualitySvgs", svgHard);
     const bool penDefault = fallbackBool("accuratePen", true);
     const bool warpDefault = fallbackBool("warpTimer", true);
     const bool overlayDefault = fallbackBool("debugVars", false);

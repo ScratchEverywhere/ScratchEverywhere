@@ -25,7 +25,13 @@ class SE_EXPORT Image_Playdate : public Image {
     LCDBitmap *bitmap = nullptr;
     LCDBitmap *flippedBitmap = nullptr;
 
+    LCDBitmap *shrunk = nullptr;
+    LCDBitmap *shrunkFlipped = nullptr;
+    int shrunkWidth = 0, shrunkHeight = 0;
+
     nonstd::expected<void, std::string> setInitialTexture();
     void freeBitmaps();
     LCDBitmap *getFlipped();
+    LCDBitmap *getShrunk(int width, int height);
+    LCDBitmap *getShrunkFlipped();
 };

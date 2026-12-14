@@ -285,7 +285,11 @@ void ProjectMenu::request(bool rescan, bool fullRefresh, bool resetPage) {
     r.rescan = rescan;
     r.fullRefresh = fullRefresh;
     r.resetPage = resetPage;
+#ifdef __PLAYDATE__
+    r.wantIcons = true;
+#else
     r.wantIcons = !threadsUnavailable;
+#endif
     const size_t first = searchText.find_first_not_of(" \t");
     if (first != std::string::npos) {
         const size_t last = searchText.find_last_not_of(" \t");
@@ -351,7 +355,9 @@ void ProjectMenu::pump() {
     if (!thread.create(workerMain, this, 0x20000, 0, 0, "ProjectScan")) {
         threadsUnavailable = true;
         queued = std::move(activeRequest);
+#ifndef __PLAYDATE__
         queued.wantIcons = false;
+#endif
         hasQueued = true;
         syncWait = 0;
         MenuManager::builder.dirty = true;

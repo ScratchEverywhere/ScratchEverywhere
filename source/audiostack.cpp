@@ -927,7 +927,18 @@ size_t Mixer::memoryBytes() {
 #endif
 }
 
+static std::unordered_set<std::string> failedSoundLoads;
+
+bool Mixer::hasLoadFailed(const std::string &name) {
+    return failedSoundLoads.count(name) != 0;
+}
+
+void Mixer::rememberLoadFailure(const std::string &name) {
+    failedSoundLoads.insert(name);
+}
+
 void Mixer::cleanupAudio() {
+    failedSoundLoads.clear();
 #ifdef ENABLE_AUDIO
     SoundStream::clearFileCache();
     std::vector<SoundStream *> pendingStreams;

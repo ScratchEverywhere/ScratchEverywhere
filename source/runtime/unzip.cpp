@@ -878,6 +878,51 @@ bool Unzip::extractProject(const std::string &zipPath, const std::string &destFo
     return true;
 }
 
+#ifdef __PLAYDATE__
+Unzip::ExtractStatus Unzip::extractProjectStep(const std::string &zipPath, const std::string &destFolder, size_t &nextFile, size_t &totalFiles,
+                                               int budgetMs, const std::function<bool()> &cancelled) {
+    auto zip = createZipArchive();
+    if (!zip->openFile(zipPath)) {
+        Log::logError("Failed to open zip: " + zipPath);
+        return ExtractStatus::Failed;
+    }
+
+    auto potentialError = FileSystem::createDirectory(destFolder + "/");
+    if (!potentialError.has_value()) {
+        Log::logError(potentialError.error());
+        return ExtractStatus::Failed;
+    }
+
+    size_t current = 0;
+    bool paused = false, cancel = false;
+    Timer budget;
+    const bool walked = zip->extractAll([&](const std::string &filename) -> std::string {
+        if (current < nextFile) return "";
+        if (filename.find('/') != std::string::npos || filename.find('\\') != std::string::npos) return "";
+        return destFolder + "/" + filename; },
+                                        [&](size_t done, size_t total) {
+                                            current = done;
+                                            totalFiles = total;
+                                            if (done > nextFile) nextFile = done;
+                                            if (cancelled && cancelled()) {
+                                                cancel = true;
+                                                return false;
+                                            }
+                                            if (done < total && done > 0 && budget.hasElapsed(budgetMs)) {
+                                                paused = true;
+                                                return false;
+                                            }
+                                            return true;
+                                        });
+
+    if (walked) return ExtractStatus::Done;
+    if (cancel) return ExtractStatus::Cancelled;
+    if (paused) return ExtractStatus::Working;
+    Log::logError("Failed to extract zip: " + zipPath);
+    return ExtractStatus::Failed;
+}
+#endif
+
 std::string Unzip::unpackedFolderFor(const std::string &projectPath) {
     std::string name = projectPath.size() >= 4 ? projectPath.substr(0, projectPath.size() - 4) : projectPath;
     while (!name.empty() && (name.back() == ' ' || name.back() == '.'))

@@ -168,6 +168,8 @@ class SE_EXPORT Mixer {
     static double getSoundPosition(std::string name);
     static void setAutoClean(std::string name, bool toggle);
     static void cleanupAudio();
+    static bool hasLoadFailed(const std::string &name);
+    static void rememberLoadFailure(const std::string &name);
     // Called by main-thread audio controls to destroy streams retired by the audio callback.
     static void drainRetiredStreams();
     static float beatsToSec(float v);

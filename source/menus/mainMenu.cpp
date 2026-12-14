@@ -4,6 +4,7 @@
 #include "news.hpp"
 #include "newsMenu.hpp"
 #include "os.hpp"
+#include "projectSettings.hpp"
 #include "projectTile.hpp"
 #include "settings.hpp"
 #include "types.hpp"
@@ -116,11 +117,15 @@ void MainMenu::build(UI::Builder &b) {
                                         const size_t slash = project.find_last_of('/');
                                         const std::string shown = project.substr(slash == std::string::npos ? 0 : slash + 1);
                                         ProjectTile::build(b, shown.substr(0, shown.size() - 4), iconPath, [project] {
-                                            SettingsManager::addRecentProject(project);
                                             Replay::cancelPending();
                                             Replay::armRecording(false);
+#ifdef __PLAYDATE__
+                                            ProjectSettingsMenu::play(project);
+#else
+                                            SettingsManager::addRecentProject(project);
                                             Unzip::filePath = OS::getScratchFolderLocation() + project;
                                             MenuManager::projectPendingLoad = true;
+#endif
                                         });
                                     }
                                 });
