@@ -25,6 +25,9 @@ class SE_EXPORT WindowSDL2 : public WindowSE {
     virtual void setVsync(bool enable) override;
     virtual bool getVsync() const override;
 
+    bool canOpenURL() const override;
+    bool openURL(const std::string &url) override;
+
   private:
     void calculatePixelDensity();
     SDL_Window *window = nullptr;

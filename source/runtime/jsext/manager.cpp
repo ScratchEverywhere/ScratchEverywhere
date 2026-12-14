@@ -39,11 +39,7 @@
 #ifdef ENABLE_MENU
 #include <popupMenu.hpp>
 #endif
-#if defined(WINDOWING_SDL3)
-#include <SDL3/SDL_misc.h>
-#elif defined(WINDOWING_SDL2)
-#include <SDL_misc.h>
-#endif
+#include <renderer.hpp>
 #include <runtime.hpp>
 #include <sstream>
 #include <translation.hpp>
@@ -666,13 +662,21 @@ std::string storagePath(const std::string &filename) {
     return OS::getScratchFolderLocation() + "extension-data/" + safe + ".json";
 }
 
-#if defined(ENABLE_MENU) && (defined(WINDOWING_SDL3) || defined(WINDOWING_SDL2))
-bool openExternalURL(const std::string &url) {
-#if defined(WINDOWING_SDL3)
-    return !url.empty() && SDL_OpenURL(url.c_str());
-#else
-    return !url.empty() && SDL_OpenURL(url.c_str()) == 0;
-#endif
+#ifdef ENABLE_MENU
+WindowSE *urlWindow() {
+    Renderer *renderer = Render::getGlobalRenderer();
+    return renderer ? renderer->window : nullptr;
+}
+
+bool hasURLScheme(const std::string &url) {
+    const size_t colon = url.find(':');
+    if (colon < 2) return false;
+    if (!std::isalpha(static_cast<unsigned char>(url[0]))) return false;
+    for (size_t i = 1; i < colon; i++) {
+        const unsigned char c = static_cast<unsigned char>(url[i]);
+        if (!std::isalnum(c) && c != '+' && c != '-' && c != '.') return false;
+    }
+    return true;
 }
 #endif
 
@@ -707,8 +711,9 @@ bool jsext::loadSource(const std::string &source, const std::string &filename) {
     });
 
     file->context.defineNative("__se.canOpenUrl", [](const std::vector<js::Scalar> &) -> js::Scalar {
-#if defined(ENABLE_MENU) && (defined(WINDOWING_SDL3) || defined(WINDOWING_SDL2))
-        return true;
+#ifdef ENABLE_MENU
+        const WindowSE *window = urlWindow();
+        return window && window->canOpenURL();
 #else
         return false;
 #endif
@@ -720,14 +725,16 @@ bool jsext::loadSource(const std::string &source, const std::string &filename) {
         url.erase(0, url.find_first_not_of(" \t\r\n"));
         url.erase(url.find_last_not_of(" \t\r\n") + 1);
         if (url.empty()) return false;
-#if defined(ENABLE_MENU) && (defined(WINDOWING_SDL3) || defined(WINDOWING_SDL2))
+#ifdef ENABLE_MENU
+        WindowSE *window = urlWindow();
+        if (!window || !window->canOpenURL() || !hasURLScheme(url)) return false;
         std::string shown = url;
         if (shown.size() > 256) shown = shown.substr(0, 253) + "...";
         std::string message = TranslationManager::getProjectTranslation("ui.popup.jsOpenUrl");
         const size_t at = message.find("{url}");
         if (at != std::string::npos) message.replace(at, 5, shown);
         if (Unzip::askAcceptOrCancel(message) != 1) return false;
-        return openExternalURL(url);
+        return window->openURL(url);
 #else
         return false;
 #endif

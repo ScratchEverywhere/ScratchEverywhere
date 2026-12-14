@@ -522,3 +522,11 @@ void *WindowWin32::getHandle() {
 
 void WindowWin32::setVsync(bool enable) {}
 bool WindowWin32::getVsync() const { return false; }
+
+bool WindowWin32::canOpenURL() const {
+    return genericCanOpenURL();
+}
+
+bool WindowWin32::openURL(const std::string &url) {
+    return genericOpenURL(url);
+}

@@ -24,6 +24,9 @@ class SE_EXPORT WindowSDL1 : public WindowSE {
     virtual void setVsync(bool enable) override;
     virtual bool getVsync() const override;
 
+    bool canOpenURL() const override;
+    bool openURL(const std::string &url) override;
+
   private:
     SDL_Surface *window = nullptr;
     int width = 0;

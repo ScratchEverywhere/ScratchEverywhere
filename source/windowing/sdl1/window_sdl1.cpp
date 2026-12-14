@@ -258,3 +258,11 @@ void *WindowSDL1::getHandle() {
 
 void WindowSDL1::setVsync(bool enable) {}
 bool WindowSDL1::getVsync() const { return false; }
+
+bool WindowSDL1::canOpenURL() const {
+    return genericCanOpenURL();
+}
+
+bool WindowSDL1::openURL(const std::string &url) {
+    return genericOpenURL(url);
+}

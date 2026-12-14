@@ -28,6 +28,9 @@ class SE_EXPORT WindowWin32 : public WindowSE {
     virtual void setVsync(bool enable) override;
     virtual bool getVsync() const override;
 
+    bool canOpenURL() const override;
+    bool openURL(const std::string &url) override;
+
     bool resized;
 
     /* these are here because, well, win32 api. */

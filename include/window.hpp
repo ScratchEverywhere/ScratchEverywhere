@@ -77,6 +77,12 @@ class SE_EXPORT WindowSE {
     virtual void setVsync(bool enable) = 0;
     virtual bool getVsync() const = 0;
     virtual float getRefreshRate() const { return 0.0f; }
+
+    virtual bool canOpenURL() const { return false; }
+    virtual bool openURL(const std::string &) { return false; }
+
+    static bool genericCanOpenURL();
+    static bool genericOpenURL(const std::string &url);
 };
 
 WindowSE *createWindow(int width, int height, const std::string &title, WindowingBackends backend = WindowingBackends::_default);

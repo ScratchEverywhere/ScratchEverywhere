@@ -277,3 +277,11 @@ void WindowGLFW::setVsync(bool enable) {
 bool WindowGLFW::getVsync() const {
     return vsync;
 }
+
+bool WindowGLFW::canOpenURL() const {
+    return genericCanOpenURL();
+}
+
+bool WindowGLFW::openURL(const std::string &url) {
+    return genericOpenURL(url);
+}

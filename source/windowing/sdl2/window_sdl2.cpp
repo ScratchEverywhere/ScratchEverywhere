@@ -492,3 +492,11 @@ void WindowSDL2::setVsync(bool enable) {
 bool WindowSDL2::getVsync() const {
     return this->vsync;
 }
+
+bool WindowSDL2::canOpenURL() const {
+    return true;
+}
+
+bool WindowSDL2::openURL(const std::string &url) {
+    return !url.empty() && SDL_OpenURL(url.c_str()) == 0;
+}

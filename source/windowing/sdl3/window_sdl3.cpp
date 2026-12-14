@@ -471,3 +471,11 @@ bool WindowSDL3::getVsync() const {
     }
     return vsync != 0;
 }
+
+bool WindowSDL3::canOpenURL() const {
+    return true;
+}
+
+bool WindowSDL3::openURL(const std::string &url) {
+    return !url.empty() && SDL_OpenURL(url.c_str());
+}
