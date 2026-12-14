@@ -1192,11 +1192,17 @@
 				return !util.stackFrame.timer;
 			},
 			startStackTimer(duration) {
-				util.stackFrame.timer = { start: host.now(), duration };
+				const timer = { start: host.now(), duration };
+				timer.timeElapsed = () => host.now() - timer.start;
+				util.stackFrame.timer = timer;
+				util.stackFrame.duration = duration;
 			},
 			stackTimerFinished() {
 				const timer = util.stackFrame.timer;
-				return host.now() - timer.start >= timer.duration;
+				if (!timer) return true;
+				const duration = util.stackFrame.duration;
+				return timer.timeElapsed() >=
+					(duration === undefined ? timer.duration : duration);
 			},
 			startHats: (opcode, fields) => runtime.startHats(opcode, fields),
 			ioQuery: (device, func, args) =>
