@@ -13,6 +13,10 @@
 #include <extensions/meta.hpp>
 #endif
 
+#if defined(__EMSCRIPTEN__) || defined(__PLAYDATE__)
+#define SE_FRAME_STEPPED
+#endif
+
 enum class ProjectType {
     UNZIPPED,
     EMBEDDED,
@@ -53,10 +57,10 @@ class SE_EXPORT Scratch {
      */
     static std::pair<bool, bool> stepScratchProject(ScriptThread &monitorDisplayThread);
     static bool startScratchProject();
-#ifdef __EMSCRIPTEN__
+#ifdef SE_FRAME_STEPPED
     /**
-     * True while a project is running on WASM. Browsers cannot block in a loop,
-     * so startScratchProject() runs a single step per call and must be called
+     * True while a project is running on a frame-stepped platform (see SE_FRAME_STEPPED).
+     * startScratchProject() then runs a single step per call and must be called
      * again on the next frame until this becomes false.
      */
     static bool projectStepping;

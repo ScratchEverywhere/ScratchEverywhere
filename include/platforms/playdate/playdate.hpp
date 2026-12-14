@@ -8,4 +8,7 @@ extern "C" PlaydateAPI *se_pd;
 namespace Playdate {
 constexpr int ScreenWidth = LCD_COLUMNS;
 constexpr int ScreenHeight = LCD_ROWS;
+
+extern bool appRunning;
+extern bool displayDirty;
 } // namespace Playdate

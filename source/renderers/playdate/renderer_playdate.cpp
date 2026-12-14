@@ -35,6 +35,7 @@ void Renderer_Playdate::beginFrame(int screen, int colorR, int colorG, int color
 
 void Renderer_Playdate::endFrame(bool shouldFlush) {
     hasFrameBegan = false;
+    Playdate::displayDirty = true;
 }
 
 int Renderer_Playdate::getWidth() {

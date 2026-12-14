@@ -54,6 +54,10 @@
 #include <filesystem.hpp>
 #endif
 
+#ifdef __PLAYDATE__
+#include <playdate.hpp>
+#endif
+
 static void exitApp() {
     MenuManager::cleanup();
     Discord::shutdown();
@@ -66,6 +70,15 @@ static void exitApp() {
 
 static bool initApp() {
     return Scratch::initializeRuntime();
+}
+
+static void quitApp() {
+    exitApp();
+#ifdef __PLAYDATE__
+    Playdate::appRunning = false;
+#else
+    exit(0);
+#endif
 }
 
 #ifdef ENABLE_MENU
@@ -116,7 +129,7 @@ static MenuStep stepMainMenu() {
 }
 #endif
 
-#ifdef __EMSCRIPTEN__
+#ifdef SE_FRAME_STEPPED
 #ifdef ENABLE_MENU
 static bool menuActive = false;
 #endif
@@ -141,7 +154,7 @@ bool activateMainMenu() {
 #endif
 
 static bool enterMainMenu() {
-#ifdef __EMSCRIPTEN__
+#ifdef SE_FRAME_STEPPED
 #ifdef ENABLE_MENU
     beginMainMenu();
     menuActive = true;
@@ -155,7 +168,7 @@ static bool enterMainMenu() {
 }
 
 void mainLoop() {
-#if defined(__EMSCRIPTEN__) && defined(ENABLE_MENU)
+#if defined(SE_FRAME_STEPPED) && defined(ENABLE_MENU)
     if (menuActive) {
         switch (stepMainMenu()) {
         case MenuStep::Running:
@@ -164,15 +177,15 @@ void mainLoop() {
             menuActive = false;
             return;
         case MenuStep::Quit:
-            exitApp();
-            exit(0);
+            quitApp();
+            return;
         }
     }
 #endif
 
     Scratch::startScratchProject();
-#ifdef __EMSCRIPTEN__
-    // The project advances one step per frame; hand control back to the browser.
+#ifdef SE_FRAME_STEPPED
+    // The project advances one step per frame; hand control back to the platform.
     if (Scratch::projectStepping) return;
 #endif
 
@@ -183,13 +196,13 @@ void mainLoop() {
         }
 
         if (Unzip::projectOpened != -3) { // main menu
-            exitApp();
-            exit(0);
+            quitApp();
+            return;
         }
 
         if (!enterMainMenu()) {
-            exitApp();
-            exit(0);
+            quitApp();
+            return;
         }
 
     skipCheck:
@@ -200,8 +213,8 @@ void mainLoop() {
     Scratch::nextProject = false;
     Scratch::dataNextProject = Value();
     if (OS::toExit || !enterMainMenu()) {
-        exitApp();
-        exit(0);
+        quitApp();
+        return;
     }
 }
 
@@ -513,7 +526,7 @@ int main(int argc, char **argv) {
         }
 #if !defined(__EMSCRIPTEN__) && defined(ENABLE_MENU)
     } else {
-        if (!activateMainMenu()) {
+        if (!enterMainMenu()) {
             exitApp();
             return 0;
         }
@@ -522,9 +535,12 @@ int main(int argc, char **argv) {
 
 #ifdef __EMSCRIPTEN__
     emscripten_set_main_loop(mainLoop, 0, 1);
+#elif defined(__PLAYDATE__)
+    Playdate::appRunning = true;
+    return 0;
 #else
-    while (1)
-        mainLoop();
+while (1)
+    mainLoop();
 #endif
     exitApp();
     return 0;

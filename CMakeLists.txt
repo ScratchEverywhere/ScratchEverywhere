@@ -485,7 +485,7 @@ if(SE_JS_EXTENSIONS)
     list(APPEND GFXFILES ${SE_JS_GFXFILES})
 endif()
 
-if(NINTENDO_3DS OR NINTENDO_GAMECUBE OR PSP OR XBOX OR (SE_PLATFORM STREQUAL "xbox"))
+if(NINTENDO_3DS OR NINTENDO_GAMECUBE OR PSP OR XBOX OR (SE_PLATFORM MATCHES "^(xbox|playdate)$"))
     list(FILTER GFXFILES EXCLUDE REGEX ".*/gfx/menu/RedditSansFudge-(Bold|Regular)(-small)?\\.ttf$")
 elseif(NINTENDO_DS)
     list(FILTER GFXFILES EXCLUDE REGEX ".*/gfx/menu/RedditSans.*")

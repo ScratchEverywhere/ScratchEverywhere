@@ -220,3 +220,10 @@ int _gettimeofday(struct timeval *tv, void *tz) {
     }
     return 0;
 }
+
+struct utimbuf;
+int utime(const char *path, const struct utimbuf *times) {
+    (void)path;
+    (void)times;
+    return 0;
+}

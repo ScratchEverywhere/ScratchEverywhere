@@ -64,11 +64,12 @@ version=${SE_APP_VERSION}
 		string(REPLACE "SECTIONS\n{" "SECTIONS\n{\n\tPROVIDE(__exidx_start = 0);\n\tPROVIDE(__exidx_end = 0);" _pd_ld "${_pd_ld}")
 		file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/playdate_link_map.ld" "${_pd_ld}")
 
-		target_compile_options(scratch-everywhere PRIVATE -Os -Wdouble-promotion)
+		target_compile_options(scratch-everywhere PRIVATE -Os)
 		target_link_options(scratch-everywhere PRIVATE
 												-nostartfiles
 												"-T${CMAKE_CURRENT_BINARY_DIR}/playdate_link_map.ld"
 												"-Wl,--gc-sections,--no-warn-mismatch,--emit-relocs,--no-warn-rwx-segments"
+												"-Wl,--wrap=malloc,--wrap=free,--wrap=realloc,--wrap=calloc,--wrap=_malloc_r,--wrap=_free_r,--wrap=_realloc_r,--wrap=_calloc_r"
 												--entry eventHandlerShim)
 		set_target_properties(scratch-everywhere PROPERTIES OUTPUT_NAME "${SE_OUTPUT_NAME}.elf" SUFFIX "")
 		add_custom_command(TARGET scratch-everywhere POST_BUILD
@@ -87,9 +88,31 @@ version=${SE_APP_VERSION}
 												RUNTIME_OUTPUT_DIRECTORY "${SE_PDX_DIR}")
 	endif()
 
+	set(SE_PDX_ASSETS "${CMAKE_CURRENT_BINARY_DIR}/pdx/romfs")
+	file(REMOVE_RECURSE "${SE_PDX_ASSETS}")
+	list(FILTER GFXFILES EXCLUDE REGEX ".*/gfx/(ingame/scratch\\.sf2|menu/mm_splash\\.ogg)$")
+	foreach(file IN LISTS GFXFILES)
+		file(RELATIVE_PATH _rel "${CMAKE_CURRENT_SOURCE_DIR}/gfx" "${file}")
+		configure_file("${file}" "${SE_PDX_ASSETS}/gfx/${_rel}" COPYONLY)
+	endforeach()
+	if(SE_MENU)
+		configure_file("${CMAKE_CURRENT_SOURCE_DIR}/gfx/menu/RedditSansFudge-Bold-small.ttf" "${SE_PDX_ASSETS}/gfx/menu/RedditSansFudge-Bold.ttf" COPYONLY)
+		configure_file("${CMAKE_CURRENT_SOURCE_DIR}/gfx/menu/RedditSansFudge-Regular-small.ttf" "${SE_PDX_ASSETS}/gfx/menu/RedditSansFudge-Regular.ttf" COPYONLY)
+	endif()
+	foreach(_project project.sb3 project.sb3.json)
+		if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/romfs/${_project}")
+			configure_file("${CMAKE_CURRENT_SOURCE_DIR}/romfs/${_project}" "${SE_PDX_ASSETS}/${_project}" COPYONLY)
+		endif()
+	endforeach()
+	if(IS_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/romfs/project")
+		file(COPY "${CMAKE_CURRENT_SOURCE_DIR}/romfs/project" DESTINATION "${SE_PDX_ASSETS}")
+	endif()
+
 	set(SE_PDX_OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${SE_OUTPUT_NAME}.pdx")
 	add_custom_target(scratch-everywhere-pdx ALL
 								COMMAND "${PLAYDATE_SDK_PATH}/bin/pdc" -sdkpath "${PLAYDATE_SDK_PATH}" "${SE_PDX_DIR}" "${SE_PDX_OUTPUT}"
+								COMMAND ${CMAKE_COMMAND} -E rm -rf "${SE_PDX_OUTPUT}/romfs"
+								COMMAND ${CMAKE_COMMAND} -E copy_directory "${SE_PDX_ASSETS}" "${SE_PDX_OUTPUT}/romfs"
 								DEPENDS scratch-everywhere
 								COMMENT "Packaging ${SE_OUTPUT_NAME}.pdx")
 endmacro()
