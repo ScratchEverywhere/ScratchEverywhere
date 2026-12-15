@@ -152,6 +152,15 @@ int _fstat(int fd, struct stat *st) {
     return 0;
 }
 
+static long days_from_civil(long y, unsigned m, unsigned d) {
+    y -= m <= 2;
+    const long era = (y >= 0 ? y : y - 399) / 400;
+    const unsigned yoe = (unsigned)(y - era * 400);
+    const unsigned doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    const unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return era * 146097 + (long)doe - 719468;
+}
+
 int _stat(const char *path, struct stat *st) {
     FileStat fs;
     if (se_pd->file->stat(path, &fs) != 0) {
@@ -160,6 +169,7 @@ int _stat(const char *path, struct stat *st) {
     }
     memset(st, 0, sizeof(*st));
     st->st_mode = fs.isdir ? (S_IFDIR | 0755) : (S_IFREG | 0644);
+    st->st_mtime = days_from_civil(fs.m_year, fs.m_month, fs.m_day) * 86400L + fs.m_hour * 3600L + fs.m_minute * 60L + fs.m_second;
     st->st_size = fs.size;
     st->st_nlink = 1;
     st->st_blksize = 512;

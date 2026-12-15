@@ -7,6 +7,7 @@
 #include "translation.hpp"
 #include <algorithm>
 #include <atomic>
+#include <bytecode_cache.hpp>
 #include <cctype>
 #include <cstring>
 #include <ctime>
@@ -219,11 +220,18 @@ int Unzip::openFile(std::istream *&file, ProjectFormat format) {
     }
     Scratch::projectType = ProjectType::UNZIPPED;
     Log::log("Unpacked project in SD card");
-    // check if Unpacked Project
-    file = new std::ifstream(filePath + "/project.json", std::ios::binary | std::ios::ate);
+    // check if Unpacked Project.
+    const std::string jsonFile = filePath + "/project.json";
+    const std::string cacheFile = filePath + "/bytecode.cache";
+    bool preferCache = false;
+    if (BytecodeCache::isCompleteCacheFile(cacheFile)) {
+        struct stat cacheStat, jsonStat;
+        if (stat(cacheFile.c_str(), &cacheStat) == 0) preferCache = stat(jsonFile.c_str(), &jsonStat) != 0 || cacheStat.st_mtime >= jsonStat.st_mtime;
+    }
+    file = new std::ifstream(preferCache ? cacheFile : jsonFile, std::ios::binary | std::ios::ate);
     if (file == nullptr || !(*file)) {
         delete file;
-        file = new std::ifstream(filePath + "/bytecode.cache", std::ios::binary | std::ios::ate);
+        file = new std::ifstream(preferCache ? jsonFile : cacheFile, std::ios::binary | std::ios::ate);
     }
     if (file == nullptr || !(*file)) {
         Log::logCritical("Couldnt open unpacked Scratch project: " + filePath, true);
@@ -371,6 +379,7 @@ Unzip::LoadStep Unzip::stepStagedLoad() {
     case LoadStage::Open:
         openScratchProject(nullptr);
         if (projectOpened != 1) return LoadStep::Failed;
+        Log::log("Project opened after " + std::to_string(static_cast<int>(stagedLoadTimer.getTimeMs())) + " ms");
         setLoadingState(TranslationManager::getTranslation("ui.loading.images"));
         loadStage = LoadStage::Images;
         return LoadStep::Working;
@@ -380,6 +389,7 @@ Unzip::LoadStep Unzip::stepStagedLoad() {
             Scratch::loadCurrentCostumeImage(Scratch::sprites[nextImageSprite++]);
             if (budget.hasElapsed(StepBudgetMs)) return LoadStep::Working;
         }
+        Log::log("Images loaded after " + std::to_string(static_cast<int>(stagedLoadTimer.getTimeMs())) + " ms");
         loadStage = LoadStage::Finish;
         return LoadStep::Working;
     }
