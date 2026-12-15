@@ -356,7 +356,10 @@ size_t nextImageSprite = 0;
 constexpr int StepBudgetMs = 1500;
 } // namespace
 
+static Timer stagedLoadTimer;
+
 void Unzip::beginStagedLoad() {
+    stagedLoadTimer.start();
     Unzip::threadFinished = false;
     Unzip::projectOpened = 0;
     loadStage = LoadStage::Open;
@@ -383,6 +386,7 @@ Unzip::LoadStep Unzip::stepStagedLoad() {
     case LoadStage::Finish:
         MenuManager::changeMenu(MenuId::Ingame);
         UI::Theme::loadIngameFonts();
+        Log::log("Project loaded in " + std::to_string(static_cast<int>(stagedLoadTimer.getTimeMs())) + " ms");
         return LoadStep::Done;
     }
     return LoadStep::Failed;

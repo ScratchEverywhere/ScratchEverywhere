@@ -22,6 +22,35 @@ class SE_EXPORT Image_Playdate : public Image {
     nonstd::expected<void, std::string> refreshTexture() override;
 
   private:
+    struct VariantKey {
+        bool flip = false;
+        int rotation = 0; // whole degrees
+        int width = 0, height = 0;
+        int baseWidth = 0; // width of the shrunk bitmap it was made from (0 = the original)
+        bool operator==(const VariantKey &o) const { return flip == o.flip && rotation == o.rotation && width == o.width && height == o.height && baseWidth == o.baseWidth; }
+    };
+    struct Variant {
+        bool used = false;
+        VariantKey key;
+        LCDBitmap *bitmap = nullptr;
+        int width = 0, height = 0;
+        uint32_t lastUsed = 0;
+    };
+    static constexpr int VariantCount = 3;
+    static constexpr int RecentCount = 4;
+    Variant variants[VariantCount];
+    VariantKey recentKeys[RecentCount];
+    int recentNext = 0;
+    uint32_t variantClock = 0;
+    Variant *variantFor(const VariantKey &key, LCDBitmap *source, float rotationDegrees, float xScale, float yScale);
+    void clearVariants();
+
+    bool loadFromCache(const std::string &name, bool fromProject, ZipArchive *zip, bool halfQuality, float scale);
+    void saveToCache(const std::string &name, float scale);
+    std::string cachePath(const std::string &name, bool halfQuality, float scale) const;
+    bool cacheable = false;
+    bool cacheHalfQuality = false;
+
     LCDBitmap *bitmap = nullptr;
     LCDBitmap *flippedBitmap = nullptr;
 

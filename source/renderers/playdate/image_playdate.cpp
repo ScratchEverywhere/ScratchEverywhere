@@ -2,11 +2,18 @@
 #include "gfx_playdate.hpp"
 #include "nonstd/expected.hpp"
 #include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <cstdio>
+#include <filesystem.hpp>
+#include <os.hpp>
 #include <vector>
 
 Image_Playdate::Image_Playdate(std::string filePath, bool fromScratchProject, bool bitmapHalfQuality, float scale) {
     maxTextureSize = {640, 480};
+
+    if (fromScratchProject && loadFromCache(filePath, true, nullptr, bitmapHalfQuality, scale)) return;
+    const std::string assetName = filePath;
 
     const auto initResult = init(filePath, fromScratchProject, bitmapHalfQuality, scale);
     if (!initResult.has_value()) {
@@ -16,10 +23,14 @@ Image_Playdate::Image_Playdate(std::string filePath, bool fromScratchProject, bo
 
     const auto potentialError = setInitialTexture();
     if (!potentialError.has_value()) error = potentialError.error();
+    else if (fromScratchProject) saveToCache(assetName, scale);
 }
 
 Image_Playdate::Image_Playdate(std::string filePath, ZipArchive *zip, bool bitmapHalfQuality, float scale) {
     maxTextureSize = {640, 480};
+
+    if (loadFromCache(filePath, false, zip, bitmapHalfQuality, scale)) return;
+    const std::string assetName = filePath;
 
     const auto initResult = init(filePath, zip, bitmapHalfQuality, scale);
     if (!initResult.has_value()) {
@@ -29,13 +40,196 @@ Image_Playdate::Image_Playdate(std::string filePath, ZipArchive *zip, bool bitma
 
     const auto potentialError = setInitialTexture();
     if (!potentialError.has_value()) error = potentialError.error();
+    else saveToCache(assetName, scale);
+}
+
+namespace {
+constexpr uint32_t CacheMagic = 0x32494553; // "SEI2"; bump when the dithering or the format changes
+
+struct CacheHeader {
+    uint32_t magic;
+    int32_t width, height, rowBytes;
+    float scale, logicalWidth, logicalHeight, viewX, viewY;
+    uint8_t logicalSizeKnown, isSVG, isOpaque, smooth;
+};
+
+bool isAssetName(const std::string &name) {
+    const size_t dot = name.find('.');
+    if (dot != 32) return false;
+    for (size_t i = 0; i < 32; i++)
+        if (!std::isxdigit(static_cast<unsigned char>(name[i]))) return false;
+    return true;
+}
+} // namespace
+
+std::string Image_Playdate::cachePath(const std::string &name, bool halfQuality, float scale) const {
+    return OS::getScratchFolderLocation() + "cache/images/" + name + (halfQuality ? ".h" : ".f") + std::to_string(static_cast<int>(std::lround(scale * 1000.0f)));
+}
+
+bool Image_Playdate::loadFromCache(const std::string &name, bool fromProject, ZipArchive *zip, bool halfQuality, float scale) {
+    cacheable = isAssetName(name);
+    cacheHalfQuality = halfQuality;
+    if (!cacheable) return false;
+
+    FILE *f = std::fopen(cachePath(name, halfQuality, scale).c_str(), "rb");
+    if (!f) return false;
+
+    const auto *gfx = se_pd->graphics;
+    CacheHeader header;
+    bool ok = std::fread(&header, sizeof(header), 1, f) == 1 && header.magic == CacheMagic && header.width > 0 && header.height > 0 &&
+              header.width <= static_cast<int>(maxTextureSize.first) * 2 && header.height <= static_cast<int>(maxTextureSize.second) * 2;
+    LCDBitmap *loaded = nullptr;
+    if (ok) {
+        loaded = gfx->newBitmap(header.width, header.height, kColorClear);
+        ok = loaded != nullptr;
+    }
+    uint8_t *mask = nullptr, *data = nullptr;
+    if (ok) {
+        int width, height, rowBytes;
+        gfx->getBitmapData(loaded, &width, &height, &rowBytes, &mask, &data);
+        const size_t bytes = static_cast<size_t>(rowBytes) * height;
+        ok = data && mask && rowBytes == header.rowBytes &&
+             std::fread(data, 1, bytes, f) == bytes && std::fread(mask, 1, bytes, f) == bytes;
+    }
+    std::fclose(f);
+    if (!ok) {
+        if (loaded) gfx->freeBitmap(loaded);
+        return false;
+    }
+
+    bitmap = loaded;
+    imgData.width = header.width;
+    imgData.height = header.height;
+    imgData.pitch = header.width * 4;
+    imgData.scale = header.scale;
+    logicalWidth = header.logicalWidth;
+    logicalHeight = header.logicalHeight;
+    logicalSizeKnown = header.logicalSizeKnown != 0;
+    svgViewOffset = {header.viewX, header.viewY};
+    isSVGImage = header.isSVG != 0;
+    isOpaque = header.isOpaque != 0;
+    smoothScaling = header.smooth != 0;
+
+    reloadInfo.path = name;
+    reloadInfo.zip = zip;
+    reloadInfo.useZip = zip != nullptr || !fromProject;
+    reloadInfo.fromProject = fromProject;
+    reloadInfo.halfQuality = halfQuality;
+    reloadInfo.valid = true;
+
+    if (!isOpaque) {
+        int width, height, rowBytes;
+        gfx->getBitmapData(bitmap, &width, &height, &rowBytes, &mask, &data);
+        alpha8.resize(static_cast<size_t>(width) * height);
+        for (int y = 0; y < height; y++) {
+            const uint8_t *maskRow = mask + static_cast<size_t>(y) * rowBytes;
+            uint8_t *out = alpha8.data() + static_cast<size_t>(y) * width;
+            for (int x = 0; x < width; x++)
+                out[x] = (maskRow[x >> 3] & (0x80 >> (x & 7))) ? 255 : 0;
+        }
+    }
+    return true;
+}
+
+void Image_Playdate::saveToCache(const std::string &name, float scale) {
+    if (!cacheable || !bitmap) return;
+
+    static bool directoryMade = false;
+    if (!directoryMade) {
+        FileSystem::createDirectory(OS::getScratchFolderLocation() + "cache/images/");
+        directoryMade = true;
+    }
+
+    int width, height, rowBytes;
+    uint8_t *mask, *data;
+    se_pd->graphics->getBitmapData(bitmap, &width, &height, &rowBytes, &mask, &data);
+    if (!data || !mask) return;
+
+    CacheHeader header = {};
+    header.magic = CacheMagic;
+    header.width = width;
+    header.height = height;
+    header.rowBytes = rowBytes;
+    header.scale = imgData.scale;
+    header.logicalWidth = logicalWidth;
+    header.logicalHeight = logicalHeight;
+    header.viewX = svgViewOffset.first;
+    header.viewY = svgViewOffset.second;
+    header.logicalSizeKnown = logicalSizeKnown;
+    header.isSVG = isSVGImage;
+    header.isOpaque = isOpaque;
+    header.smooth = smoothScaling;
+
+    const std::string path = cachePath(name, cacheHalfQuality, scale);
+    const std::string partial = path + ".tmp";
+    FILE *f = std::fopen(partial.c_str(), "wb");
+    if (!f) return;
+    const size_t bytes = static_cast<size_t>(rowBytes) * height;
+    const bool ok = std::fwrite(&header, sizeof(header), 1, f) == 1 && std::fwrite(data, 1, bytes, f) == bytes && std::fwrite(mask, 1, bytes, f) == bytes;
+    std::fclose(f);
+    if (ok) FileSystem::renameFile(partial, path);
+    else FileSystem::removeFile(partial);
 }
 
 Image_Playdate::~Image_Playdate() {
     freeBitmaps();
 }
 
+void Image_Playdate::clearVariants() {
+    for (Variant &variant : variants) {
+        if (variant.bitmap) se_pd->graphics->freeBitmap(variant.bitmap);
+        variant = Variant();
+    }
+    for (VariantKey &key : recentKeys)
+        key = VariantKey();
+}
+
+Image_Playdate::Variant *Image_Playdate::variantFor(const VariantKey &key, LCDBitmap *source, float rotationDegrees, float xScale, float yScale) {
+    for (Variant &variant : variants) {
+        if (variant.used && variant.key == key) {
+            variant.lastUsed = ++variantClock;
+            return &variant;
+        }
+    }
+
+    bool seen = false;
+    for (const VariantKey &recent : recentKeys)
+        if (recent == key) seen = true;
+    if (!seen) {
+        recentKeys[recentNext++ % RecentCount] = key;
+        return nullptr;
+    }
+    if (key.width * key.height > 256 * 256) return nullptr;
+
+    const auto *gfx = se_pd->graphics;
+    int allocated = 0;
+    LCDBitmap *made = gfx->rotatedBitmap(source, rotationDegrees, xScale, yScale, &allocated);
+    if (!made) return nullptr;
+
+    Variant *slot = nullptr;
+    for (Variant &variant : variants)
+        if (!variant.used) slot = &variant;
+    if (!slot) {
+        slot = &variants[0];
+        for (Variant &variant : variants)
+            if (variant.lastUsed < slot->lastUsed) slot = &variant;
+        if (slot->bitmap) gfx->freeBitmap(slot->bitmap);
+    }
+
+    int width, height, rowBytes;
+    uint8_t *mask, *data;
+    gfx->getBitmapData(made, &width, &height, &rowBytes, &mask, &data);
+    slot->used = true;
+    slot->key = key;
+    slot->bitmap = made;
+    slot->width = width;
+    slot->height = height;
+    slot->lastUsed = ++variantClock;
+    return slot;
+}
+
 void Image_Playdate::freeBitmaps() {
+    clearVariants();
     if (bitmap) se_pd->graphics->freeBitmap(bitmap);
     if (flippedBitmap) se_pd->graphics->freeBitmap(flippedBitmap);
     if (shrunk) se_pd->graphics->freeBitmap(shrunk);
@@ -156,6 +350,7 @@ LCDBitmap *Image_Playdate::getShrunk(int width, int height) {
     }
     flush();
 
+    clearVariants();
     if (shrunk) gfx->freeBitmap(shrunk);
     if (shrunkFlipped) {
         gfx->freeBitmap(shrunkFlipped);
@@ -189,8 +384,17 @@ void Image_Playdate::render(ImageRenderParams &params) {
     const float drawHeight = imgData.height / imgData.scale * params.scale * params.stretchY;
     if (drawWidth < 0.5f || drawHeight < 0.5f) return;
 
+    const bool rotated = std::abs(params.rotation) > 0.0005f;
+
     float left = params.centered ? params.x - drawWidth / 2.0f : params.x;
     float top = params.centered ? params.y - drawHeight / 2.0f : params.y;
+
+    {
+        const float centerX = left + drawWidth / 2.0f, centerY = top + drawHeight / 2.0f;
+        const float reachX = rotated ? (drawWidth + drawHeight) * 0.5f : drawWidth * 0.5f;
+        const float reachY = rotated ? (drawWidth + drawHeight) * 0.5f : drawHeight * 0.5f;
+        if (centerX + reachX < 0.0f || centerX - reachX > Playdate::ScreenWidth || centerY + reachY < 0.0f || centerY - reachY > Playdate::ScreenHeight) return;
+    }
 
     float xScale = drawWidth / imgData.width;
     float yScale = drawHeight / imgData.height;
@@ -223,16 +427,32 @@ void Image_Playdate::render(ImageRenderParams &params) {
     else if (params.brightness <= -100) previousMode = gfx->setDrawMode(kDrawModeFillBlack);
 
     LCDBitmap *source = params.flip ? (baseFlipped ? baseFlipped : (base == bitmap ? getFlipped() : base)) : base;
-    const bool rotated = std::abs(params.rotation) > 0.0005f;
-    if (rotated) {
-        const float centerX = xScale == 1.0f ? left + (base == bitmap ? imgData.width : shrunkWidth) / 2.0f : left + drawWidth / 2.0f;
-        const float centerY = yScale == 1.0f ? top + (base == bitmap ? imgData.height : shrunkHeight) / 2.0f : top + drawHeight / 2.0f;
-        gfx->drawRotatedBitmap(source, static_cast<int>(std::lround(centerX)), static_cast<int>(std::lround(centerY)),
-                               params.rotation * 180.0f / 3.14159265358979f, 0.5f, 0.5f, xScale, yScale);
-    } else if (std::abs(xScale - 1.0f) < 0.002f && std::abs(yScale - 1.0f) < 0.002f) {
+    const int baseWidth = base == bitmap ? imgData.width : shrunkWidth;
+    const int baseHeight = base == bitmap ? imgData.height : shrunkHeight;
+
+    if (!rotated && xScale == 1.0f && yScale == 1.0f) {
         gfx->drawBitmap(source, static_cast<int>(std::lround(left)), static_cast<int>(std::lround(top)), kBitmapUnflipped);
     } else {
-        gfx->drawScaledBitmap(source, static_cast<int>(std::lround(left)), static_cast<int>(std::lround(top)), xScale, yScale);
+        const float centerX = xScale == 1.0f ? left + baseWidth / 2.0f : left + drawWidth / 2.0f;
+        const float centerY = yScale == 1.0f ? top + baseHeight / 2.0f : top + drawHeight / 2.0f;
+        const float degrees = std::round(params.rotation * 180.0f / 3.14159265358979f);
+
+        VariantKey key;
+        key.flip = params.flip;
+        key.rotation = rotated ? static_cast<int>(degrees) : 0;
+        key.width = static_cast<int>(std::lround(drawWidth));
+        key.height = static_cast<int>(std::lround(drawHeight));
+        key.baseWidth = base == bitmap ? 0 : shrunkWidth;
+
+        if (const Variant *variant = variantFor(key, source, rotated ? degrees : 0.0f, xScale, yScale)) {
+            gfx->drawBitmap(variant->bitmap, static_cast<int>(std::lround(centerX - variant->width / 2.0f)),
+                            static_cast<int>(std::lround(centerY - variant->height / 2.0f)), kBitmapUnflipped);
+        } else if (rotated) {
+            gfx->drawRotatedBitmap(source, static_cast<int>(std::lround(centerX)), static_cast<int>(std::lround(centerY)),
+                                   params.rotation * 180.0f / 3.14159265358979f, 0.5f, 0.5f, xScale, yScale);
+        } else {
+            gfx->drawScaledBitmap(source, static_cast<int>(std::lround(left)), static_cast<int>(std::lround(top)), xScale, yScale);
+        }
     }
 
     if (params.brightness >= 100 || params.brightness <= -100) gfx->setDrawMode(previousMode);
@@ -256,5 +476,8 @@ size_t Image_Playdate::gpuBytes() const {
     const size_t rowBytes = (static_cast<size_t>(imgData.width) + 7) / 8;
     const size_t one = rowBytes * imgData.height * 2;
     const size_t small = ((static_cast<size_t>(shrunkWidth) + 7) / 8) * shrunkHeight * 2;
-    return (bitmap ? one : 0) + (flippedBitmap ? one : 0) + (shrunk ? small : 0) + (shrunkFlipped ? small : 0);
+    size_t variantBytes = 0;
+    for (const Variant &variant : variants)
+        if (variant.used) variantBytes += ((static_cast<size_t>(variant.width) + 7) / 8) * variant.height * 2;
+    return (bitmap ? one : 0) + (flippedBitmap ? one : 0) + (shrunk ? small : 0) + (shrunkFlipped ? small : 0) + variantBytes;
 }
