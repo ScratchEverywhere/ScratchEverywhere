@@ -57,7 +57,12 @@ author=${SE_APP_AUTHOR}
 description=${SE_APP_DESCRIPTION}
 bundleID=io.github.scratcheverywhere.playdate
 version=${SE_APP_VERSION}
+imagePath=launcher
 ")
+
+	foreach(_launcher_image icon.png card.png launchImage.png)
+		configure_file("${CMAKE_CURRENT_SOURCE_DIR}/gfx/playdate/launcher/${_launcher_image}" "${SE_PDX_DIR}/launcher/${_launcher_image}" COPYONLY)
+	endforeach()
 
 	configure_file("${CMAKE_CURRENT_SOURCE_DIR}/source/platforms/playdate/main.lua" "${SE_PDX_DIR}/main.lua" COPYONLY)
 
