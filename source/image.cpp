@@ -1012,7 +1012,7 @@ nonstd::expected<void, std::string> Image::init(std::string filePath, bool fromS
     if (!imgData.pixels) return nonstd::make_unexpected("Failed to load image: " + filePath);
     setOpaque();
 #if !defined(__NDS__) && !defined(__XBOX__) && !defined(__XBOX360__) && !defined(__PLAYDATE__)
-    if (Render::currentRenderer != Renderers::Metal && Render::currentRenderer != Renderers::GDI && Render::currentRenderer != Renderers::Flatland) {
+    if (Scratch::textureQuality < 2 && Render::currentRenderer != Renderers::Metal && Render::currentRenderer != Renderers::GDI && Render::currentRenderer != Renderers::Flatland) {
         if (isOpaque) {
             if (!rgba8Torgba565()) {
                 return nonstd::make_unexpected("No memory to convert RGBA8 to RGBA565");
@@ -1112,7 +1112,7 @@ nonstd::expected<void, std::string> Image::init(std::string filePath, ZipArchive
     if (!imgData.pixels) return nonstd::make_unexpected("Failed to load image from zip: " + filePath);
     setOpaque();
 #if !defined(__NDS__) && !defined(__XBOX__) && !defined(__XBOX360__) && !defined(__PLAYDATE__)
-    if (Render::currentRenderer != Renderers::Metal && Render::currentRenderer != Renderers::GDI && Render::currentRenderer != Renderers::Flatland) {
+    if (Scratch::textureQuality < 2 && Render::currentRenderer != Renderers::Metal && Render::currentRenderer != Renderers::GDI && Render::currentRenderer != Renderers::Flatland) {
         if (isOpaque) {
             if (!rgba8Torgba565()) {
                 return nonstd::make_unexpected("No memory to convert RGBA8 to RGBA565");

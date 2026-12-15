@@ -131,6 +131,7 @@ class SE_EXPORT Scratch {
     static int FPS;
     static int cloneCount;
     static int maxClones;
+    static uint8_t textureQuality; // 0 = low, 1 = med, 2 = high
     static bool turbo;
     static bool interpolation;
     static bool fencing;
@@ -142,13 +143,7 @@ class SE_EXPORT Scratch {
     static bool forceRedraw;
     static bool warpTimer;
     static bool highQualitySvgs;
-
-#if defined(__NDS__) || defined(GAMECUBE) || defined(__PSP__) || defined(__PLAYDATE__) || defined(__3DS__)
-    constexpr static bool bitmapHalfQuality = true;
-#else
-    constexpr static bool bitmapHalfQuality = false;
-#endif
-
+    static bool bitmapHalfQuality;
     static bool debugVars;
     static bool sb3InRam;
     static bool useBytecode;

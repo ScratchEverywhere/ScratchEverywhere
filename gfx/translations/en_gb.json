@@ -88,6 +88,7 @@
   "ui.settings.ditherLevel.normal": "Normal",
   "ui.settings.ditherLevel.lighter": "Lighter",
   "ui.settings.ditherLevel.lightest": "Lightest",
+  "ui.settings.textureQuality": "Image Quality",
   "ui.settings.music": "Menu Music",
   "ui.settings.seasonal": "Seasonal Features",
   "ui.settings.cache": "Clear Cache",

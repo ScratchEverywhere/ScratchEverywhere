@@ -91,6 +91,7 @@ int Scratch::projectHeight = 360;
 int Scratch::cloneCount;
 int Scratch::maxClones = 300;
 int Scratch::FPS = 30;
+uint8_t Scratch::textureQuality = 2;
 bool Scratch::turbo = false;
 bool Scratch::interpolation = false;
 bool Scratch::hqpen = false;
@@ -103,6 +104,7 @@ bool Scratch::accurateCollision = true;
 bool Scratch::debugVars = false;
 bool Scratch::sb3InRam = true;
 bool Scratch::warpTimer = true;
+bool Scratch::bitmapHalfQuality = true;
 #if defined(__NDS__) || defined(GAMECUBE) || defined(__PSP__)
 bool Scratch::useBytecode = false;
 #else
@@ -420,6 +422,8 @@ void Scratch::cleanupScratchProject() {
     warpTimer = true;
     bytecodeCacheTooNew = false;
     projectType = ProjectType::UNEMBEDDED;
+    textureQuality = 2;
+    Scratch::bitmapHalfQuality = false;
     Render::renderMode = Render::TOP_SCREEN_ONLY;
     Unzip::UnpackedInSD = false;
     Unzip::filePath.clear();
