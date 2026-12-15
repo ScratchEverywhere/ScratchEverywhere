@@ -1,6 +1,7 @@
 #include "pd_api.h"
 #include <errno.h>
 #include <fcntl.h>
+#include <stddef.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/time.h>
@@ -227,6 +228,25 @@ int _gettimeofday(struct timeval *tv, void *tz) {
         unsigned int ms = 0;
         tv->tv_sec = se_pd->system->getSecondsSinceEpoch(&ms);
         tv->tv_usec = (long)ms * 1000;
+    }
+    return 0;
+}
+
+int _getentropy(void *buf, size_t len) {
+    static unsigned long long counter = 0;
+    unsigned int ms = 0;
+    const unsigned int seconds = se_pd->system->getSecondsSinceEpoch(&ms);
+    unsigned long long state = ((unsigned long long)seconds << 32) ^ ((unsigned long long)ms << 12) ^ se_pd->system->getCurrentTimeMilliseconds() ^ (counter += 0x9E3779B97F4A7C15ULL);
+    unsigned char *out = (unsigned char *)buf;
+    for (size_t i = 0; i < len; i++) {
+        if ((i & 7) == 0) {
+            state += 0x9E3779B97F4A7C15ULL;
+            unsigned long long z = state;
+            z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
+            z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
+            state = z ^ (z >> 31);
+        }
+        out[i] = (unsigned char)(state >> ((i & 7) * 8));
     }
     return 0;
 }
