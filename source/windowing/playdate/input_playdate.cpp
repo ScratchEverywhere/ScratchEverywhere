@@ -4,12 +4,31 @@
 #include <gamepad_config.hpp>
 #include <input.hpp>
 #include <log.hpp>
+#include <menuManager.hpp>
 #include <playdate.hpp>
 #include <renderer.hpp>
 #include <string>
 #include <vector>
 
 namespace {
+PDMenuItem *pauseMenuItem = nullptr;
+bool pauseRequested = false;
+
+void onPauseSelected(void *) {
+    pauseRequested = true;
+}
+
+void syncPauseMenuItem() {
+    const bool wanted = MenuManager::currentMenu == MenuId::Ingame;
+    if (wanted && !pauseMenuItem) {
+        pauseMenuItem = se_pd->system->addMenuItem("Pause", onPauseSelected, nullptr);
+    } else if (!wanted && pauseMenuItem) {
+        se_pd->system->removeMenuItem(pauseMenuItem);
+        pauseMenuItem = nullptr;
+        pauseRequested = false;
+    }
+}
+
 bool keyboardOpen = false;
 int keyboardLeft = Playdate::ScreenWidth;
 std::string keyboardHint;
@@ -35,6 +54,12 @@ int onKeyboardClosed(lua_State *) {
     return 0;
 }
 } // namespace
+
+bool Playdate::consumePauseRequest() {
+    const bool requested = pauseRequested;
+    pauseRequested = false;
+    return requested;
+}
 
 void Playdate::registerLua() {
     const char *err = nullptr;
@@ -164,6 +189,8 @@ void InputDevice_Playdate::getInput() {
     Input::inputKeys.clear();
     Input::mousePointer.isPressed = false;
     Input::mousePointer.isMoving = false;
+
+    syncPauseMenuItem();
 
     if (keyboardOpen) return;
 

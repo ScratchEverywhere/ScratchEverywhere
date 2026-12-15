@@ -15,4 +15,6 @@ extern bool displayDirty;
 void registerLua();
 
 void drawKeyboardOverlay();
+
+bool consumePauseRequest();
 } // namespace Playdate

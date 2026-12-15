@@ -23,6 +23,9 @@
 #include <overlay.hpp>
 #include <renderer.hpp>
 #include <speech_manager.hpp>
+#ifdef __PLAYDATE__
+#include <playdate.hpp>
+#endif
 #include <touch_controls.hpp>
 #include <utility>
 
@@ -285,6 +288,9 @@ std::pair<bool, bool> Scratch::stepScratchProject(ScriptThread &monitorDisplayTh
 #endif
         pauseRequested = pauseRequested || (browserProject && Input::keyHeldDuration["escape"] == 1);
         pauseRequested = pauseRequested || TouchControls::consumePauseRequest();
+#ifdef __PLAYDATE__
+        pauseRequested = pauseRequested || Playdate::consumePauseRequest();
+#endif
         if (pauseRequested) {
             MenuManager::changeMenu(MenuId::PauseMenu);
             UI::Theme::loadMenuFonts();
