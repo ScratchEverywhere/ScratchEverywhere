@@ -15,7 +15,7 @@
 using BytecodeIndex = uint32_t;
 inline constexpr BytecodeIndex invalidBytecodeIndex = std::numeric_limits<BytecodeIndex>::max();
 
-inline constexpr uint16_t bytecodeCacheVersion = 12;
+inline constexpr uint16_t bytecodeCacheVersion = 13;
 
 inline constexpr std::size_t MAX_CALL_DEPTH = 10000;
 inline constexpr unsigned int BYTECODE_MAX_LIST_ITEMS = 200000;
@@ -344,6 +344,10 @@ class SharedVector {
     void reserve(size_t count) { mutableData().reserve(count); }
     void push_back(const T &value) { mutableData().push_back(value); }
     void push_back(T &&value) { mutableData().push_back(std::move(value)); }
+    void clear() {
+        if (data_.use_count() > 1) data_ = std::make_shared<std::vector<T>>();
+        else data_->clear();
+    }
     size_t capacity() const { return data_->capacity(); }
     const void *storage() const { return data_.get(); }
 

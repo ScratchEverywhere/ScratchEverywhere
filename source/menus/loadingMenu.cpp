@@ -79,7 +79,7 @@ void LoadingMenu::build(UI::Builder &b) {
                       .text = Unzip::getLoadingState(),
                       .fontId = 0,
                       .scale = 1.0f,
-                      .color = {255, 255, 255, 255},
+                      .color = UI::Theme::palette.text,
                       .hAlign = UI::Align::Center,
                   });
               });

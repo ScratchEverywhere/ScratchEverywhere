@@ -239,11 +239,8 @@ void Renderer_GDI::penDotAccurate(Sprite *sprite) {
 }
 
 void Renderer_GDI::penStamp(Sprite *sprite) {
-    Image *image = sprite->currentCostumeImage;
+    Image_GDI *image = static_cast<Image_GDI *>(sprite->currentCostumeImage);
     if (!image) return;
-    int rW = this->getWidth();
-    int rH = this->getHeight();
-    Image_GDI *image;
     bool isSVG;
     ImageRenderParams params;
 

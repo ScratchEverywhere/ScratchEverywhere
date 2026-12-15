@@ -322,6 +322,28 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
                 storeW(result, lir::R0);
             };
 
+            if (const int side = textConstantSide(kind, depth); side >= 0) {
+                std::vector<lir::Jump *> general, notEqual;
+                emitTextConstantCompare(depth, side, general, notEqual);
+                lir::Label *at = lir::emitLabel(c_);
+                for (lir::Jump *jump : notEqual)
+                    lir::setLabel(jump, at);
+                lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::IMM, 0);
+                storeW(result, lir::R0);
+                lir::Label *compared = lir::emitLabel(c_);
+                addCold([this, general, compared, emitHelper]() {
+                    lir::Label *here = lir::emitLabel(c_);
+                    for (lir::Jump *jump : general)
+                        lir::setLabel(jump, here);
+                    emitHelper();
+                    lir::setLabel(lir::emitJump(c_, lir::JUMP), compared);
+                });
+                state_.values.pop_back();
+                state_.values.pop_back();
+                state_.booleans++;
+                maxBooleans_ = std::max(maxBooleans_, state_.booleans);
+                return;
+            }
             if (const Value *constant = kind == BytecodeCompareKind::Equals ? itemStringConstant(state_.values[depth - 2], state_.values[depth - 1]) : nullptr) {
                 std::vector<lir::Jump *> general, isTrue, isFalse;
                 emitItemStringChecks(state_.values[depth - 2], depth - 2, *constant, [&](lir::Jump *jump, bool equal) { (equal ? isTrue : isFalse).push_back(jump); }, general);
@@ -354,39 +376,54 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
             const bool aItem = state_.values[depth - 2].kind == ValueEntry::ListItem, bItem = state_.values[depth - 1].kind == ValueEntry::ListItem;
             const bool equals = kind == BytecodeCompareKind::Equals;
             Shortcuts shortcuts;
+            int retryItem = -1;
             bool inlinable;
             if (aItem && bItem) {
                 inlinable = false;
-            } else if (aItem) {
+            } else if (aItem || bItem) {
+                const int item = aItem ? 0 : 1;
                 ItemShortcut shortcut;
-                const bool fast = equals && itemShortcutFor(pc, state_.values[depth - 1], true, 1, shortcut);
-                inlinable = guardPlainNumber(state_.values[depth - 1], depth - 1, notPlain) && guardPlainNumber(state_.values[depth - 2], depth - 2, notPlain, fast ? &shortcut : nullptr);
+                const bool fast = equals && itemShortcutFor(pc, state_.values[depth - 1 - item], item == 0, 1 - item, shortcut);
+                shortcut.retry = itemRetryOk();
+                shortcut.booleanRetry = equals;
+                if (!fast) shortcut.equality = false;
+                retryItem = item;
+                inlinable = guardPlainNumber(state_.values[depth - 1 - item], depth - 1 - item, notPlain) && guardPlainNumber(state_.values[depth - 2 + item], depth - 2 + item, notPlain, fast || shortcut.retry ? &shortcut : nullptr);
                 if (shortcut.active()) shortcuts.push_back(std::move(shortcut));
             } else {
                 inlinable = true;
                 for (int side = 0; side < 2 && inlinable; side++) {
                     ItemShortcut shortcut;
-                    const bool fast = equals && !bItem && varShortcutFor(pc, depth, side, shortcut);
-                    inlinable = guardPlainNumber(state_.values[depth - 2 + side], depth - 2 + side, notPlain, fast ? &shortcut : nullptr);
+                    const bool fast = (equals && varShortcutFor(pc, depth, side, shortcut)) || tempShortcutFor(depth, side, kind, shortcut);
+                    inlinable = guardPlainNumber(state_.values[depth - 2 + side], depth - 2 + side, notPlain, fast ? &shortcut : nullptr, numericConstantEntry(state_.values[depth - 1 - side]));
                     if (shortcut.active()) shortcuts.push_back(std::move(shortcut));
                 }
             }
             if (!inlinable) {
                 for (ItemShortcut &shortcut : shortcuts) {
                     if (shortcut.jump != nullptr) notPlain.push_back(shortcut.jump);
-                    for (auto *list : {&shortcut.empty, &shortcut.shadow, &shortcut.constantKind})
+                    for (auto *list : {&shortcut.empty, &shortcut.shadow, &shortcut.constantKind, &shortcut.temp})
                         notPlain.insert(notPlain.end(), list->begin(), list->end());
                 }
                 shortcuts.clear();
             }
             if (inlinable) {
+                bool retries = false;
+                for (const ItemShortcut &shortcut : shortcuts)
+                    retries = retries || (shortcut.retry && shortcut.jump != nullptr) || !shortcut.temp.empty();
+                lir::Label *top = retries ? lir::emitLabel(c_) : nullptr;
                 emitCompareValue(kind, valueSlot(depth - 2), valueSlot(depth - 1));
                 lir::Label *compared = lir::emitLabel(c_);
                 const Operand operands[2] = {{false, valueSlot(depth - 2), 0}, {false, valueSlot(depth - 1), 0}};
-                addCold([this, notPlain, compared, emitHelper, shortcuts, result, operands]() {
+                const uint32_t itemSlot = retryItem >= 0 ? valueSlot(depth - 2 + retryItem) : 0;
+                addCold([this, notPlain, compared, emitHelper, shortcuts, result, operands, top, itemSlot, retryItem]() {
                     std::vector<lir::Jump *> toGeneral, isTrue, isFalse;
+                    const std::function<void()> retry = [&]() {
+                        storeF(itemSlot, lir::FR3);
+                        lir::setLabel(lir::emitJump(c_, lir::JUMP), top);
+                    };
                     for (const ItemShortcut &shortcut : shortcuts)
-                        emitShortcutCold(shortcut, operands, [&](lir::Jump *jump, bool equal) { (equal ? isTrue : isFalse).push_back(jump); }, toGeneral);
+                        emitShortcutCold(shortcut, operands, [&](lir::Jump *jump, bool equal) { (equal ? isTrue : isFalse).push_back(jump); }, toGeneral, retryItem >= 0 && top != nullptr ? retry : std::function<void()>{}, top != nullptr ? std::function<void()>([&]() { lir::setLabel(lir::emitJump(c_, lir::JUMP), top); }) : std::function<void()>{});
                     for (int value = 0; value < 2; value++) {
                         std::vector<lir::Jump *> &jumps = value == 1 ? isTrue : isFalse;
                         if (jumps.empty()) continue;
@@ -457,6 +494,7 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
         call.calleeEntry = static_cast<uint32_t>(plan_.entryOf[proc.entryInstruction]);
         call.leanKinds = state_.strings.empty();
         for (const AbsValue &value : state_.values) {
+            if (value.kind == ValueEntry::Boolean) continue;
             if (value.kind != ValueEntry::Number && value.kind != ValueEntry::Constant && value.kind != ValueEntry::Temp && value.kind != ValueEntry::Argument && value.kind != ValueEntry::VarValue && value.kind != ValueEntry::Opaque && value.kind != ValueEntry::Like) call.leanKinds = false;
         }
         call.proc = &proc;
@@ -470,9 +508,18 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
             if (value.kind == ValueEntry::Opaque || value.kind == ValueEntry::Like || value.kind == ValueEntry::Temp || value.kind == ValueEntry::Argument || value.kind == ValueEntry::VarValue) call.checks.push_back({i, value.constant, static_cast<uint8_t>(value.kind)});
         }
         {
-            static const bool disabled = !nativeFrames || std::getenv("SE_JIT_NOFASTCALL") != nullptr;
+            const bool disabled = !nativeFrames;
             const std::vector<AbsValue> &values = state_.values;
             call.nativeChecks = !disabled && call.leanKinds && call.values <= 40 && call.numbers <= 16 && call.booleans <= 16;
+            if (call.leanKinds && values.size() >= call.argCount) {
+                const EntryDescriptor *callee = call.calleeEntry < code_.entries.size() ? &code_.entries[call.calleeEntry] : nullptr;
+                for (uint32_t j = 0; j < call.argCount; j++) {
+                    const bool booleanArgument = values[values.size() - call.argCount + j].kind == ValueEntry::Boolean;
+                    const bool booleanParameter = callee != nullptr && j < callee->valueKinds.size() && callee->valueKinds[j] == ValueEntry::Boolean;
+                    if (booleanArgument || booleanParameter) call.argBoxed |= 1u << j;
+                }
+                if (call.argBoxed != 0) call.nativeChecks = false;
+            }
             for (const CallCheck &check : call.checks) {
                 if (check.kind == ValueEntry::Argument && check.constant >= Runtime::maxTypedArguments) call.nativeChecks = false;
                 if (check.kind == ValueEntry::VarValue && check.constant >= code_.promoted.size()) call.nativeChecks = false;
@@ -544,7 +591,7 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
         ret.pc = pc;
         ret.isReturn = instr.op == BytecodeOp::Return;
         {
-            static const bool disabled = !nativeFrames || std::getenv("SE_JIT_NOFASTCALL") != nullptr;
+            const bool disabled = !nativeFrames;
             if (ret.isReturn && !state_.values.empty()) {
                 if (state_.values.back().kind == ValueEntry::Number) {
                     ret.resultMode = 1;
@@ -600,8 +647,8 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
             op.itemPosition = depth - 1;
             std::vector<lir::Jump *> notPlain;
             const AbsValue &index = state_.values[depth - 1];
-            static const bool noResolve = std::getenv("SE_JIT_NORESOLVE") != nullptr;
-            if (!noResolve && listItemConsumedByCompare(pc) && Runtime::listLayout().ok && ((index.kind == ValueEntry::VarValue && index.constant < code_.promoted.size()) || index.kind == ValueEntry::Temp)) {
+            const bool argumentIndex = index.kind == ValueEntry::Argument && index.constant < Runtime::maxTypedArguments;
+            if (listItemConsumedByCompare(pc) && Runtime::listLayout().ok && ((index.kind == ValueEntry::VarValue && index.constant < code_.promoted.size()) || index.kind == ValueEntry::Temp || argumentIndex)) {
                 guardPlainNumber(index, depth - 1, notPlain);
                 if (index.kind == ValueEntry::VarValue) moveF(valueSlot(depth - 1), variableSlot(index.constant));
                 lir::Label *resolved = lir::emitLabel(c_);
@@ -617,7 +664,7 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
                 state_.values.back().constant = instr.a;
                 return;
             }
-            const bool guardable = index.kind == ValueEntry::Temp || (index.kind == ValueEntry::VarValue && index.constant < code_.promoted.size());
+            const bool guardable = index.kind == ValueEntry::Temp || (index.kind == ValueEntry::VarValue && index.constant < code_.promoted.size()) || argumentIndex;
             bool inlined = false;
             if (guardable) {
                 guardPlainNumber(index, depth - 1, notPlain);

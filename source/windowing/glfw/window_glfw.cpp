@@ -232,8 +232,35 @@ int WindowGLFW::getHeight() const {
     return height;
 }
 
+int WindowGLFW::getScreenWidth() const {
+    GLFWmonitor *monitor = window ? glfwGetWindowMonitor(window) : nullptr;
+    if (!monitor) monitor = glfwGetPrimaryMonitor();
+    if (const GLFWvidmode *mode = monitor ? glfwGetVideoMode(monitor) : nullptr)
+        if (mode->width > 0) return mode->width;
+    return getWidth();
+}
+
+int WindowGLFW::getScreenHeight() const {
+    GLFWmonitor *monitor = window ? glfwGetWindowMonitor(window) : nullptr;
+    if (!monitor) monitor = glfwGetPrimaryMonitor();
+    if (const GLFWvidmode *mode = monitor ? glfwGetVideoMode(monitor) : nullptr)
+        if (mode->height > 0) return mode->height;
+    return getHeight();
+}
+
+void WindowGLFW::setTitle(const std::string &title) {
+    if (window) glfwSetWindowTitle(window, title.c_str());
+}
+
 float WindowGLFW::getPixelDensity() const {
     return 1.0f;
+}
+
+float WindowGLFW::getRefreshRate() const {
+    GLFWmonitor *monitor = glfwGetWindowMonitor(window);
+    if (!monitor) monitor = glfwGetPrimaryMonitor();
+    const GLFWvidmode *mode = monitor ? glfwGetVideoMode(monitor) : nullptr;
+    return mode ? static_cast<float>(mode->refreshRate) : 0.0f;
 }
 
 void *WindowGLFW::getHandle() {
@@ -249,4 +276,12 @@ void WindowGLFW::setVsync(bool enable) {
 
 bool WindowGLFW::getVsync() const {
     return vsync;
+}
+
+bool WindowGLFW::canOpenURL() const {
+    return genericCanOpenURL();
+}
+
+bool WindowGLFW::openURL(const std::string &url) {
+    return genericOpenURL(url);
 }

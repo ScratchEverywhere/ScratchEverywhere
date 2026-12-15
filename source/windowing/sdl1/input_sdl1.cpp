@@ -3,6 +3,7 @@
 #include <blockExecutor.hpp>
 #include <cctype>
 #include <cstddef>
+#include <gamepad_config.hpp>
 #include <input_sdl1.hpp>
 #include <map>
 #include <renderer.hpp>
@@ -14,8 +15,8 @@
 
 #ifdef PLATFORM_HAS_CONTROLLER
 extern SDL_Joystick *controller;
-#define CONTROLLER_DEADZONE_X 10000
-#define CONTROLLER_DEADZONE_Y 18000
+#define CONTROLLER_DEADZONE_X Input::deadzoneX()
+#define CONTROLLER_DEADZONE_Y Input::deadzoneY()
 #define CONTROLLER_DEADZONE_TRIGGER 20000
 #endif
 
@@ -59,7 +60,9 @@ static constexpr int32_t SDL1_CONTROLLER_KEYS[] = {
     5,
 };
 
-InputDevice_SDL1::InputDevice_SDL1() {}
+InputDevice_SDL1::InputDevice_SDL1() {
+    GamepadConfig::setBackendSupported(true);
+}
 InputDevice_SDL1::~InputDevice_SDL1() {}
 
 std::array<int, 2> InputDevice_SDL1::getTouchPosition() {
@@ -88,6 +91,7 @@ void InputDevice_SDL1::getInput() {
     Input::inputButtons.clear();
     Input::inputKeys.clear();
     Input::mousePointer.isPressed = false;
+    Input::mousePointer.isMoving = false;
 
 #ifdef PLATFORM_HAS_KEYBOARD
     int numkeys;
@@ -187,31 +191,18 @@ void InputDevice_SDL1::getInput() {
         float joyRightX = SDL_JoystickGetAxis(controller, 2);
         float joyRightY = SDL_JoystickGetAxis(controller, 3);
 
-        thumb_stick_input(joyLeftX, CONTROLLER_DEADZONE_X, {SCRATCH_KEY_INDEX::L_STICK_RIGHT, SCRATCH_KEY_INDEX::L_STICK_LEFT});
-        thumb_stick_input(joyLeftY, CONTROLLER_DEADZONE_Y, {SCRATCH_KEY_INDEX::L_STICK_DOWN, SCRATCH_KEY_INDEX::L_STICK_UP});
-        thumb_stick_input(joyRightX, CONTROLLER_DEADZONE_X, {SCRATCH_KEY_INDEX::R_STICK_RIGHT, SCRATCH_KEY_INDEX::R_STICK_LEFT});
-        thumb_stick_input(joyRightY, CONTROLLER_DEADZONE_Y, {SCRATCH_KEY_INDEX::R_STICK_DOWN, SCRATCH_KEY_INDEX::R_STICK_UP});
+        if (joyRightX > CONTROLLER_DEADZONE_X)  Input::buttonPress( CONTROLLER_STRINGS[ SKEY_ID()R_STICK_RIGHT] );
+        if (joyRightX < -CONTROLLER_DEADZONE_X) Input::buttonPress( CONTROLLER_STRINGS[ SKEY_ID()R_STICK_LEFT] );
+        if (joyRightY > CONTROLLER_DEADZONE_Y)  Input::buttonPress( CONTROLLER_STRINGS[ SKEY_ID()R_STICK_DOWN] );
+        if (joyRightY < -CONTROLLER_DEADZONE_Y) Input::buttonPress( CONTROLLER_STRINGS[ SKEY_ID()R_STICK_UP] );
 
-        if (SDL_JoystickGetAxis(controller, SDL1_CONTROLLER_KEYS[SKEY_ID(LEFT_TRIGGER)]) > CONTROLLER_DEADZONE_TRIGGER)
-            Input::buttonPress(CONTROLLER_STRINGS[SKEY_ID(LEFT_TRIGGER)]);
-        if (SDL_JoystickGetAxis(controller, SDL1_CONTROLLER_KEYS[SKEY_ID(RIGHT_TRIGGER)]) > CONTROLLER_DEADZONE_TRIGGER) {
-            Input::buttonPress(CONTROLLER_STRINGS[SKEY_ID(RIGHT_TRIGGER)]);
-#if !defined(PLATFORM_HAS_MOUSE) && !defined(PLATFORM_HAS_TOUCH)
-            if (SDL_JoystickGetButton(controller, SDL1_CONTROLLER_KEYS[SKEY_ID(RIGHT_TRIGGER)]))
-                Input::mousePointer.isPressed = true;
-#endif
-        }
+        if (joyLeftX > CONTROLLER_DEADZONE_X)  Input::buttonPress( CONTROLLER_STRINGS[ SKEY_ID()L_STICK_RIGHT] );
+        if (joyLeftX < -CONTROLLER_DEADZONE_X) Input::buttonPress( CONTROLLER_STRINGS[ SKEY_ID()L_STICK_LEFT] );
+        if (joyLeftY > CONTROLLER_DEADZONE_Y)  Input::buttonPress( CONTROLLER_STRINGS[ SKEY_ID()L_STICK_DOWN] );
+        if (joyLeftY < -CONTROLLER_DEADZONE_Y) Input::buttonPress( CONTROLLER_STRINGS[ SKEY_ID()L_STICK_UP] );
 
-#if !defined(PLATFORM_HAS_MOUSE) && !defined(PLATFORM_HAS_TOUCH)
-        if (SDL_JoystickGetButton(controller, 4)) {
-            if (joyLeftX > CONTROLLER_DEADZONE_X) Input::mousePointer.x += 3;
-            if (joyLeftX < -CONTROLLER_DEADZONE_X) Input::mousePointer.x -= 3;
-            if (joyLeftY > CONTROLLER_DEADZONE_Y) Input::mousePointer.y -= 3;
-            if (joyLeftY < -CONTROLLER_DEADZONE_Y) Input::mousePointer.y += 3;
-        }
-        Input::mousePointer.x = std::clamp((float)Input::mousePointer.x, -Scratch::projectWidth * 0.5f, Scratch::projectWidth * 0.5f);
-        Input::mousePointer.y = std::clamp((float)Input::mousePointer.y, -Scratch::projectHeight * 0.5f, Scratch::projectHeight * 0.5f);
-#endif
+        if (SDL_JoystickGetAxis(controller, 4) > CONTROLLER_DEADZONE_TRIGGER) Input::buttonPress( CONTROLLER_STRINGS[SKEY_ID(LEFT_TRIGGER)] );
+        if (SDL_JoystickGetAxis(controller, 5) > CONTROLLER_DEADZONE_TRIGGER) Input::buttonPress( CONTROLLER_STRINGS[SKEY_ID(RIGHT_TRIGGER)] );
 
         Input::leftJoystick.first = joyLeftX / 32767.0f;
         Input::leftJoystick.second = joyLeftY / 32767.0f;
@@ -219,6 +210,12 @@ void InputDevice_SDL1::getInput() {
         Input::rightJoystick.second = joyRightY / 32767.0f;
     }
 
+#endif
+
+#if !defined(PLATFORM_HAS_MOUSE) && !defined(PLATFORM_HAS_TOUCH)
+    GamepadConfig::updateFromButtons(true);
+#else
+    GamepadConfig::updateFromButtons();
 #endif
 
     if (!Input::inputKeys.empty()) Input::inputKeys.push_back("any");
@@ -246,6 +243,7 @@ void InputDevice_SDL1::getInput() {
     }
 #endif
 
+    GamepadConfig::applyCursor();
     BlockExecutor::doSpriteClicking();
 }
 

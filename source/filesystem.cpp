@@ -1,6 +1,10 @@
 #include <algorithm>
 #include <filesystem.hpp>
 #include <os.hpp>
+#ifdef __PLAYDATE__
+#include <log.hpp>
+#include <playdate.hpp>
+#endif
 
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -109,6 +113,9 @@ void FileSystem::renameFile(const std::string &originalPath, const std::string &
     for (char &c : normNew)
         if (c == '/') c = '\\';
     MoveFileA(normOrig.c_str(), normNew.c_str());
+#elif defined(__PLAYDATE__)
+    if (se_pd->file->rename(originalPath.c_str(), newPath.c_str()) != 0)
+        Log::logError("Could not rename '" + originalPath + "' to '" + newPath + "': " + (se_pd->file->geterr() ? se_pd->file->geterr() : "?"));
 #else
     rename(originalPath.c_str(), newPath.c_str());
 #endif

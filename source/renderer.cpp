@@ -1,6 +1,8 @@
 #ifdef __XBOX__
 #include <platforms/xbox/backend_names.hpp>
 #endif
+#include "input.hpp"
+#include "interpolation.hpp"
 #include "renderer.hpp"
 #include "settings.hpp"
 #include <algorithm>
@@ -44,6 +46,9 @@
 #ifdef RENDERER_GL2D
 #include "renderer_gl2d.hpp"
 #endif
+#ifdef RENDERER_PLAYDATE
+#include "renderer_playdate.hpp"
+#endif
 #ifdef RENDERER_D3D9
 #include "renderer_d3d9.hpp"
 #endif
@@ -64,6 +69,32 @@ Renderer::Renderer() {}
 namespace Render {
 Renderers currentRenderer = Renderers::_count;
 float renderScale = 1.0f;
+
+double penAlignOffset(const Sprite *sprite) {
+    const double size = sprite->penData.size;
+    return (size == 1.0 || size == 3.0) ? 0.5 : 0.0;
+}
+
+void updateVsync() {
+    if (!globalRenderer || !globalRenderer->window) return;
+    WindowSE *window = globalRenderer->window;
+    const int refreshRate = static_cast<int>(std::lround(window->getRefreshRate()));
+    const bool requested = Scratch::FPS >= 999;
+    const bool vsync = requested || (refreshRate > 0 && Scratch::FPS <= refreshRate);
+    window->setVsync(vsync);
+}
+
+VirtualCursor getVirtualCursor(float screenWidth, float screenHeight) {
+    VirtualCursor cursor;
+    if (!Input::mousePointer.isMoving) return cursor;
+    Input::clampMouseToStage();
+    cursor.visible = true;
+    cursor.x = static_cast<int>(Input::mousePointer.x * renderScale + screenWidth * 0.5f);
+    cursor.y = static_cast<int>(-Input::mousePointer.y * renderScale + screenHeight * 0.5f);
+    cursor.outer = std::max(7, static_cast<int>(std::lround(7.0f * renderScale)) | 1); // keep it odd so it centres on a pixel
+    cursor.inner = cursor.outer - 2;
+    return cursor;
+}
 RenderModes renderMode = Render::TOP_SCREEN_ONLY;
 
 std::unordered_map<std::string, Monitor> monitors;
@@ -116,6 +147,9 @@ const std::vector<std::string> Render::getAvailableRenderers() {
 #endif
 #ifdef RENDERER_GL2D
     add(Renderers::GL2D);
+#endif
+#ifdef RENDERER_PLAYDATE
+    add(Renderers::Playdate);
 #endif
 #ifdef RENDERER_XBOX360
     add(Renderers::Xbox360);
@@ -275,6 +309,15 @@ bool Render::init() {
             continue;
 #endif
         }
+        case Renderers::Playdate: {
+#ifdef RENDERER_PLAYDATE
+            Render::currentRenderer = Renderers::Playdate;
+            globalRenderer = new Renderer_Playdate;
+            break;
+#else
+            continue;
+#endif
+        }
         case Renderers::GDI: {
 #ifdef RENDERER_GDI
             Render::currentRenderer = Renderers::GDI;
@@ -382,6 +425,23 @@ int Render::getHeight() {
     return 0;
 }
 
+int Render::getScreenWidth() {
+    if (globalRenderer && globalRenderer->window)
+        return globalRenderer->window->getScreenWidth();
+    return getWidth();
+}
+
+int Render::getScreenHeight() {
+    if (globalRenderer && globalRenderer->window)
+        return globalRenderer->window->getScreenHeight();
+    return getHeight();
+}
+
+void Render::setWindowTitle(const std::string &title) {
+    if (globalRenderer && globalRenderer->window)
+        globalRenderer->window->setTitle(title);
+}
+
 float Render::getPixelDensity() {
     if (globalRenderer)
         return globalRenderer->getPixelDensity();
@@ -396,6 +456,14 @@ void Render::renderSprites() {
 void Render::renderPenLayer() {
     if (globalRenderer)
         globalRenderer->renderPenLayer();
+}
+
+void Render::renderVirtualCursor() {
+    if (!globalRenderer) return;
+    const VirtualCursor cursor = getVirtualCursor(globalRenderer->getWidth(), globalRenderer->getHeight());
+    if (!cursor.visible) return;
+    globalRenderer->drawBox(cursor.outer, cursor.outer, cursor.x, cursor.y, 0, 0, 0, 255);
+    globalRenderer->drawBox(cursor.inner, cursor.inner, cursor.x, cursor.y, 255, 255, 255, 255);
 }
 
 void Render::renderTouchControls() {
@@ -586,8 +654,9 @@ void Render::calculateRenderPosition(Sprite *sprite, const bool isSVG) {
         info.oldX = xPos;
         info.oldY = yPos;
 
-        float spriteX = Scratch::hqpen ? xPos : std::round(xPos);
-        float spriteY = Scratch::hqpen ? yPos : std::round(yPos);
+        const bool subpixel = Scratch::hqpen || Interpolation::enabled();
+        float spriteX = subpixel ? xPos : std::round(xPos);
+        float spriteY = subpixel ? yPos : std::round(yPos);
 
         const float rotCenterX = costume.rotationCenterX * 2.0f;
         const float rotCenterY = costume.rotationCenterY * 2.0f;
@@ -638,7 +707,7 @@ void Render::setRenderScale() {
     renderScale = std::min(static_cast<float>(screenWidth) / Scratch::projectWidth,
                            static_cast<float>(screenHeight) / Scratch::projectHeight);
     if (renderMode == BOTH_SCREENS) renderScale = 1.0f;
-    if (renderMode == BOTH_SCREENS || Scratch::hqpen) PixelSnap::setGrid(1.0f, 0.0f, 0.0f);
+    if (renderMode == BOTH_SCREENS || Scratch::hqpen || Interpolation::enabled()) PixelSnap::setGrid(1.0f, 0.0f, 0.0f);
     else PixelSnap::setGrid(renderScale, screenWidth * 0.5f, screenHeight * 0.5f);
     forceUpdateSpritePosition();
 }

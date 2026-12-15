@@ -4,6 +4,7 @@
 #include "blockExecutor.hpp"
 #include "bytecode_cache.hpp"
 #include "bytecode_compiler.hpp"
+#include "gamepad_config.hpp"
 #include "parser.hpp"
 #include "types.hpp"
 #include "zip_project_loader.hpp"
@@ -20,6 +21,9 @@
 #include <unordered_set>
 #include <unzip.hpp>
 #include <variant>
+#ifdef __PLAYDATE__
+#include <renderers/playdate/dither.hpp>
+#endif
 
 #ifdef SE_BYTECODE_STATS
 #include "bytecode_analysis.hpp"
@@ -122,6 +126,39 @@ void logBytecodeAnalysis() {
 } // namespace
 #endif
 
+static std::string resolveReferenceSb3(Sprite *sprite, const std::string &id, const std::string &name, bool list) {
+    Sprite *stage = Scratch::stageSprite;
+    if (list) {
+        if (sprite->lists.count(id) != 0 || (stage != nullptr && stage->lists.count(id) != 0)) return id;
+        for (const auto &[listId, existing] : sprite->lists)
+            if (existing.name == name) return listId;
+        if (stage != nullptr && stage != sprite) {
+            for (const auto &[listId, existing] : stage->lists)
+                if (existing.name == name) return listId;
+        }
+        return id;
+    }
+    if (sprite->variables.count(id) != 0 || (stage != nullptr && stage->variables.count(id) != 0)) return id;
+    for (const auto &[variableId, existing] : sprite->variables)
+        if (existing.name == name) return variableId;
+    if (stage != nullptr && stage != sprite) {
+        for (const auto &[variableId, existing] : stage->variables)
+            if (existing.name == name) return variableId;
+    }
+    Scratch::unresolvedVariableNames.emplace(id, name);
+    return id;
+}
+
+static void resolveFieldReferencesSb3(Sprite *sprite, size_t firstBlock) {
+    for (size_t i = firstBlock; i < Scratch::blocks.size(); i++) {
+        Block *block = Scratch::blocks[i];
+        for (auto &[name, field] : block->fields) {
+            if (field.id.empty() || (name != "VARIABLE" && name != "LIST")) continue;
+            field.id = resolveReferenceSb3(sprite, field.id, field.value, name == "LIST");
+        }
+    }
+}
+
 static sejson::Value sb3InputPrimitive(const sejson::Value &inputValue) {
     if (!inputValue.is_array()) return inputValue;
     return inputValue[1];
@@ -164,18 +201,18 @@ Sprite *Parser::loadSpriteSb3(const sejson::Value &target, bool useBytecodeCache
         newSprite->volume = target["volume"].get<double>();
     }
     if (target.contains("x")) {
-        newSprite->xPosition = target["x"].get<float>();
+        newSprite->xPosition = target["x"].get<double>();
     }
     if (target.contains("y")) {
-        newSprite->yPosition = target["y"].get<float>();
+        newSprite->yPosition = target["y"].get<double>();
     }
     if (target.contains("size")) {
-        newSprite->size = target["size"].get<float>();
+        newSprite->size = target["size"].get<double>();
     } else {
         newSprite->size = 100;
     }
     if (target.contains("direction")) {
-        newSprite->rotation = target["direction"].get<float>();
+        newSprite->rotation = target["direction"].get<double>();
     } else {
         newSprite->rotation = 90;
     }
@@ -284,7 +321,7 @@ Sprite *Parser::loadSpriteSb3(const sejson::Value &target, bool useBytecodeCache
                 newCostume.rotationCenterY = data["rotationCenterY"].get<double>();
                 if (Scratch::bitmapHalfQuality && !newCostume.isSVG && newCostume.bitmapResolution == 2) newCostume.rotationCenterY /= 2;
             } else newCostume.rotationCenterY = -6767.6767; // will get changed once costume image is loaded
-            newSprite->costumeNameIndex.emplace(newCostume.name, newSprite->costumes.size());
+            newSprite->costumeNameIndex.mutate().emplace(newCostume.name, newSprite->costumes.size());
             newSprite->costumes.push_back(newCostume);
             Parser::log("\t\t" + newCostume.name);
         }
@@ -296,7 +333,7 @@ Sprite *Parser::loadSpriteSb3(const sejson::Value &target, bool useBytecodeCache
             Broadcast newBroadcast;
             newBroadcast.id = id;
             newBroadcast.name = data;
-            newSprite->broadcasts[newBroadcast.id] = newBroadcast;
+            newSprite->broadcasts.mutate()[newBroadcast.id] = newBroadcast;
         }
     }
 
@@ -344,7 +381,7 @@ Sprite *Parser::loadSpriteSb3(const sejson::Value &target, bool useBytecodeCache
 
             newBlock->bytecodeOrdinal = static_cast<uint32_t>(Scratch::blocks.size());
             Scratch::blocks.push_back(newBlock);
-            newSprite->hats[opcode].push_back(newBlock);
+            newSprite->hats.mutate()[opcode].push_back(newBlock);
 
             if (!data.contains("next") || data["next"].is_null()) {
                 Parser::log("\t\t\t! No next block");
@@ -396,17 +433,17 @@ Sprite *Parser::loadSpriteSb3(const sejson::Value &target, bool useBytecodeCache
                 prototype["mutation"].contains("argumentids")) {
 
                 const sejson::Doc parsedArgIds = sejson::Doc::parse(prototype["mutation"]["argumentids"].str());
-                definitionBlock->argumentIDs = parsedArgIds.root().strings();
+                definitionBlock->mutableProcedure().argumentIDs = parsedArgIds.root().strings();
 
                 const sejson::Doc parsedNames = sejson::Doc::parse(prototype["mutation"]["argumentnames"].str());
-                definitionBlock->argumentNames = parsedNames.root().strings();
+                definitionBlock->mutableProcedure().argumentNames = parsedNames.root().strings();
             }
 
             if (prototype["mutation"].contains("argumentdefaults")) {
                 const sejson::Doc parsedAD = sejson::Doc::parse(prototype["mutation"]["argumentdefaults"].str());
-                definitionBlock->argumentDefaults.clear();
+                definitionBlock->mutableProcedure().argumentDefaults.clear();
                 for (const auto &item : parsedAD.root())
-                    definitionBlock->argumentDefaults.push_back(Value::fromJson(item));
+                    definitionBlock->mutableProcedure().argumentDefaults.push_back(Value::fromJson(item));
             }
             if (prototype["mutation"].contains("warp")) {
                 const auto &warp = prototype["mutation"]["warp"];
@@ -429,6 +466,7 @@ Sprite *Parser::loadSpriteSb3(const sejson::Value &target, bool useBytecodeCache
             }
         }
 
+        resolveFieldReferencesSb3(newSprite, blockOrdinalBase);
         resolveVariableTypes(newSprite);
         if (Scratch::useBytecode) {
             // While a project loads the bytecode cache decides; a sprite added later is always compiled.
@@ -564,11 +602,19 @@ void Parser::loadSpritesSb3(const sejson::Value &json) {
 }
 
 void Parser::loadAdvancedProjectSettingsSb3(const sejson::Value &json) {
+    GamepadConfig::clear();
     if (!json.contains("comments")) return;
 
     sejson::Doc configDoc;
+    std::string twconfigText;
+    std::string gamepadText;
 
     for (const auto &[id, data] : json["comments"].items()) {
+        if (!data["text"].is_string()) continue;
+        if (gamepadText.empty() && GamepadConfig::isGamepadComment(data["text"].get<std::string>())) {
+            if (GamepadConfig::parseComment(data["text"].get<std::string>())) gamepadText = data["text"].get<std::string>();
+        }
+
         std::size_t settingsFind = data["text"].get<std::string>().find("_twconfig_");
         if (settingsFind == std::string::npos) continue;
 
@@ -613,9 +659,15 @@ void Parser::loadAdvancedProjectSettingsSb3(const sejson::Value &json) {
         sejson::Doc parsed = sejson::Doc::parse(cleaned_json);
         if (parsed) {
             configDoc = std::move(parsed);
-            BytecodeCache::noteStageConfig(text);
+            twconfigText = text;
             break;
         }
+    }
+
+    if (!twconfigText.empty() || !gamepadText.empty()) {
+        std::string cached = twconfigText;
+        if (!gamepadText.empty() && gamepadText != twconfigText) cached += (cached.empty() ? "" : "\n") + gamepadText;
+        BytecodeCache::noteStageConfig(cached);
     }
     const sejson::Value config = configDoc.root();
     // set advanced project settings properties
@@ -625,10 +677,10 @@ void Parser::loadAdvancedProjectSettingsSb3(const sejson::Value &json) {
         Scratch::FPS = config.value("framerate", 30);
         if (Scratch::FPS == 0) { // 0 FPS enables V-Sync
             Scratch::FPS = 999;
-            Render::getGlobalRenderer()->window->setVsync(true);
-        } else Render::getGlobalRenderer()->window->setVsync(false);
+        }
 
         Scratch::turbo = config.value("turbo", false);
+        Scratch::interpolation = config.value("interpolation", false);
         Scratch::hqpen = config.value("hq", false);
         Scratch::projectWidth = config.value("width", 480);
         Scratch::projectHeight = config.value("height", 360);
@@ -639,7 +691,8 @@ void Parser::loadAdvancedProjectSettingsSb3(const sejson::Value &json) {
             Scratch::miscellaneousLimits = runtimeOptions.value("miscLimits", true);
             infClones = runtimeOptions.contains("maxClones") && !runtimeOptions["maxClones"].is_null();
         }
-    } else Render::getGlobalRenderer()->window->setVsync(false);
+    }
+    Render::updateVsync();
 
     if (Render::currentRenderer == Renderers::Citro2D || Render::currentRenderer == Renderers::GX2) {
         if (Scratch::projectWidth == 400 && Scratch::projectHeight == 480)
@@ -663,6 +716,14 @@ void Parser::loadAdvancedProjectSettingsSb3(const sejson::Value &json) {
         Render::renderMode = Render::TOP_SCREEN_ONLY;
     }
 
+#ifdef __PLAYDATE__
+    {
+        const auto ditherMode = Unzip::getSetting("ditherMode");
+        const auto ditherLevel = Unzip::getSetting("ditherLevel");
+        PlaydateGfx::setProjectDither(PlaydateGfx::parseDither(ditherMode.is_string() ? ditherMode.get<std::string>() : "", ditherLevel.is_string() ? ditherLevel.get<std::string>() : ""));
+    }
+#endif
+
     auto accuratePen = Unzip::getSetting("accuratePen");
     if (!accuratePen.is_null()) {
         Scratch::accuratePen = accuratePen.get<bool>();
@@ -673,14 +734,14 @@ void Parser::loadAdvancedProjectSettingsSb3(const sejson::Value &json) {
 
     auto accurateCollision = Unzip::getSetting("accurateCollision");
     if (accurateCollision.is_null()) {
-        if (Render::currentRenderer == Renderers::GL2D) {
+        if (Render::currentRenderer == Renderers::GL2D || Render::currentRenderer == Renderers::Playdate) {
             Scratch::accurateCollision = false;
         } else Scratch::accurateCollision = true;
     } else Scratch::accurateCollision = accurateCollision.get<bool>();
 
     auto highQualitySvgs = Unzip::getSetting("highQualitySvgs");
     if (highQualitySvgs.is_null()) {
-        Scratch::highQualitySvgs = true;
+        Scratch::highQualitySvgs = Render::currentRenderer != Renderers::Playdate;
     } else Scratch::highQualitySvgs = highQualitySvgs.get<bool>();
 
     auto debugVars = Unzip::getSetting("debugVars");
@@ -692,6 +753,9 @@ void Parser::loadAdvancedProjectSettingsSb3(const sejson::Value &json) {
     if (!withoutScreenRefreshLimit.is_null() && withoutScreenRefreshLimit.is_boolean())
         Scratch::warpTimer = withoutScreenRefreshLimit.get<bool>();
     else Scratch::warpTimer = true;
+
+    const auto mouseMode = Unzip::getSetting("mouseMode");
+    GamepadConfig::setMouseModeEnabled(mouseMode.is_null() || !mouseMode.is_boolean() || mouseMode.get<bool>());
 
     if (infClones) Scratch::maxClones = std::numeric_limits<int>::max();
     else Scratch::maxClones = 300;
@@ -755,9 +819,10 @@ void Parser::loadInputsSb3(Block &block, Sprite *newSprite, const std::string &b
                 block.inputs.push_back({inputName, ParsedInput(Value::fromJson(sb3InputPrimitive(inputValue)))});
                 block.inputMap[inputName] = &block.inputs.back().second;
             } else if (variableReference) {
-                block.inputs.push_back({inputName, ParsedInput(inputValue[2].get<std::string>())});
+                const bool listReference = inputValue[0].get<int>() == 13;
+                block.inputs.push_back({inputName, ParsedInput(resolveReferenceSb3(newSprite, inputValue[2].get<std::string>(), inputValue[1].get<std::string>(), listReference))});
                 block.inputMap[inputName] = &block.inputs.back().second;
-                if (inputValue[0].get<int>() == 13) block.inputs.back().second.list = true;
+                if (listReference) block.inputs.back().second.list = true;
                 Parser::log(indentStr + "\t" + inputName + ": var[" + inputValue[1].get<std::string>() + "]");
             } else {
                 if (inputValue.is_string() && blockDatas.contains(inputValue.get<std::string>()) && blockDatas[inputValue.get<std::string>()].contains("opcode")) {
@@ -958,44 +1023,44 @@ Block *Parser::loadBlockSb3(Sprite *newSprite, const std::string &id, const sejs
                 blockData["mutation"]["tagName"].get<std::string>() == "mutation") {
 
                 const sejson::Doc parsedArgIds = sejson::Doc::parse(blockData["mutation"]["argumentids"].str());
-                newBlock->argumentIDs = parsedArgIds.root().strings();
+                newBlock->mutableProcedure().argumentIDs = parsedArgIds.root().strings();
 
                 if (blockData["mutation"].contains("proccode")) {
                     Parser::log(indentStr + "\tproccode: " + blockData["mutation"]["proccode"].get<std::string>());
                 }
 
-                if (!newBlock->argumentIDs.empty()) {
-                    Parser::log(indentStr + "\targuments: " + std::to_string(newBlock->argumentIDs.size()));
+                if (!newBlock->procedure().argumentIDs.empty()) {
+                    Parser::log(indentStr + "\targuments: " + std::to_string(newBlock->procedure().argumentIDs.size()));
                 }
                 std::string procode = blockData["mutation"]["proccode"];
 
                 if (procode == "​​log​​ %s") {
                     newBlock->blockFunction = BlockExecutor::getHandlers()["debugger_log"];
-                    newBlock->bytecodeCallOpcode = "debugger_log";
+                    newBlock->mutableProcedure().bytecodeCallOpcode = "debugger_log";
                 } else if (procode == "​​warn​​ %s") {
                     newBlock->blockFunction = BlockExecutor::getHandlers()["debugger_warn"];
-                    newBlock->bytecodeCallOpcode = "debugger_warn";
+                    newBlock->mutableProcedure().bytecodeCallOpcode = "debugger_warn";
                 } else if (procode == "​​error​​ %s") {
                     newBlock->blockFunction = BlockExecutor::getHandlers()["debugger_error"];
-                    newBlock->bytecodeCallOpcode = "debugger_error";
+                    newBlock->mutableProcedure().bytecodeCallOpcode = "debugger_error";
                 } else if (procode == "​​breakpoint​​") {
                     newBlock->blockFunction = BlockExecutor::getHandlers()["debugger_breakpoint"];
-                    newBlock->bytecodeCallOpcode = "debugger_breakpoint";
+                    newBlock->mutableProcedure().bytecodeCallOpcode = "debugger_breakpoint";
                 } else if (procode == "​​start timer​​ %s") {
                     newBlock->blockFunction = BlockExecutor::getHandlers()["debugger_startTimer"];
-                    newBlock->bytecodeCallOpcode = "debugger_startTimer";
+                    newBlock->mutableProcedure().bytecodeCallOpcode = "debugger_startTimer";
                 } else if (procode == "​​stop timer​​ %s") {
                     newBlock->blockFunction = BlockExecutor::getHandlers()["debugger_stopTimer"];
-                    newBlock->bytecodeCallOpcode = "debugger_stopTimer";
+                    newBlock->mutableProcedure().bytecodeCallOpcode = "debugger_stopTimer";
                 } else if (procode == "​​open​​ %s .sb3") {
                     newBlock->blockFunction = BlockExecutor::getHandlers()["sceneManager_openSB3"];
-                    newBlock->bytecodeCallOpcode = "sceneManager_openSB3";
+                    newBlock->mutableProcedure().bytecodeCallOpcode = "sceneManager_openSB3";
                 } else if (procode == "​​open​​ %s .sb3 with data %s") {
                     newBlock->blockFunction = BlockExecutor::getHandlers()["sceneManager_openSB3withData"];
-                    newBlock->bytecodeCallOpcode = "sceneManager_openSB3withData";
+                    newBlock->mutableProcedure().bytecodeCallOpcode = "sceneManager_openSB3withData";
                 } else if (procode == "​​exit project​​ %s") {
                     newBlock->blockFunction = BlockExecutor::getHandlers()["SE_exitProject"];
-                    newBlock->bytecodeCallOpcode = "SE_exitProject";
+                    newBlock->mutableProcedure().bytecodeCallOpcode = "SE_exitProject";
                 } else {
                     if (newSprite->customHatBlock.count(procode) == 0) {
                         Block *placeholder = new Block();

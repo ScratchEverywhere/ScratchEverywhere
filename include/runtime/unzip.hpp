@@ -106,10 +106,26 @@ class SE_EXPORT Unzip {
     static void *getFileInSB3(const std::string &fileName, size_t *outSize = nullptr);
     static int openFile(std::istream *&file, ProjectFormat format);
     static bool load();
-
+#ifdef __PLAYDATE__
+    enum class LoadStep { Working,
+                          Done,
+                          Failed };
+    static void beginStagedLoad();
+    static LoadStep stepStagedLoad();
+#endif
+    static std::string getProjectName();
     static int askAllowDeny(const std::string &text);
+    static int askAcceptOrCancel(const std::string &text);
     static bool extractProject(const std::string &zipPath, const std::string &destFolder,
                                const std::function<bool(size_t done, size_t total)> &progress = nullptr);
+#ifdef __PLAYDATE__
+    enum class ExtractStatus { Working,
+                               Done,
+                               Cancelled,
+                               Failed };
+    static ExtractStatus extractProjectStep(const std::string &zipPath, const std::string &destFolder, size_t &nextFile, size_t &totalFiles,
+                                            int budgetMs, const std::function<bool()> &cancelled);
+#endif
     static bool deleteProjectFolder(const std::string &directory);
     static std::string unpackedFolderFor(const std::string &projectPath);
     static sejson::Mut getSetting(const std::string &settingName);

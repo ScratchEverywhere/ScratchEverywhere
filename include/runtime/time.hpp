@@ -25,5 +25,5 @@ class SE_EXPORT TimeSE {
 
     static int64_t getUnixSeconds();
 
-    static void setVirtualUnixMs(int64_t unixMs);
+    static void setVirtualUnixMs(double unixMs);
 };

@@ -7,6 +7,8 @@
 #include "translation.hpp"
 #include <algorithm>
 #include <atomic>
+#include <bytecode_cache.hpp>
+#include <cctype>
 #include <cstring>
 #include <ctime>
 #include <errno.h>
@@ -23,7 +25,12 @@
 #include <settings.hpp>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <timer.hpp>
 #include <vector>
+#ifdef __PLAYDATE__
+#include <audio/playdate/audio_convert.hpp>
+#include <memory>
+#endif
 
 #ifdef RENDERER_XBOX
 #include <renderers/xbox/image_xbox.hpp>
@@ -78,6 +85,25 @@ std::unique_ptr<ProjectLoader> Unzip::loader;
 std::optional<ProjectFormat> Unzip::unpackedFormatHint;
 ProjectFormat Unzip::currentFormat = ProjectFormat::SB3;
 UnzipShared<bool> Unzip::UnpackedInSD = false;
+
+std::string Unzip::getProjectName() {
+    std::string path = filePath;
+    while (!path.empty() && (path.back() == '/' || path.back() == '\\'))
+        path.pop_back();
+
+    const size_t slash = path.find_last_of("/\\");
+    std::string name = slash == std::string::npos ? path : path.substr(slash + 1);
+
+    const size_t dot = name.find_last_of('.');
+    if (dot != std::string::npos && dot != 0) {
+        std::string extension = name.substr(dot);
+        for (char &c : extension)
+            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (extension == ".sb3" || extension == ".sb2" || extension == ".sb")
+            name.erase(dot);
+    }
+    return name;
+}
 
 ProjectFormat Unzip::detectFormat(const std::string &path) {
     if (Unzip::unpackedFormatHint.has_value()) {
@@ -198,11 +224,18 @@ int Unzip::openFile(std::istream *&file, ProjectFormat format) {
     }
     Scratch::projectType = ProjectType::UNZIPPED;
     Log::log("Unpacked project in SD card");
-    // check if Unpacked Project
-    file = new std::ifstream(filePath + "/project.json", std::ios::binary | std::ios::ate);
+    // check if Unpacked Project.
+    const std::string jsonFile = filePath + "/project.json";
+    const std::string cacheFile = filePath + "/bytecode.cache";
+    bool preferCache = false;
+    if (BytecodeCache::isCompleteCacheFile(cacheFile)) {
+        struct stat cacheStat, jsonStat;
+        if (stat(cacheFile.c_str(), &cacheStat) == 0) preferCache = stat(jsonFile.c_str(), &jsonStat) != 0 || cacheStat.st_mtime >= jsonStat.st_mtime;
+    }
+    file = new std::ifstream(preferCache ? cacheFile : jsonFile, std::ios::binary | std::ios::ate);
     if (file == nullptr || !(*file)) {
         delete file;
-        file = new std::ifstream(filePath + "/bytecode.cache", std::ios::binary | std::ios::ate);
+        file = new std::ifstream(preferCache ? jsonFile : cacheFile, std::ios::binary | std::ios::ate);
     }
     if (file == nullptr || !(*file)) {
         Log::logCritical("Couldnt open unpacked Scratch project: " + filePath, true);
@@ -250,15 +283,16 @@ SE_Mutex &promptMutex() {
 }
 std::string promptText;
 std::atomic<int> promptState{0};
+std::atomic<int> promptType{static_cast<int>(PopupType::AllowDenyRemember)};
 std::atomic<int> promptAnswer{0};
 std::atomic<bool> mainThreadServesPrompts{false};
 
-int showPopup(const std::string &message) {
+int showPopup(PopupType type, const std::string &message) {
     const MenuId previous = MenuManager::currentMenu;
     const bool couldChangeTabs = MenuManager::canChangeTabs;
 
     MenuManager::unloadMenu(MenuId::PopupMenu);
-    auto created = std::make_unique<PopupMenu>(PopupType::AllowDenyRemember, message);
+    auto created = std::make_unique<PopupMenu>(type, message);
     PopupMenu *popup = created.get();
     MenuManager::loadedMenus[MenuId::PopupMenu] = std::move(created);
     MenuManager::changeMenu(MenuId::PopupMenu);
@@ -278,24 +312,13 @@ int showPopup(const std::string &message) {
     return answer == -1 ? 0 : answer;
 }
 
-void servePrompt() {
-    if (promptState.load() != 1) return;
-    promptMutex().lock();
-    const std::string text = promptText;
-    promptMutex().unlock();
-    promptAnswer = showPopup(text);
-    promptState = 2;
-}
-} // namespace
-#endif
-
-int Unzip::askAllowDeny(const std::string &text) {
-#ifdef ENABLE_MENU
+int askPopup(PopupType type, const std::string &text) {
     if (Render::currentRenderer == Renderers::Headless) return 0;
-    if (!mainThreadServesPrompts.load()) return showPopup(text);
+    if (!mainThreadServesPrompts.load()) return showPopup(type, text);
 
     promptMutex().lock();
     promptText = text;
+    promptType = static_cast<int>(type);
     promptMutex().unlock();
     promptState = 1;
     while (promptState.load() != 2)
@@ -303,10 +326,138 @@ int Unzip::askAllowDeny(const std::string &text) {
     const int answer = promptAnswer.load();
     promptState = 0;
     return answer;
+}
+
+void servePrompt() {
+    if (promptState.load() != 1) return;
+    promptMutex().lock();
+    const std::string text = promptText;
+    const PopupType type = static_cast<PopupType>(promptType.load());
+    promptMutex().unlock();
+    promptAnswer = showPopup(type, text);
+    promptState = 2;
+}
+} // namespace
+#endif
+
+int Unzip::askAllowDeny(const std::string &text) {
+#ifdef ENABLE_MENU
+    return askPopup(PopupType::AllowDenyRemember, text);
 #else
+    (void)text;
     return 0;
 #endif
 }
+
+int Unzip::askAcceptOrCancel(const std::string &text) {
+#ifdef ENABLE_MENU
+    return askPopup(PopupType::AcceptOrCancel, text);
+#else
+    (void)text;
+    return 0;
+#endif
+}
+
+#ifdef __PLAYDATE__
+namespace {
+enum class LoadStage { Open,
+                       Images,
+                       Music,
+                       Finish };
+LoadStage loadStage = LoadStage::Open;
+size_t nextImageSprite = 0;
+constexpr int StepBudgetMs = 1500;
+#ifdef ENABLE_AUDIO
+bool audioListed = false;
+std::vector<std::string> audioToConvert;
+std::unique_ptr<PlaydateAudio::Converter> audioConverter;
+#endif
+} // namespace
+
+static Timer stagedLoadTimer;
+
+void Unzip::beginStagedLoad() {
+    stagedLoadTimer.start();
+    Unzip::threadFinished = false;
+    Unzip::projectOpened = 0;
+    loadStage = LoadStage::Open;
+    nextImageSprite = 0;
+#ifdef ENABLE_AUDIO
+    audioListed = false;
+    audioToConvert.clear();
+    audioConverter.reset();
+#endif
+}
+
+Unzip::LoadStep Unzip::stepStagedLoad() {
+    switch (loadStage) {
+    case LoadStage::Open:
+        openScratchProject(nullptr);
+        if (projectOpened != 1) return LoadStep::Failed;
+        Log::log("Project opened after " + std::to_string(static_cast<int>(stagedLoadTimer.getTimeMs())) + " ms");
+        setLoadingState(TranslationManager::getTranslation("ui.loading.images"));
+        loadStage = LoadStage::Images;
+        return LoadStep::Working;
+    case LoadStage::Images: {
+        Timer budget;
+        while (nextImageSprite < Scratch::sprites.size()) {
+            Scratch::loadCurrentCostumeImage(Scratch::sprites[nextImageSprite++]);
+            if (budget.hasElapsed(StepBudgetMs)) return LoadStep::Working;
+        }
+        Log::log("Images loaded after " + std::to_string(static_cast<int>(stagedLoadTimer.getTimeMs())) + " ms");
+        loadStage = LoadStage::Music;
+        return LoadStep::Working;
+    }
+    case LoadStage::Music: {
+#ifdef ENABLE_AUDIO
+        if (!audioListed) {
+            audioListed = true;
+            if (Unzip::UnpackedInSD) {
+                const auto files = FileSystem::listDirectory(Unzip::filePath);
+                if (files.has_value()) {
+                    for (const std::string &name : *files) {
+                        if (name.size() <= 4 || name.compare(name.size() - 4, 4, ".mp3") != 0) continue;
+                        const std::string path = Unzip::filePath + name;
+                        if (!PlaydateAudio::cacheValid(PlaydateAudio::cachePath(path))) audioToConvert.push_back(path);
+                    }
+                }
+            }
+        }
+        if (!audioConverter && !audioToConvert.empty()) {
+            const std::string path = audioToConvert.back();
+            audioToConvert.pop_back();
+            audioConverter = std::make_unique<PlaydateAudio::Converter>();
+            Log::log("Converting audio " + path);
+            if (!audioConverter->begin(path)) {
+                Log::logWarning("Could not convert audio " + path);
+                audioConverter.reset();
+            }
+            return LoadStep::Working;
+        }
+        if (audioConverter) {
+            const auto status = audioConverter->step(StepBudgetMs);
+            if (status == PlaydateAudio::Converter::Status::Working) {
+                setLoadingState(TranslationManager::getTranslation("ui.loading.audio") + " " + std::to_string(audioConverter->seconds()) + " s");
+                return LoadStep::Working;
+            }
+            if (status == PlaydateAudio::Converter::Status::Failed) Log::logWarning("Could not convert audio");
+            else Log::log("Audio converted after " + std::to_string(static_cast<int>(stagedLoadTimer.getTimeMs())) + " ms");
+            audioConverter.reset();
+            return LoadStep::Working;
+        }
+#endif
+        loadStage = LoadStage::Finish;
+        return LoadStep::Working;
+    }
+    case LoadStage::Finish:
+        MenuManager::changeMenu(MenuId::Ingame);
+        UI::Theme::loadIngameFonts();
+        Log::log("Project loaded in " + std::to_string(static_cast<int>(stagedLoadTimer.getTimeMs())) + " ms");
+        return LoadStep::Done;
+    }
+    return LoadStep::Failed;
+}
+#endif
 
 bool Unzip::load() {
     Unzip::threadFinished = false;
@@ -796,6 +947,51 @@ bool Unzip::extractProject(const std::string &zipPath, const std::string &destFo
 
     return true;
 }
+
+#ifdef __PLAYDATE__
+Unzip::ExtractStatus Unzip::extractProjectStep(const std::string &zipPath, const std::string &destFolder, size_t &nextFile, size_t &totalFiles,
+                                               int budgetMs, const std::function<bool()> &cancelled) {
+    auto zip = createZipArchive();
+    if (!zip->openFile(zipPath)) {
+        Log::logError("Failed to open zip: " + zipPath);
+        return ExtractStatus::Failed;
+    }
+
+    auto potentialError = FileSystem::createDirectory(destFolder + "/");
+    if (!potentialError.has_value()) {
+        Log::logError(potentialError.error());
+        return ExtractStatus::Failed;
+    }
+
+    size_t current = 0;
+    bool paused = false, cancel = false;
+    Timer budget;
+    const bool walked = zip->extractAll([&](const std::string &filename) -> std::string {
+        if (current < nextFile) return "";
+        if (filename.find('/') != std::string::npos || filename.find('\\') != std::string::npos) return "";
+        return destFolder + "/" + filename; },
+                                        [&](size_t done, size_t total) {
+                                            current = done;
+                                            totalFiles = total;
+                                            if (done > nextFile) nextFile = done;
+                                            if (cancelled && cancelled()) {
+                                                cancel = true;
+                                                return false;
+                                            }
+                                            if (done < total && done > 0 && budget.hasElapsed(budgetMs)) {
+                                                paused = true;
+                                                return false;
+                                            }
+                                            return true;
+                                        });
+
+    if (walked) return ExtractStatus::Done;
+    if (cancel) return ExtractStatus::Cancelled;
+    if (paused) return ExtractStatus::Working;
+    Log::logError("Failed to extract zip: " + zipPath);
+    return ExtractStatus::Failed;
+}
+#endif
 
 std::string Unzip::unpackedFolderFor(const std::string &projectPath) {
     std::string name = projectPath.size() >= 4 ? projectPath.substr(0, projectPath.size() - 4) : projectPath;

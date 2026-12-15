@@ -2,6 +2,7 @@
 
 #include <blockExecutor.hpp>
 #include <cmath>
+#include <gamepad_config.hpp>
 #include <input_strings.hpp>
 #include <padscore/kpad.h>
 #include <padscore/wpad.h>
@@ -107,6 +108,7 @@ void readExtensionControllers(PadState &state) {
 
 InputDevice_WiiU::InputDevice_WiiU() {
     Input::setControllerType(ControllerType::Nintendo);
+    GamepadConfig::setBackendSupported(true);
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wdeprecated-declarations"
     VPADInit();
@@ -159,6 +161,7 @@ void InputDevice_WiiU::getInput() {
         if (state.buttons[i]) Input::buttonPress(CONTROLLER_STRINGS[i]);
     }
 
+    GamepadConfig::updateFromButtons();
     if (!Input::inputKeys.empty()) Input::inputKeys.push_back("any");
     BlockExecutor::executeKeyHats();
 
@@ -180,5 +183,6 @@ void InputDevice_WiiU::getInput() {
         Input::mousePointer.isPressed = true;
         Input::mousePointer.isMoving = true;
     }
+    GamepadConfig::applyCursor();
     BlockExecutor::doSpriteClicking();
 }

@@ -20,10 +20,10 @@ struct TextFieldProps {
     uint8_t style = StyleId::TextField;
     uint8_t fontId = 0;
     float scale = 1.0f;
-    Color textColor = {255, 255, 255, 255};
-    Color placeholderColor = {255, 255, 255, 120};
-    Color selectionColor = {164, 114, 160, 255};
-    Color caretColor = {255, 255, 255, 255};
+    Color textColor = Theme::palette.text;
+    Color placeholderColor = Theme::palette.textFieldHint;
+    Color selectionColor = Theme::palette.selection;
+    Color caretColor = Theme::palette.text;
 
     std::function<void()> onChange = nullptr;
     std::function<void()> onSubmit = nullptr;

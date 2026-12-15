@@ -178,8 +178,8 @@ static std::vector<uint64_t> triggerBackdropSwitchHats() {
     std::vector<uint64_t> startedThreads;
     const std::string &currentBackdrop = Scratch::stageSprite->costumes[Scratch::stageSprite->currentCostume].name;
     for (auto &spr : Scratch::sprites) {
-        if (spr->hats["event_whenbackdropswitchesto"].empty()) continue;
-        for (Block *hat : spr->hats["event_whenbackdropswitchesto"]) {
+        if (spr->hatsFor("event_whenbackdropswitchesto").empty()) continue;
+        for (Block *hat : spr->hatsFor("event_whenbackdropswitchesto")) {
             if (Math::caseInsensitiveEqual(Scratch::getFieldValue(*hat, "BACKDROP"), currentBackdrop)) {
                 startedThreads.push_back(BlockExecutor::startHat(spr, hat));
             }

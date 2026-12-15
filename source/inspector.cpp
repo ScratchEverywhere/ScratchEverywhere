@@ -328,8 +328,8 @@ void processCommands() {
             std::string name = parseArg(ss, true);
             std::transform(name.begin(), name.end(), name.begin(), ::tolower);
             for (auto &spr : Scratch::sprites) {
-                if (spr->hats["event_whenbroadcastreceived"].empty()) continue;
-                for (Block *hat : spr->hats["event_whenbroadcastreceived"]) {
+                if (spr->hatsFor("event_whenbroadcastreceived").empty()) continue;
+                for (Block *hat : spr->hatsFor("event_whenbroadcastreceived")) {
                     std::string broadcastOption = Scratch::getFieldValue(*hat, "BROADCAST_OPTION");
                     std::transform(broadcastOption.begin(), broadcastOption.end(), broadcastOption.begin(), ::tolower);
                     if (broadcastOption == name) {

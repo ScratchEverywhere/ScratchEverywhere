@@ -1,6 +1,7 @@
 #pragma once
 #include "menuManager.hpp"
 #include "settingsMenu.hpp"
+#include <replay.hpp>
 #include <timer.hpp>
 
 class SE_EXPORT PauseMenu : public SettingsMenu {
@@ -12,6 +13,8 @@ class SE_EXPORT PauseMenu : public SettingsMenu {
     Timer slideTimer{false};
     bool slideStarted = false;
     bool slideDone = false;
+    bool stepped = false;
+    void replayControls(UI::Builder &b, const Replay::Status &status);
     void pauseToggle(UI::Builder &b, const std::string &name, bool &value);
 
   public:

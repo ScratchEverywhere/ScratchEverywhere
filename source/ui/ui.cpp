@@ -307,7 +307,7 @@ uint16_t Builder::image(const ImageProps &props) {
     if (props.fitSize > 0 && img && img->getWidth() > 0 && img->getHeight() > 0)
         payload.scale = static_cast<float>(props.fitSize) * scale / static_cast<float>(std::max(img->getWidth(), img->getHeight()));
 
-#if defined(__3DS__) || defined(__NDS__) || defined(VITA) || defined(__PSP__) || defined(__WII__) || defined(__GAMECUBE__) || defined(__XBOX__)
+#if defined(__3DS__) || defined(__NDS__) || defined(VITA) || defined(__PSP__) || defined(__WII__) || defined(__GAMECUBE__) || defined(__XBOX__) || defined(__PLAYDATE__)
     constexpr float OVERSCALE = 1.0f;
 #else
     constexpr float OVERSCALE = 2.0f;

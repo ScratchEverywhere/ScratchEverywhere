@@ -408,8 +408,35 @@ int WindowSDL3::getHeight() const {
     return height;
 }
 
+int WindowSDL3::getScreenWidth() const {
+    if (window) {
+        const SDL_DisplayID display = SDL_GetDisplayForWindow(window);
+        if (const SDL_DisplayMode *mode = display ? SDL_GetDesktopDisplayMode(display) : nullptr)
+            if (mode->w > 0) return mode->w;
+    }
+    return getWidth();
+}
+
+int WindowSDL3::getScreenHeight() const {
+    if (window) {
+        const SDL_DisplayID display = SDL_GetDisplayForWindow(window);
+        if (const SDL_DisplayMode *mode = display ? SDL_GetDesktopDisplayMode(display) : nullptr)
+            if (mode->h > 0) return mode->h;
+    }
+    return getHeight();
+}
+
+void WindowSDL3::setTitle(const std::string &title) {
+    if (window) SDL_SetWindowTitle(window, title.c_str());
+}
+
 float WindowSDL3::getPixelDensity() const {
     return pixelDensity;
+}
+
+float WindowSDL3::getRefreshRate() const {
+    const SDL_DisplayMode *mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window));
+    return mode ? mode->refresh_rate : 0.0f;
 }
 
 void *WindowSDL3::getHandle() {
@@ -443,4 +470,12 @@ bool WindowSDL3::getVsync() const {
 #endif
     }
     return vsync != 0;
+}
+
+bool WindowSDL3::canOpenURL() const {
+    return true;
+}
+
+bool WindowSDL3::openURL(const std::string &url) {
+    return !url.empty() && SDL_OpenURL(url.c_str());
 }

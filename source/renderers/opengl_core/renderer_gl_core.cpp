@@ -898,13 +898,14 @@ void Renderer_GLCore::penDotFast(Sprite *sprite) {
 }
 
 void Renderer_GLCore::penMoveAccurate(double x1, double y1, double x2, double y2, Sprite *sprite) {
+    const double penOffset = Render::penAlignOffset(sprite);
     if (penFBO == 0) return;
 
     const double scale = penHeight / static_cast<double>(Scratch::projectHeight);
-    float px1 = (float)(x1 * scale + penWidth / 2.0);
-    float py1 = (float)(-y1 * scale + penHeight / 2.0);
-    float px2 = (float)(x2 * scale + penWidth / 2.0);
-    float py2 = (float)(-y2 * scale + penHeight / 2.0);
+    float px1 = (float)((x1 + penOffset) * scale + penWidth / 2.0);
+    float py1 = (float)(-(y1 + penOffset) * scale + penHeight / 2.0);
+    float px2 = (float)((x2 + penOffset) * scale + penWidth / 2.0);
+    float py2 = (float)(-(y2 + penOffset) * scale + penHeight / 2.0);
     float radius = (float)((sprite->penData.size / 2.0) * scale);
 
     if (!rectOverlapsPenCanvas(std::min(px1, px2) - radius, std::min(py1, py2) - radius,
@@ -921,11 +922,12 @@ void Renderer_GLCore::penMoveAccurate(double x1, double y1, double x2, double y2
 }
 
 void Renderer_GLCore::penDotAccurate(Sprite *sprite) {
+    const double penOffset = Render::penAlignOffset(sprite);
     if (penFBO == 0) return;
 
     const double scale = penHeight / static_cast<double>(Scratch::projectHeight);
-    float px = (float)(sprite->xPosition * scale + penWidth / 2.0);
-    float py = (float)(-sprite->yPosition * scale + penHeight / 2.0);
+    float px = (float)((sprite->xPosition + penOffset) * scale + penWidth / 2.0);
+    float py = (float)(-(sprite->yPosition + penOffset) * scale + penHeight / 2.0);
     float radius = (float)((sprite->penData.size / 2.0) * scale);
 
     if (!rectOverlapsPenCanvas(px - radius, py - radius, px + radius, py + radius)) return;
@@ -1114,6 +1116,9 @@ void Renderer_GLCore::renderPenLayer() {
 
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, penTexture);
+    const GLint penFilter = drawW < static_cast<float>(penWidth) ? GL_LINEAR : GL_NEAREST;
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, penFilter);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, penFilter);
     glEnable(GL_BLEND);
     glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
 

@@ -212,6 +212,7 @@ bool Renderer_SDL3::initPen() {
 }
 
 void Renderer_SDL3::penMoveAccurate(double x1, double y1, double x2, double y2, Sprite *sprite) {
+    const double penOffset = Render::penAlignOffset(sprite);
     if (!penTexture) return;
     SDL3Batch::setTarget(penTexture);
 
@@ -224,10 +225,10 @@ void Renderer_SDL3::penMoveAccurate(double x1, double y1, double x2, double y2, 
 
     const double scale = (penHeight / static_cast<double>(Scratch::projectHeight));
 
-    const float sx1 = static_cast<float>(x1 * scale + penWidth / 2.0);
-    const float sy1 = static_cast<float>(-y1 * scale + penHeight / 2.0);
-    const float sx2 = static_cast<float>(x2 * scale + penWidth / 2.0);
-    const float sy2 = static_cast<float>(-y2 * scale + penHeight / 2.0);
+    const float sx1 = static_cast<float>((x1 + penOffset) * scale + penWidth / 2.0);
+    const float sy1 = static_cast<float>(-(y1 + penOffset) * scale + penHeight / 2.0);
+    const float sx2 = static_cast<float>((x2 + penOffset) * scale + penWidth / 2.0);
+    const float sy2 = static_cast<float>(-(y2 + penOffset) * scale + penHeight / 2.0);
 
     const double dx = sx2 - sx1;
     const double dy = sy2 - sy1;
@@ -267,6 +268,7 @@ void Renderer_SDL3::penMoveAccurate(double x1, double y1, double x2, double y2, 
 }
 
 void Renderer_SDL3::penDotAccurate(Sprite *sprite) {
+    const double penOffset = Render::penAlignOffset(sprite);
     if (!penTexture) return;
     SDL3Batch::setTarget(penTexture);
 
@@ -279,8 +281,8 @@ void Renderer_SDL3::penDotAccurate(Sprite *sprite) {
 
     const double scale = (penHeight / static_cast<double>(Scratch::projectHeight));
 
-    const float sx = static_cast<float>(sprite->xPosition * scale + penWidth / 2.0);
-    const float sy = static_cast<float>(-sprite->yPosition * scale + penHeight / 2.0);
+    const float sx = static_cast<float>((sprite->xPosition + penOffset) * scale + penWidth / 2.0);
+    const float sy = static_cast<float>(-(sprite->yPosition + penOffset) * scale + penHeight / 2.0);
     const float radius = static_cast<float>((sprite->penData.size / 2.0f) * scale);
 
     const SDL_FColor c = {rgbColor.r / 255.0f, rgbColor.g / 255.0f, rgbColor.b / 255.0f, alpha};
@@ -558,17 +560,6 @@ void Renderer_SDL3::renderSprites() {
     MenuManager::render();
     Render::renderTouchControls();
 
-#if !defined(PLATFORM_HAS_MOUSE) && !defined(PLATFORM_HAS_TOUCH)
-    if (Input::mousePointer.isMoving) {
-        const float cx = (Input::mousePointer.x * Render::renderScale) + (window->getWidth() * 0.5f);
-        const float cy = (Input::mousePointer.y * -1 * Render::renderScale) + (window->getHeight() * 0.5f);
-        Input::mousePointer.x = std::clamp((float)Input::mousePointer.x, -Scratch::projectWidth * 0.5f, Scratch::projectWidth * 0.5f);
-        Input::mousePointer.y = std::clamp((float)Input::mousePointer.y, -Scratch::projectHeight * 0.5f, Scratch::projectHeight * 0.5f);
-        const SDL_FColor blue = {0.0f, 0.0f, 1.0f, 1.0f};
-        SDL3Batch::addFilledRect({cx, cy, 5, 5}, blue);
-    }
-#endif
-
     SDL3Batch::bindTarget();
     SDL_RenderPresent(Sdlrenderer);
 }
@@ -589,6 +580,9 @@ void Renderer_SDL3::renderPenLayer() {
         renderRect.w = getWidth();
     }
 
+    float penTextureWidth = 0.0f, penTextureHeight = 0.0f;
+    SDL_GetTextureSize(penTexture, &penTextureWidth, &penTextureHeight);
+    SDL_SetTextureScaleMode(penTexture, renderRect.w < penTextureWidth ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST);
     SDL3Batch::addRect(penTexture, SDL_BLENDMODE_BLEND, renderRect, {0.0f, 0.0f, 1.0f, 1.0f}, {1.0f, 1.0f, 1.0f, 1.0f});
 }
 

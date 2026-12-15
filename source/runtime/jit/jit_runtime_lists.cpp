@@ -63,15 +63,21 @@ void LIR_FUNC jitListDeleteAny(Context *ctx, const ListOpDescriptor *op) {
 void LIR_FUNC jitListItemAny(Context *ctx, const ListOpDescriptor *op) {
     const List *list = listAt(*ctx->thread, op->list);
     const Value index = materializeEntry(ctx, op->item, op->itemPosition);
-    Value item;
+    static const Value empty;
+    const Value *source = &empty;
     if (list != nullptr && !list->items.empty()) {
         const size_t position = bytecodeResolveListIndex(index, list->items.size());
-        if (position < list->items.size()) item = list->items[position];
+        if (position < list->items.size()) source = &list->items[position];
     }
-    ctx->slots[ctx->code->slotValues + op->indexPosition] = item.numberRaw();
-    temps[op->indexPosition] = std::move(item);
-    tempLazy[op->indexPosition] = 0;
     ctx->tempHigh = std::max(ctx->tempHigh, op->indexPosition + 1);
+    if (source->isRealNumber()) {
+        ctx->slots[ctx->code->slotValues + op->indexPosition] = source->numberRaw();
+        tempLazy[op->indexPosition] = 1;
+        return;
+    }
+    temps[op->indexPosition] = *source;
+    ctx->slots[ctx->code->slotValues + op->indexPosition] = temps[op->indexPosition].numberRaw();
+    tempLazy[op->indexPosition] = 0;
 }
 
 void LIR_FUNC jitResolveListIndex(Context *ctx, const ListOpDescriptor *op) {
@@ -103,8 +109,18 @@ void LIR_FUNC jitStoreShadow(Context *ctx, const ShadowDescriptor *shadow) {
     if (source != nullptr) shadowValues[shadow->variable] = *source;
     else shadowValues[shadow->variable] = materializeEntry(ctx, shadow->entry, shadow->position);
     const Value &stored = shadowValues[shadow->variable];
-    if (stored.isString()) (void)stored.isNumeric();
     ctx->numericTagged[shadow->variable] = stored.isDouble() && !stored.isNaN() ? 1 : 0;
+    if (stored.isBoolean()) {
+        ctx->slots[ctx->code->slotValues + shadow->position] = stored.asBoolean() ? 1.0 : 0.0;
+        ctx->numericTagged[shadow->variable] = booleanTagged;
+    }
+    if (stored.isString() && ctx->code->strictNaN[shadow->variable]) {
+        double text;
+        if (stored.plainNumber(text) && text == text) {
+            ctx->slots[ctx->code->slotValues + shadow->position] = text;
+            ctx->numericTagged[shadow->variable] = 2;
+        }
+    }
     ctx->shadowUsed[shadow->variable >> 6] |= uint64_t(1) << (shadow->variable & 63);
 }
 
@@ -114,7 +130,7 @@ BytecodeJitLir::Word LIR_FUNC jitPushVarBoolean(Context *ctx, BytecodeJitLir::Wo
 
 void LIR_FUNC jitStoreBoolean(Context *ctx, BytecodeJitLir::Word k, BytecodeJitLir::Word value) {
     ctx->slots[ctx->code->slotVariables + k] = value != 0 ? 1.0 : 0.0;
-    ctx->numericTagged[k] = 0;
+    ctx->numericTagged[k] = booleanTagged;
     shadowValues[k] = Value(value != 0);
     ctx->shadowUsed[k >> 6] |= uint64_t(1) << (k & 63);
     ctx->dirty[k] = Dirty::Shadow;
@@ -156,7 +172,7 @@ static const Value *entryValue(Context *ctx, const ValueEntry &entry, uint32_t p
             const uint32_t at = static_cast<uint32_t>(callState.values.size()) - argc + entry.constant;
             const ValueEntry &arg = callState.values[at];
             if (arg.kind == ValueEntry::Constant) return &ctx->chunk->constants[arg.constant];
-            if (arg.kind == ValueEntry::Number || arg.kind == ValueEntry::Temp || arg.kind == ValueEntry::Argument || arg.kind == ValueEntry::VarValue) return nullptr;
+            if ((arg.kind == ValueEntry::Number || arg.kind == ValueEntry::Temp || arg.kind == ValueEntry::Argument || arg.kind == ValueEntry::VarValue) && !argumentBoxed(frame, entry.constant)) return nullptr;
             index = static_cast<size_t>(frame.stringAndValueBase >> 32) + at;
         } else {
             if (thread.callStack.empty()) return nullptr;
@@ -196,7 +212,7 @@ static bool entryNumber(Context *ctx, const ValueEntry &entry, uint32_t position
             const uint32_t argc = frame.call->argCount;
             if (entry.constant < argc && callState.values.size() >= argc) {
                 const ValueEntry::Kind kind = callState.values[callState.values.size() - argc + entry.constant].kind;
-                if (kind == ValueEntry::Number || kind == ValueEntry::Temp || kind == ValueEntry::Argument || kind == ValueEntry::VarValue) {
+                if ((kind == ValueEntry::Number || kind == ValueEntry::Temp || kind == ValueEntry::Argument || kind == ValueEntry::VarValue) && !argumentBoxed(frame, entry.constant)) {
                     out = ctx->slots[ctx->code->slotValues + entry.constant];
                     return true;
                 }

@@ -784,7 +784,7 @@ std::string buildSnapshot(Sprite *sprite, uint32_t base, uint32_t end) {
     for (const Block *block : order) {
         writeU32(out, block->bytecodeOrdinal);
         writeString(out, block->opcode);
-        writeString(out, block->bytecodeCallOpcode);
+        writeString(out, block->procedure().bytecodeCallOpcode);
         uint8_t flags = 0;
         if (block->isEndBlock) flags |= kBlockEnd;
         if (block->shadow) flags |= kBlockShadow;
@@ -794,7 +794,7 @@ std::string buildSnapshot(Sprite *sprite, uint32_t base, uint32_t end) {
         writeI32(out, indexOf(block->nextBlock));
         const auto defIt = definitionIndex.find(block->MyBlockDefinitionID);
         writeI32(out, defIt == definitionIndex.end() ? -1 : defIt->second);
-        writeStringVec(out, block->argumentIDs);
+        writeStringVec(out, block->procedure().argumentIDs);
 
         writeU32(out, static_cast<uint32_t>(block->inputs.size()));
         for (const auto &[name, input] : block->inputs) {
@@ -818,9 +818,9 @@ std::string buildSnapshot(Sprite *sprite, uint32_t base, uint32_t end) {
         writeString(out, proccode);
         writeBool(out, isPrototypeHandler(definition->blockFunction));
         writeBool(out, definition->MyBlockWithoutScreenRefresh);
-        writeStringVec(out, definition->argumentIDs);
-        writeStringVec(out, definition->argumentNames);
-        writeValueVec(out, definition->argumentDefaults);
+        writeStringVec(out, definition->procedure().argumentIDs);
+        writeStringVec(out, definition->procedure().argumentNames);
+        writeValueVec(out, definition->procedure().argumentDefaults);
         writeI32(out, definitionsWithBody.count(definition) != 0 || chunk == nullptr ? indexOf(definition->nextBlock) : -1);
     }
 
@@ -856,10 +856,10 @@ Sprite *loadSnapshot(const std::string &snapshot, BytecodeChunk &&chunk) {
     sprite->currentCostume = i32;
     if (!readDouble(in, volume) || !readDouble(in, x) || !readDouble(in, y) || !readDouble(in, size) || !readDouble(in, rotation)) return nullptr;
     sprite->volume = static_cast<float>(volume);
-    sprite->xPosition = static_cast<float>(x);
-    sprite->yPosition = static_cast<float>(y);
-    sprite->size = static_cast<float>(size);
-    sprite->rotation = static_cast<float>(rotation);
+    sprite->xPosition = x;
+    sprite->yPosition = y;
+    sprite->size = size;
+    sprite->rotation = rotation;
     if (!readI32(in, i32) || !readU8(in, u8) || !readBool(in, shouldClick) || !readString(in, stageConfig)) return nullptr;
     sprite->layer = i32;
     sprite->rotationStyle = static_cast<Sprite::RotationStyle>(u8);
@@ -950,7 +950,7 @@ Sprite *loadSnapshot(const std::string &snapshot, BytecodeChunk &&chunk) {
         const bool halve = Scratch::bitmapHalfQuality && !costume.isSVG && costume.bitmapResolution == 2;
         costume.rotationCenterX = (halve && rawX != -6767.6767) ? rawX / 2 : rawX;
         costume.rotationCenterY = (halve && rawY != -6767.6767) ? rawY / 2 : rawY;
-        sprite->costumeNameIndex.emplace(costume.name, sprite->costumes.size());
+        sprite->costumeNameIndex.mutate().emplace(costume.name, sprite->costumes.size());
         sprite->costumes.push_back(std::move(costume));
     }
 
@@ -959,7 +959,7 @@ Sprite *loadSnapshot(const std::string &snapshot, BytecodeChunk &&chunk) {
         Broadcast broadcast;
         if (!readString(in, broadcast.id) || !readString(in, broadcast.name)) return nullptr;
         const std::string id = broadcast.id;
-        sprite->broadcasts[id] = std::move(broadcast);
+        sprite->broadcasts.mutate()[id] = std::move(broadcast);
     }
 
     auto &handlers = BlockExecutor::getHandlers();
@@ -987,7 +987,14 @@ Sprite *loadSnapshot(const std::string &snapshot, BytecodeChunk &&chunk) {
 
         uint32_t originalOrdinal;
         uint8_t flags;
-        if (!readU32(in, originalOrdinal) || !readString(in, block->opcode) || !readString(in, block->bytecodeCallOpcode) || !readU8(in, flags) || !readI32(in, links[i].next) || !readI32(in, links[i].definition) || !readStringVec(in, block->argumentIDs)) return nullptr;
+        std::string callOpcode;
+        std::vector<std::string> argumentIDs;
+        if (!readU32(in, originalOrdinal) || !readString(in, block->opcode) || !readString(in, callOpcode) || !readU8(in, flags) || !readI32(in, links[i].next) || !readI32(in, links[i].definition) || !readStringVec(in, argumentIDs)) return nullptr;
+        if (!callOpcode.empty() || !argumentIDs.empty()) {
+            BlockProcedureData &procedure = block->mutableProcedure();
+            procedure.bytecodeCallOpcode = std::move(callOpcode);
+            procedure.argumentIDs = std::move(argumentIDs);
+        }
         block->bytecodeOrdinal = blockBase + i;
         remap[originalOrdinal] = block->bytecodeOrdinal;
         block->isEndBlock = (flags & kBlockEnd) != 0;
@@ -1035,7 +1042,7 @@ Sprite *loadSnapshot(const std::string &snapshot, BytecodeChunk &&chunk) {
         bool isPrototype, warp;
         int32_t body;
         Block *definition = new Block();
-        if (!readString(in, proccode) || !readBool(in, isPrototype) || !readBool(in, warp) || !readStringVec(in, definition->argumentIDs) || !readStringVec(in, definition->argumentNames) || !readValueVec(in, definition->argumentDefaults) || !readI32(in, body)) {
+        if (!readString(in, proccode) || !readBool(in, isPrototype) || !readBool(in, warp) || !readStringVec(in, definition->mutableProcedure().argumentIDs) || !readStringVec(in, definition->mutableProcedure().argumentNames) || !readValueVec(in, definition->mutableProcedure().argumentDefaults) || !readI32(in, body)) {
             delete definition;
             return nullptr;
         }
@@ -1058,8 +1065,8 @@ Sprite *loadSnapshot(const std::string &snapshot, BytecodeChunk &&chunk) {
         definitions[i]->nextBlock = blockAt(definitionBodies[i]);
 
     for (Block *block : blocks) {
-        if (!block->bytecodeCallOpcode.empty()) {
-            block->blockFunction = handlerFor(block->bytecodeCallOpcode);
+        if (!block->procedure().bytecodeCallOpcode.empty()) {
+            block->blockFunction = handlerFor(block->procedure().bytecodeCallOpcode);
             continue;
         }
         block->blockFunction = handlerFor(block->opcode);
@@ -1086,7 +1093,7 @@ Sprite *loadSnapshot(const std::string &snapshot, BytecodeChunk &&chunk) {
         for (uint32_t n = 0; n < hatCount; n++) {
             int32_t hat;
             if (!readI32(in, hat)) return nullptr;
-            if (Block *block = blockAt(hat)) sprite->hats[opcode].push_back(block);
+            if (Block *block = blockAt(hat)) sprite->hats.mutate()[opcode].push_back(block);
         }
     }
 

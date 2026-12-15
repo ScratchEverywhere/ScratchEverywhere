@@ -13,7 +13,6 @@
   "ui.settings.fast": "高速",
   "ui.settings.on": "オン",
   "ui.settings.off": "オフ",
-  "ui.settings.fps": "FPSを表示する",
   "ui.settings.keepProjectInRam": "プロジェクトをRAMに維持する",
   "ui.settings.warp": "ワープタイマー",
   "ui.settings.runtime": "ランタイム",

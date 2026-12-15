@@ -32,6 +32,7 @@ on:
       - romfs/**
       - .dockerignore
       - cmake/platforms/psp.cmake
+      - cmake/sljit/se_exec_psp.c
       - source/platforms/psp/**
       - cmake/renderers/sdl2.cmake
       - source/renderers/sdl2/**

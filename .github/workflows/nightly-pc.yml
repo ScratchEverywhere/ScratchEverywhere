@@ -313,7 +313,7 @@ jobs:
           path: arm-build
       - name: Download and Prepare lipo
         run: |
-          curl -L -o lipo https://github.com/konoui/lipo/releases/download/v0.9.4/lipo_linux_amd64
+          curl -L -o lipo https://github.com/konoui/lipo/releases/download/v0.11.0/lipo_linux_amd64
           chmod +x lipo
       - name: Create Universal Binary
         run: ./lipo -output scratch-pc -create arm-build/scratch-pc intel-build/scratch-pc

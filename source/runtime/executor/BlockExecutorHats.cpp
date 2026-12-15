@@ -4,6 +4,7 @@
 #include <audio.hpp>
 #include <input.hpp>
 #include <renderer.hpp>
+#include <replay.hpp>
 #ifdef ENABLE_MENU
 #include <menuManager.hpp>
 #endif
@@ -16,7 +17,14 @@
 
 // ToDo: That could be optimized, but it works for now and i want to move on to other stuff
 void BlockExecutor::executeKeyHats() {
+    if (Replay::suppressingRealInput()) return;
     TouchControls::update();
+    Input::applyShiftedKeys();
+    if (Input::sampling) {
+        Input::latchKeys();
+        return;
+    }
+    Input::applyLatchedKeys();
 
     for (const auto &key : Input::keyHeldDuration) {
         if (std::find(Input::inputKeys.begin(), Input::inputKeys.end(), key.first) == Input::inputKeys.end()) {
@@ -60,8 +68,8 @@ void BlockExecutor::executeKeyHats() {
     }
 
     for (Sprite *currentSprite : Scratch::sprites) {
-        if (!currentSprite->hats["event_whenkeypressed"].empty()) {
-            for (Block *block : currentSprite->hats["event_whenkeypressed"]) {
+        if (!currentSprite->hatsFor("event_whenkeypressed").empty()) {
+            for (Block *block : currentSprite->hatsFor("event_whenkeypressed")) {
                 std::string key = Scratch::getFieldValue(*block, "KEY_OPTION");
                 if (Input::keyHeldDuration.find(key) != Input::keyHeldDuration.end() && (Input::keyHeldDuration.find(key)->second == 1 || Input::keyHeldDuration.find(key)->second > 15 * (Scratch::FPS / 30.0f))) {
                     BlockExecutor::startThread(currentSprite, block, false);
@@ -93,7 +101,7 @@ void BlockExecutor::executeWhenGreaterThanHats() {
             std::transform(menu.begin(), menu.end(), menu.begin(), ::tolower);
 
             double current = 0;
-            if (menu == "timer") current = BlockExecutor::timer.getTimeMs() / 1000.0;
+            if (menu == "timer") current = BlockExecutor::timerSeconds();
             else if (menu == "loudness") current = SoundPlayer::getLoudness();
 
             double threshold = 0;
@@ -111,6 +119,12 @@ void BlockExecutor::executeWhenGreaterThanHats() {
 }
 
 void BlockExecutor::doSpriteClicking() {
+    if (Replay::suppressingRealInput()) return;
+    if (Input::sampling) {
+        Input::latchMouse();
+        return;
+    }
+    Input::applyLatchedMouse();
     // Pointer edges are shared with menu input, even when project clicks stop.
     if (Input::mousePointer.isPressed) Input::mousePointer.heldFrames++;
     else Input::mousePointer.heldFrames = 0;

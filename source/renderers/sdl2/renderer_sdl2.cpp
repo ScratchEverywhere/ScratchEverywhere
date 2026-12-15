@@ -171,6 +171,9 @@ Renderer_SDL2::Renderer_SDL2() {
         error = "Could not create renderer: " + std::string(SDL_GetError());
         return;
     }
+#ifdef VITA
+    OS::captureTexturePool();
+#endif
 }
 
 Renderer_SDL2::~Renderer_SDL2() {
@@ -348,6 +351,7 @@ void Renderer_SDL2::penDotFast(Sprite *sprite) {
 }
 
 void Renderer_SDL2::penMoveAccurate(double x1, double y1, double x2, double y2, Sprite *sprite) {
+    const double penOffset = Render::penAlignOffset(sprite);
     const ColorRGBA rgbColor = CSBT2RGBA(sprite->penData.color);
     const uint8_t alpha = (100.0 - sprite->penData.color.transparency) / 100.0 * 255.0;
 
@@ -357,10 +361,10 @@ void Renderer_SDL2::penMoveAccurate(double x1, double y1, double x2, double y2, 
 
     const double scale = (penHeight / static_cast<double>(Scratch::projectHeight));
 
-    const float sx1 = static_cast<float>(x1 * scale + penWidth / 2.0);
-    const float sy1 = static_cast<float>(-y1 * scale + penHeight / 2.0);
-    const float sx2 = static_cast<float>(x2 * scale + penWidth / 2.0);
-    const float sy2 = static_cast<float>(-y2 * scale + penHeight / 2.0);
+    const float sx1 = static_cast<float>((x1 + penOffset) * scale + penWidth / 2.0);
+    const float sy1 = static_cast<float>(-(y1 + penOffset) * scale + penHeight / 2.0);
+    const float sx2 = static_cast<float>((x2 + penOffset) * scale + penWidth / 2.0);
+    const float sy2 = static_cast<float>(-(y2 + penOffset) * scale + penHeight / 2.0);
 
     const double dx = sx2 - sx1;
     const double dy = sy2 - sy1;
@@ -428,6 +432,7 @@ void Renderer_SDL2::penMoveAccurate(double x1, double y1, double x2, double y2, 
 }
 
 void Renderer_SDL2::penDotAccurate(Sprite *sprite) {
+    const double penOffset = Render::penAlignOffset(sprite);
     const ColorRGBA rgbColor = CSBT2RGBA(sprite->penData.color);
     const uint8_t alpha = static_cast<Uint8>((100.0 - sprite->penData.color.transparency) / 100.0 * 255.0);
 
@@ -437,8 +442,8 @@ void Renderer_SDL2::penDotAccurate(Sprite *sprite) {
 
     const double scale = (penHeight / static_cast<double>(Scratch::projectHeight));
 
-    const float sx = static_cast<float>(sprite->xPosition * scale + penWidth / 2.0);
-    const float sy = static_cast<float>(-sprite->yPosition * scale + penHeight / 2.0);
+    const float sx = static_cast<float>((sprite->xPosition + penOffset) * scale + penWidth / 2.0);
+    const float sy = static_cast<float>(-(sprite->yPosition + penOffset) * scale + penHeight / 2.0);
 
     const float radius = static_cast<float>((sprite->penData.size / 2.0f) * scale);
 
@@ -726,19 +731,6 @@ void Renderer_SDL2::renderSprites() {
     MenuManager::render();
     Render::renderTouchControls();
 
-#if !defined(PLATFORM_HAS_MOUSE) && !defined(PLATFORM_HAS_TOUCH)
-    if (Input::mousePointer.isMoving) {
-        SDL_SetRenderDrawColor(Sdlrenderer, 0, 0, 255, 255);
-        SDL_Rect rect;
-        rect.w = rect.h = 5;
-        rect.x = (Input::mousePointer.x * Render::renderScale) + (window->getWidth() * 0.5);
-        rect.y = (Input::mousePointer.y * -1 * Render::renderScale) + (window->getHeight() * 0.5);
-        Input::mousePointer.x = std::clamp((float)Input::mousePointer.x, -Scratch::projectWidth * 0.5f, Scratch::projectWidth * 0.5f);
-        Input::mousePointer.y = std::clamp((float)Input::mousePointer.y, -Scratch::projectHeight * 0.5f, Scratch::projectHeight * 0.5f);
-        SDL_RenderDrawRect(Sdlrenderer, &rect);
-    }
-#endif
-
     SDL_RenderPresent(Sdlrenderer);
 }
 
@@ -770,6 +762,11 @@ void Renderer_SDL2::renderPenLayer() {
         renderRect.w = getWidth();
     }
 
+#if SDL_VERSION_ATLEAST(2, 0, 12)
+    int penTextureWidth = 0;
+    SDL_QueryTexture(penTexture, nullptr, nullptr, &penTextureWidth, nullptr);
+    SDL_SetTextureScaleMode(penTexture, renderRect.w < penTextureWidth ? SDL_ScaleModeLinear : SDL_ScaleModeNearest);
+#endif
     SDL_RenderCopy(Sdlrenderer, penTexture, nullptr, &renderRect);
 #endif
 }

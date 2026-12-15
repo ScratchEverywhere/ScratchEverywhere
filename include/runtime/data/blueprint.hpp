@@ -1,6 +1,7 @@
 #pragma once
 #include "bytecode.hpp"
 #include "runtime/data/entity_components.hpp"
+#include "shared_map.hpp"
 #include "small_string_map.hpp"
 #include "value.hpp"
 #include <functional>
@@ -369,17 +370,20 @@ struct BlockFunc {
     }
 };
 
+struct SE_EXPORT BlockProcedureData {
+    std::string bytecodeCallOpcode;
+    std::vector<std::string> argumentIDs;
+    std::vector<std::string> argumentNames;
+    std::vector<Value> argumentDefaults;
+};
+
 struct SE_EXPORT Block {
     uint32_t bytecodeOrdinal = 0;
 
     Block *nextBlock = nullptr;
     std::string opcode = "";
     BlockFunc blockFunction;
-    std::string bytecodeCallOpcode;
     Block *MyBlockDefinitionID = nullptr;
-    std::vector<std::string> argumentIDs;
-    std::vector<std::string> argumentNames;
-    std::vector<Value> argumentDefaults;
     bool MyBlockWithoutScreenRefresh = false;
     bool hasReturnValue = false;
     bool isEndBlock = false;
@@ -392,6 +396,19 @@ struct SE_EXPORT Block {
     SmallStringMap<ParsedField *> fieldMap;
 
     bool recalculateInputs = false;
+
+    const BlockProcedureData &procedure() const {
+        static const BlockProcedureData none;
+        return procedureData_ ? *procedureData_ : none;
+    }
+    bool hasProcedure() const { return procedureData_ != nullptr; }
+    BlockProcedureData &mutableProcedure() {
+        if (!procedureData_) procedureData_ = std::make_unique<BlockProcedureData>();
+        return *procedureData_;
+    }
+
+  private:
+    std::unique_ptr<BlockProcedureData> procedureData_;
 };
 
 struct SE_EXPORT Sound {
@@ -433,6 +450,15 @@ struct SE_EXPORT BlockChain {
 
 class SE_EXPORT Image;
 
+struct SE_EXPORT SpriteInterpolationState {
+    int costume = 0;
+    double x = 0;
+    double y = 0;
+    double rotation = 0;
+    double size = 100;
+    float ghost = 0;
+};
+
 class SE_EXPORT Sprite {
   public:
     std::string name;
@@ -443,13 +469,15 @@ class SE_EXPORT Sprite {
     bool toDelete;
     bool shouldDoSpriteClick = false;
     int currentCostume;
-    Image *currentCostumeImage;
+    Image *currentCostumeImage = nullptr;
     double xPosition;
     double yPosition;
     double rotation;
     double size;
     int layer;
     RenderInfo renderInfo;
+
+    std::unique_ptr<SpriteInterpolationState> interpolation;
 
     /** Music **/
     int instrument = 1;
@@ -508,12 +536,17 @@ class SE_EXPORT Sprite {
         return it == variablesByName.end() ? nullptr : it->second;
     }
     std::unordered_map<std::string, List> lists;
-    std::vector<Sound> sounds;
+    SharedVector<Sound> sounds;
     std::vector<Costume> costumes;
-    std::unordered_map<std::string, size_t> costumeNameIndex;
-    std::unordered_map<std::string, Broadcast> broadcasts;
+    SharedMap<std::string, size_t> costumeNameIndex;
+    SharedMap<std::string, Broadcast> broadcasts;
 
-    std::unordered_map<std::string, std::vector<Block *>> hats;
+    SharedMap<std::string, std::vector<Block *>> hats;
+    const std::vector<Block *> &hatsFor(const std::string &opcode) const {
+        static const std::vector<Block *> none;
+        const auto it = hats.find(opcode);
+        return it == hats.end() ? none : it->second;
+    }
     std::unordered_map<std::string, Block *> customHatBlock;
 
     std::unique_ptr<BytecodeChunk> bytecode;

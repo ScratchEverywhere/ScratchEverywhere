@@ -1,4 +1,5 @@
 #include "window_nds.hpp"
+#include <gamepad_config.hpp>
 #include <input.hpp>
 
 #include <input_nds.hpp>
@@ -33,7 +34,10 @@ static touchPosition touch;
 #define BOTTOM_SCREEN_WIDTH 256
 #define SCREEN_HEIGHT 192
 
-InputDevice_NDS::InputDevice_NDS() { Input::setControllerType(ControllerType::Nintendo); }
+InputDevice_NDS::InputDevice_NDS() {
+    Input::setControllerType(ControllerType::Nintendo);
+    GamepadConfig::setBackendSupported(true);
+}
 InputDevice_NDS::~InputDevice_NDS() {}
 
 std::array<int, 2> InputDevice_NDS::getTouchPosition() {
@@ -96,6 +100,8 @@ void InputDevice_NDS::getInput() {
     }
 
 skipInputCheck:
+    GamepadConfig::updateFromButtons();
     BlockExecutor::executeKeyHats();
+    GamepadConfig::applyCursor();
     BlockExecutor::doSpriteClicking();
 }

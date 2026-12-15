@@ -1,4 +1,5 @@
 #include "bytecode_cache.hpp"
+#include "gamepad_config.hpp"
 #include "parser.hpp"
 #include "sb2_specmap.hpp"
 #include "types.hpp"
@@ -12,6 +13,9 @@
 #include <runtime.hpp>
 #include <sb2_bitmap_layers.hpp>
 #include <unzip.hpp>
+#ifdef __PLAYDATE__
+#include <renderers/playdate/dither.hpp>
+#endif
 
 namespace {
 
@@ -223,7 +227,7 @@ Block *parseSb2Block(const sejson::Value &sb2block, Sprite *sprite) {
 
         std::vector<Sb2ArgSpec> argMap = sb2ProcedureArgMap(procCode);
         for (const auto &arg : argMap)
-            newBlock->argumentIDs.push_back(arg.name);
+            newBlock->mutableProcedure().argumentIDs.push_back(arg.name);
         applySb2Args(*newBlock, sb2block, argMap, sprite, 2);
 
         newBlock->bytecodeOrdinal = static_cast<uint32_t>(Scratch::blocks.size());
@@ -319,7 +323,7 @@ void parseSb2Costumes(Sprite *sprite, const sejson::Value &object, bool isStage)
             costume.rotationCenterY = -6767.6767;
         }
 
-        sprite->costumeNameIndex.emplace(costume.name, sprite->costumes.size());
+        sprite->costumeNameIndex.mutate().emplace(costume.name, sprite->costumes.size());
         sprite->costumes.push_back(costume);
     }
 }
@@ -415,7 +419,9 @@ Sprite *parseSb2Object(const sejson::Value &object, bool isStage) {
 
 void loadAdvancedProjectSettingsSb2() {
     Scratch::FPS = 30;
+    Render::updateVsync();
     Scratch::turbo = false;
+    Scratch::interpolation = false;
     Scratch::hqpen = false;
     Scratch::projectWidth = 480;
     Scratch::projectHeight = 360;
@@ -433,6 +439,17 @@ void loadAdvancedProjectSettingsSb2() {
         Render::renderMode = Render::TOP_SCREEN_ONLY;
     }
 
+    const auto mouseMode = Unzip::getSetting("mouseMode");
+    GamepadConfig::setMouseModeEnabled(mouseMode.is_null() || !mouseMode.is_boolean() || mouseMode.get<bool>());
+
+#ifdef __PLAYDATE__
+    {
+        const auto ditherMode = Unzip::getSetting("ditherMode");
+        const auto ditherLevel = Unzip::getSetting("ditherLevel");
+        PlaydateGfx::setProjectDither(PlaydateGfx::parseDither(ditherMode.is_string() ? ditherMode.get<std::string>() : "", ditherLevel.is_string() ? ditherLevel.get<std::string>() : ""));
+    }
+#endif
+
     auto accuratePen = Unzip::getSetting("accuratePen");
     if (!accuratePen.is_null()) {
         Scratch::accuratePen = accuratePen.get<bool>();
@@ -443,14 +460,14 @@ void loadAdvancedProjectSettingsSb2() {
 
     auto accurateCollision = Unzip::getSetting("accurateCollision");
     if (accurateCollision.is_null()) {
-        if (Render::currentRenderer == Renderers::GL2D) {
+        if (Render::currentRenderer == Renderers::GL2D || Render::currentRenderer == Renderers::Playdate) {
             Scratch::accurateCollision = false;
         } else Scratch::accurateCollision = true;
     } else Scratch::accurateCollision = accurateCollision.get<bool>();
 
     auto highQualitySvgs = Unzip::getSetting("highQualitySvgs");
     if (highQualitySvgs.is_null()) {
-        Scratch::highQualitySvgs = true;
+        Scratch::highQualitySvgs = Render::currentRenderer != Renderers::Playdate;
     } else Scratch::highQualitySvgs = highQualitySvgs.get<bool>();
 
     auto debugVars = Unzip::getSetting("debugVars");
@@ -545,15 +562,15 @@ void Parser::parseSb2Scripts(Sprite *sprite, const sejson::Value &object) {
             if (sprite->customHatBlock.count(procCode) == 0) sprite->customHatBlock[procCode] = new Block();
             Block *definitionBlock = sprite->customHatBlock[procCode];
             definitionBlock->blockFunction = BlockExecutor::getHandlers()["procedures_prototype"];
-            definitionBlock->argumentIDs = sb2ProcedureArgIds(procCode);
+            definitionBlock->mutableProcedure().argumentIDs = sb2ProcedureArgIds(procCode);
 
             if (firstBlock.size() > 2 && firstBlock[2].is_array()) {
                 for (const auto &name : firstBlock[2])
-                    if (name.is_string()) definitionBlock->argumentNames.push_back(name.get<std::string>());
+                    if (name.is_string()) definitionBlock->mutableProcedure().argumentNames.push_back(name.get<std::string>());
             }
             if (firstBlock.size() > 3 && firstBlock[3].is_array()) {
                 for (const auto &def : firstBlock[3])
-                    definitionBlock->argumentDefaults.push_back(Value::fromJson(def));
+                    definitionBlock->mutableProcedure().argumentDefaults.push_back(Value::fromJson(def));
             }
             definitionBlock->MyBlockWithoutScreenRefresh = firstBlock.size() > 4 && firstBlock[4].is_boolean() && firstBlock[4].get<bool>();
 
@@ -565,7 +582,7 @@ void Parser::parseSb2Scripts(Sprite *sprite, const sejson::Value &object) {
         Block *headBlock = parseSb2Block(firstBlock, sprite);
         if (!headBlock) continue;
 
-        sprite->hats[headBlock->opcode].push_back(headBlock);
+        sprite->hats.mutate()[headBlock->opcode].push_back(headBlock);
         headBlock->nextBlock = buildSb2BlockChain(blockList, sprite, nullptr, 1);
         Parser::setSubstackSb3(headBlock);
     }

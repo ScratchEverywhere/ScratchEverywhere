@@ -39,6 +39,7 @@
 #ifdef ENABLE_MENU
 #include <popupMenu.hpp>
 #endif
+#include <renderer.hpp>
 #include <runtime.hpp>
 #include <sstream>
 #include <translation.hpp>
@@ -499,7 +500,7 @@ bool networkAllowed(LoadedFile &file) {
     }
 
 #ifdef ENABLE_MENU
-    std::string text = TranslationManager::getTranslation("ui.popup.jsNetwork");
+    std::string text = TranslationManager::getProjectTranslation("ui.popup.jsNetwork");
     const size_t at = text.find("{name}");
     if (at != std::string::npos) text.replace(at, 6, file.filename);
 
@@ -661,6 +662,24 @@ std::string storagePath(const std::string &filename) {
     return OS::getScratchFolderLocation() + "extension-data/" + safe + ".json";
 }
 
+#ifdef ENABLE_MENU
+WindowSE *urlWindow() {
+    Renderer *renderer = Render::getGlobalRenderer();
+    return renderer ? renderer->window : nullptr;
+}
+
+bool hasURLScheme(const std::string &url) {
+    const size_t colon = url.find(':');
+    if (colon < 2) return false;
+    if (!std::isalpha(static_cast<unsigned char>(url[0]))) return false;
+    for (size_t i = 1; i < colon; i++) {
+        const unsigned char c = static_cast<unsigned char>(url[i]);
+        if (!std::isalnum(c) && c != '+' && c != '-' && c != '.') return false;
+    }
+    return true;
+}
+#endif
+
 } // namespace
 
 static void pumpFile(const std::shared_ptr<LoadedFile> &file);
@@ -689,6 +708,36 @@ bool jsext::loadSource(const std::string &source, const std::string &filename) {
     file->context.defineNative("__se.now", [](const std::vector<js::Scalar> &) -> js::Scalar {
         static Timer clock;
         return clock.getTimeMsDouble();
+    });
+
+    file->context.defineNative("__se.canOpenUrl", [](const std::vector<js::Scalar> &) -> js::Scalar {
+#ifdef ENABLE_MENU
+        const WindowSE *window = urlWindow();
+        return window && window->canOpenURL();
+#else
+        return false;
+#endif
+    });
+    file->context.defineNative("__se.openUrl", [](const std::vector<js::Scalar> &args) -> js::Scalar {
+        const auto *rawUrl = args.empty() ? nullptr : std::get_if<std::string>(&args[0]);
+        if (!rawUrl) return false;
+        std::string url = *rawUrl;
+        url.erase(0, url.find_first_not_of(" \t\r\n"));
+        url.erase(url.find_last_not_of(" \t\r\n") + 1);
+        if (url.empty()) return false;
+#ifdef ENABLE_MENU
+        WindowSE *window = urlWindow();
+        if (!window || !window->canOpenURL() || !hasURLScheme(url)) return false;
+        std::string shown = url;
+        if (shown.size() > 256) shown = shown.substr(0, 253) + "...";
+        std::string message = TranslationManager::getProjectTranslation("ui.popup.jsOpenUrl");
+        const size_t at = message.find("{url}");
+        if (at != std::string::npos) message.replace(at, 5, shown);
+        if (Unzip::askAcceptOrCancel(message) != 1) return false;
+        return window->openURL(url);
+#else
+        return false;
+#endif
     });
 
     LoadedFile *rawFile = file.get();
@@ -1026,7 +1075,7 @@ bool jsext::approveRemoteUrls(const std::vector<std::string> &urls) {
         hostList += (i ? ", " : "") + hosts[i];
     if (hosts.size() > 3) hostList += " +" + std::to_string(hosts.size() - 3);
 
-    std::string text = TranslationManager::getTranslation("ui.popup.jsRemote");
+    std::string text = TranslationManager::getProjectTranslation("ui.popup.jsRemote");
     for (const auto &[key, value] : {std::pair<std::string, std::string>{"{count}", std::to_string(pending.size())}, {"{hosts}", hostList}}) {
         const size_t at = text.find(key);
         if (at != std::string::npos) text.replace(at, key.size(), value);

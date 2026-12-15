@@ -1,19 +1,24 @@
 #include <nds.h>
 #include <timer.hpp>
 
-Timer::Timer(const bool autoStart) {
+static uint64_t nowNs(bool realTime) {
+    if (!realTime && Timer::virtualClockActive()) return static_cast<uint64_t>(Timer::virtualClockNs());
+    const uint64_t ticks = cpuGetTiming();
+    return (ticks / BUS_CLOCK) * 1000000000ULL + (ticks % BUS_CLOCK) * 1000000000ULL / BUS_CLOCK;
+}
+
+Timer::Timer(const bool autoStart, const bool realTime) : realTime(realTime) {
     if (autoStart) start();
 }
+
 void Timer::start() {
-    startTime = cpuGetTiming();
+    startTime = nowNs(realTime);
 }
 
 uint64_t Timer::getTimeMs() {
-    uint64_t currentTime = cpuGetTiming();
-    return (currentTime - startTime) * 1000 / BUS_CLOCK;
+    return (nowNs(realTime) - startTime) / 1000000;
 }
 
 double Timer::getTimeMsDouble() {
-    uint64_t currentTime = cpuGetTiming();
-    return static_cast<double>((currentTime - startTime)) * 1000.0 / BUS_CLOCK;
+    return static_cast<double>(nowNs(realTime) - startTime) / 1000000.0;
 }

@@ -52,6 +52,7 @@ enum class SE_EXPORT Renderers : uint8_t {
     SDL1,
     GDI,
     Xbox360,
+    Playdate,
     Headless,
     Flatland,
     _count,
@@ -71,6 +72,7 @@ constexpr std::array RendererNames = {
     "SDL1",
     "GDI",
     "Xbox 360",
+    "Playdate",
     "Headless",
     "Flatland"};
 
@@ -183,6 +185,18 @@ extern Renderer *globalRenderer;
 // namespace with legacy stuff because I'm too lazy to change the API too much
 
 namespace Render {
+struct VirtualCursor {
+    bool visible = false;
+    int x = 0;
+    int y = 0;
+    int outer = 7;
+    int inner = 5;
+};
+SE_EXPORT void updateVsync();
+SE_EXPORT double penAlignOffset(const Sprite *sprite);
+SE_EXPORT VirtualCursor getVirtualCursor(float screenWidth, float screenHeight);
+SE_EXPORT void renderVirtualCursor();
+
 extern Renderers currentRenderer;
 extern float renderScale;
 
@@ -306,6 +320,22 @@ int getWidth();
  * gets the screen Height.
  */
 int getHeight();
+
+/**
+ * Gets the physical width of the display the window is shown on.
+ * Falls back to the window width when the backend cannot query it.
+ */
+int getScreenWidth();
+/**
+ * Gets the physical height of the display the window is shown on.
+ * Falls back to the window height when the backend cannot query it.
+ */
+int getScreenHeight();
+
+/**
+ * Sets the window title.
+ */
+void setWindowTitle(const std::string &title);
 
 /**
  * Gets the current display's pixel density (e.g. 1.0, 2.0, etc)

@@ -1405,6 +1405,41 @@ bool BytecodeProgramAnalysis::run() {
     return allOk;
 }
 
+namespace {
+size_t allocBytes(size_t bytes) { return (bytes + 15) & ~size_t(15); }
+template <typename T>
+size_t vectorCapacityBytes(const std::vector<T> &v) { return v.capacity() ? allocBytes(v.capacity() * sizeof(T)) : 0; }
+size_t vectorCapacityBytes(const std::vector<bool> &v) { return v.capacity() ? allocBytes((v.capacity() + 7) / 8) : 0; }
+template <typename T>
+size_t nestedBytes(const std::vector<std::vector<T>> &v) {
+    size_t bytes = vectorCapacityBytes(v);
+    for (const auto &inner : v)
+        bytes += vectorCapacityBytes(inner);
+    return bytes;
+}
+} // namespace
+
+size_t BytecodeAnalysis::memoryBytes() const {
+    size_t bytes = sizeof(*this) + vectorCapacityBytes(blocks_) + vectorCapacityBytes(blockOfInstruction_) + vectorCapacityBytes(entries_) +
+                   vectorCapacityBytes(declared_) + vectorCapacityBytes(seed_) + nestedBytes(params_) + vectorCapacityBytes(returns_) +
+                   vectorCapacityBytes(procedureSuspends_) + nestedBytes(procedureWrites_) + nestedBytes(procedureReaches_) +
+                   vectorCapacityBytes(escapeTaint_) + vectorCapacityBytes(canonicalConstants_) + nestedBytes(nextParams_) +
+                   vectorCapacityBytes(nextReturns_) + vectorCapacityBytes(callSeen_) + vectorCapacityBytes(called_) +
+                   vectorCapacityBytes(written_) + vectorCapacityBytes(readFacts_);
+    for (const Block &block : blocks_)
+        bytes += vectorCapacityBytes(block.in.values) + vectorCapacityBytes(block.in.variables);
+    for (const BytecodeEntryResult &entry : entries_)
+        bytes += entry.error.capacity();
+    return bytes;
+}
+
+size_t BytecodeProgramAnalysis::memoryBytes() const {
+    size_t bytes = sizeof(*this) + vectorCapacityBytes(analyses_);
+    for (const auto &analysis : analyses_)
+        if (analysis) bytes += analysis->memoryBytes();
+    return bytes;
+}
+
 BytecodeAnalysisStats BytecodeProgramAnalysis::totalStats() const {
     BytecodeAnalysisStats total;
     for (const auto &analysis : analyses_) {

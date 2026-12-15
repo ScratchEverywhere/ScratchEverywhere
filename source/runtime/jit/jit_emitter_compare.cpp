@@ -176,8 +176,7 @@ void Emitter::emitCompareBranchFloat(BytecodeCompareKind kind, bool jumpIfTrue, 
 }
 
 bool Emitter::fusableBranch(BytecodeIndex pc, bool &jumpIfTrue, BytecodeIndex &jumpPc) const {
-    static const bool disabled = std::getenv("SE_JIT_NOFUSE") != nullptr;
-    if (disabled || suppressFusion_) return false;
+    if (suppressFusion_) return false;
     const size_t count = chunk_.instructions.size();
     bool negated = false;
     for (BytecodeIndex q = pc + 1; q < count; q++) {
@@ -308,8 +307,6 @@ bool Emitter::parseCondition(BytecodeIndex jump, CondTree &tree, BytecodeIndex &
 }
 
 void Emitter::buildConditions() {
-    static const bool disabled = std::getenv("SE_JIT_NOCOND") != nullptr;
-    if (disabled) return;
     const size_t count = chunk_.instructions.size();
     for (BytecodeIndex pc = 0; pc < count; pc++) {
         const BytecodeOp op = chunk_.instructions[pc].op;
@@ -377,6 +374,10 @@ void Emitter::emitLeafTest(BytecodeCompareKind kind, bool jumpIfTrue, Operand a,
 }
 
 void Emitter::emitLeafTestFloat(BytecodeCompareKind kind, bool jumpIfTrue, Operand a, Operand b, const CondTarget &target, const std::vector<lir::Jump *> &notPlain, const CompareDescriptor *general, const Shortcuts &shortcuts) {
+    bool retries = false;
+    for (const ItemShortcut &shortcut : shortcuts)
+        retries = retries || (shortcut.retry && shortcut.jump != nullptr) || !shortcut.temp.empty();
+    lir::Label *top = retries && general != nullptr ? lir::emitLabel(c_) : nullptr;
     lir::Int left = lir::FR0, right = lir::FR1;
     lir::Word rightOffset = 0;
     if (a.reg < 0 && !a.immediate) left = readF(a.slot, lir::FR0);
@@ -407,7 +408,7 @@ void Emitter::emitLeafTestFloat(BytecodeCompareKind kind, bool jumpIfTrue, Opera
     routeJump(lir::emitFCmp(c_, type, left, 0, right, rightOffset), target);
     lir::Label *fall = lir::emitLabel(c_);
 
-    addCold([this, unordered, fall, kind, jumpIfTrue, target, notPlain, general, a, b, shortcuts]() {
+    addCold([this, unordered, fall, kind, jumpIfTrue, target, notPlain, general, a, b, shortcuts, top]() {
         if (unordered != nullptr) {
             lir::setLabel(unordered, lir::emitLabel(c_));
             loadOperand(lir::FR0, a);
@@ -423,9 +424,10 @@ void Emitter::emitLeafTestFloat(BytecodeCompareKind kind, bool jumpIfTrue, Opera
             std::vector<lir::Jump *> toGeneral;
             const Operand operands[2] = {a, b};
             for (const ItemShortcut &shortcut : shortcuts) {
-                emitShortcutCold(shortcut, operands, [&](lir::Jump *jump, bool equal) {
+                emitShortcutCold(
+                    shortcut, operands, [&](lir::Jump *jump, bool equal) {
                     if (equal == jumpIfTrue) routeJump(jump, target);
-                    else lir::setLabel(jump, fall); }, toGeneral);
+                    else lir::setLabel(jump, fall); }, toGeneral, top != nullptr ? std::function<void()>([&]() { lir::setLabel(lir::emitJump(c_, lir::JUMP), top); }) : std::function<void()>{}, top != nullptr ? std::function<void()>([&]() { lir::setLabel(lir::emitJump(c_, lir::JUMP), top); }) : std::function<void()>{});
             }
             lir::Label *here = lir::emitLabel(c_);
             for (lir::Jump *jump : notPlain)
@@ -443,18 +445,16 @@ void Emitter::emitLeafTestFloat(BytecodeCompareKind kind, bool jumpIfTrue, Opera
 }
 
 bool Emitter::itemShortcutFor(BytecodeIndex compare, const AbsValue &other, bool otherIsLast, int otherIndex, ItemShortcut &out) const {
-    static const bool disabled = std::getenv("SE_JIT_NOITEMSHORT") != nullptr;
-    static const bool noFinite = std::getenv("SE_JIT_NOFINITESHORT") != nullptr;
     const Runtime::ListLayout &layout = Runtime::listLayout();
     const uint16_t endianProbe = 1;
     const bool little = *reinterpret_cast<const uint8_t *>(&endianProbe) == 1;
-    if (disabled || !layout.ok || layout.flags != layout.tag + 1 || !little || layout.numericMask == 0) return false;
+    if (!layout.ok || layout.flags != layout.tag + 1 || !little || layout.numericMask == 0) return false;
     uint32_t index;
     if (other.kind == ValueEntry::Constant) {
         index = other.constant;
     } else if (other.kind == ValueEntry::Number && otherIsLast && compare >= 1 && chunk_.instructions[compare - 1].op == BytecodeOp::PushConstValue && chunk_.instructions[compare - 1].a == other.constant) {
         index = other.constant;
-    } else if (!noFinite && (other.kind == ValueEntry::VarValue || other.kind == ValueEntry::Number || other.kind == ValueEntry::Temp)) {
+    } else if ((other.kind == ValueEntry::VarValue || other.kind == ValueEntry::Number || other.kind == ValueEntry::Temp)) {
         out.constId = 0;
         out.numberLike = true;
         out.emptyEqual = false;
@@ -478,10 +478,9 @@ bool Emitter::itemShortcutFor(BytecodeIndex compare, const AbsValue &other, bool
 }
 
 bool Emitter::varShortcutFor(BytecodeIndex compare, uint32_t depth, int varIndex, ItemShortcut &out) const {
-    static const bool disabled = std::getenv("SE_JIT_NOVARSHORT") != nullptr;
     const AbsValue &var = state_.values[depth - 2 + varIndex];
     const AbsValue &other = state_.values[depth - 1 - varIndex];
-    if (disabled || var.kind != ValueEntry::VarValue || var.constant >= code_.promoted.size()) return false;
+    if (var.kind != ValueEntry::VarValue || var.constant >= code_.promoted.size()) return false;
     if (!itemShortcutFor(compare, other, varIndex == 0, 1 - varIndex, out)) return false;
     out.variable = var.constant;
     out.guardOther = out.finiteOperand >= 0 && varIndex == 0;
@@ -490,7 +489,27 @@ bool Emitter::varShortcutFor(BytecodeIndex compare, uint32_t depth, int varIndex
     return true;
 }
 
-void Emitter::emitShortcutCold(const ItemShortcut &shortcut, const Operand operands[2], const std::function<void(lir::Jump *, bool)> &outcome, std::vector<lir::Jump *> &toGeneral) {
+bool Emitter::itemRetryOk() const {
+    const Runtime::ListLayout &layout = Runtime::listLayout();
+    const uint16_t endianProbe = 1;
+    const bool little = *reinterpret_cast<const uint8_t *>(&endianProbe) == 1;
+    return layout.ok && layout.flags == layout.tag + 1 && little && layout.numericMask != 0;
+}
+
+bool Emitter::tempShortcutFor(uint32_t depth, int side, BytecodeCompareKind kind, ItemShortcut &out) const {
+    const AbsValue &temp = state_.values[depth - 2 + side];
+    const AbsValue &other = state_.values[depth - 1 - side];
+    if (temp.kind != ValueEntry::Temp || !itemRetryOk()) return false;
+    out.tempPosition = static_cast<int>(depth - 2 + side);
+    out.equality = false;
+    out.booleanRetry = kind == BytecodeCompareKind::Equals;
+    out.guardOther = side == 0 && other.kind != ValueEntry::Constant && other.kind != ValueEntry::Number;
+    out.other = other;
+    out.otherPosition = depth - 1 - side;
+    return true;
+}
+
+void Emitter::emitShortcutCold(const ItemShortcut &shortcut, const Operand operands[2], const std::function<void(lir::Jump *, bool)> &outcome, std::vector<lir::Jump *> &toGeneral, const std::function<void()> &retry, const std::function<void()> &retryJump) {
     const Runtime::ListLayout &layout = Runtime::listLayout();
     std::vector<lir::Jump *> notNumeric;
     const auto bindAll = [&](const std::vector<lir::Jump *> &jumps) {
@@ -513,7 +532,7 @@ void Emitter::emitShortcutCold(const ItemShortcut &shortcut, const Operand opera
         toGeneral.push_back(lir::emitJump(c_, lir::JUMP));
     };
     if (!shortcut.empty.empty()) {
-        if (shortcut.finiteOperand >= 0) {
+        if (shortcut.finiteOperand >= 0 || !shortcut.equality) {
             toGeneral.insert(toGeneral.end(), shortcut.empty.begin(), shortcut.empty.end());
         } else {
             bindAll(shortcut.empty);
@@ -522,6 +541,28 @@ void Emitter::emitShortcutCold(const ItemShortcut &shortcut, const Operand opera
     }
     if (shortcut.jump != nullptr) {
         lir::setLabel(shortcut.jump, lir::emitLabel(c_));
+        lir::emitOp1(c_, lir::MOV_U16, lir::R2, 0, lir::MEM1(lir::R1), layout.tag);
+        if (shortcut.retry && retry) {
+            lir::emitOp2(c_, lir::AND, lir::R0, 0, lir::R2, 0, lir::IMM, 0xff);
+            if (shortcut.booleanRetry) {
+                lir::Jump *notBoolean = lir::emitCmp(c_, lir::NOT_EQUAL, lir::R0, 0, lir::IMM, layout.booleanTag);
+                lir::emitOp1(c_, lir::MOV_U8, lir::R0, 0, lir::MEM1(lir::R1), layout.number);
+                lir::emitFOp1(c_, lir::CONV_F64_FROM_SW, lir::FR3, 0, lir::R0, 0);
+                retry();
+                lir::setLabel(notBoolean, lir::emitLabel(c_));
+            }
+            lir::Jump *notString = lir::emitCmp(c_, lir::NOT_EQUAL, lir::R0, 0, lir::IMM, layout.stringTag);
+            lir::emitOp2(c_, lir::LSHR, lir::R0, 0, lir::R2, 0, lir::IMM, 8);
+            lir::emitOp2(c_, lir::AND, lir::R0, 0, lir::R0, 0, lir::IMM, layout.numericMask);
+            lir::Jump *notNumeric = lir::emitCmp(c_, lir::NOT_EQUAL, lir::R0, 0, lir::IMM, layout.numericMask);
+            lir::emitOp1(c_, lir::MOV_U32, lir::R0, 0, lir::MEM1(lir::R1), layout.number);
+            callPureHelper(reinterpret_cast<void *>(&Runtime::jitStringIdNumber), LIR_ARGS1(F64, W));
+            lir::emitFOp1(c_, lir::MOV_F64, lir::FR3, 0, lir::FR0, 0);
+            retry();
+            lir::Label *text = lir::emitLabel(c_);
+            lir::setLabel(notString, text);
+            lir::setLabel(notNumeric, text);
+        }
         checkText();
     }
     if (!shortcut.shadow.empty()) {
@@ -545,6 +586,39 @@ void Emitter::emitShortcutCold(const ItemShortcut &shortcut, const Operand opera
             toGeneral.push_back(lir::emitJump(c_, lir::JUMP));
         }
     }
+    if (!shortcut.temp.empty()) {
+        if (!retryJump || shortcut.tempPosition < 0) {
+            toGeneral.insert(toGeneral.end(), shortcut.temp.begin(), shortcut.temp.end());
+        } else {
+            bindAll(shortcut.temp);
+            if (shortcut.guardOther) guardPlainNumber(shortcut.other, shortcut.otherPosition, toGeneral);
+            const uint32_t slot = valueSlot(static_cast<uint32_t>(shortcut.tempPosition));
+            std::vector<lir::Jump *> loaded;
+            lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::IMM, reinterpret_cast<lir::Word>(&Runtime::temps[shortcut.tempPosition]));
+            lir::emitOp1(c_, lir::MOV_U16, lir::R2, 0, lir::MEM1(lir::R1), layout.tag);
+            lir::emitOp2(c_, lir::AND, lir::R0, 0, lir::R2, 0, lir::IMM, 0xff);
+            lir::Jump *notNumber = lir::emitCmp(c_, lir::NOT_EQUAL, lir::R0, 0, lir::IMM, layout.numberTag);
+            lir::emitFOp1(c_, lir::MOV_F64, lir::FR0, 0, lir::MEM1(lir::R1), layout.number);
+            loaded.push_back(lir::emitJump(c_, lir::JUMP));
+            lir::setLabel(notNumber, lir::emitLabel(c_));
+            if (shortcut.booleanRetry) {
+                lir::Jump *notBoolean = lir::emitCmp(c_, lir::NOT_EQUAL, lir::R0, 0, lir::IMM, layout.booleanTag);
+                lir::emitOp1(c_, lir::MOV_U8, lir::R0, 0, lir::MEM1(lir::R1), layout.number);
+                lir::emitFOp1(c_, lir::CONV_F64_FROM_SW, lir::FR0, 0, lir::R0, 0);
+                loaded.push_back(lir::emitJump(c_, lir::JUMP));
+                lir::setLabel(notBoolean, lir::emitLabel(c_));
+            }
+            toGeneral.push_back(lir::emitCmp(c_, lir::NOT_EQUAL, lir::R0, 0, lir::IMM, layout.stringTag));
+            lir::emitOp2(c_, lir::LSHR, lir::R0, 0, lir::R2, 0, lir::IMM, 8);
+            lir::emitOp2(c_, lir::AND, lir::R0, 0, lir::R0, 0, lir::IMM, layout.numericMask);
+            toGeneral.push_back(lir::emitCmp(c_, lir::NOT_EQUAL, lir::R0, 0, lir::IMM, layout.numericMask));
+            lir::emitOp1(c_, lir::MOV_U32, lir::R0, 0, lir::MEM1(lir::R1), layout.number);
+            callPureHelper(reinterpret_cast<void *>(&Runtime::jitStringIdNumber), LIR_ARGS1(F64, W));
+            bindAll(loaded);
+            storeF(slot, lir::FR0);
+            retryJump();
+        }
+    }
     if (!notNumeric.empty()) {
         bindAll(notNumeric);
         if (shortcut.finiteOperand >= 0) {
@@ -558,8 +632,7 @@ void Emitter::emitShortcutCold(const ItemShortcut &shortcut, const Operand opera
 }
 
 const Value *Emitter::itemStringConstant(const AbsValue &item, const AbsValue &other) const {
-    static const bool disabled = std::getenv("SE_JIT_NOITEMSHORT") != nullptr;
-    if (disabled || item.kind != ValueEntry::ListItem || other.kind != ValueEntry::Constant || other.constant >= chunk_.constants.size()) return nullptr;
+    if (item.kind != ValueEntry::ListItem || other.kind != ValueEntry::Constant || other.constant >= chunk_.constants.size()) return nullptr;
     const Runtime::ListLayout &layout = Runtime::listLayout();
     const uint16_t endianProbe = 1;
     const bool little = *reinterpret_cast<const uint8_t *>(&endianProbe) == 1;
@@ -632,9 +705,68 @@ bool Emitter::emitLeafItemString(BytecodeCompareKind kind, bool jumpIfTrue, uint
     return true;
 }
 
+int Emitter::textConstantSide(BytecodeCompareKind kind, uint32_t depth) const {
+    if (kind != BytecodeCompareKind::Equals || depth < 2) return -1;
+    for (int side = 0; side < 2; side++) {
+        const AbsValue &text = state_.values[depth - 2 + side], &other = state_.values[depth - 1 - side];
+        if (text.kind != ValueEntry::Constant || text.constant >= chunk_.constants.size()) continue;
+        const Value &constant = chunk_.constants[text.constant];
+        if (!constant.isString() || constant.isNumeric()) continue;
+        if (other.kind == ValueEntry::VarValue || other.kind == ValueEntry::Number || other.kind == ValueEntry::Temp || other.kind == ValueEntry::Argument) return side;
+    }
+    return -1;
+}
+
+void Emitter::emitTextConstantCompare(uint32_t depth, int side, std::vector<lir::Jump *> &general, std::vector<lir::Jump *> &notEqual) {
+    const uint32_t otherPosition = depth - 1 - side;
+    if (!guardPlainNumber(state_.values[otherPosition], otherPosition, general)) {
+        general.push_back(lir::emitJump(c_, lir::JUMP));
+        return;
+    }
+    loadF(lir::FR0, valueSlot(otherPosition));
+    lir::emitFOp2(c_, lir::SUB_F64, lir::FR1, 0, lir::FR0, 0, lir::FR0, 0);
+    general.push_back(lir::emitFCmp(c_, lir::UNORDERED, lir::FR1, 0, lir::FR1, 0));
+    notEqual.push_back(lir::emitJump(c_, lir::JUMP));
+}
+
+bool Emitter::emitLeafTextConstant(BytecodeCompareKind kind, bool jumpIfTrue, uint32_t depth, const CondTarget &target) {
+    const int side = textConstantSide(kind, depth);
+    if (side < 0) return false;
+    CompareDescriptor &compare = code_.compares.emplace_back();
+    compare.kind = kind;
+    compare.a = describe(state_.values[depth - 2]);
+    compare.aPosition = depth - 2;
+    compare.b = describe(state_.values[depth - 1]);
+    compare.bPosition = depth - 1;
+    std::vector<lir::Jump *> general, notEqual;
+    emitTextConstantCompare(depth, side, general, notEqual);
+    state_.values.pop_back();
+    state_.values.pop_back();
+    for (lir::Jump *jump : notEqual) {
+        if (!jumpIfTrue) routeJump(jump, target);
+    }
+    lir::Label *fall = lir::emitLabel(c_);
+    if (jumpIfTrue) {
+        for (lir::Jump *jump : notEqual)
+            lir::setLabel(jump, fall);
+    }
+    const CompareDescriptor *described = &compare;
+    addCold([this, general, fall, jumpIfTrue, target, described]() {
+        lir::Label *here = lir::emitLabel(c_);
+        for (lir::Jump *jump : general)
+            lir::setLabel(jump, here);
+        lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::S0, 0);
+        lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::IMM, reinterpret_cast<lir::Word>(described));
+        callHelper(reinterpret_cast<void *>(&Runtime::jitCompareValues), LIR_ARGS2(W, P, P));
+        lir::Jump *skip = lir::emitCmp(c_, jumpIfTrue ? lir::EQUAL : lir::NOT_EQUAL, lir::R0, 0, lir::IMM, 0);
+        routeUnconditional(target);
+        lir::setLabel(skip, fall);
+    });
+    return true;
+}
+
 bool Emitter::numericTextConstant(const Value &constant) {
-    static const bool disabled = std::getenv("SE_JIT_NONUMTEXT") != nullptr;
-    if (disabled || !constant.isString() || !constant.isNumeric()) return false;
+    if (!constant.isString() || !constant.isNumeric()) return false;
     double number;
     if (!constant.plainNumber(number) || number != number) return false;
     const std::string_view text = StringPool::get(constant.stringId());
@@ -663,8 +795,7 @@ bool Emitter::guardable(const AbsValue &entry, const Code &code, const BytecodeC
 }
 
 bool Emitter::leafDirectOperands(BytecodeIndex compare, BytecodeIndex rangeStart) const {
-    static const bool disabled = std::getenv("SE_JIT_NOLEAFDIRECT") != nullptr;
-    if (disabled || compare < 2 || compare - 2 < rangeStart) return false;
+    if (compare < 2 || compare - 2 < rangeStart) return false;
     const BytecodeOp op = chunk_.instructions[compare].op;
     if (op != BytecodeOp::ValueEquals && op != BytecodeOp::ValueLess && op != BytecodeOp::ValueGreater) return false;
     if (analysis_.isBlockStart(compare) || analysis_.isBlockStart(compare - 1)) return false;
@@ -693,8 +824,7 @@ bool Emitter::leafDirectOperands(BytecodeIndex compare, BytecodeIndex rangeStart
 }
 
 bool Emitter::leafConstOperand(BytecodeIndex compare, BytecodeIndex rangeStart) const {
-    static const bool disabled = std::getenv("SE_JIT_NOLEAFCONST") != nullptr;
-    if (disabled || compare < 2 || compare - 1 <= rangeStart) return false;
+    if (compare < 2 || compare - 1 <= rangeStart) return false;
     const BytecodeOp op = chunk_.instructions[compare].op;
     if (op != BytecodeOp::ValueEquals && op != BytecodeOp::ValueLess && op != BytecodeOp::ValueGreater) return false;
     if (analysis_.isBlockStart(compare) || analysis_.isBlockStart(compare - 1)) return false;
@@ -708,8 +838,7 @@ bool Emitter::leafConstOperand(BytecodeIndex compare, BytecodeIndex rangeStart) 
 }
 
 bool Emitter::reusableItemRange(BytecodeIndex start, BytecodeIndex end) const {
-    static const bool disabled = std::getenv("SE_JIT_NOITEMREUSE") != nullptr;
-    if (disabled || end < start + 2 || chunk_.instructions[end - 1].op != BytecodeOp::ItemOfList) return false;
+    if (end < start + 2 || chunk_.instructions[end - 1].op != BytecodeOp::ItemOfList) return false;
     for (BytecodeIndex q = start; q < end; q++) {
         if (!plan_.supported[q] || plan_.entryOf[q] >= 0 || analysis_.isBlockStart(q)) return false;
         const BytecodeOp op = chunk_.instructions[q].op;
@@ -799,22 +928,28 @@ void Emitter::emitLeaf(const CondTree &, const CondNode &node, const CondTarget 
             if (state_.values[depth - 2].kind == ValueEntry::ListItem) {
                 ItemShortcut shortcut;
                 const bool fast = equals && itemShortcutFor(node.compare, state_.values[depth - 1], true, 1, shortcut);
+                shortcut.retry = itemRetryOk();
+                shortcut.booleanRetry = equals;
+                if (!fast) shortcut.equality = false;
                 guardPlainNumber(state_.values[depth - 1], depth - 1, notPlain);
-                guardListItemNumber(state_.values[depth - 2], depth - 2, notPlain, fast ? &shortcut : nullptr);
+                guardListItemNumber(state_.values[depth - 2], depth - 2, notPlain, fast || shortcut.retry ? &shortcut : nullptr);
                 if (shortcut.active()) shortcuts.push_back(std::move(shortcut));
                 a.reg = lir::FR3;
             } else if (state_.values[depth - 1].kind == ValueEntry::ListItem) {
                 ItemShortcut shortcut;
                 const bool fast = equals && itemShortcutFor(node.compare, state_.values[depth - 2], false, 0, shortcut);
+                shortcut.retry = itemRetryOk();
+                shortcut.booleanRetry = equals;
+                if (!fast) shortcut.equality = false;
                 guardPlainNumber(state_.values[depth - 2], depth - 2, notPlain);
-                guardListItemNumber(state_.values[depth - 1], depth - 1, notPlain, fast ? &shortcut : nullptr);
+                guardListItemNumber(state_.values[depth - 1], depth - 1, notPlain, fast || shortcut.retry ? &shortcut : nullptr);
                 if (shortcut.active()) shortcuts.push_back(std::move(shortcut));
                 b.reg = lir::FR3;
             } else {
                 for (int side = 0; side < 2; side++) {
                     ItemShortcut shortcut;
-                    const bool fast = equals && varShortcutFor(node.compare, depth, side, shortcut);
-                    guardPlainNumber(state_.values[depth - 2 + side], depth - 2 + side, notPlain, fast ? &shortcut : nullptr);
+                    const bool fast = (equals && varShortcutFor(node.compare, depth, side, shortcut)) || tempShortcutFor(depth, side, kind, shortcut);
+                    guardPlainNumber(state_.values[depth - 2 + side], depth - 2 + side, notPlain, fast ? &shortcut : nullptr, numericConstantEntry(state_.values[depth - 1 - side]));
                     if (shortcut.active()) shortcuts.push_back(std::move(shortcut));
                 }
             }
@@ -837,6 +972,8 @@ void Emitter::emitLeaf(const CondTree &, const CondNode &node, const CondTarget 
             state_.values.pop_back();
             state_.values.pop_back();
             emitLeafTest(kind, jumpIfTrue, a, b, target, notPlain, &compare, shortcuts);
+            return;
+        } else if (emitLeafTextConstant(kind, jumpIfTrue, depth, target)) {
             return;
         } else if (emitLeafItemString(kind, jumpIfTrue, depth, target)) {
             if (recordItem) condItem_ = CondItem{true, node.rangeStart, itemEnd, depth0, numbers0, recordedItem};
@@ -916,14 +1053,23 @@ void Emitter::emitCondition(const CondTree &tree, BytecodeIndex start) {
 void Emitter::guardListItemNumber(const AbsValue &entry, uint32_t position, std::vector<lir::Jump *> &notPlain, ItemShortcut *shortcut) {
     const Runtime::ListLayout &layout = Runtime::listLayout();
     emitListItemAddress(entry.constant, Operand{false, valueSlot(position), 0}, shortcut != nullptr ? shortcut->empty : notPlain);
-    lir::emitOp1(c_, lir::MOV_U16, lir::R2, 0, lir::MEM1(lir::R1), layout.tag);
+    lir::emitOp1(c_, lir::MOV_U8, lir::R2, 0, lir::MEM1(lir::R1), layout.tag);
     lir::Jump *other = lir::emitCmp(c_, lir::NOT_EQUAL, lir::R2, 0, lir::IMM, layout.numberTag);
     if (shortcut != nullptr) shortcut->jump = other;
     else notPlain.push_back(other);
     lir::emitFOp1(c_, lir::MOV_F64, lir::FR3, 0, lir::MEM1(lir::R1), layout.number);
 }
 
-bool Emitter::guardPlainNumber(const AbsValue &entry, uint32_t position, std::vector<lir::Jump *> &notPlain, ItemShortcut *shortcut) {
+bool Emitter::numericConstantEntry(const AbsValue &entry) const {
+    if (entry.kind != ValueEntry::Constant || entry.constant >= chunk_.constants.size()) return false;
+    const Value &constant = chunk_.constants[entry.constant];
+    if (numericTextConstant(constant)) return true;
+    if (constant.isString() || !(constant.isRealNumber() || constant.isStringTyped())) return false;
+    const double number = constant.numberRaw();
+    return number == number;
+}
+
+bool Emitter::guardPlainNumber(const AbsValue &entry, uint32_t position, std::vector<lir::Jump *> &notPlain, ItemShortcut *shortcut, bool allowBoolean) {
     switch (entry.kind) {
     case ValueEntry::Number:
         return true;
@@ -934,7 +1080,7 @@ bool Emitter::guardPlainNumber(const AbsValue &entry, uint32_t position, std::ve
     }
     case ValueEntry::Temp:
         lir::emitOp1(c_, lir::MOV_U8, lir::R2, 0, lir::MEM0(), reinterpret_cast<lir::Word>(&Runtime::tempLazy[position]));
-        notPlain.push_back(lir::emitCmp(c_, lir::EQUAL, lir::R2, 0, lir::IMM, 0));
+        (shortcut != nullptr && shortcut->tempPosition == static_cast<int>(position) ? shortcut->temp : notPlain).push_back(lir::emitCmp(c_, lir::EQUAL, lir::R2, 0, lir::IMM, 0));
         return true;
     case ValueEntry::VarValue: {
         if (entry.constant >= code_.promoted.size()) return false;
@@ -945,10 +1091,11 @@ bool Emitter::guardPlainNumber(const AbsValue &entry, uint32_t position, std::ve
         notPlain.push_back(lir::emitCmp(c_, lir::EQUAL, lir::R2, 0, lir::IMM, Dirty::String - Dirty::RawNumber));
         lir::emitOp1(c_, lir::MOV_U8, lir::R2, 0, lir::MEM1(lir::S0), static_cast<lir::Word>(offsetof(Context, numericTagged)) + static_cast<lir::Word>(entry.constant));
         (shortcut != nullptr ? shortcut->shadow : notPlain).push_back(lir::emitCmp(c_, lir::EQUAL, lir::R2, 0, lir::IMM, 0));
+        if (!allowBoolean) notPlain.push_back(lir::emitCmp(c_, lir::EQUAL, lir::R2, 0, lir::IMM, Runtime::booleanTagged));
         lir::Jump *tagged = lir::emitJump(c_, lir::JUMP);
         lir::setLabel(constantKind, lir::emitLabel(c_));
         lir::emitOp2(c_, lir::SUB, lir::R2, 0, lir::R2, 0, lir::IMM, Dirty::Constant - Dirty::RawNumber);
-        lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::IMM, reinterpret_cast<lir::Word>(code_.constantIsNumber.data()));
+        lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::IMM, reinterpret_cast<lir::Word>(code_.constantCompareNumber.data()));
         lir::emitOp1(c_, lir::MOV_U8, lir::R2, 0, lir::MEM2(lir::R0, lir::R2), 0);
         (shortcut != nullptr ? shortcut->constantKind : notPlain).push_back(lir::emitCmp(c_, lir::EQUAL, lir::R2, 0, lir::IMM, 0));
         lir::Label *usable = lir::emitLabel(c_);
@@ -962,7 +1109,7 @@ bool Emitter::guardPlainNumber(const AbsValue &entry, uint32_t position, std::ve
         const bool little = *reinterpret_cast<const uint8_t *>(&endianProbe) == 1;
         if (!layout.ok || layout.flags != layout.tag + 1 || !little) return false;
         emitListItemAddress(entry.constant, Operand{false, valueSlot(position), 0}, shortcut != nullptr ? shortcut->empty : notPlain);
-        lir::emitOp1(c_, lir::MOV_U16, lir::R2, 0, lir::MEM1(lir::R1), layout.tag);
+        lir::emitOp1(c_, lir::MOV_U8, lir::R2, 0, lir::MEM1(lir::R1), layout.tag);
         lir::Jump *other = lir::emitCmp(c_, lir::NOT_EQUAL, lir::R2, 0, lir::IMM, layout.numberTag);
         if (shortcut != nullptr) shortcut->jump = other;
         else notPlain.push_back(other);
@@ -978,10 +1125,9 @@ bool Emitter::guardPlainNumber(const AbsValue &entry, uint32_t position, std::ve
         notPlain.push_back(lir::emitCmp(c_, lir::EQUAL, lir::R2, 0, lir::IMM, 0));
         load32(lir::R0, offsetof(Context, nativeDepth));
         lir::emitOp2(c_, lir::SUB, lir::R0, 0, lir::R0, 0, lir::IMM, 1);
-        lir::emitOp2(c_, lir::SHL, lir::R0, 0, lir::R0, 0, lir::IMM, 5);
+        lir::emitOp2(c_, lir::SHL, lir::R0, 0, lir::R0, 0, lir::IMM, Runtime::frameShift);
         lir::emitOp2(c_, lir::ADD, lir::R0, 0, lir::R0, 0, lir::IMM, reinterpret_cast<lir::Word>(Runtime::frames));
-        lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::MEM1(lir::R0), field(offsetof(Runtime::NativeFrame, call)));
-        lir::emitOp1(c_, lir::MOV_U32, lir::R2, 0, lir::MEM1(lir::R1), field(offsetof(CallDescriptor, argNumbers)));
+        lir::emitOp1(c_, lir::MOV_U32, lir::R2, 0, lir::MEM1(lir::R0), field(offsetof(Runtime::NativeFrame, argNumbers)));
         lir::emitOp2(c_, lir::LSHR, lir::R2, 0, lir::R2, 0, lir::IMM, entry.constant);
         lir::emitOp2(c_, lir::AND, lir::R2, 0, lir::R2, 0, lir::IMM, 1);
         notPlain.push_back(lir::emitCmp(c_, lir::EQUAL, lir::R2, 0, lir::IMM, 0));

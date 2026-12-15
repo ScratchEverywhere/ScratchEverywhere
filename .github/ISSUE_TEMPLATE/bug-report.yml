@@ -53,6 +53,7 @@ body:
               - Original Xbox
               - Xbox 360
               - Ubuntu Touch
+              - Playdate
     - type: textarea
       id: additional-context
       attributes:

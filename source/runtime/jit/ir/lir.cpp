@@ -47,8 +47,6 @@ const BackendOps &baselineOps() {
 const BackendOps *optimizingOps() {
 #if defined(JIT_OPT_BACKEND_SLJIT) || defined(JIT_OPT_BACKEND_ASMJIT) || defined(JIT_OPT_BACKEND_LLVM)
     static const BackendOps *ops = [] () -> const BackendOps * {
-        const char *off = std::getenv("SE_JIT_OPT");
-        if (off != nullptr && std::string(off) == "0") return nullptr;
 #if defined(JIT_OPT_BACKEND_SLJIT)
         const BackendOps &candidate = sljitOps;
 #elif defined(JIT_OPT_BACKEND_ASMJIT)

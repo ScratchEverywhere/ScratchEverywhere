@@ -172,6 +172,7 @@ class SE_EXPORT BlockExecutor {
 
     // For the `Timer` Scratch block.
     static Timer timer;
+    static double timerSeconds();
 
     static int dragPositionOffsetX;
     static int dragPositionOffsetY;

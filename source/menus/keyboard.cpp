@@ -39,7 +39,7 @@ void Keyboard::letter(UI::Builder &b, const std::string &lowercase, const std::s
                   b.text({
                       .text = letter,
                       .scale = 0.75,
-                      .color = {76, 76, 76, 255},
+                      .color = UI::Theme::palette.textOnKey,
                   });
               });
 }
@@ -60,7 +60,7 @@ void key(UI::Builder &b, const std::string &name, F &&onClick) {
                   b.text({
                       .text = name,
                       .scale = 0.75,
-                      .color = {76, 76, 76, 255},
+                      .color = UI::Theme::palette.textOnKey,
                   });
               });
 }

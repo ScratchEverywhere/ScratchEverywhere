@@ -441,7 +441,7 @@ static bool textKeyForCode(unsigned short code, TextKey &out) {
 
 @end
 
-@interface SECocoaDelegate : NSObject <NSWindowDelegate>
+@interface SECocoaDelegate : NSObject <NSWindowDelegate, NSApplicationDelegate>
 @property(nonatomic, assign) WindowCocoa *owner;
 - (void)requestQuit:(id)sender;
 @end
@@ -456,6 +456,16 @@ static bool textKeyForCode(unsigned short code, TextKey &out) {
 - (void)requestQuit:(id)sender {
     if (_owner) _owner->requestClose();
 }
+
+#ifdef SE_FILE_DROP
+- (void)application:(NSApplication *)application openURLs:(NSArray<NSURL *> *)urls {
+    for (NSURL *url in urls) {
+        if (!url.isFileURL || !url.path) continue;
+        if (OS::pendingOpenFile.empty()) OS::pendingOpenFile = url.path.UTF8String;
+        break;
+    }
+}
+#endif
 
 - (void)windowDidResize:(NSNotification *)notification {
     if (_owner) _owner->handleResizeNotification();
@@ -513,6 +523,7 @@ static void setupApplication(SECocoaDelegate *delegate) {
         [NSApp setMainMenu:menuBar];
     }
 
+    [NSApp setDelegate:delegate];
     [NSApp finishLaunching];
 }
 
@@ -706,6 +717,14 @@ float WindowCocoa::getPixelDensity() const {
     return pixelDensity;
 }
 
+float WindowCocoa::getRefreshRate() const {
+    if (!impl) return 0.0f;
+    NSScreen *screen = impl->window.screen ?: NSScreen.mainScreen;
+    if (!screen) return 0.0f;
+    if (@available(macOS 12.0, *)) return static_cast<float>(screen.maximumFramesPerSecond);
+    return 0.0f;
+}
+
 void *WindowCocoa::getHandle() {
     return impl ? (__bridge void *)impl->window : nullptr;
 }
@@ -769,4 +788,17 @@ bool WindowCocoa::getVsync() const {
             return layer.displaySyncEnabled;
     }
     return vsyncEnabled;
+}
+
+bool WindowCocoa::canOpenURL() const {
+    return true;
+}
+
+bool WindowCocoa::openURL(const std::string &url) {
+    if (url.empty()) return false;
+    @autoreleasepool {
+        NSURL *nsURL = [NSURL URLWithString:toNSString(url)];
+        if (!nsURL) return false;
+        return [[NSWorkspace sharedWorkspace] openURL:nsURL] == YES;
+    }
 }

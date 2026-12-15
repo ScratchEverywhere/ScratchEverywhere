@@ -27,7 +27,7 @@ void PopupMenu::build(UI::Builder &b) {
                                 b.text({
                                     .text = text,
                                     .fontId = 1,
-                                    .color = {255, 255, 255, 255},
+                                    .color = UI::Theme::palette.text,
                                     .hAlign = UI::Align::Center,
                                 });
                             });

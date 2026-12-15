@@ -229,6 +229,10 @@
 		}
 		return url;
 	};
+	const canOpenURL = () =>
+		typeof host.canOpenUrl === "function" && !!host.canOpenUrl();
+	const openExternalURL = (url) =>
+		typeof host.openUrl === "function" && !!host.openUrl(String(url));
 	const external = {
 		async fetch(url) {
 			url = checkExternalURL(url);
@@ -318,8 +322,8 @@
 		external,
 		canFetch: async () => true,
 		fetch: async (url, options) => g.fetch(url, options),
-		canOpenWindow: async () => false,
-		canRedirect: async () => false,
+		canOpenWindow: async () => canOpenURL(),
+		canRedirect: async () => canOpenURL(),
 		canDownload: async () => false,
 		canEmbed: async () => false,
 		canRecordAudio: async () => false,
@@ -328,10 +332,14 @@
 		canNotify: async () => false,
 		canGeolocate: async () => false,
 		openWindow: async (url) => {
-			throw new Error(`Permission to open tab ${url} rejected.`);
+			if (!canOpenURL() || !openExternalURL(url)) {
+				throw new Error(`Permission to open tab ${url} rejected.`);
+			}
 		},
 		redirect: async (url) => {
-			throw new Error(`Permission to redirect to ${url} rejected.`);
+			if (!canOpenURL() || !openExternalURL(url)) {
+				throw new Error(`Permission to redirect to ${url} rejected.`);
+			}
 		},
 		download: async (_url, name) => {
 			throw new Error(`Permission to download ${name} rejected.`);

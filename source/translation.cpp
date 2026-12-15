@@ -1,5 +1,6 @@
 #include "translation.hpp"
 #include "os.hpp"
+#include "unzip.hpp"
 #include <se_json.hpp>
 #include "settings.hpp"
 #include <time.hpp>
@@ -122,6 +123,17 @@ const std::string TranslationManager::getTranslation(const std::string &translat
         if (v.is_string() && !v.str().empty()) return std::string(v.str());
     }
     return translationKey;
+}
+
+const std::string TranslationManager::getProjectTranslation(const std::string &translationKey) {
+    std::string text = getTranslation(translationKey);
+    const size_t at = text.find("{project}");
+    if (at != std::string::npos) {
+        std::string name = Unzip::getProjectName();
+        if (name.empty()) name = getTranslation("ui.popup.thisProject");
+        text.replace(at, 9, name);
+    }
+    return text;
 }
 
 const std::string TranslationManager::getSplashText() {

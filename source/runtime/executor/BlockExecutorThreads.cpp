@@ -246,8 +246,9 @@ void BlockExecutor::runAllBlocksByOpcode(const std::string &opcode, std::vector<
 }
 
 void BlockExecutor::runAllBlocksByOpcodeInSprite(const std::string &opcode, Sprite *sprite, std::vector<ScriptThread *> *out) {
-    if (sprite->hats[opcode].empty()) return;
-    std::vector<Block *> tempHats(sprite->hats[opcode].begin(), sprite->hats[opcode].end());
+    const std::vector<Block *> &found = sprite->hatsFor(opcode);
+    if (found.empty()) return;
+    std::vector<Block *> tempHats(found.begin(), found.end());
 
     for (auto it = tempHats.begin(); it != tempHats.end(); ++it) {
         auto &hat = *it;
