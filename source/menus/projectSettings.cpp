@@ -248,6 +248,8 @@ void ProjectSettingsMenu::build(UI::Builder &b) {
 
 #ifdef __PLAYDATE__
                                 dropdown(b, "crankMode", "ui.settings.crank", {"none", "horizontal", "vertical", "both"}, fallbackString("crankMode", "none"), "ui.settings.crank.");
+                                dropdown(b, "ditherMode", "ui.settings.dither", {"bayer", "bayer4", "diffusion", "threshold"}, fallbackString("ditherMode", "bayer"), "ui.settings.dither.");
+                                dropdown(b, "ditherLevel", "ui.settings.ditherLevel", {"darkest", "darker", "normal", "lighter", "lightest"}, fallbackString("ditherLevel", "normal"), "ui.settings.ditherLevel.");
 #endif
 
                                 toggle(b, "debugVars", "ui.settings.debugOverlay", overlayDefault);

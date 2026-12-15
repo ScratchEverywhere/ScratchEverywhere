@@ -9,8 +9,13 @@
 #include <os.hpp>
 #include <vector>
 
+namespace {
+bool isAssetName(const std::string &name);
+}
+
 Image_Playdate::Image_Playdate(std::string filePath, bool fromScratchProject, bool bitmapHalfQuality, float scale) {
     maxTextureSize = {640, 480};
+    if (fromScratchProject) dither = PlaydateGfx::projectDither();
 
     if (fromScratchProject && loadFromCache(filePath, true, nullptr, bitmapHalfQuality, scale)) return;
     const std::string assetName = filePath;
@@ -28,6 +33,7 @@ Image_Playdate::Image_Playdate(std::string filePath, bool fromScratchProject, bo
 
 Image_Playdate::Image_Playdate(std::string filePath, ZipArchive *zip, bool bitmapHalfQuality, float scale) {
     maxTextureSize = {640, 480};
+    if (isAssetName(filePath)) dither = PlaydateGfx::projectDither();
 
     if (loadFromCache(filePath, false, zip, bitmapHalfQuality, scale)) return;
     const std::string assetName = filePath;
@@ -63,7 +69,7 @@ bool isAssetName(const std::string &name) {
 } // namespace
 
 std::string Image_Playdate::cachePath(const std::string &name, bool halfQuality, float scale) const {
-    return OS::getScratchFolderLocation() + "cache/images/" + name + (halfQuality ? ".h" : ".f") + std::to_string(static_cast<int>(std::lround(scale * 1000.0f)));
+    return OS::getScratchFolderLocation() + "cache/images/" + name + (halfQuality ? ".h" : ".f") + std::to_string(static_cast<int>(std::lround(scale * 1000.0f))) + PlaydateGfx::ditherCacheSuffix(dither);
 }
 
 bool Image_Playdate::loadFromCache(const std::string &name, bool fromProject, ZipArchive *zip, bool halfQuality, float scale) {
@@ -250,18 +256,21 @@ nonstd::expected<void, std::string> Image_Playdate::setInitialTexture() {
     gfx->getBitmapData(bitmap, &width, &height, &rowBytes, &mask, &data);
     if (!data || !mask) return nonstd::make_unexpected("Bitmap has no pixel data");
 
+    PlaydateGfx::Ditherer ditherer(dither, width);
     for (int y = 0; y < height; y++) {
         const uint8_t *src = static_cast<const uint8_t *>(imgData.pixels) + static_cast<size_t>(y) * imgData.pitch;
         uint8_t *dataRow = data + static_cast<size_t>(y) * rowBytes;
         uint8_t *maskRow = mask + static_cast<size_t>(y) * rowBytes;
+        ditherer.startRow(y);
 
         for (int x = 0; x < width; x += 8) {
             uint8_t colorBits = 0, maskBits = 0;
             const int count = std::min(8, width - x);
             for (int i = 0; i < count; i++, src += 4) {
                 const uint8_t bit = 0x80 >> i;
-                if (src[3] >= 128) maskBits |= bit;
-                if (PlaydateGfx::luminance(src[0], src[1], src[2]) > PlaydateGfx::bayerThreshold(x + i, y)) colorBits |= bit;
+                if (src[3] < 128) continue;
+                maskBits |= bit;
+                if (ditherer.decide(x + i, PlaydateGfx::luminance(src[0], src[1], src[2]))) colorBits |= bit;
             }
             dataRow[x >> 3] = colorBits;
             maskRow[x >> 3] = maskBits;
@@ -316,8 +325,10 @@ LCDBitmap *Image_Playdate::getShrunk(int width, int height) {
     }
 
     int rowsInGroup = 0, group = 0;
+    PlaydateGfx::Ditherer ditherer(dither, width);
     const auto flush = [&] {
         if (rowsInGroup == 0) return;
+        ditherer.startRow(group);
         uint8_t *dataRow = outData + static_cast<size_t>(group) * outRowBytes;
         uint8_t *maskRow = outMask + static_cast<size_t>(group) * outRowBytes;
         for (int x = 0; x < width; x++) {
@@ -325,7 +336,7 @@ LCDBitmap *Image_Playdate::getShrunk(int width, int height) {
             const uint8_t bit = 0x80 >> (x & 7);
             if (opaque[x] * 2 >= area && opaque[x] > 0) {
                 maskRow[x >> 3] |= bit;
-                if (white[x] * 255 / opaque[x] > PlaydateGfx::bayerThreshold(x, group)) dataRow[x >> 3] |= bit;
+                if (ditherer.decide(x, static_cast<int>(white[x] * 255 / opaque[x]))) dataRow[x >> 3] |= bit;
             }
             opaque[x] = white[x] = 0;
         }

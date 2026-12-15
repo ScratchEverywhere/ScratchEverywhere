@@ -1,4 +1,5 @@
 #pragma once
+#include "dither.hpp"
 #include "nonstd/expected.hpp"
 #include <image.hpp>
 #include <playdate.hpp>
@@ -48,6 +49,7 @@ class SE_EXPORT Image_Playdate : public Image {
     bool loadFromCache(const std::string &name, bool fromProject, ZipArchive *zip, bool halfQuality, float scale);
     void saveToCache(const std::string &name, float scale);
     std::string cachePath(const std::string &name, bool halfQuality, float scale) const;
+    PlaydateGfx::DitherSettings dither;
     bool cacheable = false;
     bool cacheHalfQuality = false;
 

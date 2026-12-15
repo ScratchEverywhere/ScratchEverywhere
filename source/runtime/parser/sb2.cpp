@@ -13,6 +13,9 @@
 #include <runtime.hpp>
 #include <sb2_bitmap_layers.hpp>
 #include <unzip.hpp>
+#ifdef __PLAYDATE__
+#include <renderers/playdate/dither.hpp>
+#endif
 
 namespace {
 
@@ -438,6 +441,14 @@ void loadAdvancedProjectSettingsSb2() {
 
     const auto mouseMode = Unzip::getSetting("mouseMode");
     GamepadConfig::setMouseModeEnabled(mouseMode.is_null() || !mouseMode.is_boolean() || mouseMode.get<bool>());
+
+#ifdef __PLAYDATE__
+    {
+        const auto ditherMode = Unzip::getSetting("ditherMode");
+        const auto ditherLevel = Unzip::getSetting("ditherLevel");
+        PlaydateGfx::setProjectDither(PlaydateGfx::parseDither(ditherMode.is_string() ? ditherMode.get<std::string>() : "", ditherLevel.is_string() ? ditherLevel.get<std::string>() : ""));
+    }
+#endif
 
     auto accuratePen = Unzip::getSetting("accuratePen");
     if (!accuratePen.is_null()) {

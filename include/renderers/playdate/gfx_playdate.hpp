@@ -1,4 +1,5 @@
 #pragma once
+#include "dither.hpp"
 #include <cstdint>
 #include <playdate.hpp>
 #include <renderer.hpp>

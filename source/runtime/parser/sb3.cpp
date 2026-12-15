@@ -21,6 +21,9 @@
 #include <unordered_set>
 #include <unzip.hpp>
 #include <variant>
+#ifdef __PLAYDATE__
+#include <renderers/playdate/dither.hpp>
+#endif
 
 #ifdef SE_BYTECODE_STATS
 #include "bytecode_analysis.hpp"
@@ -712,6 +715,14 @@ void Parser::loadAdvancedProjectSettingsSb3(const sejson::Value &json) {
     } else {
         Render::renderMode = Render::TOP_SCREEN_ONLY;
     }
+
+#ifdef __PLAYDATE__
+    {
+        const auto ditherMode = Unzip::getSetting("ditherMode");
+        const auto ditherLevel = Unzip::getSetting("ditherLevel");
+        PlaydateGfx::setProjectDither(PlaydateGfx::parseDither(ditherMode.is_string() ? ditherMode.get<std::string>() : "", ditherLevel.is_string() ? ditherLevel.get<std::string>() : ""));
+    }
+#endif
 
     auto accuratePen = Unzip::getSetting("accuratePen");
     if (!accuratePen.is_null()) {
