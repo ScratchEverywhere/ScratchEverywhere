@@ -115,7 +115,7 @@ void SettingsMenu::button(UI::Builder &b, const std::string &name, std::function
 }
 
 // not really a dropdown beacuse LAAAAAZZZYYY
-void SettingsMenu::dropdown(UI::Builder &b, const std::string &jsonKey, const std::string &name, const std::vector<std::string> &options, const std::string &fallback) {
+void SettingsMenu::dropdown(UI::Builder &b, const std::string &jsonKey, const std::string &name, const std::vector<std::string> &options, const std::string &fallback, const std::string &translationPrefix) {
     if (options.size() < 2) return;
 
     std::string current = fallback;
@@ -151,7 +151,7 @@ void SettingsMenu::dropdown(UI::Builder &b, const std::string &jsonKey, const st
                             },
                             [&] {
                                 b.text({
-                                    .text = current,
+                                    .text = translationPrefix.empty() ? current : TranslationManager::getTranslation(translationPrefix + current),
                                     .fontId = 1,
                                     .color = UI::Theme::palette.text,
                                     .hAlign = UI::Align::Center,

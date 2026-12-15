@@ -8,6 +8,7 @@
 #include <playdate.hpp>
 #include <renderer.hpp>
 #include <string>
+#include <unzip.hpp>
 #include <vector>
 
 namespace {
@@ -27,6 +28,41 @@ void syncPauseMenuItem() {
         pauseMenuItem = nullptr;
         pauseRequested = false;
     }
+}
+
+enum class CrankMode { BothAxes,
+                       Horizontal,
+                       Vertical,
+                       None };
+CrankMode crankMode = CrankMode::None;
+bool crankModeLoaded = false;
+
+CrankMode readCrankMode() {
+    const auto setting = Unzip::getSetting("crankMode");
+    if (!setting.is_string()) return CrankMode::None;
+    const std::string value = setting.get<std::string>();
+    if (value == "both") return CrankMode::BothAxes;
+    if (value == "vertical") return CrankMode::Vertical;
+    if (value == "horizontal") return CrankMode::Horizontal;
+    return CrankMode::None;
+}
+
+void moveMouseWithCrank(float degrees, bool bHeld) {
+    constexpr float UnitsPerDegree = 2.0f;
+    static float remainderX = 0.0f, remainderY = 0.0f;
+
+    const bool vertical = crankMode == CrankMode::Vertical || (crankMode == CrankMode::BothAxes && bHeld);
+    if (vertical) remainderY -= degrees * UnitsPerDegree;
+    else remainderX += degrees * UnitsPerDegree;
+
+    const int stepX = static_cast<int>(remainderX), stepY = static_cast<int>(remainderY);
+    remainderX -= stepX;
+    remainderY -= stepY;
+    Input::mousePointer.x += stepX;
+    Input::mousePointer.y += stepY;
+    Input::clampMouseToStage();
+
+    if (crankMode == CrankMode::BothAxes) Input::mousePointer.isMoving = true;
 }
 
 bool keyboardOpen = false;
@@ -201,18 +237,38 @@ void InputDevice_Playdate::getInput() {
     if (held & kButtonDown) Input::buttonPress("dpadDown");
     if (held & kButtonLeft) Input::buttonPress("dpadLeft");
     if (held & kButtonRight) Input::buttonPress("dpadRight");
-    if (held & kButtonA) Input::buttonPress("A");
     if (held & kButtonB) Input::buttonPress("B");
+
+    const bool playing = MenuManager::currentMenu == MenuId::Ingame;
+    if (playing && !crankModeLoaded) crankMode = readCrankMode();
+    crankModeLoaded = playing;
+
+    const bool aIsClick = playing && crankMode == CrankMode::BothAxes && !se_pd->system->isCrankDocked();
+    if (aIsClick) {
+        if (held & kButtonA) {
+            Input::mousePointer.isPressed = true;
+            Input::mousePointer.mouseButton = Input::Mouse::LEFT;
+        }
+        held = static_cast<PDButtons>(held & ~kButtonA);
+    } else if (held & kButtonA) {
+        Input::buttonPress("A");
+    }
 
     constexpr float CrankDegreesPerClick = 50.0f;
     static float crankAccumulated = 0.0f;
-    crankAccumulated += se_pd->system->getCrankChange();
-    if (crankAccumulated >= CrankDegreesPerClick) {
-        crankAccumulated -= CrankDegreesPerClick;
-        Input::buttonPress("shoulderR");
-    } else if (crankAccumulated <= -CrankDegreesPerClick) {
-        crankAccumulated += CrankDegreesPerClick;
-        Input::buttonPress("shoulderL");
+    const float crankChange = se_pd->system->getCrankChange();
+    if (playing) {
+        crankAccumulated = 0.0f;
+        if (crankMode != CrankMode::None) moveMouseWithCrank(crankChange, (held & kButtonB) != 0);
+    } else {
+        crankAccumulated += crankChange;
+        if (crankAccumulated >= CrankDegreesPerClick) {
+            crankAccumulated -= CrankDegreesPerClick;
+            Input::buttonPress("shoulderR");
+        } else if (crankAccumulated <= -CrankDegreesPerClick) {
+            crankAccumulated += CrankDegreesPerClick;
+            Input::buttonPress("shoulderL");
+        }
     }
 
     GamepadConfig::State padState;

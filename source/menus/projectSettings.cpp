@@ -246,6 +246,10 @@ void ProjectSettingsMenu::build(UI::Builder &b) {
                                 toggle(b, "mouseMode", "ui.settings.mouseMode", fallbackBool("mouseMode", true));
 #endif
 
+#ifdef __PLAYDATE__
+                                dropdown(b, "crankMode", "ui.settings.crank", {"none", "horizontal", "vertical", "both"}, fallbackString("crankMode", "none"), "ui.settings.crank.");
+#endif
+
                                 toggle(b, "debugVars", "ui.settings.debugOverlay", overlayDefault);
 #if defined(__3DS__) || defined(__NDS__)
                                 toggle(b, "bottomScreen", "ui.settings.bottom", fallbackBool("bottomScreen", false));
