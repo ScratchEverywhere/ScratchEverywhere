@@ -4,6 +4,7 @@
 #include "runtime.hpp"
 #include "unzip.hpp"
 #include <algorithm>
+#include <audio/playdate/audio_convert.hpp>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -256,9 +257,13 @@ bool SoundStream::start(SoundStream::Format format, const std::string &filePath,
         voice->mp3Data = memory;
         voice->mp3Size = memorySize;
         sound->fileplayer->setMP3StreamSource(voice->file, readMp3, voice, 0.5f);
-    } else if (!sound->fileplayer->loadIntoPlayer(voice->file, filePath.c_str())) {
-        error = "Failed to load MP3 file: " + filePath;
-        return false;
+    } else {
+        const std::string converted = PlaydateAudio::cachePath(filePath);
+        const bool usable = PlaydateAudio::cacheValid(converted) && sound->fileplayer->loadIntoPlayer(voice->file, converted.c_str());
+        if (!usable && !sound->fileplayer->loadIntoPlayer(voice->file, filePath.c_str())) {
+            error = "Failed to load MP3 file: " + filePath;
+            return false;
+        }
     }
     sound->fileplayer->setFinishCallback(voice->file, onFinished, voice);
     if (startSeconds > 0) sound->fileplayer->setOffset(voice->file, static_cast<float>(startSeconds));

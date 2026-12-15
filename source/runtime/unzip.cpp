@@ -27,6 +27,10 @@
 #include <sys/types.h>
 #include <timer.hpp>
 #include <vector>
+#ifdef __PLAYDATE__
+#include <audio/playdate/audio_convert.hpp>
+#include <memory>
+#endif
 
 #ifdef RENDERER_XBOX
 #include <renderers/xbox/image_xbox.hpp>
@@ -358,10 +362,16 @@ int Unzip::askAcceptOrCancel(const std::string &text) {
 namespace {
 enum class LoadStage { Open,
                        Images,
+                       Music,
                        Finish };
 LoadStage loadStage = LoadStage::Open;
 size_t nextImageSprite = 0;
 constexpr int StepBudgetMs = 1500;
+#ifdef ENABLE_AUDIO
+bool audioListed = false;
+std::vector<std::string> audioToConvert;
+std::unique_ptr<PlaydateAudio::Converter> audioConverter;
+#endif
 } // namespace
 
 static Timer stagedLoadTimer;
@@ -372,6 +382,11 @@ void Unzip::beginStagedLoad() {
     Unzip::projectOpened = 0;
     loadStage = LoadStage::Open;
     nextImageSprite = 0;
+#ifdef ENABLE_AUDIO
+    audioListed = false;
+    audioToConvert.clear();
+    audioConverter.reset();
+#endif
 }
 
 Unzip::LoadStep Unzip::stepStagedLoad() {
@@ -390,6 +405,47 @@ Unzip::LoadStep Unzip::stepStagedLoad() {
             if (budget.hasElapsed(StepBudgetMs)) return LoadStep::Working;
         }
         Log::log("Images loaded after " + std::to_string(static_cast<int>(stagedLoadTimer.getTimeMs())) + " ms");
+        loadStage = LoadStage::Music;
+        return LoadStep::Working;
+    }
+    case LoadStage::Music: {
+#ifdef ENABLE_AUDIO
+        if (!audioListed) {
+            audioListed = true;
+            if (Unzip::UnpackedInSD) {
+                const auto files = FileSystem::listDirectory(Unzip::filePath);
+                if (files.has_value()) {
+                    for (const std::string &name : *files) {
+                        if (name.size() <= 4 || name.compare(name.size() - 4, 4, ".mp3") != 0) continue;
+                        const std::string path = Unzip::filePath + name;
+                        if (!PlaydateAudio::cacheValid(PlaydateAudio::cachePath(path))) audioToConvert.push_back(path);
+                    }
+                }
+            }
+        }
+        if (!audioConverter && !audioToConvert.empty()) {
+            const std::string path = audioToConvert.back();
+            audioToConvert.pop_back();
+            audioConverter = std::make_unique<PlaydateAudio::Converter>();
+            Log::log("Converting audio " + path);
+            if (!audioConverter->begin(path)) {
+                Log::logWarning("Could not convert audio " + path);
+                audioConverter.reset();
+            }
+            return LoadStep::Working;
+        }
+        if (audioConverter) {
+            const auto status = audioConverter->step(StepBudgetMs);
+            if (status == PlaydateAudio::Converter::Status::Working) {
+                setLoadingState(TranslationManager::getTranslation("ui.loading.audio") + " " + std::to_string(audioConverter->seconds()) + " s");
+                return LoadStep::Working;
+            }
+            if (status == PlaydateAudio::Converter::Status::Failed) Log::logWarning("Could not convert audio");
+            else Log::log("Audio converted after " + std::to_string(static_cast<int>(stagedLoadTimer.getTimeMs())) + " ms");
+            audioConverter.reset();
+            return LoadStep::Working;
+        }
+#endif
         loadStage = LoadStage::Finish;
         return LoadStep::Working;
     }

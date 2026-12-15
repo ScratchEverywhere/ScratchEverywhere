@@ -232,6 +232,11 @@ int _gettimeofday(struct timeval *tv, void *tz) {
     return 0;
 }
 
+char *getenv(const char *name) {
+    (void)name;
+    return NULL;
+}
+
 int _getentropy(void *buf, size_t len) {
     static unsigned long long counter = 0;
     unsigned int ms = 0;
