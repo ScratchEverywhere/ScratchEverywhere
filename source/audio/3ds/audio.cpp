@@ -83,7 +83,9 @@ SoundDevice_3DS::SoundDevice_3DS() {
         targetPriority--;
     }
     targetPriority = std::clamp(static_cast<int>(targetPriority), 0x19, 0x2f);
-    audioThread = threadCreate(n3dsCallback, nullptr, 32768, targetPriority, -1, false);
+    int coreID = 1;
+    if (!R_SUCCEEDED(APT_SetAppCpuTimeLimit(30))) coreID = -1;
+    audioThread = threadCreate(n3dsCallback, nullptr, 32768, targetPriority, coreID, false);
 
     if (!audioThread) {
         error = "Failed to create high-priority audio thread.";
