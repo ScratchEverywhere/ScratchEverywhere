@@ -151,8 +151,12 @@ void *Image_SDL2::getNativeTexture() {
 }
 
 nonstd::expected<void, std::string> Image_SDL2::setInitialTexture() {
+    SDL_PixelFormatEnum format = imgData.format == ImageFormat::RGBA4 ? SDL_PIXELFORMAT_RGBA4444 : imgData.format == ImageFormat::RGB565 ? SDL_PIXELFORMAT_RGB565
+                                                                                                                                         : SDL_PIXELFORMAT_RGBA32;
+
 #ifdef __PS4__ // PS4 magic to prevent white everywhere
-    SDL_Surface *surface = SDL_CreateRGBSurfaceWithFormatFrom(imgData.pixels, imgData.width, imgData.height, 32, imgData.pitch, SDL_PIXELFORMAT_RGBA32);
+               // errr i hope this works with the new image formats, though PS4 doesn't use SDL2 anymore so ig it's fine if it doesn't?
+    SDL_Surface *surface = SDL_CreateRGBSurfaceWithFormatFrom(imgData.pixels, imgData.width, imgData.height, 32, imgData.pitch, format);
 
     if (!surface) {
         return nonstd::make_unexpected("Failed to create surface: " + std::string(SDL_GetError()));
@@ -170,7 +174,7 @@ nonstd::expected<void, std::string> Image_SDL2::setInitialTexture() {
     texture = SDL_CreateTextureFromSurface(sdlRenderer, surface);
     SDL_FreeSurface(surface);
 #else
-    texture = SDL_CreateTexture(sdlRenderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, imgData.width, imgData.height);
+    texture = SDL_CreateTexture(sdlRenderer, format, SDL_TEXTUREACCESS_STATIC, imgData.width, imgData.height);
 #endif
     if (!texture) {
         return nonstd::make_unexpected("Failed to create texture: " + std::string(SDL_GetError()));

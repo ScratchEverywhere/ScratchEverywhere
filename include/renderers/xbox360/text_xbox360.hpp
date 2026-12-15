@@ -1,9 +1,9 @@
 #pragma once
 #include <algorithm>
 #include <cmath>
+#include <log.hpp>
 #include <memory>
 #include <renderer.hpp>
-#include <log.hpp>
 #include <text.hpp>
 #include <textured_quad_xbox360.hpp>
 
@@ -40,8 +40,7 @@ class TextObjectXbox360 final : public TextObjectBase {
         originY_ = int(std::floor(minY)) - 1;
         const int width = int(std::ceil(maxX)) - originX_ + 1;
         const int height = int(std::ceil(maxY)) - originY_ + 1;
-        if (width <= 0 || height <= 0 || width > XSDK_TEXTURE_MAX_SIZE || height > XSDK_TEXTURE_MAX_SIZE)
-        {
+        if (width <= 0 || height <= 0 || width > XSDK_TEXTURE_MAX_SIZE || height > XSDK_TEXTURE_MAX_SIZE) {
             Log::logError("Xbox 360 text exceeds native texture bounds");
             return;
         }
@@ -83,7 +82,7 @@ class TextObjectXbox360 final : public TextObjectBase {
         data.width = width;
         data.height = height;
         data.pitch = width * 4;
-        data.format = IMAGE_FORMAT_RGBA32;
+        data.format = ImageFormat::RGBA8;
         data.pixels = rgba.data();
         auto replacement = TexturedQuadXbox360::create(data, true);
         if (!replacement) {

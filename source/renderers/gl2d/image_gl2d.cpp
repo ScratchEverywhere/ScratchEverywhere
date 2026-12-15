@@ -132,7 +132,7 @@ ImageData Image_GL2D::getPixels(ImageSubrect rect) {
     ImageData data;
 
     if (textureID < 0 || paletteData == nullptr) {
-        data.format = IMAGE_FORMAT_NONE;
+        data.format = ImageFormat::None;
         return data;
     }
 
@@ -145,13 +145,13 @@ ImageData Image_GL2D::getPixels(ImageSubrect rect) {
     int targetHeight = yEnd - yStart;
 
     if (targetWidth <= 0 || targetHeight <= 0) {
-        data.format = IMAGE_FORMAT_NONE;
+        data.format = ImageFormat::None;
         return data;
     }
 
     data.width = targetWidth;
     data.height = targetHeight;
-    data.format = IMAGE_FORMAT_RGBA32;
+    data.format = ImageFormat::RGBA8;
     data.pitch = targetWidth * 4;
     data.pixels = (uint8_t *)malloc(targetWidth * targetHeight * 4);
 
@@ -217,7 +217,7 @@ void Image_GL2D::RGBAToPAL8() {
     const int texW = Math::next_pow2(imgData.width);
     const int texH = Math::next_pow2(imgData.height);
     const int totalPixels = texW * texH;
-    imgData.format = IMAGE_FORMAT_PAL8;
+    imgData.format = ImageFormat::PAL8;
     imgData.pitch = imgData.width;
 
     textureData = new unsigned char[totalPixels];

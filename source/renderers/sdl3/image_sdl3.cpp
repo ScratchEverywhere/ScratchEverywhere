@@ -1,4 +1,5 @@
 #include "image_sdl3.hpp"
+#include "SDL3/SDL_pixels.h"
 #include "batch_sdl3.hpp"
 #include "nonstd/expected.hpp"
 #include "renderer_sdl3.hpp"
@@ -144,7 +145,10 @@ bool Image_SDL3::setSmooth(bool on) {
 }
 
 nonstd::expected<void, std::string> Image_SDL3::setInitialTexture() {
-    texture = SDL_CreateTexture(sdlRenderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, imgData.width, imgData.height);
+    SDL_PixelFormat format = imgData.format == ImageFormat::RGBA4 ? SDL_PIXELFORMAT_RGBA4444 : imgData.format == ImageFormat::RGB565 ? SDL_PIXELFORMAT_RGB565
+                                                                                                                                     : SDL_PIXELFORMAT_RGBA32;
+
+    texture = SDL_CreateTexture(sdlRenderer, format, SDL_TEXTUREACCESS_STATIC, imgData.width, imgData.height);
 
     if (!texture) {
         const std::string err = "Failed to create texture: " + std::string(SDL_GetError());

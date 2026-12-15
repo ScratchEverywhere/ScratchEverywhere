@@ -6,7 +6,7 @@
 #include <log.hpp>
 #include <renderer.hpp>
 Image_Xbox360::Image_Xbox360(const ImageData &data) {
-    if (!data.pixels || data.format != IMAGE_FORMAT_RGBA32 || data.scale != 1 || data.width <= 0 || data.height <= 0 || int64_t(data.pitch) < int64_t(data.width) * 4 || data.width > XSDK_TEXTURE_MAX_SIZE || data.height > XSDK_TEXTURE_MAX_SIZE) {
+    if (!data.pixels || data.format != ImageFormat::RGBA8 || data.scale != 1 || data.width <= 0 || data.height <= 0 || int64_t(data.pitch) < int64_t(data.width) * 4 || data.width > XSDK_TEXTURE_MAX_SIZE || data.height > XSDK_TEXTURE_MAX_SIZE) {
         error = "Invalid Xbox 360 raw costume";
         return;
     }
@@ -77,7 +77,7 @@ template <typename InitFn, typename RefreshFn>
 void initXbox360Image(const std::string &path, ImageData &imgData, std::optional<std::string> &error, InitFn initFn, RefreshFn refreshFn) {
     {
         // Shared PNG/SVG decoders produce RGBA bytes; the backend supplies the format tag.
-        imgData.format = IMAGE_FORMAT_RGBA32;
+        imgData.format = ImageFormat::RGBA8;
         auto decoded = initFn();
         if (!decoded) {
             error = decoded.error();

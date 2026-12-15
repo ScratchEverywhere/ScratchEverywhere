@@ -301,8 +301,23 @@ void *Image_GLCore::getNativeTexture() {
 }
 
 void Image_GLCore::setInitialTexture() {
+    GLenum internalFormat = GL_RGBA8;
+    GLenum format = GL_RGBA;
+    GLenum type = GL_UNSIGNED_BYTE;
+
+    if (imgData.format == ImageFormat::RGBA4) {
+        internalFormat = GL_RGBA4;
+        format = GL_RGBA;
+        type = GL_UNSIGNED_SHORT_4_4_4_4;
+    } else if (imgData.format == ImageFormat::RGB565) {
+        internalFormat = GL_RGB565;
+        format = GL_RGB;
+        type = GL_UNSIGNED_SHORT_5_6_5;
+    }
+
     glGenTextures(1, &textureID);
     glBindTexture(GL_TEXTURE_2D, textureID);
+
     // smoothScaling is on for vector costumes by default; those are also mipmapped, for when they're drawn smaller
     // than they were rasterized (SVGs are only ever re-rasterized larger)
     const bool mipmapped = isSVGImage;
@@ -312,9 +327,13 @@ void Image_GLCore::setInitialTexture() {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, magFilter);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA,
+
+    glPixelStorei(GL_UNPACK_ALIGNMENT, (type == GL_UNSIGNED_BYTE) ? 4 : 2);
+    glTexImage2D(GL_TEXTURE_2D, 0, internalFormat,
                  imgData.width, imgData.height,
-                 0, GL_RGBA, GL_UNSIGNED_BYTE, imgData.pixels);
+                 0, format, type, imgData.pixels);
+    if (type != GL_UNSIGNED_BYTE) glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+
     if (mipmapped) glGenerateMipmap(GL_TEXTURE_2D);
     discardColorData();
 }

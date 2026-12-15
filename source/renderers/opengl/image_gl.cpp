@@ -1,6 +1,7 @@
 #include "image_gl.hpp"
 #include "nonstd/expected.hpp"
 #include "renderer_gl.hpp"
+#include <OpenGL/gl.h>
 #include <algorithm>
 #include <cctype>
 #include <cstddef>
@@ -159,6 +160,20 @@ void *Image_GL::getNativeTexture() {
 }
 
 void Image_GL::setInitialTexture() {
+    GLenum internalFormat = GL_RGBA8;
+    GLenum format = GL_RGBA;
+    GLenum type = GL_UNSIGNED_BYTE;
+
+    if (imgData.format == ImageFormat::RGBA4) {
+        internalFormat = GL_RGBA4;
+        format = GL_RGBA;
+        type = GL_UNSIGNED_SHORT_4_4_4_4;
+    } else if (imgData.format == ImageFormat::RGB565) {
+        internalFormat = GL_RGB5;
+        format = GL_RGB;
+        type = GL_UNSIGNED_SHORT_5_6_5;
+    }
+
     glGenTextures(1, &textureID);
     glBindTexture(GL_TEXTURE_2D, textureID);
     const bool mipmapped = isSVGImage;
@@ -169,7 +184,10 @@ void Image_GL::setInitialTexture() {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_GENERATE_MIPMAP, mipmapped ? GL_TRUE : GL_FALSE);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, imgData.width, imgData.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, imgData.pixels);
+
+    glPixelStorei(GL_UNPACK_ALIGNMENT, (type == GL_UNSIGNED_BYTE) ? 4 : 2);
+    glTexImage2D(GL_TEXTURE_2D, 0, internalFormat, imgData.width, imgData.height, 0, format, type, imgData.pixels);
+    if (type != GL_UNSIGNED_BYTE) glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
 
     discardColorData();
 }

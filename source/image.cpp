@@ -416,6 +416,86 @@ nonstd::expected<std::shared_ptr<Image>, std::string> createImageFromZip(std::st
     return img;
 }
 
+void Image::setOpaque() {
+    if (!imgData.pixels || imgData.width <= 0 || imgData.height <= 0) {
+        isOpaque = false;
+        return;
+    }
+
+    const uint8_t *pixels = static_cast<const uint8_t *>(imgData.pixels);
+    const size_t totalPixels = static_cast<size_t>(imgData.width) * static_cast<size_t>(imgData.height);
+
+    for (size_t i = 0; i < totalPixels; i++) {
+        if (pixels[i * 4 + 3] != 255) {
+            isOpaque = false;
+            return;
+        }
+    }
+
+    isOpaque = true;
+}
+
+bool Image::rgba8Torgba4() {
+    if (!imgData.pixels || imgData.width <= 0 || imgData.height <= 0 || imgData.format != ImageFormat::RGBA8) return true;
+
+    const size_t totalPixels = static_cast<size_t>(imgData.width) * static_cast<size_t>(imgData.height);
+    uint16_t *dst = static_cast<uint16_t *>(malloc(totalPixels * sizeof(uint16_t)));
+    if (!dst) return false;
+
+    const uint8_t *pixels = static_cast<const uint8_t *>(imgData.pixels);
+    const size_t srcPitch = imgData.pitch > 0 ? static_cast<size_t>(imgData.pitch) : static_cast<size_t>(imgData.width) * 4;
+    constexpr size_t pitch = 4;
+
+    for (int y = 0; y < imgData.height; y++) {
+        const uint8_t *srcRow = pixels + static_cast<size_t>(y) * srcPitch;
+        uint16_t *dstRow = dst + static_cast<size_t>(y) * static_cast<size_t>(imgData.width);
+
+        for (int x = 0; x < imgData.width; x++) {
+            const uint16_t r = static_cast<uint16_t>(srcRow[x * pitch + 0] >> 4);
+            const uint16_t g = static_cast<uint16_t>(srcRow[x * pitch + 1] >> 4);
+            const uint16_t b = static_cast<uint16_t>(srcRow[x * pitch + 2] >> 4);
+            const uint16_t a = static_cast<uint16_t>(srcRow[x * pitch + 3] >> 4);
+            dstRow[x] = static_cast<uint16_t>((r << 12) | (g << 8) | (b << 4) | a);
+        }
+    }
+
+    free(imgData.pixels);
+    imgData.pixels = dst;
+    imgData.pitch = imgData.width * 2;
+    imgData.format = ImageFormat::RGBA4;
+    return true;
+}
+
+bool Image::rgba8Torgba565() {
+    if (!imgData.pixels || imgData.width <= 0 || imgData.height <= 0 || imgData.format != ImageFormat::RGBA8) return true;
+
+    const size_t totalPixels = static_cast<size_t>(imgData.width) * static_cast<size_t>(imgData.height);
+    uint16_t *dst = static_cast<uint16_t *>(malloc(totalPixels * sizeof(uint16_t)));
+    if (!dst) return false;
+
+    const uint8_t *pixels = static_cast<const uint8_t *>(imgData.pixels);
+    const size_t srcPitch = imgData.pitch > 0 ? static_cast<size_t>(imgData.pitch) : static_cast<size_t>(imgData.width) * 4;
+    constexpr size_t pitch = 4;
+
+    for (int y = 0; y < imgData.height; y++) {
+        const uint8_t *srcRow = pixels + static_cast<size_t>(y) * srcPitch;
+        uint16_t *dstRow = dst + static_cast<size_t>(y) * static_cast<size_t>(imgData.width);
+
+        for (int x = 0; x < imgData.width; x++) {
+            const uint16_t r = static_cast<uint16_t>(srcRow[x * pitch + 0] >> 3);
+            const uint16_t g = static_cast<uint16_t>(srcRow[x * pitch + 1] >> 2);
+            const uint16_t b = static_cast<uint16_t>(srcRow[x * pitch + 2] >> 3);
+            dstRow[x] = static_cast<uint16_t>((r << 11) | (g << 5) | b);
+        }
+    }
+
+    free(imgData.pixels);
+    imgData.pixels = dst;
+    imgData.pitch = imgData.width * 2;
+    imgData.format = ImageFormat::RGB565;
+    return true;
+}
+
 nonstd::expected<std::vector<unsigned char>, std::string> Image::readFileToBuffer(const std::string &filePath, bool fromScratchProject, bool external) {
 #ifdef USE_BUNDLE
     if (!external && (!Unzip::UnpackedInSD || !fromScratchProject)) {
@@ -633,6 +713,7 @@ nonstd::expected<unsigned char *, std::string> Image::loadSVGFromMemory(const ch
     releaseSVGDocumentIfFinal(scale, finalScale);
 
     imgData.pitch = width * 4;
+    imgData.format = ImageFormat::RGBA8;
 
 #if defined(__XBOX__)
     svgDocument.reset();
@@ -704,6 +785,9 @@ nonstd::expected<void, std::string> Image::resizeSVG(float scale) {
     reorderPixels(src, dst, pixelsSize);
     releaseSVGDocumentIfFinal(scale, finalScale);
 
+    const bool wasRGBA4 = (imgData.format == ImageFormat::RGBA4);
+    const bool wasRGB565 = (imgData.format == ImageFormat::RGB565);
+
     if (imgData.pixels != nullptr) free(imgData.pixels);
 
     imgData.width = width;
@@ -711,6 +795,13 @@ nonstd::expected<void, std::string> Image::resizeSVG(float scale) {
     imgData.scale = finalScale;
     imgData.pitch = width * 4;
     imgData.pixels = dst;
+    imgData.format = ImageFormat::RGBA8;
+
+    if (wasRGBA4) {
+        if (!rgba8Torgba4()) return nonstd::make_unexpected("No memory to convert RGBA8 to RGBA4");
+    } else if (wasRGB565) {
+        if (!rgba8Torgba565()) return nonstd::make_unexpected("No memory to convert RGBA8 to RGB565");
+    }
 
     return refreshTexture();
 #endif
@@ -840,7 +931,7 @@ nonstd::expected<unsigned char *, std::string> Image::loadRasterFromMemory(const
         resultPixels = resizedPixels;
     }
 #endif
-
+    imgData.format = ImageFormat::RGBA8;
     return resultPixels;
 #endif
     width = 0;
@@ -919,6 +1010,20 @@ nonstd::expected<void, std::string> Image::init(std::string filePath, bool fromS
     }
 
     if (!imgData.pixels) return nonstd::make_unexpected("Failed to load image: " + filePath);
+    setOpaque();
+#if !defined(__NDS__) && !defined(__XBOX__) && !defined(__XBOX360__) && !defined(__PLAYDATE__)
+    if (Render::currentRenderer != Renderers::Metal && Render::currentRenderer != Renderers::GDI && Render::currentRenderer != Renderers::Flatland) {
+        if (isOpaque) {
+            if (!rgba8Torgba565()) {
+                return nonstd::make_unexpected("No memory to convert RGBA8 to RGBA565");
+            }
+        } else {
+            if (!rgba8Torgba4()) {
+                return nonstd::make_unexpected("No memory to convert RGBA8 to RGBA4");
+            }
+        }
+    }
+#endif
 
     return {};
 }
@@ -1005,6 +1110,20 @@ nonstd::expected<void, std::string> Image::init(std::string filePath, ZipArchive
     }
 
     if (!imgData.pixels) return nonstd::make_unexpected("Failed to load image from zip: " + filePath);
+    setOpaque();
+#if !defined(__NDS__) && !defined(__XBOX__) && !defined(__XBOX360__) && !defined(__PLAYDATE__)
+    if (Render::currentRenderer != Renderers::Metal && Render::currentRenderer != Renderers::GDI && Render::currentRenderer != Renderers::Flatland) {
+        if (isOpaque) {
+            if (!rgba8Torgba565()) {
+                return nonstd::make_unexpected("No memory to convert RGBA8 to RGBA565");
+            }
+        } else {
+            if (!rgba8Torgba4()) {
+                return nonstd::make_unexpected("No memory to convert RGBA8 to RGBA4");
+            }
+        }
+    }
+#endif
 
     return {};
 }
@@ -1013,12 +1132,23 @@ void Image::discardColorData() {
     if (!imgData.pixels || !reloadInfo.valid || imgData.width <= 0 || imgData.height <= 0) return;
 
     if (!isOpaque) {
+        if (imgData.format != ImageFormat::RGBA8 && imgData.format != ImageFormat::RGBA4) return;
+
         alpha8.resize(static_cast<size_t>(imgData.width) * imgData.height);
         for (int y = 0; y < imgData.height; y++) {
-            const uint8_t *row = static_cast<const uint8_t *>(imgData.pixels) + static_cast<size_t>(y) * imgData.pitch;
+            const uint8_t *rowBytes = static_cast<const uint8_t *>(imgData.pixels) + static_cast<size_t>(y) * imgData.pitch;
             uint8_t *out = alpha8.data() + static_cast<size_t>(y) * imgData.width;
-            for (int x = 0; x < imgData.width; x++)
-                out[x] = row[x * 4 + 3];
+
+            if (imgData.format == ImageFormat::RGBA4) {
+                const uint16_t *row = reinterpret_cast<const uint16_t *>(rowBytes);
+                for (int x = 0; x < imgData.width; x++) {
+                    const uint8_t a4 = static_cast<uint8_t>(row[x] & 0x000F);
+                    out[x] = static_cast<uint8_t>((a4 << 4) | a4);
+                }
+            } else {
+                for (int x = 0; x < imgData.width; x++)
+                    out[x] = rowBytes[x * 4 + 3];
+            }
         }
     }
     freePixels();
@@ -1076,7 +1206,7 @@ ImageData Image::getPixels(ImageSubrect rect) {
     if (rect.y + rect.h > imgData.height) rect.h = imgData.height - rect.y;
 
     if (rect.w <= 0 || rect.h <= 0 || !imgData.pixels) {
-        out.format = IMAGE_FORMAT_NONE;
+        out.format = ImageFormat::None;
         return out;
     }
 
@@ -1089,7 +1219,7 @@ ImageData Image::getPixels(ImageSubrect rect) {
     out.width = rect.w;
     out.height = rect.h;
     out.scale = imgData.scale;
-    out.format = IMAGE_FORMAT_RGBA32;
+    out.format = ImageFormat::RGBA8;
     out.pitch = imgData.pitch;
     out.pixels = base;
 

@@ -46,16 +46,18 @@ struct SE_EXPORT ImageRenderParams {
     float mosaicEffect = 0.0f;
 };
 
-enum ImageFormat {
-    IMAGE_FORMAT_NONE,
-    IMAGE_FORMAT_RGBA32, // most platforms use this
-    IMAGE_FORMAT_PAL8,   // used by GL2D (NDS)
+enum class SE_EXPORT ImageFormat {
+    None,
+    RGBA8,
+    RGBA4,
+    RGB565,
+    PAL8, // used by GL2D (NDS)
 };
 
 struct SE_EXPORT ImageData {
     int width = 0;
     int height = 0;
-    ImageFormat format = IMAGE_FORMAT_NONE;
+    ImageFormat format = ImageFormat::None;
     int pitch = 0;
     void *pixels = nullptr;
     float scale = 1.0f;
@@ -82,10 +84,12 @@ class SE_EXPORT Image {
     inline nonstd::expected<unsigned char *, std::string> loadSVGFromMemory(const char *data, size_t size, int &width, int &height, float scale = 1, bool scratch2 = false);
     inline nonstd::expected<unsigned char *, std::string> loadRasterFromMemory(const unsigned char *data, size_t size, int &width, int &height, bool bitmapHalfQuality = false,
                                                                                const unsigned char *textData = nullptr, size_t textSize = 0);
+    void setOpaque();
+    bool rgba8Torgba4();
+    bool rgba8Torgba565();
 
   protected:
     ImageData imgData;
-    std::vector<uint8_t> alpha8;
     struct {
         std::string path;
         ZipArchive *zip = nullptr;
@@ -94,25 +98,23 @@ class SE_EXPORT Image {
         bool halfQuality = false;
         bool valid = false;
     } reloadInfo;
-    bool colorDataUnavailable = false;
+    std::vector<uint8_t> alpha8;
     std::pair<float, float> svgViewOffset = {0, 0};
+    std::pair<unsigned int, unsigned int> maxTextureSize = {0, 0};
+    bool colorDataUnavailable = false;
     float logicalWidth = 0.0f;
     bool logicalSizeKnown = false;
     float logicalHeight = 0.0f;
     bool isSVGImage = false;
 
+    void discardColorData();
     virtual nonstd::expected<void, std::string> refreshTexture() = 0;
 
-    void discardColorData();
-
-    std::pair<unsigned int, unsigned int> maxTextureSize = {0, 0};
-
   public:
-    static void registerProjectFont(const std::string &family, const std::string &fileName);
-    static void clearProjectFonts();
-    bool isOpaque = false;
-
-    static unsigned char *resizeRaster(const unsigned char *srcPixels, int srcW, int srcH, int &outW, int &outH, const Image *keep = nullptr);
+    /**
+     * Set if an error occurs in the constructor.
+     */
+    std::optional<std::string> error;
 
 #ifdef __XBOX__
     const unsigned int maxFreeTimer = 30;
@@ -120,6 +122,11 @@ class SE_EXPORT Image {
     const unsigned int maxFreeTimer = 540;
 #endif
     unsigned int freeTimer = maxFreeTimer;
+    bool isOpaque = false;
+
+    static void registerProjectFont(const std::string &family, const std::string &fileName);
+    static void clearProjectFonts();
+    static unsigned char *resizeRaster(const unsigned char *srcPixels, int srcW, int srcH, int &outW, int &outH, const Image *keep = nullptr);
 
     void freePixels() {
         if (imgData.pixels) {
@@ -127,11 +134,6 @@ class SE_EXPORT Image {
             imgData.pixels = nullptr;
         }
     }
-
-    /**
-     * Set if an error occurs in the constructor.
-     */
-    std::optional<std::string> error;
     Image() {}
     Image(std::string filePath, bool fromScratchProject = true, bool bitmapHalfQuality = false, float scale = 1);
     Image(std::string filePath, ZipArchive *zip, bool bitmapHalfQuality = false, float scale = 1);
@@ -188,7 +190,7 @@ class SE_EXPORT Image {
         return px[3];
     }
 
-    // Only valid for IMAGE_FORMAT_RGBA32
+    // Only valid for ImageFormat::RGBA8
     inline void getColorAt(int x, int y, uint8_t &r, uint8_t &g, uint8_t &b) const {
         if (!imgData.pixels || x < 0 || x >= imgData.width || y < 0 || y >= imgData.height) {
             r = g = b = 0;

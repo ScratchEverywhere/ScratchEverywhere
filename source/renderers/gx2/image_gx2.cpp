@@ -202,8 +202,19 @@ void *Image_GX2::getNativeTexture() {
     return &texture;
 }
 
+static GX2SurfaceFormat toGX2Format(ImageFormat format) {
+    switch (format) {
+    case ImageFormat::RGBA4:
+        return GX2_SURFACE_FORMAT_UNORM_R4_G4_B4_A4;
+    case ImageFormat::RGB565:
+        return GX2_SURFACE_FORMAT_UNORM_R5_G6_B5;
+    default:
+        return GX2_SURFACE_FORMAT_UNORM_R8_G8_B8_A8;
+    }
+}
+
 void Image_GX2::setInitialTexture() {
-    if (!GX2Gfx::createTexture(texture, imgData.width, imgData.height, GX2_SURFACE_FORMAT_UNORM_R8_G8_B8_A8,
+    if (!GX2Gfx::createTexture(texture, imgData.width, imgData.height, toGX2Format(imgData.format),
                                imgData.pixels, imgData.pitch)) {
         error = "Failed to create GX2 texture";
         return;
