@@ -135,7 +135,7 @@ void ProjectSettingsMenu::build(UI::Builder &b) {
 
 #if defined(__NDS__) || defined(GAMECUBE) || defined(__PSP__)
     const std::string runtimeHard = "interpreter";
-#elif defined(SE_JIT)
+#elif defined(SE_JIT) && !defined(__PLAYDATE__) // bytecode is faster on PD fsr
     const std::string runtimeHard = "jit";
 #else
     const std::string runtimeHard = "bytecode";
@@ -269,6 +269,9 @@ void ProjectSettingsMenu::build(UI::Builder &b) {
                                 toggle(b, "unpack", hasUnpackedCopy ? "ui.settings.useUnpacked" : "ui.settings.unpack", unpackDefault);
 
                                 dropdown(b, "runtime", "ui.settings.runtime", getRuntimeBackends(), runtimeDefault);
+#ifdef SE_SLJIT_SOFT_F64
+                                toggle(b, "accurateFloats", "ui.settings.accurateFloats", false);
+#endif
 
                                 dropdown(b, "textureQuality", "ui.settings.textureQuality", {"Low", "Medium", "High"}, textureQualDefault);
 

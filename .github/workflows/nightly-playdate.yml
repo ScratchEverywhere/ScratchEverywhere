@@ -6,8 +6,13 @@ on:
       - CMakeLists.txt
       - cmake/*
       - cmake/recipes/**
+      - cmake/jit/**
       - cmake/modules/**
       - cmake/patches/plutovg.patch
+      - cmake/patches/sljit.patch
+      - cmake/sljit/sljitConfigPre.h
+      - cmake/sljit/se_exec_arena.h
+      - cmake/sljit/se_exec_playdate.c
       - include/**
       - external-include/**
       - source/*

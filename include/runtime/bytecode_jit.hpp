@@ -25,6 +25,9 @@ enum class Result : uint32_t {
 };
 
 SE_EXPORT bool enabled();
+#ifdef SE_SLJIT_SOFT_F64
+SE_EXPORT void setAccurateFloats(bool accurate);
+#endif
 
 SE_EXPORT size_t codeBytes();
 

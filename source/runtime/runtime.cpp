@@ -170,6 +170,13 @@ void registerMemoryReporters() {
     MemoryMonitor::registerReporter(Category::Audio, [] { return Mixer::memoryBytes(); });
     MemoryMonitor::registerReporter(Category::Fonts, [] { return FontManager::memoryBytes() + (gpuIsInProcess() ? FontManager::gpuBytes() : 0); });
     MemoryMonitor::registerReporter(Category::Project, [] { return Scratch::projectMemoryBytes() + (Scratch::sb3InRam ? Unzip::zipBuffer.capacity() : size_t(0)); });
+#ifdef VITA
+    OS::setTexturePoolUsage([]() -> size_t {
+        size_t bytes = FontManager::gpuBytes();
+        forEachImage([&](const Image &image) { bytes += image.gpuBytes(); });
+        return bytes;
+    });
+#endif
     MemoryMonitor::registerSecondaryReporter(Category::Images, [] {
         size_t bytes = 0;
         forEachImage([&](const Image &image) { bytes += image.gpuBytes(); });

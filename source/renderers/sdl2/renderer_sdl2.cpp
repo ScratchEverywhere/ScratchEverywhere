@@ -171,6 +171,9 @@ Renderer_SDL2::Renderer_SDL2() {
         error = "Could not create renderer: " + std::string(SDL_GetError());
         return;
     }
+#ifdef VITA
+    OS::captureTexturePool();
+#endif
 }
 
 Renderer_SDL2::~Renderer_SDL2() {
