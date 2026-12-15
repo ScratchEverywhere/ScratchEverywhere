@@ -47,6 +47,9 @@
 #ifdef WINDOWING_NDS
 #include <window_nds.hpp>
 #endif
+#ifdef WINDOWING_PLAYDATE
+#include <window_playdate.hpp>
+#endif
 #ifdef WINDOWING_WIIU
 #include <window_wiiu.hpp>
 #endif
@@ -124,6 +127,9 @@ WindowSE *createWindow(int width, int height, const std::string &title, Windowin
             break;
         case Renderers::GL2D:
             b = WindowingBackends::NDS;
+            break;
+        case Renderers::Playdate:
+            b = WindowingBackends::Playdate;
             break;
         case Renderers::GX2:
             b = WindowingBackends::WiiU;
@@ -239,6 +245,14 @@ WindowSE *createWindow(int width, int height, const std::string &title, Windowin
 #endif
         break;
     }
+    case WindowingBackends::Playdate: {
+#ifdef WINDOWING_PLAYDATE
+        WindowSE::currentWindowingBackend = WindowingBackends::Playdate;
+        window = new WindowPlaydate(width, height, title);
+        break;
+#endif
+        break;
+    }
     case WindowingBackends::WiiU: {
 #ifdef WINDOWING_WIIU
         WindowSE::currentWindowingBackend = WindowingBackends::WiiU;
@@ -325,6 +339,9 @@ const std::vector<std::string> WindowSE::getAvailableWindowingBackends() {
 #endif
 #ifdef WINDOWING_NDS
     add(WindowingBackends::NDS);
+#endif
+#ifdef WINDOWING_PLAYDATE
+    add(WindowingBackends::Playdate);
 #endif
 #ifdef WINDOWING_WIIU
     add(WindowingBackends::WiiU);

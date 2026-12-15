@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <array>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <os.hpp>
 #include <runtime.hpp>
@@ -105,6 +106,10 @@ class SE_EXPORT Input {
     static std::unordered_set<Block *> codePressedBlockOpcodes;
 
     static std::string inputText;
+    static bool textAccepted;
+
+    static void requestText(const std::string &hintText, std::function<void(const std::string &)> done, const std::string &initialText = "");
+    static void pollText();
 
     static InputDevice *getGlobalInputDevice();
     static void setGlobalInputDevice(InputDevice *device);

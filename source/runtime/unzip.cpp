@@ -7,6 +7,7 @@
 #include "translation.hpp"
 #include <algorithm>
 #include <atomic>
+#include <bytecode_cache.hpp>
 #include <cctype>
 #include <cstring>
 #include <ctime>
@@ -24,6 +25,7 @@
 #include <settings.hpp>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <timer.hpp>
 #include <vector>
 
 #ifdef RENDERER_XBOX
@@ -218,11 +220,18 @@ int Unzip::openFile(std::istream *&file, ProjectFormat format) {
     }
     Scratch::projectType = ProjectType::UNZIPPED;
     Log::log("Unpacked project in SD card");
-    // check if Unpacked Project
-    file = new std::ifstream(filePath + "/project.json", std::ios::binary | std::ios::ate);
+    // check if Unpacked Project.
+    const std::string jsonFile = filePath + "/project.json";
+    const std::string cacheFile = filePath + "/bytecode.cache";
+    bool preferCache = false;
+    if (BytecodeCache::isCompleteCacheFile(cacheFile)) {
+        struct stat cacheStat, jsonStat;
+        if (stat(cacheFile.c_str(), &cacheStat) == 0) preferCache = stat(jsonFile.c_str(), &jsonStat) != 0 || cacheStat.st_mtime >= jsonStat.st_mtime;
+    }
+    file = new std::ifstream(preferCache ? cacheFile : jsonFile, std::ios::binary | std::ios::ate);
     if (file == nullptr || !(*file)) {
         delete file;
-        file = new std::ifstream(filePath + "/bytecode.cache", std::ios::binary | std::ios::ate);
+        file = new std::ifstream(preferCache ? jsonFile : cacheFile, std::ios::binary | std::ios::ate);
     }
     if (file == nullptr || !(*file)) {
         Log::logCritical("Couldnt open unpacked Scratch project: " + filePath, true);
@@ -344,6 +353,55 @@ int Unzip::askAcceptOrCancel(const std::string &text) {
     return 0;
 #endif
 }
+
+#ifdef __PLAYDATE__
+namespace {
+enum class LoadStage { Open,
+                       Images,
+                       Finish };
+LoadStage loadStage = LoadStage::Open;
+size_t nextImageSprite = 0;
+constexpr int StepBudgetMs = 1500;
+} // namespace
+
+static Timer stagedLoadTimer;
+
+void Unzip::beginStagedLoad() {
+    stagedLoadTimer.start();
+    Unzip::threadFinished = false;
+    Unzip::projectOpened = 0;
+    loadStage = LoadStage::Open;
+    nextImageSprite = 0;
+}
+
+Unzip::LoadStep Unzip::stepStagedLoad() {
+    switch (loadStage) {
+    case LoadStage::Open:
+        openScratchProject(nullptr);
+        if (projectOpened != 1) return LoadStep::Failed;
+        Log::log("Project opened after " + std::to_string(static_cast<int>(stagedLoadTimer.getTimeMs())) + " ms");
+        setLoadingState(TranslationManager::getTranslation("ui.loading.images"));
+        loadStage = LoadStage::Images;
+        return LoadStep::Working;
+    case LoadStage::Images: {
+        Timer budget;
+        while (nextImageSprite < Scratch::sprites.size()) {
+            Scratch::loadCurrentCostumeImage(Scratch::sprites[nextImageSprite++]);
+            if (budget.hasElapsed(StepBudgetMs)) return LoadStep::Working;
+        }
+        Log::log("Images loaded after " + std::to_string(static_cast<int>(stagedLoadTimer.getTimeMs())) + " ms");
+        loadStage = LoadStage::Finish;
+        return LoadStep::Working;
+    }
+    case LoadStage::Finish:
+        MenuManager::changeMenu(MenuId::Ingame);
+        UI::Theme::loadIngameFonts();
+        Log::log("Project loaded in " + std::to_string(static_cast<int>(stagedLoadTimer.getTimeMs())) + " ms");
+        return LoadStep::Done;
+    }
+    return LoadStep::Failed;
+}
+#endif
 
 bool Unzip::load() {
     Unzip::threadFinished = false;
@@ -833,6 +891,51 @@ bool Unzip::extractProject(const std::string &zipPath, const std::string &destFo
 
     return true;
 }
+
+#ifdef __PLAYDATE__
+Unzip::ExtractStatus Unzip::extractProjectStep(const std::string &zipPath, const std::string &destFolder, size_t &nextFile, size_t &totalFiles,
+                                               int budgetMs, const std::function<bool()> &cancelled) {
+    auto zip = createZipArchive();
+    if (!zip->openFile(zipPath)) {
+        Log::logError("Failed to open zip: " + zipPath);
+        return ExtractStatus::Failed;
+    }
+
+    auto potentialError = FileSystem::createDirectory(destFolder + "/");
+    if (!potentialError.has_value()) {
+        Log::logError(potentialError.error());
+        return ExtractStatus::Failed;
+    }
+
+    size_t current = 0;
+    bool paused = false, cancel = false;
+    Timer budget;
+    const bool walked = zip->extractAll([&](const std::string &filename) -> std::string {
+        if (current < nextFile) return "";
+        if (filename.find('/') != std::string::npos || filename.find('\\') != std::string::npos) return "";
+        return destFolder + "/" + filename; },
+                                        [&](size_t done, size_t total) {
+                                            current = done;
+                                            totalFiles = total;
+                                            if (done > nextFile) nextFile = done;
+                                            if (cancelled && cancelled()) {
+                                                cancel = true;
+                                                return false;
+                                            }
+                                            if (done < total && done > 0 && budget.hasElapsed(budgetMs)) {
+                                                paused = true;
+                                                return false;
+                                            }
+                                            return true;
+                                        });
+
+    if (walked) return ExtractStatus::Done;
+    if (cancel) return ExtractStatus::Cancelled;
+    if (paused) return ExtractStatus::Working;
+    Log::logError("Failed to extract zip: " + zipPath);
+    return ExtractStatus::Failed;
+}
+#endif
 
 std::string Unzip::unpackedFolderFor(const std::string &projectPath) {
     std::string name = projectPath.size() >= 4 ? projectPath.substr(0, projectPath.size() - 4) : projectPath;

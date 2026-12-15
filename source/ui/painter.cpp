@@ -99,6 +99,14 @@ void Painter::drawBox(Renderer *renderer, const Element &e, const Rect &bounds) 
     e.hasShown = true;
     if (color.a == 0 && !(style.borderThickness > 0 && border.a > 0)) return;
 
+    if (theme.borderInside && style.borderThickness > 0 && border.a > 0) {
+        const int inset = style.borderThickness / 2;
+        const CornerRadii &r = style.round;
+        const CornerRadii inner = {std::max(0, r.topLeft - inset), std::max(0, r.topRight - inset), std::max(0, r.bottomRight - inset), std::max(0, r.bottomLeft - inset)};
+        fillBox(renderer, bounds, 0, border, style.round);
+        if (color.a > 0) fillBox(renderer, bounds, -2 * inset, color, inner);
+        return;
+    }
     if (style.borderThickness > 0) fillBox(renderer, bounds, style.borderThickness, border, style.round);
     if (color.a > 0) fillBox(renderer, bounds, 0, color, style.round);
 }
@@ -144,8 +152,28 @@ void Painter::drawField(const Pool &pool, Renderer *renderer, const Element &e, 
     renderer->setClip(clip.x, clip.y, clip.w, clip.h);
 }
 
+static Color resolveTextColor(const Pool &pool, const Element &e, const Color &base) {
+    for (uint16_t p = e.parent; p != NONE; p = pool.elements[p].parent) {
+        const Element &parent = pool.elements[p];
+        if (parent.style == StyleId::None) continue;
+        const StateStyle &style = Theme::get(parent.style).get(parent.state);
+        return style.textColor.a > 0 ? style.textColor : base;
+    }
+    return base;
+}
+
 void Painter::drawText(const Pool &pool, const Element &e, const Rect &bounds) {
     const auto &text = pool.texts[e.payloadId];
+
+    const Color wanted = resolveTextColor(pool, e, e.color);
+    if (!e.hasShown) {
+        e.shownColor = e.color;
+        e.hasShown = true;
+    }
+    if (wanted.r != e.shownColor.r || wanted.g != e.shownColor.g || wanted.b != e.shownColor.b || wanted.a != e.shownColor.a) {
+        text->setColor(Math::color(wanted.r, wanted.g, wanted.b, wanted.a));
+        e.shownColor = wanted;
+    }
     const Anim &anim = pool.textAnims[e.payloadId];
     if (!anim.active()) {
         text->render(bounds.x, bounds.y);
@@ -197,6 +225,10 @@ void Painter::drawImage(const Pool &pool, const Element &e, const Rect &bounds, 
         .centered = true,
     };
     if (props.anim.active()) params.rotation = 0.001f;
+    if (props.mono && Theme::palette.monochrome) {
+        const Color tint = resolveTextColor(pool, e, Theme::palette.text);
+        params.brightness = (tint.r * 77 + tint.g * 151 + tint.b * 28) >> 8 >= 128 ? 100 : -100;
+    }
 
     if (!props.fitBox) {
         it->second->render(params);
@@ -234,7 +266,7 @@ void Painter::drawScrollbars(Renderer *renderer, const Pool &pool) {
         const int centerX = bounds.x + bounds.w - SCROLLBAR_MARGIN - SCROLLBAR_WIDTH + SCROLLBAR_WIDTH / 2;
         const int centerY = thumbTop + thumbHeight / 2;
 
-        renderer->drawRoundedBox(SCROLLBAR_WIDTH, thumbHeight, centerX, centerY, SCROLLBAR_WIDTH / 2, 156, 105, 156, 150);
+        renderer->drawRoundedBox(SCROLLBAR_WIDTH, thumbHeight, centerX, centerY, SCROLLBAR_WIDTH / 2, Theme::palette.scrollbar.r, Theme::palette.scrollbar.g, Theme::palette.scrollbar.b, Theme::palette.scrollbar.a);
     }
 }
 

@@ -23,6 +23,7 @@ enum class SE_EXPORT WindowingBackends : uint8_t {
     Headless,
     Flatland,
     Xbox360,
+    Playdate,
     _default,
 };
 
@@ -40,7 +41,8 @@ constexpr std::array WindowingBackendNames = {
     "Libretro",
     "Headless",
     "Flatland",
-    "Xbox 360"};
+    "Xbox 360",
+    "Playdate"};
 
 struct WindowingBackendInfo {
     uint8_t id;

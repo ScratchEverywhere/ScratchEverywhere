@@ -57,6 +57,8 @@ int Input::mouseScrollDelta = 0;
 float Input::mouseScrollPrecise = 0.0f;
 
 std::string Input::inputText = "";
+bool Input::textAccepted = true;
+static std::function<void(const std::string &)> pendingText;
 std::vector<TextEvent> Input::textEvents;
 bool Input::textEventsNative = false;
 bool Input::textEditorActive = false;
@@ -168,8 +170,36 @@ void Input::applyShiftedKeys() {
     }
 }
 
+void Input::requestText(const std::string &hintText, std::function<void(const std::string &)> done, const std::string &initialText) {
+#ifdef __PLAYDATE__
+    if (pendingText) return;
+    inputText = initialText;
+    pendingText = std::move(done);
+    startTextInput(hintText);
+    if (!isTextInputActive()) {
+        auto callback = std::move(pendingText);
+        pendingText = nullptr;
+        inputText.clear();
+        callback("");
+    }
+#else
+    (void)initialText;
+    done(openSoftwareKeyboard(hintText.c_str()));
+#endif
+}
+
+void Input::pollText() {
+    if (!pendingText || isTextInputActive()) return;
+    auto callback = std::move(pendingText);
+    pendingText = nullptr;
+    const std::string text = textAccepted ? inputText : std::string();
+    inputText.clear();
+    callback(text);
+}
+
 void Input::getInput() {
     if (globalInputDevice) globalInputDevice->getInput();
+    pollText();
     Input::applyShiftedKeys();
 }
 

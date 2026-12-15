@@ -11,20 +11,26 @@ static uint32_t nowMs() {
     return static_cast<uint32_t>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
 }
 
+static bool repeats(int held) {
+    constexpr int RepeatDelayFrames = 18;
+    constexpr int RepeatIntervalFrames = 4;
+    return held == 1 || (held > RepeatDelayFrames && (held - RepeatDelayFrames) % RepeatIntervalFrames == 0);
+}
+
 bool InputHandler::Keys::up() {
-    return Input::keyHeldDuration["up arrow"] == 1 || Input::keyHeldDuration["u"] == 1;
+    return repeats(Input::keyHeldDuration["up arrow"]) || repeats(Input::keyHeldDuration["u"]);
 }
 
 bool InputHandler::Keys::down() {
-    return Input::keyHeldDuration["down arrow"] == 1 || Input::keyHeldDuration["h"] == 1;
+    return repeats(Input::keyHeldDuration["down arrow"]) || repeats(Input::keyHeldDuration["h"]);
 }
 
 bool InputHandler::Keys::left() {
-    return Input::keyHeldDuration["left arrow"] == 1 || Input::keyHeldDuration["g"] == 1;
+    return repeats(Input::keyHeldDuration["left arrow"]) || repeats(Input::keyHeldDuration["g"]);
 }
 
 bool InputHandler::Keys::right() {
-    return Input::keyHeldDuration["right arrow"] == 1 || Input::keyHeldDuration["j"] == 1;
+    return repeats(Input::keyHeldDuration["right arrow"]) || repeats(Input::keyHeldDuration["j"]);
 }
 
 bool InputHandler::Keys::select() {
