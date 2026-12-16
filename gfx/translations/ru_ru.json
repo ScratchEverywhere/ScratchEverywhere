@@ -13,7 +13,6 @@
   "ui.settings.fast": "Быстрый",
   "ui.settings.on": "Вкл",
   "ui.settings.off": "Выкл",
-  "ui.settings.fps": "Показать FPS",
   "ui.settings.keepProjectInRam": "Держать проект в ОЗУ",
   "ui.settings.warp": "Warp Таймер",
   "ui.settings.runtime": "Сред. выполн.",

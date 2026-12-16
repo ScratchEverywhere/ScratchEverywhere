@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <renderer.hpp>
 
 namespace UI {
 
@@ -14,6 +15,7 @@ constexpr uint16_t MAX_IMAGE_ELEMENTS = 128;
 constexpr uint16_t MAX_CALLBACKS = 128;
 constexpr uint16_t MAX_SCROLL_CONTAINERS = 8;
 constexpr uint16_t MAX_DRAG_CALLBACKS = 8;
+constexpr uint16_t MAX_FIELDS = 2;
 #else
 constexpr uint16_t MAX_ELEMENTS = 1024;
 constexpr uint16_t MAX_TEXT_ELEMENTS = 256;
@@ -21,6 +23,7 @@ constexpr uint16_t MAX_IMAGE_ELEMENTS = 128;
 constexpr uint16_t MAX_CALLBACKS = 128;
 constexpr uint16_t MAX_SCROLL_CONTAINERS = 16;
 constexpr uint16_t MAX_DRAG_CALLBACKS = 16;
+constexpr uint16_t MAX_FIELDS = 4;
 #endif
 
 namespace Flag {
@@ -29,6 +32,7 @@ constexpr uint8_t ScrollY = 1 << 1;
 constexpr uint8_t Floating = 1 << 2;
 constexpr uint8_t ScrollHost = 1 << 3;
 constexpr uint8_t EqualRowHeight = 1 << 4;
+constexpr uint8_t KeyboardOverlay = 1 << 5;
 } // namespace Flag
 
 namespace StateFlag {
@@ -47,6 +51,7 @@ enum class SizeMode : uint8_t {
     Fixed,
     Fit,
     Grow,
+    Square,
 };
 
 enum class ChildDir : uint8_t {
@@ -114,7 +119,11 @@ class Scaling {
         const int effectiveHeight = std::min(height, (width * 3) / 4);
         if (effectiveHeight <= 360) return std::clamp((effectiveHeight - 120) / 240.0f, 0.5f, 1.0f);
         if (effectiveHeight <= 720) return 1.0f;
-        return effectiveHeight / 720.0f;
+        float scale = effectiveHeight / 720.0f;
+#if !defined(__3DS__) && !defined(__NDS__) && !defined(__PSP__)
+        scale *= Render::getPixelDensity();
+#endif
+        return scale;
     }
 };
 
@@ -131,6 +140,7 @@ struct Size {
     static Size fixed(uint16_t v) { return make(SizeMode::Fixed, v); }
     static Size fit() { return make(SizeMode::Fit, 0); }
     static Size grow() { return make(SizeMode::Grow, 1); }
+    static Size square() { return make(SizeMode::Square, 0); }
 
     Size scaled(float k) const {
         if (mode != SizeMode::Fixed) return *this;

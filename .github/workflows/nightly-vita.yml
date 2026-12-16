@@ -1,35 +1,70 @@
 name: Vita Nightly Build
 
 on:
-  push:
+  pull_request:
     paths:
       - CMakeLists.txt
-      - cmake/platforms/vita.cmake
-      - cmake/renderers/sdl2.cmake
-      - cmake/windowing/sdl2.cmake
-      - cmake/audio/sdl2.cmake
-      - cmake/deps/*
-      - source/runtime/**
-      - source/renderers/sdl2/**
-      - source/windowing/sdl2/**
-      - source/*
-      - source/platforms/
-      - source/platforms/vita/**
-      - source/menus/**
-      - source/audio/sdl2/**
-      - gfx/vita/**
-      - gfx/menu/**
+      - cmake/*
+      - cmake/recipes/**
+      - cmake/jit/**
+      - cmake/tls/**
+      - cmake/mbedtls/**
+      - cmake/modules/**
+      - cmake/cpack/**
+      - cmake/patches/mbedtls.patch
+      - cmake/patches/plutovg.patch
+      - cmake/patches/sljit.patch
+      - cmake/sljit/sljitConfigPre.h
+      - cmake/sljit/se_exec_arena.h
       - include/**
-      - .github/workflows/nightly-vita.yml
+      - external-include/**
+      - source/*
+      - source/runtime/**
+      - source/menus/**
+      - source/net/**
+      - source/ui/**
+      - gfx/icon.png
+      - gfx/logo_se.png
+      - gfx/menu/**
+      - gfx/ingame/**
+      - gfx/translations/**
+      - gfx/js/**
+      - romfs/**
+      - .dockerignore
+      - cmake/platforms/vita.cmake
+      - source/platforms/vita/**
+      - cmake/renderers/sdl1.cmake
+      - source/renderers/sdl1/**
+      - cmake/renderers/sdl2.cmake
+      - source/renderers/sdl2/**
+      - cmake/renderers/sdl3.cmake
+      - source/renderers/sdl3/**
+      - cmake/windowing/sdl1.cmake
+      - source/windowing/sdl1/**
+      - cmake/windowing/sdl2.cmake
+      - source/windowing/sdl2/**
+      - cmake/windowing/sdl3.cmake
+      - source/windowing/sdl3/**
+      - cmake/audio/sdl1.cmake
+      - source/audio/sdl1/**
+      - cmake/audio/sdl2.cmake
+      - source/audio/sdl2/**
+      - cmake/audio/sdl3.cmake
+      - source/audio/sdl3/**
+      - gfx/vita/**
+      - cmake/sljit/se_exec_vita.c
       - docker/Dockerfile.vita
-      - source/main.cpp
-    branches:
-      - main
-  pull_request:
+      - .github/workflows/nightly-vita.yml
+  workflow_call:
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('pr-{0}-vita', github.event.pull_request.number) || format('run-{0}-vita', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   nightly:
+    if: ${{ !startsWith(github.head_ref, 'weblate-') }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout

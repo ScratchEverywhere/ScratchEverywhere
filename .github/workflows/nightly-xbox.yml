@@ -1,36 +1,65 @@
 name: Original Xbox Nightly Build
 
 on:
-  push:
+  pull_request:
     paths:
       - CMakeLists.txt
-      - cmake/platforms/xbox.cmake
-      - cmake/renderers/xbox.cmake
-      - cmake/windowing/xbox.cmake
-      - cmake/audio/sdl3.cmake
-      - cmake/audio/xbox.cmake
-      - cmake/deps/*
-      - cmake/patches/*
-      - source/runtime/**
-      - source/renderers/xbox/**
-      - source/windowing/xbox/**
-      - source/*
-      - source/platforms/
-      - source/platforms/xbox/**
-      - source/menus/**
-      - source/audio/xbox/**
-      - gfx/menu/**
+      - cmake/*
+      - cmake/recipes/**
+      - cmake/jit/**
+      - cmake/tls/**
+      - cmake/mbedtls/**
+      - cmake/modules/**
+      - cmake/cpack/**
+      - cmake/patches/mbedtls.patch
+      - cmake/patches/plutovg.patch
+      - cmake/patches/sljit.patch
+      - cmake/sljit/sljitConfigPre.h
+      - cmake/sljit/se_exec_arena.h
       - include/**
-      - .github/workflows/nightly-xbox.yml
+      - external-include/**
+      - source/*
+      - source/runtime/**
+      - source/menus/**
+      - source/net/**
+      - source/ui/**
+      - gfx/icon.png
+      - gfx/logo_se.png
+      - gfx/menu/**
+      - gfx/ingame/**
+      - gfx/translations/**
+      - gfx/js/**
+      - romfs/**
+      - .dockerignore
+      - cmake/platforms/xbox.cmake
+      - source/platforms/xbox/**
+      - cmake/renderers/xbox.cmake
+      - source/renderers/xbox/**
+      - cmake/windowing/xbox.cmake
+      - source/windowing/xbox/**
+      - cmake/windowing/sdl3.cmake
+      - source/windowing/sdl3/**
+      - cmake/audio/xbox.cmake
+      - source/audio/xbox/**
+      - cmake/audio/sdl3.cmake
+      - source/audio/sdl3/**
+      - cmake/sljit/se_exec_xbox.c
+      - cmake/patches/nxdk*.patch
+      - cmake/patches/quickjs-nxdk.patch
+      - scripts/xbox/**
+      - cmake/xbox_variable_watch_config.hpp.in
       - docker/Dockerfile.xbox
-      - source/main.cpp
-    branches:
-      - main
-  pull_request:
+      - .github/workflows/nightly-xbox.yml
+  workflow_call:
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('pr-{0}-xbox', github.event.pull_request.number) || format('run-{0}-xbox', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   nightly:
+    if: ${{ !startsWith(github.head_ref, 'weblate-') }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout

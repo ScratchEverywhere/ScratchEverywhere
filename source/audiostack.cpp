@@ -1,3 +1,4 @@
+#ifndef __PLAYDATE__
 #include "nonstd/expected.hpp"
 #include <extension_assets.hpp>
 #define DR_MP3_IMPLEMENTATION
@@ -22,6 +23,7 @@
 #include <limits>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #if defined(ENABLE_AUDIO) && defined(ENABLE_SOUND_CACHE)
@@ -161,8 +163,40 @@ void SoundStream::commonInit() {
 #endif
 }
 
+bool SoundStream::seekToSeconds(double seconds) {
+#ifdef ENABLE_AUDIO
+    if (seconds <= 0.0 || rate <= 0) return false;
+    const uint64_t frame = static_cast<uint64_t>(seconds * rate);
+    bool ok = false;
+    if (this->type == SoundStreamWAV) {
+        ok = drwav_seek_to_pcm_frame(&this->wav, frame) != 0;
+#if !defined(NO_MP3)
+    } else if (this->type == SoundStreamMP3) {
+        ok = drmp3_seek_to_pcm_frame(&this->mp3, frame) != 0;
+#endif
+#if !defined(NO_VORBIS)
+    } else if (this->type == SoundStreamVorbis) {
+        ok = stb_vorbis_seek(this->vorbis, static_cast<unsigned int>(frame)) != 0;
+#endif
+    }
+    if (ok) framesDecoded = frame;
+    return ok;
+#else
+    (void)seconds;
+    return false;
+#endif
+}
+
+double SoundStream::positionSeconds() const {
+    return rate > 0 ? static_cast<double>(framesDecoded) / rate : 0.0;
+}
+
 void SoundStream::prepareResampler() {
 #ifdef ENABLE_AUDIO
+    if (pendingStartSeconds > 0.0) {
+        seekToSeconds(pendingStartSeconds);
+        pendingStartSeconds = 0.0;
+    }
     if (channels <= 0 || rate <= 0) return;
     // Scratch pitch spans roughly -360..+360, i.e. 1/8x..8x. Pre-size for one audio
     // chunk at the upper bound so vector growth never happens in requestSound().
@@ -362,8 +396,9 @@ nonstd::expected<void, std::string> SoundStream::init(std::string path, bool cac
     return nonstd::make_unexpected("Audio not enabled.");
 }
 
-SoundStream::SoundStream(std::string path, bool cached, bool on_disk) {
+SoundStream::SoundStream(std::string path, bool cached, bool on_disk, double startSeconds) {
     this->buffer = nullptr;
+    this->pendingStartSeconds = startSeconds;
     auto potentialError = init(path, cached, on_disk);
     if (!potentialError.has_value()) error = potentialError.error();
 }
@@ -474,19 +509,22 @@ SoundStream::~SoundStream() {
 
 int SoundStream::read(float *output, int frames) {
 #ifdef ENABLE_AUDIO
+    int got = 0;
     if (this->type == SoundStreamStream) {
         return this->callback(this, output, frames);
     } else if (this->type == SoundStreamWAV) {
-        return drwav_read_pcm_frames_f32(&this->wav, frames, output);
+        got = static_cast<int>(drwav_read_pcm_frames_f32(&this->wav, frames, output));
 #if !defined(NO_MP3)
     } else if (this->type == SoundStreamMP3) {
-        return drmp3_read_pcm_frames_f32(&this->mp3, frames, output);
+        got = static_cast<int>(drmp3_read_pcm_frames_f32(&this->mp3, frames, output));
 #endif
 #if !defined(NO_VORBIS)
     } else if (this->type == SoundStreamVorbis) {
-        return stb_vorbis_get_samples_float_interleaved(this->vorbis, this->channels, output, frames * this->channels);
+        got = stb_vorbis_get_samples_float_interleaved(this->vorbis, this->channels, output, frames * this->channels);
 #endif
     }
+    if (got > 0) framesDecoded = framesDecoded + static_cast<uint64_t>(got);
+    return got;
 #endif
     return 0;
 }
@@ -502,9 +540,14 @@ int Mixer::sf2_seq = 0;
 std::unordered_map<int, float> Mixer::notes;
 bool Mixer::musicInitialized = false;
 std::atomic<bool> Mixer::musicPaused{false};
+#ifndef __NDS__
+static std::atomic<float> playbackSpeed{1.0f};
+#else
+static volatile float playbackSpeed = 1.0f;
+#endif
 
 namespace {
-#ifdef __NDS__
+#if defined(__NDS__) || defined(__3DS__) || defined(__PSP__) || defined(GAMECUBE) || defined(__PLAYDATE__)
 constexpr size_t MAX_MIXER_STREAMS = 32;
 constexpr int MIX_CHUNK_FRAMES = 512;
 #else
@@ -525,7 +568,7 @@ struct MixerStreamSnapshot {
 std::array<MixerStreamSnapshot, MAX_MIXER_STREAMS> mixerSnapshot{};
 std::array<float, MIX_CHUNK_FRAMES * 2> mixerBuffer{};
 SoundStream *retiredStreams = nullptr; // intrusive queue, protected by Mixer::mutex
-#if defined(ENABLE_AUDIO) && !defined(__NDS__)
+#if defined(ENABLE_AUDIO) && !defined(__NDS__) && !defined(__PLAYDATE__)
 std::mutex mixerCallbackMutex; // serializes use of the shared, allocation-free callback workspace
 #endif
 } // namespace
@@ -589,7 +632,8 @@ void convertSf2ChunksBigEndian(uint8_t *buf, size_t pos, size_t end) {
         if (id == "RIFF" || id == "LIST") {
             if (sz >= 4) convertSf2ChunksBigEndian(buf, dataPos + 4, dataEnd);
         } else if (id == "smpl") {
-            for (size_t off = dataPos; off + 2 <= dataEnd; off += 2) sf2Swap16(buf + off);
+            for (size_t off = dataPos; off + 2 <= dataEnd; off += 2)
+                sf2Swap16(buf + off);
         } else if (id == "phdr") {
             for (size_t off = dataPos; off + 38 <= dataEnd; off += 38) {
                 sf2Swap16(buf + off + 20);
@@ -606,7 +650,8 @@ void convertSf2ChunksBigEndian(uint8_t *buf, size_t pos, size_t end) {
             }
         } else if (id == "pmod" || id == "imod") {
             for (size_t off = dataPos; off + 10 <= dataEnd; off += 10) {
-                for (size_t fld = 0; fld < 10; fld += 2) sf2Swap16(buf + off + fld);
+                for (size_t fld = 0; fld < 10; fld += 2)
+                    sf2Swap16(buf + off + fld);
             }
         } else if (id == "pgen" || id == "igen") {
             for (size_t off = dataPos; off + 4 <= dataEnd; off += 4) {
@@ -616,7 +661,8 @@ void convertSf2ChunksBigEndian(uint8_t *buf, size_t pos, size_t end) {
                 if (oper != 43 && oper != 44) sf2Swap16(buf + off + 2);
             }
         } else if (id == "inst") {
-            for (size_t off = dataPos; off + 22 <= dataEnd; off += 22) sf2Swap16(buf + off + 20);
+            for (size_t off = dataPos; off + 22 <= dataEnd; off += 22)
+                sf2Swap16(buf + off + 20);
         } else if (id == "shdr") {
             for (size_t off = dataPos; off + 46 <= dataEnd; off += 46) {
                 sf2Swap32(buf + off + 20);
@@ -709,7 +755,7 @@ void Mixer::requestSound(short *output, int frames) {
 // The workspace and each stream resampler are shared across callbacks. Serialize only
 // audio callbacks, not runtime controls, so they cannot race without holding Mixer::mutex
 // during potentially slow decoding/resampling.
-#ifndef __NDS__
+#if !defined(__NDS__) && !defined(__PLAYDATE__)
     std::lock_guard<std::mutex> callbackLock(mixerCallbackMutex);
 #endif
 
@@ -727,11 +773,16 @@ void Mixer::requestSound(short *output, int frames) {
         snapshot.stream = s;
         snapshot.channels = s->channels;
         snapshot.rate = s->rate;
-        snapshot.volume = s->config.volume / 100.0f;
+#ifndef __NDS__
+        const float speed = playbackSpeed.load(std::memory_order_relaxed);
+#else
+        const float speed = playbackSpeed;
+#endif
+        snapshot.volume = speed > 0 ? s->config.volume / 100.0f : 0.0f;
         snapshot.pan = std::clamp(s->config.pan / 100.0f, -1.0f, 1.0f);
         // Scratch's pitch effect ranges from -360 to +360 semitones, i.e. 1/8x to 8x.
         // Clamp here as well so malformed settings cannot trigger callback-time allocation.
-        snapshot.pitch = std::clamp(s->config.pitch, 0.125f, 8.0f);
+        snapshot.pitch = std::clamp(s->config.pitch * (speed > 0 ? speed : 8.0f), 0.125f, 8.0f);
 #ifndef __NDS__
         snapshot.initiallyPaused = s->paused.load(std::memory_order_relaxed) || s->userPaused.load(std::memory_order_relaxed);
 #else
@@ -854,7 +905,41 @@ void Mixer::drainRetiredStreams() {
 #endif
 }
 
+size_t Mixer::memoryBytes() {
+#ifdef ENABLE_AUDIO
+    std::unordered_set<const unsigned char *> counted;
+    size_t bytes = 0;
+#ifdef SE_SOUND_FILE_CACHE
+    {
+        std::lock_guard<std::mutex> lock(soundFileCacheMutex);
+        for (const auto &[path, entry] : soundFileCache) {
+            if (counted.insert(entry.first.get()).second) bytes += entry.second;
+        }
+    }
+#endif
+    Mixer::mutex.lock();
+    for (const auto &[name, stream] : Mixer::streams) {
+        if (stream && stream->buffer && counted.insert(stream->buffer).second) bytes += stream->buffer_size;
+    }
+    Mixer::mutex.unlock();
+    return bytes;
+#else
+    return 0;
+#endif
+}
+
+static std::unordered_set<std::string> failedSoundLoads;
+
+bool Mixer::hasLoadFailed(const std::string &name) {
+    return failedSoundLoads.count(name) != 0;
+}
+
+void Mixer::rememberLoadFailure(const std::string &name) {
+    failedSoundLoads.insert(name);
+}
+
 void Mixer::cleanupAudio() {
+    failedSoundLoads.clear();
 #ifdef ENABLE_AUDIO
     SoundStream::clearFileCache();
     std::vector<SoundStream *> pendingStreams;
@@ -963,6 +1048,14 @@ bool Mixer::isSoundPlaying(std::string name) {
     return false;
 }
 
+void Mixer::setPlaybackSpeed(float speed) {
+#ifndef __NDS__
+    playbackSpeed.store(speed, std::memory_order_relaxed);
+#else
+    playbackSpeed = speed;
+#endif
+}
+
 void Mixer::setPitch(std::string name, float pitch) {
 #ifdef ENABLE_AUDIO
     pitch = pow(2, pitch / 120.0);
@@ -986,6 +1079,17 @@ void Mixer::setSoundVolume(std::string name, float volume) {
     e->second->config.volume = volume;
     END;
 #endif
+}
+
+double Mixer::getSoundPosition(std::string name) {
+#ifdef ENABLE_AUDIO
+    double seconds = 0.0;
+    FIND({});
+    seconds = e->second->positionSeconds();
+    END;
+    return seconds;
+#endif
+    return 0.0;
 }
 
 float Mixer::getSoundVolume(std::string name) {
@@ -1112,3 +1216,4 @@ bool Mixer::isInstrumentPlaying(int channel) {
 #endif
     return 0;
 }
+#endif

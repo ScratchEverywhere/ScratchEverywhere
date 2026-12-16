@@ -1,12 +1,14 @@
 #pragma once
 
 #if defined(__XBOX__) && defined(SE_XBOX_TRACE_WATCH_VARIABLES_ENABLED)
-#include <xbox_variable_watch_config.hpp>
 #include <SDL3/SDL_timer.h>
 #include <blockExecutor.hpp>
+#include <cmath>
 #include <log.hpp>
 #include <runtime.hpp>
-#include <cmath>
+#include <se_json.hpp>
+#include <string>
+#include <xbox_variable_watch_config.hpp>
 
 namespace XboxVariableWatch {
 inline unsigned samples = 0;
@@ -14,7 +16,7 @@ inline Uint64 lastAt = 0;
 inline std::string previous;
 inline bool limitReported = false;
 
-inline void readSpriteField(const std::string &name, nlohmann::json &value) {
+inline void readSpriteField(const std::string &name, sejson::Mut value) {
     if (name.compare(0, 7, "sprite:") != 0) return;
     const size_t separator = name.rfind(':');
     if (separator <= 7 || separator + 1 == name.size()) return;
@@ -23,7 +25,10 @@ inline void readSpriteField(const std::string &name, nlohmann::json &value) {
     for (const auto *sprite : Scratch::sprites) {
         if (!sprite || sprite->isStage || sprite->isClone || sprite->toDelete || sprite->name != spriteName) continue;
         const auto number = [&](double input) {
-            if (std::isfinite(input)) value = nlohmann::json(input).dump();
+            if (!std::isfinite(input)) return;
+            sejson::Mut text;
+            text = input;
+            value = text.dump();
         };
         if (field == "x") number(sprite->xPosition);
         else if (field == "y") number(sprite->yPosition);
@@ -53,13 +58,13 @@ inline void sample() {
     lastAt = now;
 
     // Read the same values as pause snapshots, without interrupting game threads.
-    nlohmann::json values = nlohmann::json::object();
+    sejson::Mut values = sejson::Mut::object();
     const std::string names = SE_XBOX_TRACE_WATCH_VARIABLES;
     size_t start = 0;
     do {
         const size_t end = names.find(',', start);
         const std::string name = names.substr(start, end == std::string::npos ? end : end - start);
-        values[name] = nullptr;
+        values[name]; // inserts null
         bool found = false;
         for (const auto &[id, variable] : Scratch::stageSprite->variables) {
             if (variable.name == name) {
@@ -74,12 +79,14 @@ inline void sample() {
         start = end + 1;
     } while (start < names.size());
 
-    const auto encoding = nlohmann::json::error_handler_t::replace;
-    const std::string payload = values.dump(-1, ' ', false, encoding);
+    const std::string payload = values.dump();
     if (payload == previous) return;
     previous = payload;
-    Log::log("Watch state " + nlohmann::json({{"sample", samples++}, {"tick_ms", now}, {"variables", values}})
-                                 .dump(-1, ' ', false, encoding));
+    sejson::Mut state = sejson::Mut::object();
+    state["sample"] = samples++;
+    state["tick_ms"] = now;
+    state["variables"] = values;
+    Log::log("Watch state " + state.dump());
 }
 } // namespace XboxVariableWatch
 #else

@@ -6,7 +6,7 @@
 #include <deque>
 #include <emscripten/websocket.h>
 #include <log.hpp>
-#include <nlohmann/json.hpp>
+#include <se_json.hpp>
 #include <timer.hpp>
 #include <utility>
 #include <vector>
@@ -35,7 +35,7 @@ using net_detail::CloudState;
 namespace {
 
 std::string message(const CloudState &s, const char *method, const std::string *name = nullptr, const std::string *value = nullptr, const std::string *newName = nullptr) {
-    nlohmann::json msg;
+    sejson::Mut msg = sejson::Mut::object();
     msg["method"] = method;
     msg["user"] = s.username;
     msg["project_id"] = s.projectId;
@@ -55,10 +55,11 @@ void handleIncoming(CloudState &s, const char *data, size_t len) {
         start = end + 1;
         if (line.empty()) continue;
 
-        nlohmann::json json = nlohmann::json::parse(line, nullptr, false);
+        const sejson::Doc doc = sejson::Doc::parse(line);
+        const sejson::Value json = doc.root();
         if (!json.is_object() || json.value("method", "") != "set" || !json.contains("name") || !json["name"].is_string()) continue;
 
-        const auto &v = json["value"];
+        const sejson::Value v = json["value"];
         std::string value = v.is_string() ? v.get<std::string>() : v.dump();
 
         s.mutex.lock();

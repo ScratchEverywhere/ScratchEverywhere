@@ -5,7 +5,7 @@
 #include <log.hpp>
 #include <unzip.hpp>
 
-ControlsMenu::ControlsMenu(const std::string &projectPath, nlohmann::json &json) : json(json) {
+ControlsMenu::ControlsMenu(const std::string &projectPath, sejson::Mut &json) : json(json) {
     MenuManager::canChangeTabs = false;
     ProjectFormat format;
     Unzip::filePath = OS::getScratchFolderLocation() + projectPath;
@@ -35,7 +35,7 @@ void ControlsMenu::build(UI::Builder &b) {
                   .vAlign = UI::Align::Center,
               },
               [&] {
-                  b.text({.text = TranslationManager::getTranslation("ui.menu.controls"), .scale = 1.15, .color = {255, 255, 255, 255}, .hAlign = UI::Align::Center});
+                  b.text({.translation = "ui.menu.controls", .scale = 1.15, .color = UI::Theme::palette.text, .hAlign = UI::Align::Center});
 
                   if (controls.empty()) buildNoControls(b);
                   else buildControls(b);
@@ -43,7 +43,7 @@ void ControlsMenu::build(UI::Builder &b) {
 }
 
 void ControlsMenu::buildNoControls(UI::Builder &b) {
-    b.text({.text = TranslationManager::getTranslation("ui.controls.none"), .color = {255, 255, 255, 255}});
+    b.text({.translation = "ui.controls.none", .color = UI::Theme::palette.text});
     button(b, "ui.action.back", [&] {
         MenuManager::changeMenu(MenuId::ProjectSettingsMenu);
         MenuManager::canChangeTabs = true;
@@ -85,7 +85,7 @@ void ControlsMenu::buildControls(UI::Builder &b) {
                   .childDirection = UI::ChildDir::UpDown,
                   .childGap = 20,
                   .hAlign = UI::Align::Start,
-              },
+                  .id = 0xF024},
               [&] {
                   for (const std::string &control : controls) {
                       std::string controllerControl;

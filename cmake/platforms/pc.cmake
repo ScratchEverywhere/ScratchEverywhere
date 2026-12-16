@@ -19,6 +19,11 @@ elseif(WIN32)
 	list(APPEND SE_AUDIO_ENGINE_VALID_OPTIONS "winmm")
 endif()
 
+if(APPLE AND NOT IOS)
+	list(APPEND SE_RENDERER_VALID_OPTIONS "metal")
+	list(APPEND SE_AUDIO_ENGINE_VALID_OPTIONS "coreaudio")
+endif()
+
 if(NOT APPLE)
 	list(APPEND SE_RENDERER_VALID_OPTIONS "sdl1")
 	list(APPEND SE_AUDIO_ENGINE_VALID_OPTIONS "sdl1")
@@ -189,7 +194,8 @@ macro(package_platform)
 	endif()
 
 	# "multiple definition of `wp_fractional_scale_manager_v1_interface'"
-	if(SE_WINDOWING STREQUAL "all" AND CMAKE_SYSTEM_NAME MATCHES "^(Linux|FreeBSD|DragonFly|NetBSD|OpenBSD|SunOS)$")
+	list(LENGTH SE_WINDOWING_ACTIVE SE_WINDOWING_ACTIVE_COUNT)
+	if(SE_WINDOWING_ACTIVE_COUNT GREATER 1 AND CMAKE_SYSTEM_NAME MATCHES "^(Linux|FreeBSD|DragonFly|NetBSD|OpenBSD|SunOS)$")
 		target_link_options(scratch-everywhere PRIVATE "-Wl,--allow-multiple-definition")
 	endif()
 endmacro()

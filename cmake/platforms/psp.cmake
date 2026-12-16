@@ -24,7 +24,8 @@ set(SE_HAS_CONTROLLER TRUE)
 set(SE_PLATFORM "psp")
 
 macro(package_platform)
-    target_link_libraries(se-interface INTERFACE pspnet_apctl pspnet)
+    target_link_libraries(se-interface INTERFACE pspnet_apctl pspnet pspmath)
+
     create_pbp_file(
         TARGET scratch-everywhere
         ICON_PATH ${CMAKE_SOURCE_DIR}/gfx/psp/ICON0.png

@@ -31,6 +31,12 @@ class SE_EXPORT BytecodeCompiler {
 
     void compileOperand(const ParsedInput *input, BytecodeStackKind wanted);
     void compileInput(Block *block, const std::string &inputName, BytecodeStackKind wanted);
+    void compileInputKeepNaN(Block *block, const std::string &inputName, BytecodeStackKind wanted);
+    bool takeKeepNaN() {
+        const bool keep = keepNaN_;
+        keepNaN_ = false;
+        return keep;
+    }
 
     BytecodeIndex compileConditionalJump(Block *block, const std::string &inputName, bool jumpIfTrue);
 
@@ -71,5 +77,6 @@ class SE_EXPORT BytecodeCompiler {
 
     const std::vector<std::string> *currentArgumentNames_ = nullptr;
     bool statementContext_ = false;
+    bool keepNaN_ = false;
     uint32_t blockDepth_ = 0;
 };

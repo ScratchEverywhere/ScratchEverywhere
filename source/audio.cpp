@@ -1,4 +1,5 @@
 #include "audio.hpp"
+#include "audiostack.hpp"
 #include "log.hpp"
 #include "renderer.hpp"
 #include "settings.hpp"
@@ -16,11 +17,17 @@
 #ifdef AUDIO_WINMM
 #include "audio_winmm.hpp"
 #endif
+#ifdef AUDIO_COREAUDIO
+#include "audio_coreaudio.hpp"
+#endif
 #ifdef AUDIO_3DS
 #include "audio_3ds.hpp"
 #endif
 #ifdef AUDIO_NDS
 #include "audio_nds.hpp"
+#endif
+#ifdef AUDIO_PLAYDATE
+#include "audio_playdate.hpp"
 #endif
 #ifdef AUDIO_WIIU
 #include "audio_wiiu.hpp"
@@ -65,11 +72,17 @@ const std::vector<std::string> SoundPlayer::getAvailableAudioBackends() {
 #ifdef AUDIO_WINMM
     add(AudioBackends::WinMM);
 #endif
+#ifdef AUDIO_COREAUDIO
+    add(AudioBackends::CoreAudio);
+#endif
 #ifdef AUDIO_3DS
     add(AudioBackends::N3DS);
 #endif
 #ifdef AUDIO_NDS
     add(AudioBackends::NDS);
+#endif
+#ifdef AUDIO_PLAYDATE
+    add(AudioBackends::Playdate);
 #endif
 #ifdef AUDIO_WIIU
     add(AudioBackends::WiiU);
@@ -101,6 +114,7 @@ const std::vector<std::string> SoundPlayer::getAvailableAudioBackends() {
 
 bool SoundPlayer::init() {
     const auto j = SettingsManager::getConfigSettings();
+    Mixer::audioEnabled = !(j.contains("EnableAudio") && j["EnableAudio"].is_boolean() && !j["EnableAudio"].get<bool>());
     uint8_t startIndex = 0;
     bool found = false;
 
@@ -162,6 +176,15 @@ bool SoundPlayer::init() {
             continue;
 #endif
         }
+        case AudioBackends::CoreAudio: {
+#ifdef AUDIO_COREAUDIO
+            currentSoundBackend = AudioBackends::CoreAudio;
+            globalSoundDevice = new SoundDevice_CoreAudio;
+            break;
+#else
+            continue;
+#endif
+        }
         case AudioBackends::N3DS: {
 #ifdef AUDIO_3DS
             currentSoundBackend = AudioBackends::N3DS;
@@ -175,6 +198,15 @@ bool SoundPlayer::init() {
 #ifdef AUDIO_NDS
             currentSoundBackend = AudioBackends::NDS;
             globalSoundDevice = new SoundDevice_NDS;
+            break;
+#else
+            continue;
+#endif
+        }
+        case AudioBackends::Playdate: {
+#ifdef AUDIO_PLAYDATE
+            currentSoundBackend = AudioBackends::Playdate;
+            globalSoundDevice = new SoundDevice_Playdate;
             break;
 #else
             continue;

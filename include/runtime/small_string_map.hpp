@@ -28,6 +28,10 @@ class SmallStringMap {
 
     void reserve(std::size_t n) { entries.reserve(n); }
 
+    const_iterator begin() const { return entries.begin(); }
+
+    std::size_t storageBytes() const { return entries.capacity() * sizeof(Entry); }
+
     iterator find(const std::string &key) {
         for (auto it = entries.begin(); it != entries.end(); ++it) {
             if (keysEqual(it->first, key)) return it;

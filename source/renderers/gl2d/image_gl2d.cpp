@@ -1,6 +1,7 @@
 #include "image_gl2d.hpp"
 #include "nonstd/expected.hpp"
 #include <log.hpp>
+#include <map>
 #include <stdexcept>
 #include <unzip.hpp>
 
@@ -39,6 +40,10 @@ nonstd::expected<void, std::string> Image_GL2D::setInitialTexture(bool fromScrat
 
     textureID = texID;
     return {};
+}
+
+size_t Image_GL2D::gpuBytes() const {
+    return static_cast<size_t>(Math::next_pow2(imgData.width)) * Math::next_pow2(imgData.height) + 256 * 2;
 }
 
 nonstd::expected<void, std::string> Image_GL2D::refreshTexture() {

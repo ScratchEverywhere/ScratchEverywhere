@@ -25,12 +25,6 @@ constexpr size_t maxInlineDepth = 3;
 void Emitter::computeInlinable() {
     const size_t procedures = chunk_.procedures.size();
     inlineInfo_.assign(procedures, InlineInfo{});
-    static const bool enabled = [] {
-        const char *env = std::getenv("SE_JIT_INLINE");
-        return env == nullptr || std::string(env) != "0";
-    }();
-    if (!enabled) return;
-
     const BytecodeJitIR::Function &f = hir_.function;
     std::vector<BytecodeJitIR::BlockId> entryBlock(procedures, BytecodeJitIR::noBlock);
     for (const BytecodeJitIR::EntryPoint &entry : f.entries)
@@ -230,7 +224,7 @@ bool Emitter::emitInlineCall(BytecodeIndex pc, const BytecodeInstruction &instr,
 
     const bool outermost = inline_ == nullptr;
     const lir::Mark mark = lir::mark(c_);
-    const size_t pendingMark = pending_.size(), exitMark = exitJumps_.size(), leaveMark = leaveJumps_.size(), coldMark = cold_.size(), bodyMark = pendingBody_.size(), labelMark = blockLabels_.size(), slowMark = slow.size();
+    const size_t pendingMark = pending_.size(), exitMark = exitJumps_.size(), leaveMark = leaveJumps_.size(), coldMark = cold_.size(), bodyMark = pendingBody_.size(), labelMark = blockLabels_.size(), slowMark = slow.size(), pcLabelMark = pcLabels_.size();
     const AbsState caller = state_;
 
     for (uint32_t j = 0; j < argc; j++) {
@@ -241,8 +235,14 @@ bool Emitter::emitInlineCall(BytecodeIndex pc, const BytecodeInstruction &instr,
             slow.push_back(lir::emitCmp(c_, lir::NOT_EQUAL, lir::R0, 0, lir::IMM, 1));
         } else if (arg.kind == ValueEntry::VarValue) {
             lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::MEM1(lir::S0), dirtyOffset(arg.constant));
-            lir::emitOp2(c_, lir::SUB, lir::R0, 0, lir::R0, 0, lir::IMM, 1);
-            slow.push_back(lir::emitCmp(c_, lir::GREATER, lir::R0, 0, lir::IMM, 1));
+            lir::emitOp2(c_, lir::SUB, lir::R0, 0, lir::R0, 0, lir::IMM, Dirty::RawNumber);
+            lir::Jump *numeric = lir::emitCmp(c_, lir::LESS_EQUAL, lir::R0, 0, lir::IMM, 1);
+            slow.push_back(lir::emitCmp(c_, lir::SIG_LESS, lir::R0, 0, lir::IMM, Dirty::Constant - Dirty::RawNumber));
+            lir::emitOp2(c_, lir::SUB, lir::R0, 0, lir::R0, 0, lir::IMM, Dirty::Constant - Dirty::RawNumber);
+            lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::IMM, reinterpret_cast<lir::Word>(code_.constantNumberKind.data()));
+            lir::emitOp1(c_, lir::MOV_U8, lir::R0, 0, lir::MEM2(lir::R1, lir::R0), 0);
+            slow.push_back(lir::emitCmp(c_, lir::NOT_EQUAL, lir::R0, 0, lir::IMM, 0));
+            lir::setLabel(numeric, lir::emitLabel(c_));
         }
     }
 
@@ -290,6 +290,7 @@ bool Emitter::emitInlineCall(BytecodeIndex pc, const BytecodeInstruction &instr,
         exitJumps_.resize(exitMark);
         leaveJumps_.resize(leaveMark);
         cold_.resize(coldMark);
+        pcLabels_.resize(pcLabelMark);
         pendingBody_.resize(bodyMark);
         blockLabels_.resize(labelMark);
         slow.resize(slowMark);

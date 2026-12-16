@@ -116,4 +116,16 @@ void Http::getAsync(const std::string &url, HttpAsyncCallback callback, const Ht
     }
 }
 
+bool Http::get(const std::string &url, const HttpSink &, HttpResponse &response, const HttpOptions &) {
+    response.finalUrl = url;
+    response.error = "Synchronous HTTP requests are not available in the browser";
+    return false;
+}
+
+bool Http::get(const std::string &url, std::string &, HttpResponse &response, const HttpOptions &) {
+    response.finalUrl = url;
+    response.error = "Synchronous HTTP requests are not available in the browser";
+    return false;
+}
+
 #endif

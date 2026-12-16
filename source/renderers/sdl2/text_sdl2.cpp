@@ -17,6 +17,7 @@ TextObjectSDL2::TextObjectSDL2(std::string txt, double posX, double posY, std::s
 TextObjectSDL2::~TextObjectSDL2() = default;
 
 void TextObjectSDL2::uploadAtlas(FontGeneration &gen) {
+    gen.gpuBitsPerPixel = 32;
     if (!renderer) return;
 
     std::vector<uint8_t> rgba((size_t)gen.atlasWidth * (size_t)gen.atlasHeight * 4);

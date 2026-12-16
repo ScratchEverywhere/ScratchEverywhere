@@ -1,4 +1,5 @@
 #include "languageMenu.hpp"
+#include "memoryWarning.hpp"
 #include "menuManager.hpp"
 #include "translation.hpp"
 
@@ -7,6 +8,10 @@ LanguageMenu::LanguageMenu() {
 }
 
 LanguageMenu::~LanguageMenu() {
+}
+
+void LanguageMenu::callback(UI::Builder &b) {
+    if (MenuManager::canChangeTabs && MenuManager::backPressed()) MenuManager::changeMenu(MenuId::GlobalSettingsMenu);
 }
 
 void LanguageMenu::build(UI::Builder &b) {
@@ -19,7 +24,8 @@ void LanguageMenu::build(UI::Builder &b) {
                   .vAlign = UI::Align::Center,
               },
               [&] {
-                  b.text({.text = TranslationManager::getTranslation("ui.settings.language"), .scale = 1.15, .color = {255, 255, 255, 255}, .hAlign = UI::Align::Center});
+                  b.text({.translation = "ui.settings.language", .scale = 1.15, .color = UI::Theme::palette.text, .hAlign = UI::Align::Center});
+                  if (MenuManager::canChangeTabs) button(b, "ui.action.back", [] { MenuManager::changeMenu(MenuId::GlobalSettingsMenu); });
 
                   b.element({
                                 .flags = UI::Flag::ScrollY,
@@ -28,13 +34,13 @@ void LanguageMenu::build(UI::Builder &b) {
                                 .childDirection = UI::ChildDir::UpDown,
                                 .childGap = 20,
                                 .hAlign = UI::Align::Start,
-                            },
+                                .id = 0xF021},
                             [&] {
                                 for (auto &lang : languages) {
                                     button(b, lang.name, [&] {
-                                        nlohmann::json &json = reinterpret_cast<GlobalSettingsMenu *>(MenuManager::loadedMenus[MenuId::GlobalSettingsMenu].get())->json;
+                                        sejson::Mut &json = reinterpret_cast<GlobalSettingsMenu *>(MenuManager::loadedMenus[MenuId::GlobalSettingsMenu].get())->json;
 
-#if !defined(__PC__) && !defined(__3DS__) && !defined(__NDS__) && !defined(VITA) && !defined(__PSP__)
+#if !defined(__PC__) && !defined(__3DS__) && !defined(__NDS__) && !defined(VITA) && !defined(__PSP__) && !defined(__PLAYDATE__)
                                         const bool safeareaMenuEnabled = true;
 #else
                                         const bool safeareaMenuEnabled = false;
@@ -52,6 +58,7 @@ void LanguageMenu::build(UI::Builder &b) {
                                             MenuManager::changeMenu(MenuId::GlobalSettingsMenu);
                                         }
                                         TranslationManager::loadLanguage(lang.key);
+                                        MemoryWarning::languageChanged();
                                         json["Language"] = lang.key;
                                         return;
                                     });

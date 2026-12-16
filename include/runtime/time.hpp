@@ -1,3 +1,4 @@
+#pragma once
 #include <se_export.hpp>
 #include <stdint.h>
 typedef uint16_t u16;
@@ -22,5 +23,7 @@ class SE_EXPORT TimeSE {
 
     static double getDaysSince2000();
 
-    static void setVirtualUnixMs(int64_t unixMs);
+    static int64_t getUnixSeconds();
+
+    static void setVirtualUnixMs(double unixMs);
 };

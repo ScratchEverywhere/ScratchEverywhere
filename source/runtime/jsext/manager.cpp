@@ -1,6 +1,7 @@
 #include <extension_assets.hpp>
 #include <jsext/manager.hpp>
 #include <jsext/vm_host.hpp>
+#include <utility>
 
 #include <algorithm>
 #include <atomic>
@@ -17,10 +18,10 @@
 #include <log.hpp>
 #include <map>
 #include <memory>
-#include <nlohmann/json.hpp>
 #include <optional>
 #include <os.hpp>
 #include <parser/parser.hpp>
+#include <se_json.hpp>
 #include <settings.hpp>
 #include <thread.hpp>
 #include <timer.hpp>
@@ -38,6 +39,7 @@
 #ifdef ENABLE_MENU
 #include <popupMenu.hpp>
 #endif
+#include <renderer.hpp>
 #include <runtime.hpp>
 #include <sstream>
 #include <translation.hpp>
@@ -419,9 +421,10 @@ std::string upperAscii(std::string text) {
     return text;
 }
 
-bool hatFieldsMatch(Block *hat, const nlohmann::json &wanted) {
+bool hatFieldsMatch(Block *hat, const sejson::Value &wanted) {
     if (!wanted.is_object()) return true;
-    for (const auto &[name, value] : wanted.items()) {
+    for (const auto &[nameView, value] : wanted.items()) {
+        const std::string name(nameView);
         const ParsedField *field = Scratch::getField(*hat, name);
         if (!field || upperAscii(field->value) != upperAscii(value.is_string() ? value.get<std::string>() : value.dump())) return false;
     }
@@ -487,9 +490,9 @@ bool networkAllowed(LoadedFile &file) {
     if (const char *forced = std::getenv("SE_JS_NETWORK")) return std::string(forced) == "allow";
     if (sessionNetworkDecision != -1) return sessionNetworkDecision == 1;
 
-    nlohmann::json settings = SettingsManager::getConfigSettings();
+    sejson::Mut settings = SettingsManager::getConfigSettings();
     if (settings.contains("JsExtensionPermissions") && settings["JsExtensionPermissions"].is_object()) {
-        const auto &entry = settings["JsExtensionPermissions"].value(projectKey(), nlohmann::json::object());
+        const sejson::Mut entry = settings.find("JsExtensionPermissions").find(projectKey());
         if (entry.is_object() && entry.value("network", false)) {
             sessionNetworkDecision = 1;
             return true;
@@ -497,7 +500,7 @@ bool networkAllowed(LoadedFile &file) {
     }
 
 #ifdef ENABLE_MENU
-    std::string text = TranslationManager::getTranslation("ui.popup.jsNetwork");
+    std::string text = TranslationManager::getProjectTranslation("ui.popup.jsNetwork");
     const size_t at = text.find("{name}");
     if (at != std::string::npos) text.replace(at, 6, file.filename);
 
@@ -542,7 +545,7 @@ void fetchThreadMain(void *arg) {
 }
 #endif
 
-void startFetch(LoadedFile &file, uint64_t id, const std::string &method, const std::string &url, const nlohmann::json &headers, const std::string &body) {
+void startFetch(LoadedFile &file, uint64_t id, const std::string &method, const std::string &url, const sejson::Value &headers, const std::string &body) {
     auto job = std::make_shared<FetchJob>();
     job->id = id;
     job->method = method;
@@ -603,7 +606,7 @@ void webSocketThreadMain(void *arg) {
     job->finished = true;
 }
 
-void startWebSocket(LoadedFile &file, uint64_t id, const std::string &url, const nlohmann::json &protocols) {
+void startWebSocket(LoadedFile &file, uint64_t id, const std::string &url, const sejson::Value &protocols) {
     auto job = std::make_shared<WebSocketJob>();
     job->id = id;
     job->url = url;
@@ -659,6 +662,24 @@ std::string storagePath(const std::string &filename) {
     return OS::getScratchFolderLocation() + "extension-data/" + safe + ".json";
 }
 
+#ifdef ENABLE_MENU
+WindowSE *urlWindow() {
+    Renderer *renderer = Render::getGlobalRenderer();
+    return renderer ? renderer->window : nullptr;
+}
+
+bool hasURLScheme(const std::string &url) {
+    const size_t colon = url.find(':');
+    if (colon < 2) return false;
+    if (!std::isalpha(static_cast<unsigned char>(url[0]))) return false;
+    for (size_t i = 1; i < colon; i++) {
+        const unsigned char c = static_cast<unsigned char>(url[i]);
+        if (!std::isalnum(c) && c != '+' && c != '-' && c != '.') return false;
+    }
+    return true;
+}
+#endif
+
 } // namespace
 
 static void pumpFile(const std::shared_ptr<LoadedFile> &file);
@@ -689,6 +710,36 @@ bool jsext::loadSource(const std::string &source, const std::string &filename) {
         return clock.getTimeMsDouble();
     });
 
+    file->context.defineNative("__se.canOpenUrl", [](const std::vector<js::Scalar> &) -> js::Scalar {
+#ifdef ENABLE_MENU
+        const WindowSE *window = urlWindow();
+        return window && window->canOpenURL();
+#else
+        return false;
+#endif
+    });
+    file->context.defineNative("__se.openUrl", [](const std::vector<js::Scalar> &args) -> js::Scalar {
+        const auto *rawUrl = args.empty() ? nullptr : std::get_if<std::string>(&args[0]);
+        if (!rawUrl) return false;
+        std::string url = *rawUrl;
+        url.erase(0, url.find_first_not_of(" \t\r\n"));
+        url.erase(url.find_last_not_of(" \t\r\n") + 1);
+        if (url.empty()) return false;
+#ifdef ENABLE_MENU
+        WindowSE *window = urlWindow();
+        if (!window || !window->canOpenURL() || !hasURLScheme(url)) return false;
+        std::string shown = url;
+        if (shown.size() > 256) shown = shown.substr(0, 253) + "...";
+        std::string message = TranslationManager::getProjectTranslation("ui.popup.jsOpenUrl");
+        const size_t at = message.find("{url}");
+        if (at != std::string::npos) message.replace(at, 5, shown);
+        if (Unzip::askAcceptOrCancel(message) != 1) return false;
+        return window->openURL(url);
+#else
+        return false;
+#endif
+    });
+
     LoadedFile *rawFile = file.get();
     jsext::vm::registerNatives(file->context);
     file->context.defineNative("__se.utf8Encode", [](const std::vector<js::Scalar> &args) -> js::Scalar {
@@ -709,7 +760,8 @@ bool jsext::loadSource(const std::string &source, const std::string &filename) {
             if (const auto *bytes = std::get_if<js::Bytes>(&args[4])) body.assign(bytes->data.begin(), bytes->data.end());
         }
         const double id = std::holds_alternative<double>(args[0]) ? std::get<double>(args[0]) : 0;
-        startFetch(*rawFile, static_cast<uint64_t>(id), str(1), str(2), nlohmann::json::parse(str(3), nullptr, false), body);
+        const sejson::Doc headers = sejson::Doc::parse(str(3));
+        startFetch(*rawFile, static_cast<uint64_t>(id), str(1), str(2), headers.root(), body);
         return std::monostate{};
     });
     file->context.defineNative("__se.fetchAbort", [rawFile](const std::vector<js::Scalar> &args) -> js::Scalar {
@@ -724,7 +776,8 @@ bool jsext::loadSource(const std::string &source, const std::string &filename) {
         if (args.size() < 3 || !std::holds_alternative<double>(args[0])) return std::monostate{};
         const auto *url = std::get_if<std::string>(&args[1]);
         const auto *protocols = std::get_if<std::string>(&args[2]);
-        startWebSocket(*rawFile, static_cast<uint64_t>(std::get<double>(args[0])), url ? *url : std::string(), nlohmann::json::parse(protocols ? *protocols : "[]", nullptr, false));
+        const sejson::Doc protocolList = sejson::Doc::parse(protocols ? *protocols : std::string("[]"));
+        startWebSocket(*rawFile, static_cast<uint64_t>(std::get<double>(args[0])), url ? *url : std::string(), protocolList.root());
         return std::monostate{};
     });
     file->context.defineNative("__se.wsSend", [rawFile](const std::vector<js::Scalar> &args) -> js::Scalar {
@@ -811,7 +864,8 @@ bool jsext::loadSource(const std::string &source, const std::string &filename) {
         return false;
     }
 
-    nlohmann::json info = nlohmann::json::parse(std::get<std::string>(*infoJson), nullptr, false);
+    const sejson::Doc infoDoc = sejson::Doc::parse(std::get<std::string>(*infoJson));
+    const sejson::Value info = infoDoc.root();
     if (!info.is_array() || info.empty()) {
         Log::logError("JS extension '" + filename + "' did not register an extension.");
         return false;
@@ -955,7 +1009,11 @@ bool jsext::loadFromUrl(const std::string &extensionId, const std::string &url) 
         options.timeoutMs = 20000;
         if (Http::get(url, body, response, options) && response.status >= 200 && response.status < 300 && !body.empty()) {
             source = std::move(body);
-            FileSystem::createDirectory(OS::getScratchFolderLocation() + "extensions/cache/");
+            const auto err = FileSystem::createDirectory(OS::getScratchFolderLocation() + "extensions/cache/");
+            if (!err.has_value()) {
+                Log::logError("Failed to create JS ext cache directory: " + err.error());
+                return false;
+            }
             std::ofstream out(cachePath, std::ios::binary | std::ios::trunc);
             out << *source;
         } else {
@@ -986,13 +1044,16 @@ bool jsext::existsLocally(const std::string &extensionId) {
 bool jsext::approveRemoteUrls(const std::vector<std::string> &urls) {
     if (const char *forced = std::getenv("SE_JS_REMOTE")) return std::string(forced) == "allow";
 
-    nlohmann::json settings = SettingsManager::getConfigSettings();
+    sejson::Mut settings = SettingsManager::getConfigSettings();
     std::unordered_set<std::string> remembered;
     if (settings.contains("JsExtensionPermissions") && settings["JsExtensionPermissions"].is_object()) {
-        const auto &entry = settings["JsExtensionPermissions"].value(projectKey(), nlohmann::json::object());
-        if (entry.is_object() && entry.contains("remote") && entry["remote"].is_array())
-            for (const auto &url : entry["remote"])
+        const sejson::Mut entry = settings.find("JsExtensionPermissions").find(projectKey());
+        sejson::Mut remote = entry.find("remote");
+        if (entry.is_object() && remote.is_array())
+            for (size_t i = 0; i < remote.size(); i++) {
+                const sejson::Mut url = remote[i];
                 if (url.is_string()) remembered.insert(url.get<std::string>());
+            }
     }
 
     std::vector<std::string> pending;
@@ -1014,7 +1075,7 @@ bool jsext::approveRemoteUrls(const std::vector<std::string> &urls) {
         hostList += (i ? ", " : "") + hosts[i];
     if (hosts.size() > 3) hostList += " +" + std::to_string(hosts.size() - 3);
 
-    std::string text = TranslationManager::getTranslation("ui.popup.jsRemote");
+    std::string text = TranslationManager::getProjectTranslation("ui.popup.jsRemote");
     for (const auto &[key, value] : {std::pair<std::string, std::string>{"{count}", std::to_string(pending.size())}, {"{hosts}", hostList}}) {
         const size_t at = text.find(key);
         if (at != std::string::npos) text.replace(at, key.size(), value);
@@ -1029,7 +1090,9 @@ bool jsext::approveRemoteUrls(const std::vector<std::string> &urls) {
     if (answer == 2) {
         for (const std::string &url : pending)
             remembered.insert(url);
-        settings["JsExtensionPermissions"][projectKey()]["remote"] = std::vector<std::string>(remembered.begin(), remembered.end());
+        sejson::Mut remote = settings["JsExtensionPermissions"][projectKey()]["remote"].set_array();
+        for (const std::string &url : remembered)
+            remote.push_back(url);
         SettingsManager::saveConfigSettings(settings);
     }
     return true;
@@ -1060,7 +1123,7 @@ static void pumpFile(const std::shared_ptr<LoadedFile> &file) {
 #endif
         file->fetches.erase(file->fetches.begin() + i);
 
-        nlohmann::json headers = nlohmann::json::object();
+        sejson::Mut headers = sejson::Mut::object();
         for (const auto &[name, value] : job->responseHeaders)
             headers[name] = value;
         js::Bytes body;
@@ -1107,7 +1170,7 @@ static void pumpFile(const std::shared_ptr<LoadedFile> &file) {
 void jsext::update() {
     static unsigned frameCounter = 0;
     if (!loadedFiles().empty() && ++frameCounter % 30 == 0) {
-        nlohmann::json live = nlohmann::json::array();
+        sejson::Mut live = sejson::Mut::array();
         for (ScriptThread *t : BlockExecutor::threads)
             if (!t->finished) live.push_back(t->originId ? t->originId : t->id);
         for (BytecodeThread *t : BytecodeExecutor::threads)
@@ -1145,7 +1208,8 @@ std::string jsext::startHats(const std::string &opcode, const std::string &field
         if (!core) return "null";
     }
     const bool restart = jsHat != hatInfos().end() ? jsHat->second.restart : core->restart;
-    const nlohmann::json wanted = nlohmann::json::parse(fieldsJson.empty() ? "{}" : fieldsJson, nullptr, false);
+    const sejson::Doc wantedDoc = sejson::Doc::parse(fieldsJson.empty() ? std::string("{}") : fieldsJson);
+    const sejson::Value wanted = wantedDoc.root();
     Sprite *only = targetId >= 0 ? jsext::vm::spriteFor(targetId) : nullptr;
 
     std::vector<std::pair<Sprite *, Block *>> toStart;
@@ -1160,7 +1224,7 @@ std::string jsext::startHats(const std::string &opcode, const std::string &field
         }
     }
 
-    nlohmann::json started = nlohmann::json::array();
+    sejson::Mut started = sejson::Mut::array();
     for (auto &[sprite, hat] : toStart) {
         if (const uint64_t id = BlockExecutor::startHat(sprite, hat, restart)) started.push_back(id);
     }

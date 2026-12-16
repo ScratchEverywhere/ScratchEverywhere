@@ -104,6 +104,13 @@ uint32_t StringPool::getOrInsert(std::string_view str) {
     return id;
 }
 
+void StringPool::ensureConstructed() {
+    storageRef();
+    lookupRef();
+    freeListRef();
+    asciiIdsRef();
+}
+
 void StringPool::addRef(uint32_t id) {
     if (id == 0) return;
     auto &pool = storageRef();
@@ -147,6 +154,13 @@ void StringPool::computeNumeric(Entry &e) {
     e.numericState = parsed.has_value() ? Entry::NumericState::NUMERIC : Entry::NumericState::NOT_NUMERIC;
     e.numericValue = parsed.has_value() ? *parsed : 0.0;
     e.hasDot = e.data.find('.') != std::string::npos;
+}
+
+bool StringPool::isAscii(uint32_t id) {
+    auto &pool = storageRef();
+    Entry &e = pool[id < pool.size() ? id : 0];
+    ensureUtf16(e);
+    return e.utf16State == Entry::Utf16State::ASCII;
 }
 
 bool StringPool::isNumeric(uint32_t id, bool &hasDot) {
@@ -212,6 +226,12 @@ const std::string &StringPool::get(uint32_t id) {
     auto &pool = storageRef();
     if (id >= pool.size()) return pool[0].data;
     return pool[id].data;
+}
+
+size_t StringPool::memoryBytes() {
+    const auto &lookup = lookupRef();
+    const size_t index = lookup.bucket_count() * sizeof(void *) + lookup.size() * (sizeof(std::pair<const Key, uint32_t>) + 2 * sizeof(void *));
+    return storageRef().memoryBytes() + index + freeListRef().capacity() * sizeof(uint32_t);
 }
 
 void StringPool::resetAll() {
@@ -524,7 +544,7 @@ bool Value::isScratchInt() const {
     return false;
 }
 
-Value Value::fromJson(const nlohmann::json &jsonVal) {
+Value Value::fromJson(const sejson::Value &jsonVal) {
     if (jsonVal.is_number()) return Value(jsonVal.get<double>());
     if (jsonVal.is_string()) return Value(jsonVal.get<std::string_view>());
     if (jsonVal.is_boolean()) return Value(jsonVal.get<bool>());

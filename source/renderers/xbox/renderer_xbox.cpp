@@ -2096,7 +2096,7 @@ void Renderer_Xbox::renderPenLayer() {
         {{renderX + renderW, renderY + renderH}, {255, 255, 255, 255}, {u1, v1}},
         {{renderX, renderY + renderH}, {255, 255, 255, 255}, {u0, v1}}};
 
-    bindTexture(&s_penTexture, false);
+    bindTexture(&s_penTexture, renderW < static_cast<float>(Scratch::projectWidth));
     setBlendMode(NV2ABlendMode::Blend);
     drawTriangles(quad, 6);
 }
@@ -2201,16 +2201,6 @@ void Renderer_Xbox::renderSprites() {
 
     drawBlackBarsNV2A(this, getWidth(), getHeight());
     MenuManager::render();
-
-#if !defined(PLATFORM_HAS_MOUSE) && !defined(PLATFORM_HAS_TOUCH)
-    if (Input::mousePointer.isMoving) {
-        Input::mousePointer.x = std::clamp((float)Input::mousePointer.x, -Scratch::projectWidth * 0.5f, Scratch::projectWidth * 0.5f);
-        Input::mousePointer.y = std::clamp((float)Input::mousePointer.y, -Scratch::projectHeight * 0.5f, Scratch::projectHeight * 0.5f);
-        int mx = static_cast<int>((Input::mousePointer.x * Render::renderScale) + (getWidth() * 0.5f));
-        int my = static_cast<int>((Input::mousePointer.y * -1 * Render::renderScale) + (getHeight() * 0.5f));
-        drawBox(6, 6, mx, my, 0, 120, 255, 255);
-    }
-#endif
 
     endFrame(true);
 }

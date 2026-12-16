@@ -19,6 +19,9 @@ class SE_EXPORT WindowNDS : public WindowSE {
     float getPixelDensity() const override;
     void *getHandle() override;
 
+    virtual void setVsync(bool enable) override;
+    virtual bool getVsync() const override;
+
   private:
     int width = 256;
     int height = 192;

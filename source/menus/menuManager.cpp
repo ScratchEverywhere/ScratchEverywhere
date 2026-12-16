@@ -1,10 +1,14 @@
 #include "menuManager.hpp"
 #include "ingameMenu.hpp"
+#include "input.hpp"
 #include "inputHandler.hpp"
 #include "keyboard.hpp"
 #include "languageMenu.hpp"
 #include "loadingMenu.hpp"
 #include "mainMenu.hpp"
+#include "memoryWarning.hpp"
+#include "newsMenu.hpp"
+#include "overlayMenu.hpp"
 #include "pauseMenu.hpp"
 #include "projectMenu.hpp"
 #include "projectSettings.hpp"
@@ -14,10 +18,18 @@
 #include "settingsMenu.hpp"
 #include "theme.hpp"
 #include "types.hpp"
+#include <algorithm>
 #include <audio.hpp>
 #include <audiostack.hpp>
+#include <cmath>
+#include <cstdio>
+#include <downloader.hpp>
+#include <filesystem.hpp>
 #include <log.hpp>
 #include <memory>
+#include <os.hpp>
+#include <seasonal.hpp>
+#include <timer.hpp>
 #include <unzip.hpp>
 
 bool MenuManager::isProjectLoaded = false;
@@ -32,17 +44,144 @@ UI::Builder MenuManager::builder = {};
 std::unique_ptr<UI::Pool> MenuManager::elements;
 
 #ifdef __NDS__
-static const std::string musicPath = "gfx/nds/mm_ds.wav";
+static const std::string defaultMusicPath = "gfx/nds/mm_ds.wav";
 #else
-static const std::string musicPath = "gfx/menu/mm_splash.ogg";
+#ifdef __PLAYDATE__
+static const std::string defaultMusicPath = "gfx/menu/mm_splash.mp3";
+#else
+static const std::string defaultMusicPath = "gfx/menu/mm_splash.ogg";
 #endif
+#endif
+
+#if defined(ENABLE_AUDIO) && defined(ENABLE_DOWNLOAD) && !defined(NO_VORBIS) && !defined(__NDS__)
+#define SE_SEASONAL_MUSIC
+static const std::string seasonalMusicUrl = "https://odysea.us.to/assets/audio/se_mm_seasonal.ogg";
+#endif
+
+constexpr uint32_t slideMs = 350;
+constexpr uint16_t stageScrollId = 0xF001;
+constexpr float menuBarHeight = 50;
+
+static struct {
+    enum class Kind : uint8_t { Vertical,
+                                Horizontal,
+                                Sheet };
+    bool active = false;
+    bool started = false;
+    Kind kind = Kind::Vertical;
+    MenuId first = MenuId::None;
+    MenuId second = MenuId::None;
+    bool forwards = false;
+    Timer timer{false};
+} slide;
+
+bool MenuManager::backPressed() {
+    return Input::keyHeldDuration["b"] == 1 || Input::keyHeldDuration["escape"] == 1;
+}
+
+static Menu *loaded(MenuId id) {
+    const auto it = MenuManager::loadedMenus.find(id);
+    return it == MenuManager::loadedMenus.end() ? nullptr : it->second.get();
+}
+
+static MenuId rootOf(MenuId id) {
+    for (int depth = 0; depth < 8; depth++) {
+        const Menu *menu = loaded(id);
+        if (!menu) return depth == 0 ? MenuId::None : id;
+        const MenuId parent = menu->parent();
+        if (parent == MenuId::None) return id;
+        id = parent;
+    }
+    return id;
+}
+
+static bool isTab(MenuId id) {
+    return id == MenuId::MainMenu || id == MenuId::ProjectMenu || id == MenuId::GlobalSettingsMenu;
+}
+
+static MenuId lastPageOfTab[4] = {};
+
+static void startSlide(MenuId from, MenuId to) {
+    slide.active = false;
+    const Menu *fromMenu = loaded(from), *toMenu = loaded(to);
+    if (!fromMenu || !toMenu) return;
+
+    MenuId child = MenuId::None, base = MenuId::None;
+    bool opening = false;
+    Presentation presentation = Presentation::None;
+    if (fromMenu->parent() == to) {
+        child = from, base = to, presentation = fromMenu->presentation();
+    } else if (toMenu->parent() == from) {
+        child = to, base = from, opening = true, presentation = toMenu->presentation();
+    }
+
+    if (presentation == Presentation::Sheet) {
+        slide.kind = decltype(slide.kind)::Sheet;
+        slide.first = base;
+        slide.second = child;
+        slide.forwards = opening;
+    } else if (presentation == Presentation::Push) {
+        slide.kind = decltype(slide.kind)::Vertical;
+        slide.first = base;
+        slide.second = child;
+        slide.forwards = opening;
+    } else if (child == MenuId::None && MenuManager::canChangeTabs) {
+        const MenuId fromTab = rootOf(from), toTab = rootOf(to);
+        if (!isTab(fromTab) || !isTab(toTab) || fromTab == toTab) return;
+        slide.kind = decltype(slide.kind)::Horizontal;
+        slide.forwards = fromTab < toTab;
+        slide.first = slide.forwards ? from : to;
+        slide.second = slide.forwards ? to : from;
+    } else return;
+
+    slide.active = true;
+    slide.started = false;
+}
+
+static std::string musicPath = defaultMusicPath;
+static bool musicOnDisk = false;
+static double seasonalStartSeconds = 0.0; // where the stream started next should begin (only set right after switching tracks)
+
+#ifdef SE_SEASONAL_MUSIC
+static std::string seasonalMusicFile() { return OS::getScratchFolderLocation() + "assets/mm_seasonal.ogg"; }
+static bool seasonalDownloadStarted = false;
+#endif
+
+static void useDefaultMusic() {
+    musicPath = defaultMusicPath;
+    musicOnDisk = false;
+}
 
 void MenuManager::initMenuMusic() {
 #ifdef ENABLE_AUDIO
     menuMusicFailed = false;
+    useDefaultMusic();
+
+#ifdef SE_SEASONAL_MUSIC
+    if (Seasonal::isChristmas()) {
+        const std::string file = seasonalMusicFile();
+        if (FileSystem::fileExists(file)) {
+            musicPath = file;
+            musicOnDisk = true;
+        } else if (!seasonalDownloadStarted && DownloadManager::init()) {
+            seasonalDownloadStarted = true;
+            DownloadManager::addDownload(seasonalMusicUrl, file + ".part");
+        }
+    }
+#endif
+
     auto settings = SettingsManager::getConfigSettings();
-    if (!(settings != nullptr && settings.contains("MenuMusic") && settings["MenuMusic"].is_boolean() && !settings["MenuMusic"].get<bool>())) {
-        SoundStream *strm = new SoundStream(musicPath);
+    if (Mixer::audioEnabled && !(settings.contains("MenuMusic") && settings["MenuMusic"].is_boolean() && !settings["MenuMusic"].get<bool>())) {
+        SoundStream *strm = new SoundStream(musicPath, false, musicOnDisk);
+        if (strm->error.has_value() && musicOnDisk) {
+            Log::log(strm->error.value());
+            delete strm;
+#ifdef SE_SEASONAL_MUSIC
+            std::remove(seasonalMusicFile().c_str());
+#endif
+            useDefaultMusic();
+            strm = new SoundStream(musicPath);
+        }
         if (strm->error.has_value()) {
             Log::log(strm->error.value());
             delete strm;
@@ -60,12 +199,42 @@ void MenuManager::deinitMenuMusic() {
 
 void MenuManager::tickMenuMusic() {
 #ifdef ENABLE_AUDIO
+#ifdef SE_SEASONAL_MUSIC
+    if (seasonalDownloadStarted && !menuMusicFailed) {
+        const std::string file = seasonalMusicFile();
+        if (const auto item = DownloadManager::getDownloaded(seasonalMusicUrl)) {
+            seasonalDownloadStarted = false;
+            DownloadManager::removeFromMemory(seasonalMusicUrl);
+            if (item->success) {
+                FileSystem::renameFile(file + ".part", file);
+                if (FileSystem::fileExists(file)) {
+                    seasonalStartSeconds = Mixer::getSoundPosition(musicPath);
+                    Mixer::stopSound(musicPath);
+                    musicPath = file;
+                    musicOnDisk = true;
+                }
+            } else {
+                Log::log("Seasonal menu music unavailable: " + item->error);
+                std::remove((file + ".part").c_str());
+            }
+        }
+    }
+#endif
     if (!menuMusicFailed && !Mixer::isSoundPlaying(musicPath)) {
-        SoundStream *strm = new SoundStream(musicPath);
+        const double startSeconds = seasonalStartSeconds;
+        seasonalStartSeconds = 0.0;
+        SoundStream *strm = new SoundStream(musicPath, false, musicOnDisk, startSeconds);
         if (strm->error.has_value()) {
             Log::log(strm->error.value());
             delete strm;
-            menuMusicFailed = true;
+            if (musicOnDisk) {
+#ifdef SE_SEASONAL_MUSIC
+                std::remove(seasonalMusicFile().c_str());
+#endif
+                useDefaultMusic();
+            } else {
+                menuMusicFailed = true;
+            }
         } else
             Mixer::setAutoClean(musicPath, true);
     }
@@ -81,7 +250,7 @@ bool MenuManager::initMainMenu() {
     Input::endTextInput();
 
 #if !defined(__3DS__) && !defined(__NDS__) && !defined(VITA) && !defined(__PSP__)
-    nlohmann::json config = SettingsManager::getConfigSettings();
+    sejson::Mut config = SettingsManager::getConfigSettings();
     if (config.contains("SafeArea") && config["SafeArea"].is_number_float()) {
         builder.setSafeArea(config["SafeArea"].get<float>(), Render::getWidth(), Render::getHeight());
     }
@@ -91,6 +260,10 @@ bool MenuManager::initMainMenu() {
     loadedMenus[MenuId::ProjectMenu] = std::make_unique<ProjectMenu>();
     loadedMenus[MenuId::GlobalSettingsMenu] = std::make_unique<GlobalSettingsMenu>();
 
+    if (const auto prepared = MemoryWarning::prepare(); !prepared.has_value()) {
+        Log::logWarning("Memory warning unavailable: " + prepared.error());
+    }
+
     // go to language menu for first time startup
     if (SettingsManager::getConfigSettings().empty()) {
         changeMenu(MenuId::LanguageMenu);
@@ -98,6 +271,9 @@ bool MenuManager::initMainMenu() {
     } else {
         currentMenu = MenuId::MainMenu;
     }
+
+    Render::getGlobalRenderer()->window->setVsync(true);
+
     return true;
 }
 
@@ -135,19 +311,48 @@ void MenuManager::changeMenu(MenuId id) {
             loadedMenus[id] = std::make_unique<LoadingMenu>();
             break;
         }
+        case MenuId::NewsPostMenu: {
+            loadedMenus[id] = std::make_unique<NewsPostMenu>();
+            break;
+        }
+        case MenuId::NewsMenu: {
+            loadedMenus[id] = std::make_unique<NewsMenu>();
+            break;
+        }
         case MenuId::SafeAreaMenu: {
             loadedMenus[id] = std::make_unique<SafeAreaMenu>();
             break;
         }
-        default: {
-            // TODO: error message?
+        case MenuId::OverlayMenu: {
+            loadedMenus[id] = std::make_unique<OverlayMenu>();
             break;
+        }
+        default: {
+            Log::logError("Unknown menu id: " + std::to_string(static_cast<int>(id)));
+            return;
         }
         }
     }
+    startSlide(lastMenu, id);
     currentMenu = id;
     builder.resetFocus();
     builder.dirty = true;
+}
+
+void MenuManager::switchTab(MenuId tab) {
+    const MenuId fromTab = activeTab();
+    if (fromTab == tab) {
+        lastPageOfTab[static_cast<size_t>(tab)] = MenuId::None;
+        if (currentMenu != tab) changeMenu(tab);
+        return;
+    }
+
+    if (isTab(fromTab)) lastPageOfTab[static_cast<size_t>(fromTab)] = currentMenu;
+
+    MenuId target = tab;
+    const MenuId remembered = lastPageOfTab[static_cast<size_t>(tab)];
+    if (remembered != MenuId::None && loaded(remembered) && rootOf(remembered) == tab) target = remembered;
+    changeMenu(target);
 }
 
 void MenuManager::unloadMenu(MenuId id) {
@@ -155,6 +360,95 @@ void MenuManager::unloadMenu(MenuId id) {
         loadedMenus.erase(id);
     }
 }
+
+static void buildSlidePage(UI::Builder &b, MenuId id, UI::Size width, int height, const UI::Color &color = {0, 0, 0, 0}) {
+    b.element({.w = width, .h = UI::Size::fixed(height), .childDirection = UI::ChildDir::UpDown, .color = color}, [&] {
+        if (Menu *menu = loaded(id)) menu->build(b);
+    });
+}
+
+static void buildSlideStage(UI::Builder &b) {
+    const int pageHeight = static_cast<int>(b.safeHeight() - (MenuManager::canChangeTabs ? menuBarHeight : 0));
+    const int pageWidth = static_cast<int>(b.safeWidth());
+
+    if (slide.kind == decltype(slide.kind)::Sheet) {
+        const UI::Rect &safe = MenuManager::elements->safeArea;
+        b.element({.w = UI::Size::grow(), .h = UI::Size::grow(), .childDirection = UI::ChildDir::UpDown}, [&] {
+            buildSlidePage(b, slide.first, UI::Size::grow(), pageHeight);
+            b.element({.flags = UI::Flag::Floating | UI::Flag::ScrollY,
+                       .w = UI::Size::fixed(pageWidth),
+                       .h = UI::Size::fixed(pageHeight),
+                       .x = static_cast<int16_t>(std::lround(safe.x / b.scale)),
+                       .y = static_cast<int16_t>(std::lround(safe.y / b.scale)),
+                       .id = stageScrollId},
+                      [&] {
+                          buildSlidePage(b, slide.second, UI::Size::fixed(pageWidth), pageHeight, UI::Theme::palette.page);
+                      });
+        });
+        return;
+    }
+
+    const bool horizontal = slide.kind == decltype(slide.kind)::Horizontal;
+    const UI::Size width = horizontal ? UI::Size::fixed(pageWidth) : UI::Size::grow();
+    b.element({.flags = UI::Flag::ScrollY,
+               .w = UI::Size::grow(),
+               .h = UI::Size::grow(),
+               .childDirection = horizontal ? UI::ChildDir::LeftRight : UI::ChildDir::UpDown,
+               .id = stageScrollId},
+              [&] {
+                  buildSlidePage(b, slide.first, width, pageHeight);
+                  buildSlidePage(b, slide.second, width, pageHeight);
+              });
+}
+
+static float stagePageWidth() {
+    const UI::Pool &pool = *MenuManager::elements;
+    for (uint16_t i = 0; i < pool.count; i++) {
+        const UI::Element &e = pool.elements[i];
+        if ((e.flags & UI::Flag::ScrollY) && e.id == stageScrollId && e.firstChild != UI::NONE) return pool.elements[e.firstChild].rect.w;
+    }
+    return pool.safeArea.w;
+}
+
+static void animateSlide() {
+    if (!slide.started) {
+        slide.started = true;
+        slide.timer.start();
+    }
+    const float t = std::min(1.0f, static_cast<float>(slide.timer.getTimeMs()) / slideMs);
+    const float eased = t * t * (3.0f - 2.0f * t);
+    const float progress = slide.forwards ? eased : 1.0f - eased;
+    if (UI::ScrollState *state = MenuManager::elements->findOrCreateScroll(stageScrollId)) {
+        switch (slide.kind) {
+        case decltype(slide.kind)::Horizontal:
+            state->x = static_cast<int16_t>(std::lround(progress * stagePageWidth()));
+            state->y = 0;
+            break;
+        case decltype(slide.kind)::Vertical:
+            state->x = 0;
+            state->y = static_cast<int16_t>(std::lround(progress * (state->extentH / 2.0f)));
+            break;
+        case decltype(slide.kind)::Sheet:
+            state->x = 0;
+            state->y = static_cast<int16_t>(-std::lround((1.0f - progress) * state->extentH));
+            break;
+        }
+        MenuManager::elements->resolveScroll();
+    }
+    if (t >= 1.0f) {
+        slide.active = false;
+        MenuManager::builder.dirty = true;
+    }
+}
+
+MenuId MenuManager::activeTab() {
+    const MenuId root = rootOf(currentMenu);
+    return root == MenuId::None ? currentMenu : root;
+}
+
+#ifdef __PLAYDATE__
+static void stepProjectLoad();
+#endif
 
 void MenuManager::render() {
     tickMenuMusic();
@@ -182,17 +476,18 @@ void MenuManager::render() {
                                 .w = UI::Size::grow(),
                                 .h = UI::Size::grow(),
                                 .childDirection = UI::ChildDir::UpDown,
-                                .color = {68, 44, 66, 255},
+                                .color = UI::Theme::palette.background,
                             },
                             [&] {
                                 builder.element({
                                                     .w = UI::Size::grow(),
                                                     .h = UI::Size::grow(),
                                                     .childDirection = UI::ChildDir::UpDown,
-                                                    .color = {118, 75, 114, 255},
+                                                    .color = UI::Theme::palette.page,
                                                 },
                                                 [&] {
-                                                    menu->build(builder);
+                                                    if (slide.active) buildSlideStage(builder);
+                                                    else menu->build(builder);
                                                 });
                                 if (canChangeTabs)
                                     buildMenuBar(builder);
@@ -206,20 +501,23 @@ void MenuManager::render() {
         builder.layout();
     }
     menu->callback(builder);
+    if (slide.active) animateSlide();
 
     constexpr int tabCount = 3;
 
-    if (canChangeTabs) {
+    if (canChangeTabs && !builder.isEditingText()) {
         const bool tabPressed = !Keyboard::isOpen() && Input::keyHeldDuration["tab"] == 1;
         const bool shiftHeld = Input::keyHeldDuration["shift"] > 0;
+        const uint8_t tab = static_cast<uint8_t>(activeTab());
         if (Input::keyHeldDuration["r"] == 1 || (tabPressed && !shiftHeld))
-            changeMenu(static_cast<MenuId>((static_cast<uint8_t>(currentMenu) % tabCount) + 1));
+            switchTab(static_cast<MenuId>((tab % tabCount) + 1));
         else if (Input::keyHeldDuration["l"] == 1 || (tabPressed && shiftHeld))
-            changeMenu(static_cast<MenuId>(((static_cast<uint8_t>(currentMenu) + 1) % tabCount) + 1));
+            switchTab(static_cast<MenuId>(((tab + 1) % tabCount) + 1));
     }
 
-    builder.input();
+    if (!slide.active) builder.input();
     UI::Painter::render(elements.get());
+    Render::renderVirtualCursor();
 
     static bool oldCanChangeTabs = false;
     static bool oldNavMode = false;
@@ -235,6 +533,9 @@ void MenuManager::render() {
     if (projectPendingLoad) {
         loadProject();
     }
+#ifdef __PLAYDATE__
+    stepProjectLoad();
+#endif
 }
 
 void MenuManager::buildMenuBar(UI::Builder &b) {
@@ -250,7 +551,7 @@ void MenuManager::buildMenuBar(UI::Builder &b) {
               },
               [&] {
                   auto tab = [&](const std::string &imagePath, MenuId menu, std::function<void()> onClickFn) -> void {
-                      const bool pressed = currentMenu == menu;
+                      const bool pressed = activeTab() == menu;
                       const uint8_t flags = (pressed || b.isNavMode()) ? 0 : UI::Flag::Focusable;
 
                       b.element({
@@ -267,6 +568,7 @@ void MenuManager::buildMenuBar(UI::Builder &b) {
                                         .imagePath = imagePath,
                                         .scale = 0.5f,
                                         .hAlign = UI::Align::Center,
+                                        .mono = true,
                                     });
                                 });
                   };
@@ -288,7 +590,7 @@ void MenuManager::buildMenuBar(UI::Builder &b) {
                                     b.text({
                                         .text = tooltip,
                                         .fontId = 0,
-                                        .color = {255, 255, 255, 255},
+                                        .color = UI::Theme::palette.text,
                                         .hAlign = UI::Align::Center,
                                     });
                                 });
@@ -297,18 +599,45 @@ void MenuManager::buildMenuBar(UI::Builder &b) {
                   tooltip(UI::InputHandler::Tooltip::l());
 
                   tab("gfx/menu/home.svg", MenuId::MainMenu, []() {
-                      MenuManager::changeMenu(MenuId::MainMenu);
+                      MenuManager::switchTab(MenuId::MainMenu);
                   });
                   tab("gfx/menu/projects.svg", MenuId::ProjectMenu, []() {
-                      MenuManager::changeMenu(MenuId::ProjectMenu);
+                      MenuManager::switchTab(MenuId::ProjectMenu);
                   });
                   tab("gfx/menu/settings.svg", MenuId::GlobalSettingsMenu, []() {
-                      MenuManager::changeMenu(MenuId::GlobalSettingsMenu);
+                      MenuManager::switchTab(MenuId::GlobalSettingsMenu);
                   });
 
                   tooltip(UI::InputHandler::Tooltip::r());
               });
 }
+
+#ifdef __PLAYDATE__
+static bool projectLoading = false;
+static int loadingFramesShown = 0;
+
+static void stepProjectLoad() {
+    if (!projectLoading) return;
+    if (loadingFramesShown++ < 2) return;
+
+    switch (Unzip::stepStagedLoad()) {
+    case Unzip::LoadStep::Working:
+        return;
+    case Unzip::LoadStep::Failed:
+        projectLoading = false;
+        Log::logError("Could not load project: " + Unzip::filePath + ".");
+        MenuManager::isProjectLoaded = false;
+        MenuManager::cleanup();
+        MenuManager::initMainMenu();
+        return;
+    case Unzip::LoadStep::Done:
+        projectLoading = false;
+        MenuManager::isProjectLoaded = true;
+        Unzip::cacheProjectIcon();
+        return;
+    }
+}
+#endif
 
 bool MenuManager::loadProject() {
     projectPendingLoad = false;
@@ -317,13 +646,22 @@ bool MenuManager::loadProject() {
     deinitMenuMusic();
     Mixer::cleanupAudio();
 
+#ifdef __PLAYDATE__
+    Unzip::beginStagedLoad();
+    projectLoading = true;
+    loadingFramesShown = 0;
+    changeMenu(MenuId::LoadingMenu);
+    return true;
+#else
     if (!Unzip::load()) {
         Log::logError("Could not load project: " + Unzip::filePath + ".");
         isProjectLoaded = false;
         return false;
     }
     isProjectLoaded = true;
+    Unzip::cacheProjectIcon();
     return true;
+#endif
 }
 
 void MenuManager::cleanup() {

@@ -54,6 +54,10 @@
 #include <filesystem.hpp>
 #endif
 
+#ifdef __PLAYDATE__
+#include <playdate.hpp>
+#endif
+
 static void exitApp() {
     MenuManager::cleanup();
     Discord::shutdown();
@@ -68,12 +72,29 @@ static bool initApp() {
     return Scratch::initializeRuntime();
 }
 
+static void quitApp() {
+    exitApp();
+#ifdef __PLAYDATE__
+    Playdate::appRunning = false;
+#else
+    exit(0);
+#endif
+}
+
+#ifdef __PLAYDATE__
+void playdateShutdown() {
+    quitApp();
+}
+#endif
+
 #ifdef ENABLE_MENU
 enum class MenuStep { Running,
                       Loaded,
                       Quit };
 
 static void beginMainMenu() {
+    Replay::cancelPending();
+    Replay::armRecording(false);
     Unzip::filePath = "";
     if (!MenuManager::initMainMenu()) return;
 #ifdef SE_FILE_DROP
@@ -88,9 +109,9 @@ static MenuStep stepMainMenu() {
     // TODO: move these somewhere else?
     Input::getInput();
 #ifdef __3DS__
-    Render::beginFrame(0, 68, 44, 66);
+    Render::beginFrame(0, UI::Theme::palette.background.r, UI::Theme::palette.background.g, UI::Theme::palette.background.b);
 #endif
-    Render::beginFrame(1, 68, 44, 66);
+    Render::beginFrame(1, UI::Theme::palette.background.r, UI::Theme::palette.background.g, UI::Theme::palette.background.b);
     MenuManager::render();
     Render::endFrame(false);
 
@@ -114,7 +135,7 @@ static MenuStep stepMainMenu() {
 }
 #endif
 
-#ifdef __EMSCRIPTEN__
+#ifdef SE_FRAME_STEPPED
 #ifdef ENABLE_MENU
 static bool menuActive = false;
 #endif
@@ -139,7 +160,7 @@ bool activateMainMenu() {
 #endif
 
 static bool enterMainMenu() {
-#ifdef __EMSCRIPTEN__
+#ifdef SE_FRAME_STEPPED
 #ifdef ENABLE_MENU
     beginMainMenu();
     menuActive = true;
@@ -153,7 +174,7 @@ static bool enterMainMenu() {
 }
 
 void mainLoop() {
-#if defined(__EMSCRIPTEN__) && defined(ENABLE_MENU)
+#if defined(SE_FRAME_STEPPED) && defined(ENABLE_MENU)
     if (menuActive) {
         switch (stepMainMenu()) {
         case MenuStep::Running:
@@ -162,32 +183,35 @@ void mainLoop() {
             menuActive = false;
             return;
         case MenuStep::Quit:
-            exitApp();
-            exit(0);
+            quitApp();
+            return;
         }
     }
 #endif
 
     Scratch::startScratchProject();
-#ifdef __EMSCRIPTEN__
-    // The project advances one step per frame; hand control back to the browser.
+#ifdef SE_FRAME_STEPPED
+    // The project advances one step per frame; hand control back to the platform.
     if (Scratch::projectStepping) return;
 #endif
 
     if (Scratch::nextProject) {
         Log::log(Unzip::filePath);
         if (MenuManager::loadProject()) {
+#if defined(__PLAYDATE__) && defined(ENABLE_MENU)
+            menuActive = true;
+#endif
             goto skipCheck;
         }
 
         if (Unzip::projectOpened != -3) { // main menu
-            exitApp();
-            exit(0);
+            quitApp();
+            return;
         }
 
         if (!enterMainMenu()) {
-            exitApp();
-            exit(0);
+            quitApp();
+            return;
         }
 
     skipCheck:
@@ -198,8 +222,8 @@ void mainLoop() {
     Scratch::nextProject = false;
     Scratch::dataNextProject = Value();
     if (OS::toExit || !enterMainMenu()) {
-        exitApp();
-        exit(0);
+        quitApp();
+        return;
     }
 }
 
@@ -228,6 +252,10 @@ bool in_path = true;
 bool hasdeps() {
     return in_path;
 }
+
+#ifdef SE_ASAN_BUILD
+extern "C" const char *__asan_default_options() { return "detect_container_overflow=0"; }
+#endif
 
 #if defined(WINDOWING_SDL1) || defined(WINDOWING_SDL2)
 #include <SDL.h>
@@ -342,6 +370,13 @@ int main(int argc, char **argv) {
             enableInspector = true;
         } else if (arg == "--unpack-to" && i + 1 < argc) {
             unpackToDest = argv[++i];
+        } else if (arg == "--runtime" && i + 1 < argc) {
+            const std::string runtime = argv[++i];
+            if (runtime == "jit" || runtime == "bytecode" || runtime == "interpreter") {
+                Scratch::runtimeOverride = runtime;
+            } else {
+                Log::logCritical("--runtime must be one of: jit, bytecode, interpreter", true);
+            }
         } else if (arg == "--replay" && i + 1 < argc) {
             replayFile = argv[++i];
         } else if (arg == "--replay-id" && i + 1 < argc) {
@@ -349,6 +384,8 @@ int main(int argc, char **argv) {
         } else if (arg == "--replay-budget" && i + 1 < argc) {
             char *endPtr;
             replayBudget = std::strtod(argv[++i], &endPtr);
+        } else if (arg == "--replay-realtime") {
+            Replay::setCliRealTime(true);
         } else if (arg == "--record" && i + 1 < argc) {
             recordFile = argv[++i];
         } else if (arg == "--glcore") {
@@ -357,6 +394,8 @@ int main(int argc, char **argv) {
             Render::currentRenderer = Renderers::OpenGL;
         } else if (arg == "--d3d9") {
             Render::currentRenderer = Renderers::D3D9;
+        } else if (arg == "--metal") {
+            Render::currentRenderer = Renderers::Metal;
         } else if (arg == "--gdi") {
             Render::currentRenderer = Renderers::GDI;
         } else if (arg == "--headless") {
@@ -366,7 +405,12 @@ int main(int argc, char **argv) {
         else if (arg == "--flatland") {
             Render::currentRenderer = Renderers::Flatland;
         } else if (arg == "--flatland-port" && i + 1 < argc) {
-            FlatlandBackend::port = static_cast<uint16_t>(std::atoi(argv[++i]));
+            const long port = std::strtol(argv[++i], nullptr, 10);
+            if (port < 1 || port > 65535) {
+                Log::logError("Invalid --flatland-port value: " + std::string(argv[i]));
+                return 1;
+            }
+            FlatlandBackend::port = static_cast<uint16_t>(port);
             Render::currentRenderer = Renderers::Flatland;
         }
 #endif
@@ -491,23 +535,21 @@ int main(int argc, char **argv) {
         }
 #if !defined(__EMSCRIPTEN__) && defined(ENABLE_MENU)
     } else {
-        if (!activateMainMenu()) {
+        if (!enterMainMenu()) {
             exitApp();
             return 0;
         }
     }
 #endif
 
-    if (!Replay::begin()) {
-        exitApp();
-        return 1;
-    }
-
 #ifdef __EMSCRIPTEN__
     emscripten_set_main_loop(mainLoop, 0, 1);
+#elif defined(__PLAYDATE__)
+    Playdate::appRunning = true;
+    return 0;
 #else
-    while (1)
-        mainLoop();
+while (1)
+    mainLoop();
 #endif
     exitApp();
     return 0;

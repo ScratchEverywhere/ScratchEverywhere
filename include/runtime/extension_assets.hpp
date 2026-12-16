@@ -17,4 +17,6 @@ SE_EXPORT void *copyToHeap(const std::string &name, size_t *outSize);
 SE_EXPORT bool empty();
 SE_EXPORT void clear();
 
+SE_EXPORT void forgetArchive();
+
 } // namespace ExtensionAssets

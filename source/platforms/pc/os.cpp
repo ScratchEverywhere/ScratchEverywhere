@@ -1,13 +1,17 @@
+#include <algorithm>
+#include <filesystem>
 #include <log.hpp>
 #include <os.hpp>
 
 #if defined(_WIN32) || defined(_WIN64)
+#include <windows.h>
+
 #include <direct.h>
 #include <io.h>
 #include <lmcons.h>
+#include <psapi.h>
 #include <shlobj.h>
 #include <shlwapi.h>
-#include <windows.h>
 #else
 #include <dirent.h>
 #include <pwd.h>
@@ -19,6 +23,13 @@
 #endif
 #endif
 #include <__getbasepath/internal.h>
+#if defined(__APPLE__)
+#include <mach/mach.h>
+#include <sys/sysctl.h>
+#endif
+#if !defined(_WIN32) && !defined(_WIN64)
+#include <cstdio>
+#endif
 #if defined(__linux__) || defined(__FreeBSD__) || defined(__NetBSD__) || defined(__OpenBSD__) || defined(__DragonFly__) || (defined(__sun) && defined(__SVR4))
 #include <sstream>
 #endif
@@ -45,6 +56,69 @@ std::string OS::getPlatform() {
 #else
     return "PC";
 #endif
+}
+
+bool OS::getMemoryStats(MemoryStats &out) {
+    MemoryStats s;
+#if defined(_WIN32) || defined(_WIN64)
+    MEMORYSTATUSEX status;
+    status.dwLength = sizeof(status);
+    if (!GlobalMemoryStatusEx(&status)) return false;
+    s.totalBytes = static_cast<size_t>(std::min<unsigned long long>(status.ullTotalPhys, status.ullTotalVirtual));
+    s.availableBytes = static_cast<size_t>(std::min<unsigned long long>(status.ullAvailPhys, status.ullAvailVirtual));
+    PROCESS_MEMORY_COUNTERS_EX counters;
+    counters.cb = sizeof(counters);
+    if (K32GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS *>(&counters), sizeof(counters))) s.processBytes = static_cast<size_t>(counters.PrivateUsage);
+#elif defined(__APPLE__)
+    uint64_t memsize = 0;
+    size_t len = sizeof(memsize);
+    if (sysctlbyname("hw.memsize", &memsize, &len, nullptr, 0) != 0) return false;
+    s.totalBytes = static_cast<size_t>(memsize);
+
+    vm_statistics64_data_t vm;
+    mach_msg_type_number_t count = HOST_VM_INFO64_COUNT;
+    if (host_statistics64(mach_host_self(), HOST_VM_INFO64, reinterpret_cast<host_info64_t>(&vm), &count) != KERN_SUCCESS) return false;
+    vm_size_t pageSize = 0;
+    host_page_size(mach_host_self(), &pageSize);
+    s.availableBytes = static_cast<size_t>(vm.free_count + vm.inactive_count + vm.speculative_count) * pageSize;
+
+    task_vm_info_data_t info;
+    mach_msg_type_number_t infoCount = TASK_VM_INFO_COUNT;
+    if (task_info(mach_task_self(), TASK_VM_INFO, reinterpret_cast<task_info_t>(&info), &infoCount) == KERN_SUCCESS) s.processBytes = static_cast<size_t>(info.phys_footprint);
+
+    s.graphicsBytes = static_cast<size_t>(std::max<int64_t>(0, info.ledger_tag_graphics_footprint) + std::max<int64_t>(0, info.ledger_tag_graphics_footprint_compressed));
+#elif defined(__linux__)
+    FILE *f = fopen("/proc/meminfo", "r");
+    if (!f) return false;
+    char line[256];
+    unsigned long long totalKb = 0, availKb = 0;
+    bool haveAvail = false;
+    while (fgets(line, sizeof(line), f)) {
+        if (sscanf(line, "MemTotal: %llu kB", &totalKb) == 1) continue;
+        if (sscanf(line, "MemAvailable: %llu kB", &availKb) == 1) haveAvail = true;
+    }
+    fclose(f);
+    if (totalKb == 0 || !haveAvail) return false;
+    s.totalBytes = static_cast<size_t>(totalKb * 1024ULL);
+    s.availableBytes = static_cast<size_t>(availKb * 1024ULL);
+
+    if (FILE *statm = fopen("/proc/self/statm", "r")) {
+        unsigned long long size = 0, resident = 0;
+        if (fscanf(statm, "%llu %llu", &size, &resident) == 2) s.processBytes = static_cast<size_t>(resident * static_cast<unsigned long long>(sysconf(_SC_PAGESIZE)));
+        fclose(statm);
+    }
+#elif defined(_SC_PHYS_PAGES) && defined(_SC_AVPHYS_PAGES)
+    const long pageSize = sysconf(_SC_PAGESIZE);
+    const long pages = sysconf(_SC_PHYS_PAGES);
+    const long freePages = sysconf(_SC_AVPHYS_PAGES);
+    if (pageSize <= 0 || pages <= 0 || freePages < 0) return false;
+    s.totalBytes = static_cast<size_t>(pages) * pageSize;
+    s.availableBytes = static_cast<size_t>(freePages) * pageSize;
+#else
+    return false; // TODO: Haiku and friends
+#endif
+    out = s;
+    return true;
 }
 
 bool OS::isEnhancedPlatform() {

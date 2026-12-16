@@ -313,6 +313,7 @@ void Renderer_GL::penDotFast(Sprite *sprite) {
 }
 
 void Renderer_GL::penMoveAccurate(double x1, double y1, double x2, double y2, Sprite *sprite) {
+    const double penOffset = Render::penAlignOffset(sprite);
     const ColorRGBA rgbColor = CSBT2RGBA(sprite->penData.color);
     uint8_t alpha = (uint8_t)((100.0f - sprite->penData.color.transparency) / 100.0f * 255.0f);
 
@@ -323,10 +324,10 @@ void Renderer_GL::penMoveAccurate(double x1, double y1, double x2, double y2, Sp
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 
     const double scale = (penHeight / static_cast<double>(Scratch::projectHeight));
-    float px1 = (float)(x1 * scale + penWidth / 2.0f);
-    float py1 = (float)(-y1 * scale + penHeight / 2.0f);
-    float px2 = (float)(x2 * scale + penWidth / 2.0f);
-    float py2 = (float)(-y2 * scale + penHeight / 2.0f);
+    float px1 = (float)((x1 + penOffset) * scale + penWidth / 2.0f);
+    float py1 = (float)(-(y1 + penOffset) * scale + penHeight / 2.0f);
+    float px2 = (float)((x2 + penOffset) * scale + penWidth / 2.0f);
+    float py2 = (float)(-(y2 + penOffset) * scale + penHeight / 2.0f);
     float radius = (float)((sprite->penData.size / 2.0f) * scale);
 
     glColor4ub((uint8_t)rgbColor.r, (uint8_t)rgbColor.g, (uint8_t)rgbColor.b, alpha);
@@ -354,6 +355,7 @@ void Renderer_GL::penMoveAccurate(double x1, double y1, double x2, double y2, Sp
 }
 
 void Renderer_GL::penDotAccurate(Sprite *sprite) {
+    const double penOffset = Render::penAlignOffset(sprite);
     const ColorRGBA rgbColor = CSBT2RGBA(sprite->penData.color);
     uint8_t alpha = (uint8_t)((100.0f - sprite->penData.color.transparency) / 100.0f * 255.0f);
 
@@ -364,8 +366,8 @@ void Renderer_GL::penDotAccurate(Sprite *sprite) {
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 
     const double scale = (penHeight / static_cast<double>(Scratch::projectHeight));
-    float px = (float)(sprite->xPosition * scale + penWidth / 2.0f);
-    float py = (float)(-sprite->yPosition * scale + penHeight / 2.0f);
+    float px = (float)((sprite->xPosition + penOffset) * scale + penWidth / 2.0f);
+    float py = (float)(-(sprite->yPosition + penOffset) * scale + penHeight / 2.0f);
     float radius = (float)((sprite->penData.size / 2.0f) * scale);
 
     drawCircle(px, py, radius, rgbColor, alpha);
@@ -374,18 +376,15 @@ void Renderer_GL::penDotAccurate(Sprite *sprite) {
 }
 
 void Renderer_GL::penStamp(Sprite *sprite) {
-    const auto &imgFind = Scratch::costumeImages.find(sprite->costumes[sprite->currentCostume].fullName);
-    if (imgFind == Scratch::costumeImages.end()) {
-        Log::logWarning("Invalid Image for Stamp");
-        return;
-    }
+    Image *image = sprite->currentCostumeImage;
+    if (!image) return;
 
-    Image_GL *image = reinterpret_cast<Image_GL *>(imgFind->second.get());
+    Image_GL *glImage = reinterpret_cast<Image_GL *>(image);
 
     preparePenDrawing();
     glEnable(GL_TEXTURE_2D);
 
-    glBindTexture(GL_TEXTURE_2D, image->textureID);
+    glBindTexture(GL_TEXTURE_2D, glImage->textureID);
 
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -532,6 +531,9 @@ void Renderer_GL::renderPenLayer() {
 
     glEnable(GL_TEXTURE_2D);
     glBindTexture(GL_TEXTURE_2D, penTexture);
+    const GLint penFilter = drawW < static_cast<float>(penWidth) ? GL_LINEAR : GL_NEAREST;
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, penFilter);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, penFilter);
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
@@ -564,10 +566,10 @@ void Renderer_GL::renderSprites() {
     for (auto it = Scratch::sprites.rbegin(); it != Scratch::sprites.rend(); ++it) {
         Sprite *currentSprite = *it;
 
-        auto imgFind = Scratch::costumeImages.find(currentSprite->costumes[currentSprite->currentCostume].fullName);
-        if (imgFind != Scratch::costumeImages.end()) {
-            Image_GL *image = reinterpret_cast<Image_GL *>(imgFind->second.get());
-            glBindTexture(GL_TEXTURE_2D, image->textureID);
+        Image *image = currentSprite->currentCostumeImage;
+        if (image) {
+            Image_GL *glImage = reinterpret_cast<Image_GL *>(image);
+            glBindTexture(GL_TEXTURE_2D, glImage->textureID);
 
             const bool isSVG = currentSprite->costumes[currentSprite->currentCostume].isSVG;
             Render::calculateRenderPosition(currentSprite, isSVG);

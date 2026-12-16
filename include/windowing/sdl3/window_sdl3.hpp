@@ -15,16 +15,20 @@ class SE_EXPORT WindowSDL3 : public WindowSE {
 
     int getWidth() const override;
     int getHeight() const override;
+    int getScreenWidth() const override;
+    int getScreenHeight() const override;
+    void setTitle(const std::string &title) override;
     float getPixelDensity() const override;
+    float getRefreshRate() const override;
     void *getHandle() override;
-#if defined(__XBOX__)
-    void *getRenderer();
-#endif
+
+    virtual void setVsync(bool enable) override;
+    virtual bool getVsync() const override;
+
+    bool canOpenURL() const override;
+    bool openURL(const std::string &url) override;
 
   private:
-#if defined(__XBOX__)
-    SDL_Renderer *sdlRenderer = nullptr;
-#endif
     SDL_Window *window = nullptr;
     SDL_GLContext context = nullptr;
     int width = 0;

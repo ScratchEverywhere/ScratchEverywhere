@@ -28,8 +28,12 @@ static bool hasSVGExtension(const std::string &path) {
            std::tolower(static_cast<unsigned char>(path[offset + 3])) == 'g';
 }
 
+static bool defaultSmoothScaling(bool isSVG) {
+    return isSVG && Render::currentRenderer != Renderers::SDL1;
+}
+
 #ifdef ENABLE_BITMAP
-#if defined(__WIIU__) || defined(__XBOX__)
+#if defined(__WIIU__) || defined(__XBOX__) || defined(__PLAYDATE__)
 #define STBI_NO_THREAD_LOCALS
 #endif
 #define STB_IMAGE_IMPLEMENTATION
@@ -63,6 +67,9 @@ static bool hasSVGExtension(const std::string &path) {
 #if defined(RENDERER_GL2D)
 #include <image_gl2d.hpp>
 #endif
+#if defined(RENDERER_PLAYDATE)
+#include <image_playdate.hpp>
+#endif
 #if defined(RENDERER_OPENGL_CORE)
 #include <image_gl_core.hpp>
 #endif
@@ -80,6 +87,9 @@ static bool hasSVGExtension(const std::string &path) {
 #endif
 #if defined(RENDERER_D3D9)
 #include <image_d3d9.hpp>
+#endif
+#if defined(RENDERER_METAL)
+#include <image_metal.hpp>
 #endif
 
 #ifdef RENDERER_XBOX360
@@ -228,6 +238,11 @@ nonstd::expected<std::shared_ptr<Image>, std::string> createImageFromFile(std::s
         rawImg = new Image_GL2D(filePath, fromScratchProject, bitmapHalfQuality, scale);
         break;
 #endif
+#if defined(RENDERER_PLAYDATE)
+    case Renderers::Playdate:
+        rawImg = new Image_Playdate(filePath, fromScratchProject, bitmapHalfQuality, scale);
+        break;
+#endif
 #if defined(RENDERER_OPENGL_CORE)
     case Renderers::OpenGLCore:
         rawImg = new Image_GLCore(filePath, fromScratchProject, bitmapHalfQuality, scale);
@@ -246,6 +261,11 @@ nonstd::expected<std::shared_ptr<Image>, std::string> createImageFromFile(std::s
 #if defined(RENDERER_D3D9)
     case Renderers::D3D9:
         rawImg = new Image_D3D9(filePath, fromScratchProject, bitmapHalfQuality, scale);
+        break;
+#endif
+#if defined(RENDERER_METAL)
+    case Renderers::Metal:
+        rawImg = new Image_Metal(filePath, fromScratchProject, bitmapHalfQuality, scale);
         break;
 #endif
 #if defined(RENDERER_HEADLESS)
@@ -333,6 +353,11 @@ nonstd::expected<std::shared_ptr<Image>, std::string> createImageFromZip(std::st
         rawImg = new Image_GL2D(filePath, zip, bitmapHalfQuality, scale);
         break;
 #endif
+#if defined(RENDERER_PLAYDATE)
+    case Renderers::Playdate:
+        rawImg = new Image_Playdate(filePath, zip, bitmapHalfQuality, scale);
+        break;
+#endif
 #if defined(RENDERER_OPENGL_CORE)
     case Renderers::OpenGLCore:
         rawImg = new Image_GLCore(filePath, zip, bitmapHalfQuality, scale);
@@ -351,6 +376,11 @@ nonstd::expected<std::shared_ptr<Image>, std::string> createImageFromZip(std::st
 #if defined(RENDERER_D3D9)
     case Renderers::D3D9:
         rawImg = new Image_D3D9(filePath, zip, bitmapHalfQuality, scale);
+        break;
+#endif
+#if defined(RENDERER_METAL)
+    case Renderers::Metal:
+        rawImg = new Image_Metal(filePath, zip, bitmapHalfQuality, scale);
         break;
 #endif
 #if defined(RENDERER_HEADLESS)
@@ -386,9 +416,9 @@ nonstd::expected<std::shared_ptr<Image>, std::string> createImageFromZip(std::st
     return img;
 }
 
-nonstd::expected<std::vector<unsigned char>, std::string> Image::readFileToBuffer(const std::string &filePath, bool fromScratchProject) {
+nonstd::expected<std::vector<unsigned char>, std::string> Image::readFileToBuffer(const std::string &filePath, bool fromScratchProject, bool external) {
 #ifdef USE_BUNDLE
-    if (!Unzip::UnpackedInSD || !fromScratchProject) {
+    if (!external && (!Unzip::UnpackedInSD || !fromScratchProject)) {
         auto archive = fromScratchProject ? Bundle::project() : Bundle::assets();
         auto entry = archive.find(filePath);
         if (!entry) return nonstd::make_unexpected("File not found: " + filePath);
@@ -851,10 +881,13 @@ nonstd::expected<void, std::string> Image::init(std::string filePath, bool fromS
         return OS::getRomFSLocation() + name;
     };
     const std::string projectAssetName = filePath;
-    filePath = resolvePath(filePath);
+    const size_t prefixLength = std::char_traits<char>::length(EXTERNAL_IMAGE_PREFIX);
+    const bool external = !fromScratchProject && filePath.compare(0, prefixLength, EXTERNAL_IMAGE_PREFIX) == 0;
+    filePath = external ? filePath.substr(prefixLength) : resolvePath(filePath);
 
     const bool isSVG = hasSVGExtension(filePath);
     isSVGImage = isSVG;
+    smoothScaling = defaultSmoothScaling(isSVG);
 
     nonstd::expected<std::vector<unsigned char>, std::string> buffer = nonstd::make_unexpected(std::string());
     if (const auto *extra = fromScratchProject ? ExtensionAssets::find(projectAssetName) : nullptr) {
@@ -863,7 +896,7 @@ nonstd::expected<void, std::string> Image::init(std::string filePath, bool fromS
         copy[extra->size()] = '\0';
         buffer = std::move(copy);
     } else {
-        buffer = readFileToBuffer(filePath, fromScratchProject);
+        buffer = readFileToBuffer(filePath, fromScratchProject, external);
     }
     if (!buffer.has_value()) return nonstd::make_unexpected(buffer.error());
     std::vector<unsigned char> textBuffer;
@@ -953,6 +986,7 @@ nonstd::expected<void, std::string> Image::init(std::string filePath, ZipArchive
 
     const bool isSVG = hasSVGExtension(filePath);
     isSVGImage = isSVG;
+    smoothScaling = defaultSmoothScaling(isSVG);
 
     if (isSVG) {
         std::vector<unsigned char> buffer(file_size + 1);

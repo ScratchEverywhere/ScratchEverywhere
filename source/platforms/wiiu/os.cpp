@@ -1,6 +1,9 @@
 #include <coreinit/debug.h>
+#include <coreinit/memheap.h>
+#include <malloc.h>
 #include <nn/act.h>
 #include <os.hpp>
+#include <unistd.h>
 #include <whb/log_udp.h>
 #include <whb/sdcard.h>
 
@@ -68,4 +71,21 @@ std::string OS::getUsername() {
 
     nn::act::GetMiiName(miiName);
     return std::string(miiName, miiName + sizeof(miiName) / sizeof(miiName[0]));
+}
+bool OS::getMemoryStats(MemoryStats &out) {
+    MEMHeapHandle mem2 = MEMGetBaseHeapHandle(MEM_BASE_HEAP_MEM2);
+    if (!mem2) return false;
+    void *brk = sbrk(0);
+    if (brk == reinterpret_cast<void *>(-1)) return false;
+    const size_t cur = reinterpret_cast<size_t>(brk);
+    const size_t end = reinterpret_cast<size_t>(mem2->dataEnd);
+    const size_t remaining = end > cur ? end - cur : 0;
+    struct mallinfo mi = mallinfo();
+    MemoryStats s;
+    s.processBytes = static_cast<size_t>(mi.uordblks);
+    s.availableBytes = remaining + static_cast<size_t>(mi.fordblks);
+    s.totalBytes = s.processBytes + s.availableBytes;
+    s.largestFreeBlock = remaining;
+    out = s;
+    return true;
 }

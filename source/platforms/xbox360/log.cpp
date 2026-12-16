@@ -182,7 +182,6 @@ void Log::logCritical(std::string message, bool fatal) {
                     fatal ? se::telemetry::UdpTraceLevel::Fatal : se::telemetry::UdpTraceLevel::Critical);
     if (fatal) {
         OS::toExit = true;
-        throw std::runtime_error(message);
     }
 }
 void Log::writeToFile(std::string message) { writeDiagnostic("SE", message, se::telemetry::UdpTraceLevel::Raw); }

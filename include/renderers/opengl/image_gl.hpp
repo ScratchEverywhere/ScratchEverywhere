@@ -23,6 +23,7 @@ class SE_EXPORT Image_GL : public Image {
 
     // this just returns the TextureID as a void*
     void *getNativeTexture() override;
+    size_t gpuBytes() const override { return textureID ? static_cast<size_t>(imgData.width) * imgData.height * 4 : 0; }
 
     nonstd::expected<void, std::string> refreshTexture() override;
     bool setSmooth(bool) override { return true; }

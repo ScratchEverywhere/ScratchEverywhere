@@ -64,3 +64,6 @@ float WindowLibretro::getPixelDensity() const {
 void *WindowLibretro::getHandle() {
     return nullptr;
 }
+
+void WindowLibretro::setVsync(bool enable) {}
+bool WindowLibretro::getVsync() const { return false; }

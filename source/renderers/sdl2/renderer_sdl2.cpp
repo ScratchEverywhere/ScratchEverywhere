@@ -166,16 +166,14 @@ Renderer_SDL2::Renderer_SDL2() {
         window = nullptr;
         return;
     }
-#if defined(WEBOS) || defined(__PSP__)
-    uint32_t sdlFlags = SDL_RENDERER_ACCELERATED;
-#else
-    uint32_t sdlFlags = SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC;
-#endif
-    Sdlrenderer = SDL_CreateRenderer((SDL_Window *)window->getHandle(), -1, sdlFlags);
+    Sdlrenderer = SDL_CreateRenderer((SDL_Window *)window->getHandle(), -1, SDL_RENDERER_ACCELERATED);
     if (Sdlrenderer == nullptr) {
         error = "Could not create renderer: " + std::string(SDL_GetError());
         return;
     }
+#ifdef VITA
+    OS::captureTexturePool();
+#endif
 }
 
 Renderer_SDL2::~Renderer_SDL2() {
@@ -353,6 +351,7 @@ void Renderer_SDL2::penDotFast(Sprite *sprite) {
 }
 
 void Renderer_SDL2::penMoveAccurate(double x1, double y1, double x2, double y2, Sprite *sprite) {
+    const double penOffset = Render::penAlignOffset(sprite);
     const ColorRGBA rgbColor = CSBT2RGBA(sprite->penData.color);
     const uint8_t alpha = (100.0 - sprite->penData.color.transparency) / 100.0 * 255.0;
 
@@ -362,10 +361,10 @@ void Renderer_SDL2::penMoveAccurate(double x1, double y1, double x2, double y2, 
 
     const double scale = (penHeight / static_cast<double>(Scratch::projectHeight));
 
-    const float sx1 = static_cast<float>(x1 * scale + penWidth / 2.0);
-    const float sy1 = static_cast<float>(-y1 * scale + penHeight / 2.0);
-    const float sx2 = static_cast<float>(x2 * scale + penWidth / 2.0);
-    const float sy2 = static_cast<float>(-y2 * scale + penHeight / 2.0);
+    const float sx1 = static_cast<float>((x1 + penOffset) * scale + penWidth / 2.0);
+    const float sy1 = static_cast<float>(-(y1 + penOffset) * scale + penHeight / 2.0);
+    const float sx2 = static_cast<float>((x2 + penOffset) * scale + penWidth / 2.0);
+    const float sy2 = static_cast<float>(-(y2 + penOffset) * scale + penHeight / 2.0);
 
     const double dx = sx2 - sx1;
     const double dy = sy2 - sy1;
@@ -433,6 +432,7 @@ void Renderer_SDL2::penMoveAccurate(double x1, double y1, double x2, double y2, 
 }
 
 void Renderer_SDL2::penDotAccurate(Sprite *sprite) {
+    const double penOffset = Render::penAlignOffset(sprite);
     const ColorRGBA rgbColor = CSBT2RGBA(sprite->penData.color);
     const uint8_t alpha = static_cast<Uint8>((100.0 - sprite->penData.color.transparency) / 100.0 * 255.0);
 
@@ -442,8 +442,8 @@ void Renderer_SDL2::penDotAccurate(Sprite *sprite) {
 
     const double scale = (penHeight / static_cast<double>(Scratch::projectHeight));
 
-    const float sx = static_cast<float>(sprite->xPosition * scale + penWidth / 2.0);
-    const float sy = static_cast<float>(-sprite->yPosition * scale + penHeight / 2.0);
+    const float sx = static_cast<float>((sprite->xPosition + penOffset) * scale + penWidth / 2.0);
+    const float sy = static_cast<float>(-(sprite->yPosition + penOffset) * scale + penHeight / 2.0);
 
     const float radius = static_cast<float>((sprite->penData.size / 2.0f) * scale);
 
@@ -476,11 +476,8 @@ void Renderer_SDL2::penDotAccurate(Sprite *sprite) {
 }
 
 void Renderer_SDL2::penStamp(Sprite *sprite) {
-    auto imgFind = Scratch::costumeImages.find(sprite->costumes[sprite->currentCostume].fullName);
-    if (imgFind == Scratch::costumeImages.end()) {
-        Log::logWarning("Invalid Image for Stamp");
-        return;
-    }
+    Image *image = sprite->currentCostumeImage;
+    if (!image) return;
 
     const Costume &costume = sprite->costumes[sprite->currentCostume];
 
@@ -496,8 +493,6 @@ void Renderer_SDL2::penStamp(Sprite *sprite) {
         SDL_SetRenderDrawBlendMode(Sdlrenderer, SDL_BLENDMODE_NONE);
         penVerts.clear();
     }
-
-    Image *image = imgFind->second.get();
 
     const bool isSVG = costume.isSVG;
     Render::calculateRenderPosition(sprite, isSVG);
@@ -618,7 +613,6 @@ void Renderer_SDL2::beginFrame(int screen, int colorR, int colorG, int colorB) {
 
 void Renderer_SDL2::endFrame(bool shouldFlush) {
     SDL_RenderPresent(Sdlrenderer);
-    SDL_Delay(16);
     hasFrameBegan = false;
 }
 
@@ -641,7 +635,8 @@ void Renderer_SDL2::drawRotatedBox(int w, int h, int x, int y, float angleDeg, u
     }
     const SDL_Color col = {colorR, colorG, colorB, colorA};
     SDL_Vertex verts[4];
-    for (int i = 0; i < 4; ++i) verts[i] = {{px[i], py[i]}, col, {0.0f, 0.0f}};
+    for (int i = 0; i < 4; ++i)
+        verts[i] = {{px[i], py[i]}, col, {0.0f, 0.0f}};
     const int indices[6] = {0, 1, 2, 2, 3, 0};
     SDL_RenderGeometry(Sdlrenderer, nullptr, verts, 4, indices, 6);
 }
@@ -687,9 +682,8 @@ void Renderer_SDL2::renderSprites() {
 
     for (auto it = Scratch::sprites.rbegin(); it != Scratch::sprites.rend(); ++it) {
         Sprite *currentSprite = *it;
-        auto imgFind = Scratch::costumeImages.find(currentSprite->costumes[currentSprite->currentCostume].fullName);
-        if (imgFind != Scratch::costumeImages.end()) {
-            Image *image = imgFind->second.get();
+        Image *image = currentSprite->currentCostumeImage;
+        if (image) {
 
             const bool isSVG = currentSprite->costumes[currentSprite->currentCostume].isSVG;
             Render::calculateRenderPosition(currentSprite, isSVG);
@@ -737,19 +731,6 @@ void Renderer_SDL2::renderSprites() {
     MenuManager::render();
     Render::renderTouchControls();
 
-#if !defined(PLATFORM_HAS_MOUSE) && !defined(PLATFORM_HAS_TOUCH)
-    if (Input::mousePointer.isMoving) {
-        SDL_SetRenderDrawColor(Sdlrenderer, 0, 0, 255, 255);
-        SDL_Rect rect;
-        rect.w = rect.h = 5;
-        rect.x = (Input::mousePointer.x * Render::renderScale) + (window->getWidth() * 0.5);
-        rect.y = (Input::mousePointer.y * -1 * Render::renderScale) + (window->getHeight() * 0.5);
-        Input::mousePointer.x = std::clamp((float)Input::mousePointer.x, -Scratch::projectWidth * 0.5f, Scratch::projectWidth * 0.5f);
-        Input::mousePointer.y = std::clamp((float)Input::mousePointer.y, -Scratch::projectHeight * 0.5f, Scratch::projectHeight * 0.5f);
-        SDL_RenderDrawRect(Sdlrenderer, &rect);
-    }
-#endif
-
     SDL_RenderPresent(Sdlrenderer);
 }
 
@@ -781,6 +762,11 @@ void Renderer_SDL2::renderPenLayer() {
         renderRect.w = getWidth();
     }
 
+#if SDL_VERSION_ATLEAST(2, 0, 12)
+    int penTextureWidth = 0;
+    SDL_QueryTexture(penTexture, nullptr, nullptr, &penTextureWidth, nullptr);
+    SDL_SetTextureScaleMode(penTexture, renderRect.w < penTextureWidth ? SDL_ScaleModeLinear : SDL_ScaleModeNearest);
+#endif
     SDL_RenderCopy(Sdlrenderer, penTexture, nullptr, &renderRect);
 #endif
 }

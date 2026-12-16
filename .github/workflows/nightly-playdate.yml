@@ -1,0 +1,72 @@
+name: Playdate Nightly Build
+
+on:
+  pull_request:
+    paths:
+      - CMakeLists.txt
+      - cmake/*
+      - cmake/recipes/**
+      - cmake/jit/**
+      - cmake/modules/**
+      - cmake/patches/plutovg.patch
+      - cmake/patches/sljit.patch
+      - cmake/sljit/sljitConfigPre.h
+      - cmake/sljit/se_exec_arena.h
+      - cmake/sljit/se_exec_playdate.c
+      - include/**
+      - external-include/**
+      - source/*
+      - source/runtime/**
+      - source/menus/**
+      - source/ui/**
+      - gfx/icon.png
+      - gfx/logo_se.png
+      - gfx/menu/**
+      - gfx/ingame/**
+      - gfx/translations/**
+      - gfx/js/**
+      - romfs/**
+      - .dockerignore
+      - cmake/platforms/playdate.cmake
+      - cmake/playdate-toolchain.cmake
+      - source/platforms/playdate/**
+      - cmake/renderers/playdate.cmake
+      - source/renderers/playdate/**
+      - cmake/windowing/playdate.cmake
+      - source/windowing/playdate/**
+      - cmake/audio/playdate.cmake
+      - source/audio/playdate/**
+      - gfx/playdate/**
+      - docker/Dockerfile.playdate
+      - .github/workflows/nightly-playdate.yml
+  workflow_call:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('pr-{0}-playdate', github.event.pull_request.number) || format('run-{0}-playdate', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  nightly:
+    if: ${{ !startsWith(github.head_ref, 'weblate-') }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+      - name: Create `romfs` directory
+        run: mkdir romfs
+      - name: Build and Export
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: docker/Dockerfile.playdate
+          target: exporter
+          outputs: type=local,dest=.
+      - name: Upload Artifact
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v7
+        with:
+          name: Scratch Everywhere! Playdate Nightly
+          path: scratch-playdate.zip
