@@ -54,9 +54,11 @@ void Emitter::emitNativeCall(const CallDescriptor &call, BytecodeIndex target, s
         slow.push_back(lir::emitCmp(c_, lir::EQUAL, lir::R0, 0, lir::IMM, 0));
         load32(lir::R0, offsetof(Context, nativeDepth));
         lir::emitOp2(c_, lir::SUB, lir::R0, 0, lir::R0, 0, lir::IMM, 1);
-        lir::emitOp2(c_, lir::SHL, lir::R0, 0, lir::R0, 0, lir::IMM, 5);
+        lir::emitOp2(c_, lir::SHL, lir::R0, 0, lir::R0, 0, lir::IMM, Runtime::frameShift);
         lir::emitOp2(c_, lir::ADD, lir::R0, 0, lir::R0, 0, lir::IMM, reinterpret_cast<lir::Word>(Runtime::frames));
         lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::MEM1(lir::R0), field(offsetof(Runtime::NativeFrame, call)));
+        lir::emitOp1(c_, lir::MOV_U32, lir::R4, 0, lir::MEM1(lir::R0), field(offsetof(Runtime::NativeFrame, argNumbers)));
+        lir::emitOp2(c_, lir::XOR, lir::R4, 0, lir::R4, 0, lir::IMM, -1);
         lir::emitOp1(c_, lir::MOV, lir::R2, 0, lir::MEM1(lir::R0), field(offsetof(Runtime::NativeFrame, flags)));
         lir::emitOp2(c_, lir::LSHR, lir::R2, 0, lir::R2, 0, lir::IMM, 2);
         lir::emitOp2(c_, lir::AND, lir::R2, 0, lir::R2, 0, lir::IMM, 0x3FFFFFFF);
@@ -65,6 +67,7 @@ void Emitter::emitNativeCall(const CallDescriptor &call, BytecodeIndex target, s
         lir::emitOp1(c_, lir::MOV_U32, lir::R0, 0, lir::MEM1(lir::R1), field(offsetof(CallDescriptor, argConstTyped)));
         lir::emitOp2(c_, lir::OR, lir::R2, 0, lir::R2, 0, lir::R0, 0);
         lir::emitOp1(c_, lir::MOV_U32, lir::R0, 0, lir::MEM1(lir::R1), field(offsetof(CallDescriptor, argInvalid)));
+        lir::emitOp2(c_, lir::OR, lir::R0, 0, lir::R0, 0, lir::R4, 0);
         lir::emitOp2(c_, lir::AND, lir::R0, 0, lir::R0, 0, lir::IMM, invalidMask);
         slow.push_back(lir::emitCmp(c_, lir::NOT_EQUAL, lir::R0, 0, lir::IMM, 0));
         if (keptMask != 0) {
@@ -98,16 +101,40 @@ void Emitter::emitNativeCall(const CallDescriptor &call, BytecodeIndex target, s
             lir::emitOp2(c_, lir::OR, lir::R3, 0, lir::R3, 0, lir::R0, 0);
         } else if (check.kind == ValueEntry::VarValue) {
             lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::MEM1(lir::S0), dirtyOffset(check.constant));
-            lir::emitOp2(c_, lir::SUB, lir::R0, 0, lir::R0, 0, lir::IMM, 1);
+            lir::emitOp2(c_, lir::SUB, lir::R0, 0, lir::R0, 0, lir::IMM, Dirty::RawNumber);
             if (check.index < kept) {
-                slow.push_back(lir::emitCmp(c_, lir::GREATER, lir::R0, 0, lir::IMM, 1));
+                lir::Jump *notPlain = lir::emitCmp(c_, lir::GREATER, lir::R0, 0, lir::IMM, 1);
+                lir::Jump *plainKind = lir::emitJump(c_, lir::JUMP);
+                lir::setLabel(notPlain, lir::emitLabel(c_));
+                lir::Jump *notConstant = lir::emitCmp(c_, lir::SIG_LESS, lir::R0, 0, lir::IMM, Dirty::Constant - Dirty::RawNumber);
+                lir::emitOp2(c_, lir::SUB, lir::R0, 0, lir::R0, 0, lir::IMM, Dirty::Constant - Dirty::RawNumber);
+                lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::IMM, reinterpret_cast<lir::Word>(code_.constantNumberKind.data()));
+                lir::emitOp1(c_, lir::MOV_U8, lir::R0, 0, lir::MEM2(lir::R1, lir::R0), 0);
+                slow.push_back(lir::emitCmp(c_, lir::NOT_EQUAL, lir::R0, 0, lir::IMM, 0));
+                lir::Jump *constantDone = lir::emitJump(c_, lir::JUMP);
+                lir::setLabel(notConstant, lir::emitLabel(c_));
+                slow.push_back(lir::emitJump(c_, lir::JUMP));
+                lir::Label *usable = lir::emitLabel(c_);
+                lir::setLabel(plainKind, usable);
+                lir::setLabel(constantDone, usable);
             } else {
                 lir::Jump *plain = lir::emitCmp(c_, lir::LESS_EQUAL, lir::R0, 0, lir::IMM, 1);
-                slow.push_back(lir::emitCmp(c_, lir::NOT_EQUAL, lir::R0, 0, lir::IMM, -1));
+                lir::Jump *constantKind = lir::emitCmp(c_, lir::SIG_GREATER_EQUAL, lir::R0, 0, lir::IMM, Dirty::Constant - Dirty::RawNumber);
+                slow.push_back(lir::emitCmp(c_, lir::NOT_EQUAL, lir::R0, 0, lir::IMM, Dirty::Untouched - Dirty::RawNumber));
                 lir::emitOp1(c_, lir::MOV_U8, lir::R0, 0, lir::MEM1(lir::S0), static_cast<lir::Word>(offsetof(Context, numericTagged)) + static_cast<lir::Word>(check.constant));
                 slow.push_back(lir::emitCmp(c_, lir::NOT_EQUAL, lir::R0, 0, lir::IMM, 1));
                 lir::emitOp2(c_, lir::OR, lir::R3, 0, lir::R3, 0, lir::IMM, 1 << (check.index - kept));
-                lir::setLabel(plain, lir::emitLabel(c_));
+                lir::Jump *taggedDone = lir::emitJump(c_, lir::JUMP);
+                lir::setLabel(constantKind, lir::emitLabel(c_));
+                lir::emitOp2(c_, lir::SUB, lir::R0, 0, lir::R0, 0, lir::IMM, Dirty::Constant - Dirty::RawNumber);
+                lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::IMM, reinterpret_cast<lir::Word>(code_.constantNumberKind.data()));
+                lir::emitOp1(c_, lir::MOV_U8, lir::R0, 0, lir::MEM2(lir::R1, lir::R0), 0);
+                slow.push_back(lir::emitCmp(c_, lir::GREATER_EQUAL, lir::R0, 0, lir::IMM, 2));
+                lir::emitOp2(c_, lir::SHL, lir::R0, 0, lir::R0, 0, lir::IMM, check.index - kept);
+                lir::emitOp2(c_, lir::OR, lir::R3, 0, lir::R3, 0, lir::R0, 0);
+                lir::Label *usable = lir::emitLabel(c_);
+                lir::setLabel(plain, usable);
+                lir::setLabel(taggedDone, usable);
             }
         }
     }
@@ -130,9 +157,10 @@ void Emitter::emitNativeCall(const CallDescriptor &call, BytecodeIndex target, s
     }
 
     load32(lir::R0, offsetof(Context, nativeDepth));
-    lir::emitOp2(c_, lir::SHL, lir::R2, 0, lir::R0, 0, lir::IMM, 5);
+    lir::emitOp2(c_, lir::SHL, lir::R2, 0, lir::R0, 0, lir::IMM, Runtime::frameShift);
     lir::emitOp2(c_, lir::ADD, lir::R2, 0, lir::R2, 0, lir::IMM, reinterpret_cast<lir::Word>(Runtime::frames));
     lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::R2), field(offsetof(Runtime::NativeFrame, call)), lir::IMM, reinterpret_cast<lir::Word>(&call));
+    lir::emitOp1(c_, lir::MOV32, lir::MEM1(lir::R2), field(offsetof(Runtime::NativeFrame, argNumbers)), lir::IMM, static_cast<lir::Word>(call.argNumbers));
     lir::emitOp1(c_, lir::MOV, lir::R4, 0, lir::MEM1(lir::S0), field(offsetof(Context, numberBase)));
     lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::R2), field(offsetof(Runtime::NativeFrame, numberAndBooleanBase)), lir::R4, 0);
     lir::emitOp1(c_, lir::MOV, lir::R4, 0, lir::MEM1(lir::S0), field(offsetof(Context, stringBase)));
@@ -191,7 +219,7 @@ void Emitter::emitNativeReturn(const ReturnDescriptor &ret, std::vector<lir::Jum
     slow.push_back(lir::emitCmp(c_, lir::EQUAL, lir::R0, 0, lir::IMM, 0));
     load32(lir::R4, offsetof(Context, nativeDepth));
     lir::emitOp2(c_, lir::SUB, lir::R4, 0, lir::R4, 0, lir::IMM, 1);
-    lir::emitOp2(c_, lir::SHL, lir::R4, 0, lir::R4, 0, lir::IMM, 5);
+    lir::emitOp2(c_, lir::SHL, lir::R4, 0, lir::R4, 0, lir::IMM, Runtime::frameShift);
     lir::emitOp2(c_, lir::ADD, lir::R4, 0, lir::R4, 0, lir::IMM, reinterpret_cast<lir::Word>(Runtime::frames));
     lir::emitOp1(c_, lir::MOV, lir::R2, 0, lir::MEM1(lir::R4), field(offsetof(Runtime::NativeFrame, call)));
     lir::emitOp1(c_, lir::MOV_U8, lir::R0, 0, lir::MEM1(lir::R2), field(offsetof(CallDescriptor, resultNumber)));

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <image.hpp>
+#include <memory_monitor.hpp>
 #include <renderer.hpp>
 #include <string>
 #include <unzip.hpp>
@@ -78,13 +79,14 @@ void LoadingMenu::build(UI::Builder &b) {
                       .text = Unzip::getLoadingState(),
                       .fontId = 0,
                       .scale = 1.0f,
-                      .color = {255, 255, 255, 255},
+                      .color = UI::Theme::palette.text,
                       .hAlign = UI::Align::Center,
                   });
               });
 }
 
 void LoadingMenu::callback(UI::Builder &b) {
+    MemoryMonitor::update(false);
     if (hasBlocks) {
         float delta = deltaTime.getTimeMs() / 1000.0f;
         if (delta <= 0.001f) delta = 1.0f / 60.0f;

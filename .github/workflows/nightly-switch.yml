@@ -1,36 +1,60 @@
 name: Switch Nightly Build
 
 on:
-  push:
+  pull_request:
     paths:
       - CMakeLists.txt
-      - cmake/platforms/switch.cmake
-      - cmake/renderers/opengl_core.cmake
-      - cmake/renderers/sdl2.cmake
-      - cmake/windowing/sdl2.cmake
-      - cmake/audio/sdl2.cmake
-      - cmake/deps/*
-      - source/runtime/**
-      - source/renderers/opengl_core/**
-      - source/renderers/sdl2/**
-      - source/windowing/sdl2/**
-      - source/platforms/
-      - source/platforms/switch/**
-      - source/*
-      - source/menus/**
-      - source/audio/sdl2/**
-      - gfx/menu/**
+      - cmake/*
+      - cmake/recipes/**
+      - cmake/jit/**
+      - cmake/tls/**
+      - cmake/mbedtls/**
+      - cmake/modules/**
+      - cmake/cpack/**
+      - cmake/patches/mbedtls.patch
+      - cmake/patches/plutovg.patch
+      - cmake/patches/sljit.patch
+      - cmake/sljit/sljitConfigPre.h
+      - cmake/sljit/se_exec_arena.h
       - include/**
-      - .github/workflows/nightly-switch.yml
+      - external-include/**
+      - source/*
+      - source/runtime/**
+      - source/menus/**
+      - source/net/**
+      - source/ui/**
+      - gfx/icon.png
+      - gfx/logo_se.png
+      - gfx/menu/**
+      - gfx/ingame/**
+      - gfx/translations/**
+      - gfx/js/**
+      - romfs/**
+      - .dockerignore
+      - cmake/platforms/switch.cmake
+      - source/platforms/switch/**
+      - cmake/renderers/sdl2.cmake
+      - source/renderers/sdl2/**
+      - cmake/renderers/opengl_core.cmake
+      - source/renderers/opengl_core/**
+      - cmake/windowing/sdl2.cmake
+      - source/windowing/sdl2/**
+      - cmake/audio/sdl2.cmake
+      - source/audio/sdl2/**
+      - gfx/switch/**
+      - cmake/sljit/se_exec_switch.c
       - docker/Dockerfile.switch
-      - source/main.cpp
-    branches:
-      - main
-  pull_request:
+      - .github/workflows/nightly-switch.yml
+  workflow_call:
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('pr-{0}-switch', github.event.pull_request.number) || format('run-{0}-switch', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   nightly:
+    if: ${{ !startsWith(github.head_ref, 'weblate-') }}
     runs-on: ubuntu-latest
     container:
       image: devkitpro/devkita64:latest

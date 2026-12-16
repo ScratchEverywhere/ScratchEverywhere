@@ -1,6 +1,8 @@
 #ifdef __XBOX__
 #include <platforms/xbox/backend_names.hpp>
 #endif
+#include "input.hpp"
+#include "interpolation.hpp"
 #include "renderer.hpp"
 #include "settings.hpp"
 #include <algorithm>
@@ -44,8 +46,14 @@
 #ifdef RENDERER_GL2D
 #include "renderer_gl2d.hpp"
 #endif
+#ifdef RENDERER_PLAYDATE
+#include "renderer_playdate.hpp"
+#endif
 #ifdef RENDERER_D3D9
 #include "renderer_d3d9.hpp"
+#endif
+#ifdef RENDERER_METAL
+#include "renderer_metal.hpp"
 #endif
 #ifdef RENDERER_HEADLESS
 #include "renderer_headless.hpp"
@@ -61,6 +69,32 @@ Renderer::Renderer() {}
 namespace Render {
 Renderers currentRenderer = Renderers::_count;
 float renderScale = 1.0f;
+
+double penAlignOffset(const Sprite *sprite) {
+    const double size = sprite->penData.size;
+    return (size == 1.0 || size == 3.0) ? 0.5 : 0.0;
+}
+
+void updateVsync() {
+    if (!globalRenderer || !globalRenderer->window) return;
+    WindowSE *window = globalRenderer->window;
+    const int refreshRate = static_cast<int>(std::lround(window->getRefreshRate()));
+    const bool requested = Scratch::FPS >= 999;
+    const bool vsync = requested || (refreshRate > 0 && Scratch::FPS <= refreshRate);
+    window->setVsync(vsync);
+}
+
+VirtualCursor getVirtualCursor(float screenWidth, float screenHeight) {
+    VirtualCursor cursor;
+    if (!Input::mousePointer.isMoving) return cursor;
+    Input::clampMouseToStage();
+    cursor.visible = true;
+    cursor.x = static_cast<int>(Input::mousePointer.x * renderScale + screenWidth * 0.5f);
+    cursor.y = static_cast<int>(-Input::mousePointer.y * renderScale + screenHeight * 0.5f);
+    cursor.outer = std::max(7, static_cast<int>(std::lround(7.0f * renderScale)) | 1); // keep it odd so it centres on a pixel
+    cursor.inner = cursor.outer - 2;
+    return cursor;
+}
 RenderModes renderMode = Render::TOP_SCREEN_ONLY;
 
 std::unordered_map<std::string, Monitor> monitors;
@@ -87,6 +121,9 @@ const std::vector<std::string> Render::getAvailableRenderers() {
 #ifdef RENDERER_D3D9
     add(Renderers::D3D9);
 #endif
+#if defined(RENDERER_METAL) && defined(WINDOWING_COCOA)
+    add(Renderers::Metal);
+#endif
 #ifdef RENDERER_XBOX
     add(Renderers::Xbox);
 #endif
@@ -110,6 +147,9 @@ const std::vector<std::string> Render::getAvailableRenderers() {
 #endif
 #ifdef RENDERER_GL2D
     add(Renderers::GL2D);
+#endif
+#ifdef RENDERER_PLAYDATE
+    add(Renderers::Playdate);
 #endif
 #ifdef RENDERER_XBOX360
     add(Renderers::Xbox360);
@@ -174,6 +214,15 @@ bool Render::init() {
 #ifdef RENDERER_OPENGL
             Render::currentRenderer = Renderers::OpenGL;
             globalRenderer = new Renderer_GL;
+            break;
+#else
+            continue;
+#endif
+        }
+        case Renderers::Metal: {
+#if defined(RENDERER_METAL) && defined(WINDOWING_COCOA)
+            Render::currentRenderer = Renderers::Metal;
+            globalRenderer = new Renderer_Metal;
             break;
 #else
             continue;
@@ -255,6 +304,15 @@ bool Render::init() {
 #ifdef RENDERER_GL2D
             Render::currentRenderer = Renderers::GL2D;
             globalRenderer = new Renderer_GL2D;
+            break;
+#else
+            continue;
+#endif
+        }
+        case Renderers::Playdate: {
+#ifdef RENDERER_PLAYDATE
+            Render::currentRenderer = Renderers::Playdate;
+            globalRenderer = new Renderer_Playdate;
             break;
 #else
             continue;
@@ -367,6 +425,23 @@ int Render::getHeight() {
     return 0;
 }
 
+int Render::getScreenWidth() {
+    if (globalRenderer && globalRenderer->window)
+        return globalRenderer->window->getScreenWidth();
+    return getWidth();
+}
+
+int Render::getScreenHeight() {
+    if (globalRenderer && globalRenderer->window)
+        return globalRenderer->window->getScreenHeight();
+    return getHeight();
+}
+
+void Render::setWindowTitle(const std::string &title) {
+    if (globalRenderer && globalRenderer->window)
+        globalRenderer->window->setTitle(title);
+}
+
 float Render::getPixelDensity() {
     if (globalRenderer)
         return globalRenderer->getPixelDensity();
@@ -381,6 +456,14 @@ void Render::renderSprites() {
 void Render::renderPenLayer() {
     if (globalRenderer)
         globalRenderer->renderPenLayer();
+}
+
+void Render::renderVirtualCursor() {
+    if (!globalRenderer) return;
+    const VirtualCursor cursor = getVirtualCursor(globalRenderer->getWidth(), globalRenderer->getHeight());
+    if (!cursor.visible) return;
+    globalRenderer->drawBox(cursor.outer, cursor.outer, cursor.x, cursor.y, 0, 0, 0, 255);
+    globalRenderer->drawBox(cursor.inner, cursor.inner, cursor.x, cursor.y, 255, 255, 255, 255);
 }
 
 void Render::renderTouchControls() {
@@ -512,90 +595,92 @@ void drawMonitorBox(float w, float h, float x, float y, uint8_t r, uint8_t g, ui
 } // namespace
 
 void Render::calculateRenderPosition(Sprite *sprite, const bool isSVG) {
+    constexpr float degToRad = 3.14159265358979f / 180.0f;
+
     const int screenWidth = getWidth();
     const int screenHeight = getHeight();
     const Costume &costume = sprite->costumes[sprite->currentCostume];
+    RenderInfo &info = sprite->renderInfo;
 
     // If the window size changed, or if the sprite changed costumes
-    if (sprite->renderInfo.forceUpdate || sprite->currentCostume != sprite->renderInfo.oldCostumeID) {
-        sprite->renderInfo.oldX = -999999.0f;
-        sprite->renderInfo.oldY = -999999.0f;
-        sprite->renderInfo.oldRotation = -999999.0f;
-        sprite->renderInfo.oldSize = -999999.0f;
-        sprite->renderInfo.oldCostumeID = sprite->currentCostume;
-        sprite->renderInfo.forceUpdate = false;
+    if (info.forceUpdate || sprite->currentCostume != info.oldCostumeID) {
+        info.oldX = -999999.0f;
+        info.oldY = -999999.0f;
+        info.oldRotation = -999999.0f;
+        info.oldSize = -999999.0f;
+        info.oldCostumeID = sprite->currentCostume;
+        info.forceUpdate = false;
     }
 
-    if (sprite->size != sprite->renderInfo.oldSize) {
-        sprite->renderInfo.oldSize = sprite->size;
-        sprite->renderInfo.oldRotation = -999999.0f;
-        sprite->renderInfo.oldX = -999999.0f;
-        sprite->renderInfo.oldY = -999999.0f;
-        sprite->renderInfo.renderScaleX = (sprite->size * 0.01f) / costume.bitmapResolution;
+    const bool halfQualityBitmap = Scratch::bitmapHalfQuality && !isSVG && costume.bitmapResolution == 2;
+    const float size = static_cast<float>(sprite->size);
+
+    if (size != info.oldSize) {
+        info.oldSize = size;
+        info.oldRotation = -999999.0f;
+        info.oldX = -999999.0f;
+        info.oldY = -999999.0f;
+        info.renderScaleX = (size * 0.01f) / costume.bitmapResolution;
 
         if (renderMode != BOTH_SCREENS && screenHeight != Scratch::projectHeight) {
-            float scale = std::min(static_cast<float>(screenWidth) / Scratch::projectWidth, static_cast<float>(screenHeight) / Scratch::projectHeight);
-            sprite->renderInfo.renderScaleX *= scale;
+            const float scale = std::min(static_cast<float>(screenWidth) / Scratch::projectWidth,
+                                         static_cast<float>(screenHeight) / Scratch::projectHeight);
+            info.renderScaleX *= scale;
         }
-        if (Scratch::bitmapHalfQuality && !isSVG && costume.bitmapResolution == 2) {
-            sprite->renderInfo.renderScaleX *= 2;
-        }
-        sprite->renderInfo.renderScaleY = sprite->renderInfo.renderScaleX;
+        if (halfQualityBitmap) info.renderScaleX *= 2.0f;
+        info.renderScaleY = info.renderScaleX;
     }
-    if (sprite->rotation != sprite->renderInfo.oldRotation) {
-        sprite->renderInfo.oldRotation = sprite->rotation;
-        sprite->renderInfo.oldSize = -999999.0f;
-        sprite->renderInfo.oldX = -999999.0f;
-        sprite->renderInfo.oldY = -999999.0f;
+
+    const float rotation = static_cast<float>(sprite->rotation);
+    if (rotation != info.oldRotation || static_cast<int>(sprite->rotationStyle) != info.oldRotationStyle) {
+        info.oldRotation = rotation;
+        info.oldRotationStyle = static_cast<int>(sprite->rotationStyle);
+        info.oldSize = -999999.0f;
+        info.oldX = -999999.0f;
+        info.oldY = -999999.0f;
         if (sprite->rotationStyle == sprite->ALL_AROUND) {
-            sprite->renderInfo.renderRotation = Math::degreesToRadians(sprite->rotation - 90);
+            info.renderRotation = (rotation - 90.0f) * degToRad;
+            Math::sinCos(info.renderRotation, info.rotSin, info.rotCos);
         } else {
-            sprite->renderInfo.renderRotation = 0;
+            info.renderRotation = 0.0f;
+            info.rotSin = 0.0f;
+            info.rotCos = 1.0f;
         }
     }
-    if (sprite->xPosition != sprite->renderInfo.oldX ||
-        sprite->yPosition != sprite->renderInfo.oldY) {
 
-        sprite->renderInfo.oldX = sprite->xPosition;
-        sprite->renderInfo.oldY = sprite->yPosition;
+    const float xPos = static_cast<float>(sprite->xPosition);
+    const float yPos = static_cast<float>(sprite->yPosition);
+    if (xPos != info.oldX || yPos != info.oldY) {
+        info.oldX = xPos;
+        info.oldY = yPos;
 
-        float renderX;
-        float renderY;
-        float spriteX = Scratch::hqpen ? static_cast<float>(sprite->xPosition) : std::round(sprite->xPosition);
-        float spriteY = Scratch::hqpen ? static_cast<float>(sprite->yPosition) : std::round(sprite->yPosition);
+        const bool subpixel = Scratch::hqpen || Interpolation::enabled();
+        float spriteX = subpixel ? xPos : std::round(xPos);
+        float spriteY = subpixel ? yPos : std::round(yPos);
 
-        float rotCenterX = costume.rotationCenterX * 2;
-        float rotCenterY = costume.rotationCenterY * 2;
+        const float rotCenterX = costume.rotationCenterX * 2.0f;
+        const float rotCenterY = costume.rotationCenterY * 2.0f;
 
         const float costumeW = sprite->spriteWidthExact > 0.0f ? sprite->spriteWidthExact : static_cast<float>(sprite->spriteWidth);
         const float costumeH = sprite->spriteHeightExact > 0.0f ? sprite->spriteHeightExact : static_cast<float>(sprite->spriteHeight);
 
-        if (costumeW - rotCenterX != 0.0f ||
-            costumeH - rotCenterY != 0.0f) {
-
+        if (costumeW - rotCenterX != 0.0f || costumeH - rotCenterY != 0.0f) {
             float offsetX = (costumeW - rotCenterX) * 0.5f;
             float offsetY = (costumeH - rotCenterY) * 0.5f;
 
-            if (sprite->rotationStyle == sprite->LEFT_RIGHT && sprite->rotation < 0)
-                offsetX *= -1;
+            if (sprite->rotationStyle == sprite->LEFT_RIGHT && rotation < 0.0f) offsetX = -offsetX;
 
             // Offset based on size
-            float scale = (sprite->size * 0.01f) / costume.bitmapResolution;
-            if (Scratch::bitmapHalfQuality && !isSVG && costume.bitmapResolution == 2) {
-                scale *= 2.0f;
-            }
+            float scale = (size * 0.01f) / costume.bitmapResolution;
+            if (halfQualityBitmap) scale *= 2.0f;
 
-            offsetX *= scale * (sprite->stretchX * 0.01f);
-            offsetY *= scale * (sprite->stretchY * 0.01f);
+            offsetX *= scale * (static_cast<float>(sprite->stretchX) * 0.01f);
+            offsetY *= scale * (static_cast<float>(sprite->stretchY) * 0.01f);
 
-            // Offset based on rotation
-            if (sprite->renderInfo.renderRotation != 0.0f) {
-                float rotCos = cos(sprite->renderInfo.renderRotation);
-                float rotSin = sin(sprite->renderInfo.renderRotation);
-
-                float rotX = offsetX * rotCos - offsetY * rotSin;
-                float rotY = offsetX * rotSin + offsetY * rotCos;
-
+            // Offset based on rotation (cached trig)
+            if (info.renderRotation != 0.0f) {
+                const float rotX = offsetX * info.rotCos - offsetY * info.rotSin;
+                const float rotY = offsetX * info.rotSin + offsetY * info.rotCos;
                 offsetX = rotX;
                 offsetY = rotY;
             }
@@ -604,16 +689,15 @@ void Render::calculateRenderPosition(Sprite *sprite, const bool isSVG) {
             spriteY -= offsetY;
         }
 
+        const float halfW = static_cast<float>(screenWidth) * 0.5f;
+        const float halfH = static_cast<float>(screenHeight) * 0.5f;
         if (renderMode != BOTH_SCREENS && (screenWidth != Scratch::projectWidth || screenHeight != Scratch::projectHeight)) {
-            renderX = (spriteX * renderScale) + (screenWidth * 0.5);
-            renderY = (-spriteY * renderScale) + (screenHeight * 0.5);
+            info.renderX = (spriteX * renderScale) + halfW;
+            info.renderY = (-spriteY * renderScale) + halfH;
         } else {
-            renderX = spriteX + (screenWidth * 0.5);
-            renderY = -spriteY + (screenHeight * 0.5);
+            info.renderX = spriteX + halfW;
+            info.renderY = -spriteY + halfH;
         }
-
-        sprite->renderInfo.renderX = renderX;
-        sprite->renderInfo.renderY = renderY;
     }
 }
 
@@ -623,15 +707,16 @@ void Render::setRenderScale() {
     renderScale = std::min(static_cast<float>(screenWidth) / Scratch::projectWidth,
                            static_cast<float>(screenHeight) / Scratch::projectHeight);
     if (renderMode == BOTH_SCREENS) renderScale = 1.0f;
-    if (renderMode == BOTH_SCREENS || Scratch::hqpen) PixelSnap::setGrid(1.0f, 0.0f, 0.0f);
+    if (renderMode == BOTH_SCREENS || Scratch::hqpen || Interpolation::enabled()) PixelSnap::setGrid(1.0f, 0.0f, 0.0f);
     else PixelSnap::setGrid(renderScale, screenWidth * 0.5f, screenHeight * 0.5f);
     forceUpdateSpritePosition();
 }
 
 void Render::resizeSVGs() {
-    for (auto &sprite : Scratch::sprites) {
-        resizeSVGs(sprite);
-    }
+    if (Scratch::highQualitySvgs)
+        for (auto &sprite : Scratch::sprites) {
+            resizeSVGs(sprite);
+        }
 }
 
 void Render::resizeSVGs(Sprite *sprite) {

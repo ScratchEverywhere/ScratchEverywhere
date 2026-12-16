@@ -21,20 +21,16 @@ void InputDeviceXbox360::getInput() {
     Input::inputKeys.clear();
     Input::mousePointer.isPressed = false;
     Input::mousePointer.isMoving = false;
-    const float elapsed = std::clamp(float(cursorClock_.getTimeMsDouble() / 1000), 0.0f, 0.05f);
-    cursorClock_.start();
     Input::leftJoystick = {0, 0};
     Input::rightJoystick = {0, 0};
     if (textInputActive_) {
         // Open outside UI callbacks so the builder can finish its current update first.
         Input::inputText = openSoftwareKeyboard(textInputHint_.c_str());
         endTextInput();
-        cursorActive_ = false;
         return;
     }
     const WindowXbox360 *window = WindowXbox360::active();
     if (!window || !window->hasConnectedGamepad()) {
-        cursorActive_ = false;
         BlockExecutor::executeKeyHats();
         BlockExecutor::doSpriteClicking();
         return;
@@ -84,33 +80,13 @@ void InputDeviceXbox360::getInput() {
 #ifdef ENABLE_MENU
     projectInput = MenuManager::currentMenu == MenuId::Ingame;
 #endif
-    if (projectInput && (pad.buttons & INPUT_GAMEPAD_LEFT_SHOULDER)) {
-        if (!cursorActive_) {
-            cursorX_ = float(Input::mousePointer.x);
-            cursorY_ = float(Input::mousePointer.y);
-        }
-        cursorActive_ = true;
-        Input::mousePointer.isMoving = true;
-        Input::mousePointer.isPressed = (pad.buttons & INPUT_GAMEPAD_RIGHT_SHOULDER) != 0 || pad.right_trigger > 30;
-        float dx = axis(pad.thumb_lx) * 240.0f;
-        float dy = axis(pad.thumb_ly, 18000) * 240.0f;
-        if (pad.buttons & INPUT_GAMEPAD_DPAD_LEFT) dx -= 180.0f;
-        if (pad.buttons & INPUT_GAMEPAD_DPAD_RIGHT) dx += 180.0f;
-        if (pad.buttons & INPUT_GAMEPAD_DPAD_UP) dy += 180.0f;
-        if (pad.buttons & INPUT_GAMEPAD_DPAD_DOWN) dy -= 180.0f;
-        const float scale = std::max(0.001f, Render::renderScale);
-        cursorX_ = std::clamp(cursorX_ + dx * elapsed, std::ceil(-Render::getWidth() / (2 * scale)), std::floor((Render::getWidth() * 0.5f - 1) / scale));
-        cursorY_ = std::clamp(cursorY_ + dy * elapsed, std::ceil((1 - Render::getHeight() * 0.5f) / scale), std::floor(Render::getHeight() / (2 * scale)));
-        Input::mousePointer.x = int(std::round(cursorX_));
-        Input::mousePointer.y = int(std::round(cursorY_));
-    } else {
-        cursorActive_ = false;
-    }
+    GamepadConfig::updateFromButtons(projectInput);
     // The UI consumes window pixels; Scratch continues to use stage coordinates.
     Input::mousePointer.rawX = int(std::round(Input::mousePointer.x * Render::renderScale + Render::getWidth() * 0.5f));
     Input::mousePointer.rawY = int(std::round(-Input::mousePointer.y * Render::renderScale + Render::getHeight() * 0.5f));
     if (!Input::inputKeys.empty()) Input::inputKeys.push_back("any");
     BlockExecutor::executeKeyHats();
+    GamepadConfig::applyCursor();
     BlockExecutor::doSpriteClicking();
 }
 

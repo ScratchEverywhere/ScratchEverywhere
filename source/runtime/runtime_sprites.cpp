@@ -1,9 +1,12 @@
 #include "blockExecutor.hpp"
+#include <runtime/unzip.hpp>
+#include <unordered_set>
 #ifdef ENABLE_JS_EXTENSIONS
 #include <jsext/manager.hpp>
 #endif
 #include "bytecode_executor.hpp"
 #include "collision.hpp"
+#include "interpolation.hpp"
 #include "runtime.hpp"
 #include <algorithm>
 #include <cmath>
@@ -171,7 +174,8 @@ void Scratch::setStageSize(int width, int height) {
     Render::cleanupPen();
     Render::initPen();
     Render::setRenderScale();
-    for (Sprite *sprite : sprites) sprite->renderInfo.forceUpdate = true;
+    for (Sprite *sprite : sprites)
+        sprite->renderInfo.forceUpdate = true;
     forceRedraw = true;
 }
 
@@ -179,6 +183,13 @@ void Scratch::setFramerate(int fps) {
     fps = std::clamp(fps, 0, 250);
     if (fps == 0) fps = Render::currentRenderer == Renderers::SDL2 ? 255 : 60;
     FPS = fps;
+    Render::updateVsync();
+    Interpolation::refresh();
+}
+
+void Scratch::setInterpolation(bool enabled) {
+    interpolation = enabled;
+    Interpolation::refresh();
 }
 
 void Scratch::setHighQualityPen(bool enabled) {
@@ -187,7 +198,8 @@ void Scratch::setHighQualityPen(bool enabled) {
     Render::cleanupPen();
     Render::initPen();
     Render::setRenderScale();
-    for (Sprite *sprite : sprites) sprite->renderInfo.forceUpdate = true;
+    for (Sprite *sprite : sprites)
+        sprite->renderInfo.forceUpdate = true;
     forceRedraw = true;
 }
 
@@ -196,13 +208,16 @@ void Scratch::setSize(Sprite *sprite, double requestedPercent) {
 
     if (!Scratch::fencing) {
         sprite->size = requestedPercent;
-        Render::resizeSVGs(sprite);
+        if (Scratch::highQualitySvgs)
+            Render::resizeSVGs(sprite);
         return;
     }
 
+    if (sprite->spriteWidthExact <= 0 || sprite->spriteHeightExact <= 0) loadCurrentCostumeImage(sprite);
+
     double minScale;
     double maxScale;
-    if (sprite->spriteWidth < 1 || sprite->spriteHeight < 1) {
+    if (sprite->currentCostumeImage == nullptr || sprite->costumes.empty()) {
         minScale = 0.01;
         maxScale = 18.0;
     } else {
@@ -222,7 +237,8 @@ void Scratch::setSize(Sprite *sprite, double requestedPercent) {
     }
 
     sprite->size = std::clamp(requestedPercent / 100.0, minScale, maxScale) * 100.0;
-    Render::resizeSVGs(sprite);
+    if (Scratch::highQualitySvgs)
+        Render::resizeSVGs(sprite);
     if (sprite->visible) Scratch::forceRedraw = true;
 }
 
@@ -272,6 +288,7 @@ Sprite *Scratch::createClone(Sprite *original) {
     spriteToClone->broadcasts = original->broadcasts;
     spriteToClone->renderInfo.forceUpdate = true;
     spriteToClone->hats = original->hats;
+    spriteToClone->currentCostumeImage = original->currentCostumeImage;
 
     Sprite *trueOriginal = original->isClone ? original->cloneOriginal : original;
     spriteToClone->cloneOriginal = trueOriginal;
@@ -345,4 +362,155 @@ void Scratch::sortSprites() {
     unsigned int currentLayer = sprites.size() - 1;
     for (auto *sprite : sprites)
         sprite->layer = currentLayer--;
+}
+
+namespace {
+template <class V>
+size_t vectorBytes(const V &v) {
+    return v.capacity() * sizeof(typename V::value_type);
+}
+
+size_t heapBytes(const std::string &s) {
+    const char *object = reinterpret_cast<const char *>(&s);
+    const bool inline_ = s.data() >= object && s.data() < object + sizeof(s);
+    return inline_ ? 0 : s.capacity() + 1;
+}
+
+size_t stringsBytes(const std::vector<std::string> &v) {
+    size_t bytes = vectorBytes(v);
+    for (const auto &s : v)
+        bytes += heapBytes(s);
+    return bytes;
+}
+
+template <class M>
+size_t hashMapBytes(const M &m) {
+    return m.bucket_count() * sizeof(void *) + m.size() * (sizeof(typename M::value_type) + 2 * sizeof(void *));
+}
+
+size_t chunkBytes(const BytecodeChunk &c) {
+    size_t bytes = vectorBytes(c.instructions) + vectorBytes(c.numberConstants) + stringsBytes(c.stringConstants) + c.boolConstants.capacity() / 8 + vectorBytes(c.colorConstants) + vectorBytes(c.constants) + stringsBytes(c.strings);
+    bytes += vectorBytes(c.opcodeSlots) + vectorBytes(c.variableSlots) + vectorBytes(c.listSlots);
+    bytes += vectorBytes(c.paramKinds) + vectorBytes(c.paramNames) + vectorBytes(c.paramKindsStart) + vectorBytes(c.paramKindsCount);
+    bytes += vectorBytes(c.procedures) + vectorBytes(c.scripts) + vectorBytes(c.escapeBlockOrdinals);
+    bytes += vectorBytes(c.callSitePcs) + vectorBytes(c.callSiteDepths);
+    bytes += vectorBytes(c.escapeWriteStart) + vectorBytes(c.escapeWriteCount) + vectorBytes(c.escapeWrittenVariables);
+    return bytes;
+}
+
+template <typename T>
+size_t sharedBytes(const SharedVector<T> &v, std::unordered_set<const void *> &seen) {
+    return seen.insert(v.storage()).second ? v.capacity() * sizeof(T) : 0;
+}
+
+template <typename T>
+size_t sharedBytes(const SharedVector<T> &v) {
+    return v.capacity() * sizeof(T);
+}
+
+size_t linkBytes(const BytecodeLinkTable &l, std::unordered_set<const void *> &seenShared) {
+    return sharedBytes(l.opcodes, seenShared) + sharedBytes(l.positional, seenShared) + sharedBytes(l.escapeBlocks, seenShared) + sharedBytes(l.scriptBlocks, seenShared) + vectorBytes(l.variables) + vectorBytes(l.lists);
+}
+
+size_t blockBytes(Block *root, std::unordered_set<const Block *> &seen) {
+    size_t bytes = 0;
+    std::vector<Block *> pending{root};
+    while (!pending.empty()) {
+        Block *block = pending.back();
+        pending.pop_back();
+        for (; block && seen.insert(block).second; block = block->nextBlock) {
+            bytes += sizeof(Block) + heapBytes(block->opcode);
+            if (block->hasProcedure()) {
+                const BlockProcedureData &procedure = block->procedure();
+                bytes += sizeof(BlockProcedureData) + heapBytes(procedure.bytecodeCallOpcode);
+                bytes += stringsBytes(procedure.argumentIDs) + stringsBytes(procedure.argumentNames) + vectorBytes(procedure.argumentDefaults);
+            }
+            bytes += vectorBytes(block->inputs) + vectorBytes(block->fields);
+            for (const auto &[name, input] : block->inputs) {
+                bytes += heapBytes(name) + heapBytes(input.variableId);
+                if (input.block) pending.push_back(input.block);
+            }
+            for (const auto &[name, field] : block->fields)
+                bytes += heapBytes(name) + heapBytes(field.value) + heapBytes(field.id);
+            if (block->MyBlockDefinitionID) pending.push_back(block->MyBlockDefinitionID);
+            bytes += block->inputMap.storageBytes() + block->fieldMap.storageBytes();
+            for (auto it = block->inputMap.begin(); it != block->inputMap.end(); ++it)
+                bytes += heapBytes(it->first);
+            for (auto it = block->fieldMap.begin(); it != block->fieldMap.end(); ++it)
+                bytes += heapBytes(it->first);
+        }
+    }
+    return bytes;
+}
+} // namespace
+
+size_t Scratch::projectMemoryBytes() {
+    size_t bytes = vectorBytes(sprites);
+    std::unordered_set<const Block *> seenBlocks;
+    std::unordered_set<const void *> seenShared;
+    std::unordered_set<const CollisionMask *> masks;
+    for (const Sprite *sprite : sprites) {
+        bytes += sizeof(Sprite) + heapBytes(sprite->name);
+        bytes += vectorBytes(sprite->collisionPoints);
+
+        bytes += vectorBytes(sprite->costumes);
+        for (const Costume &costume : sprite->costumes) {
+            bytes += heapBytes(costume.id) + heapBytes(costume.name) + heapBytes(costume.fullName) + heapBytes(costume.dataFormat);
+            const CollisionMask *mask = costume.collisionMask.get();
+            if (mask && masks.insert(mask).second) bytes += sizeof(CollisionMask) + mask->alphaPixels.capacity();
+        }
+        if (seenShared.insert(sprite->sounds.storage()).second) {
+            bytes += sharedBytes(sprite->sounds);
+            for (const Sound &sound : sprite->sounds)
+                bytes += heapBytes(sound.id) + heapBytes(sound.name) + heapBytes(sound.dataFormat) + heapBytes(sound.fullName);
+        }
+        const bool countNameIndex = seenShared.insert(sprite->costumeNameIndex.storage()).second;
+        const bool countBroadcasts = seenShared.insert(sprite->broadcasts.storage()).second;
+        const bool countHats = seenShared.insert(sprite->hats.storage()).second;
+        if (countNameIndex) bytes += hashMapBytes(sprite->costumeNameIndex.get());
+        if (countBroadcasts) bytes += hashMapBytes(sprite->broadcasts.get());
+        if (countHats) bytes += hashMapBytes(sprite->hats.get());
+
+        bytes += hashMapBytes(sprite->variables) + hashMapBytes(sprite->lists) + hashMapBytes(sprite->variablesByName) + hashMapBytes(sprite->customHatBlock);
+        for (const auto &[key, variable] : sprite->variables) {
+            bytes += heapBytes(key) + heapBytes(variable.id) + heapBytes(variable.name);
+            if (const auto *text = std::get_if<std::shared_ptr<const std::string>>(&variable.value)) {
+                if (*text) bytes += sizeof(std::string) + heapBytes(**text);
+            }
+        }
+        for (const auto &[key, list] : sprite->lists) {
+            bytes += heapBytes(key) + heapBytes(list.id) + heapBytes(list.name) + vectorBytes(list.items);
+        }
+        for (const auto &[key, variable] : sprite->variablesByName)
+            bytes += heapBytes(key);
+        if (countNameIndex) {
+            for (const auto &[key, index] : sprite->costumeNameIndex)
+                bytes += heapBytes(key);
+        }
+        if (countBroadcasts) {
+            for (const auto &[key, broadcast] : sprite->broadcasts)
+                bytes += heapBytes(key) + heapBytes(broadcast.id) + heapBytes(broadcast.name);
+        }
+        if (countHats) {
+            for (const auto &[key, hats] : sprite->hats)
+                bytes += heapBytes(key) + vectorBytes(hats);
+        }
+        for (const auto &[key, hat] : sprite->customHatBlock)
+            bytes += heapBytes(key);
+
+        if (countHats) {
+            for (const auto &[opcode, hats] : sprite->hats) {
+                for (Block *hat : hats)
+                    bytes += blockBytes(hat, seenBlocks);
+            }
+        }
+        for (const auto &[code, hat] : sprite->customHatBlock)
+            bytes += blockBytes(hat, seenBlocks);
+
+        if (sprite->bytecode) bytes += chunkBytes(*sprite->bytecode);
+        if (sprite->bytecodeLink) bytes += linkBytes(*sprite->bytecodeLink, seenShared);
+    }
+    bytes += StringPool::memoryBytes();
+    bytes += Unzip::zipBuffer.capacity();
+    return bytes;
 }

@@ -32,6 +32,10 @@ elseif(NOT LIBRETRO)
 		target_link_libraries(renderer_interface INTERFACE opengl32)
 	endif()
 
+	if(APPLE AND NOT IOS)
+		list(APPEND SE_WINDOWING_VALID_OPTIONS "cocoa")
+	endif()
+
 	if(NOT DEFINED SE_AUDIO_ENGINE_DEFAULT)
 		set(SE_AUDIO_ENGINE_DEFAULT "sdl2")
 	endif()

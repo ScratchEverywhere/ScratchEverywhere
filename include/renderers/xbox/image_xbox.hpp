@@ -85,6 +85,7 @@ class SE_EXPORT Image_Xbox : public Image {
     bool releaseGpuResource() override;
     bool restoreGpuResource() override;
     bool compressAndReleaseCpuPixels() override;
+    size_t gpuBytes() const override { return texture ? static_cast<size_t>(texture->allocationSize) : 0; }
 
     std::string cachedAssetPath;
 

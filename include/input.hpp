@@ -2,16 +2,18 @@
 #include <algorithm>
 #include <array>
 #include <fstream>
+#include <functional>
 #include <map>
-#include <nlohmann/json.hpp>
 #include <os.hpp>
 #include <runtime.hpp>
 #include <se_export.hpp>
+#include <se_json.hpp>
 #include <string>
 #include <unordered_set>
 #include <vector>
 
 #include <input_strings.hpp>
+#include <text_events.hpp>
 
 struct SE_EXPORT InputTouch {
     int x = 0;
@@ -46,9 +48,16 @@ class SE_EXPORT InputDevice {
 
     virtual void getInput() = 0;
 
+    /**
+     * Whether getInput() can be called any number of times between logic steps (see Input::sample()).
+     * Backends whose getInput() consumes edge-triggered state must leave this off.
+     */
+    virtual bool supportsSampling() const { return false; }
+
     virtual std::string openSoftwareKeyboard(const char *hintText);
 
     virtual void setClipboardText(const std::string &text) {};
+    virtual bool getClipboardText(std::string &out) { return false; }
 
     virtual void startTextInput(const std::string &hintText = "", bool numberKeyboard = false);
     virtual bool isTextInputActive();
@@ -77,6 +86,11 @@ class SE_EXPORT Input {
     static Mouse mousePointer;
     static Sprite *draggingSprite;
 
+    static int controllerDeadzonePercent();
+    static void reloadControllerDeadzone();
+    static int deadzoneX();
+    static int deadzoneY();
+
     static int mouseScrollDelta;
     static float mouseScrollPrecise;
 
@@ -85,12 +99,17 @@ class SE_EXPORT Input {
 
     static std::vector<std::string> inputButtons;
     static std::vector<std::string> inputKeys;
+    static void applyShiftedKeys();
     static std::map<std::string, std::string> inputControls;
     static std::vector<std::string> inputBuffer;
     static std::unordered_map<std::string, int> keyHeldDuration;
     static std::unordered_set<Block *> codePressedBlockOpcodes;
 
     static std::string inputText;
+    static bool textAccepted;
+
+    static void requestText(const std::string &hintText, std::function<void(const std::string &)> done, const std::string &initialText = "");
+    static void pollText();
 
     static InputDevice *getGlobalInputDevice();
     static void setGlobalInputDevice(InputDevice *device);
@@ -131,9 +150,34 @@ class SE_EXPORT Input {
 
     static void getInput();
 
+    static bool sampling;
+
+    /**
+     * Polls the device between two logic steps so that a press shorter than the step interval is not missed.
+     */
+    static void sample();
+
+    /** Remembers the keys currently down, while sampling. */
+    static void latchKeys();
+    /** Adds the remembered keys to the polled ones, then forgets them. */
+    static void applyLatchedKeys();
+    /** Remembers the mouse button currently down, while sampling. */
+    static void latchMouse();
+    /** Presses the mouse where a remembered tap happened if it is not down now, then forgets it. */
+    static void applyLatchedMouse();
+    /** Forgets everything remembered. */
+    static void clearLatched();
+
     static std::string openSoftwareKeyboard(const char *hintText);
 
     static void setClipboardText(const std::string &text);
+    static std::string getClipboardText();
+
+    static std::vector<TextEvent> textEvents;
+    static bool textEventsNative;
+    static bool textEditorActive;
+    static bool sendTypedText(const std::string &text);
+    static bool sendTextKey(TextKey key, uint8_t mods);
 
     static void startTextInput(const std::string &hintText = "", bool numberKeyboard = false);
     static bool isTextInputActive();

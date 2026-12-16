@@ -14,6 +14,7 @@
 #include <iostream>
 #include <log.hpp>
 #include <math.hpp>
+#include <optional>
 #include <os.hpp>
 #include <renderer.hpp>
 #include <renderers/opengl/renderer_gl.hpp>
@@ -62,11 +63,64 @@ static void appendUtf8(std::string &out, unsigned int cp) {
 
 static void char_callback(GLFWwindow *, unsigned int codepoint) {
     if (!Input::isTextInputActive() || codepoint < 32 || codepoint == 127) return;
-    appendUtf8(Input::inputText, codepoint);
+    std::string typed;
+    appendUtf8(typed, codepoint);
+    if (!Input::sendTypedText(typed)) Input::inputText += typed;
+}
+
+static std::optional<TextKey> textKeyFromGLFW(int key) {
+    switch (key) {
+    case GLFW_KEY_LEFT:
+        return TextKey::Left;
+    case GLFW_KEY_RIGHT:
+        return TextKey::Right;
+    case GLFW_KEY_UP:
+        return TextKey::Up;
+    case GLFW_KEY_DOWN:
+        return TextKey::Down;
+    case GLFW_KEY_HOME:
+        return TextKey::Home;
+    case GLFW_KEY_END:
+        return TextKey::End;
+    case GLFW_KEY_BACKSPACE:
+        return TextKey::Backspace;
+    case GLFW_KEY_DELETE:
+        return TextKey::Delete;
+    case GLFW_KEY_ENTER:
+    case GLFW_KEY_KP_ENTER:
+        return TextKey::Enter;
+    case GLFW_KEY_ESCAPE:
+        return TextKey::Escape;
+    case GLFW_KEY_TAB:
+        return TextKey::Tab;
+    case GLFW_KEY_A:
+        return TextKey::A;
+    case GLFW_KEY_C:
+        return TextKey::C;
+    case GLFW_KEY_V:
+        return TextKey::V;
+    case GLFW_KEY_X:
+        return TextKey::X;
+    default:
+        return std::nullopt;
+    }
 }
 
 static void key_callback(GLFWwindow *window, int key, int, int action, int mods) {
     if (action == GLFW_RELEASE || !Input::isTextInputActive()) return;
+    if (Input::textEditorActive) {
+        if (const std::optional<TextKey> textKey = textKeyFromGLFW(key)) {
+#ifdef __APPLE__
+            const bool shortcut = (mods & GLFW_MOD_SUPER) != 0;
+            const bool word = (mods & GLFW_MOD_ALT) != 0;
+#else
+            const bool shortcut = (mods & GLFW_MOD_CONTROL) != 0;
+            const bool word = shortcut;
+#endif
+            Input::sendTextKey(*textKey, ((mods & GLFW_MOD_SHIFT) ? TextMod::Shift : 0) | (shortcut ? TextMod::Shortcut : 0) | (word ? TextMod::Word : 0));
+        }
+        return;
+    }
     switch (key) {
     case GLFW_KEY_ENTER:
     case GLFW_KEY_KP_ENTER:
@@ -95,6 +149,7 @@ static void key_callback(GLFWwindow *window, int key, int, int action, int mods)
 
 WindowGLFW::WindowGLFW(int w, int h, const std::string &title) {
     Input::setGlobalInputDevice(new InputDevice_GLFW);
+    Input::textEventsNative = true;
     if (!glfwInit()) {
         error = "Failed to initialize GLFW";
         return;
@@ -124,6 +179,7 @@ WindowGLFW::WindowGLFW(int w, int h, const std::string &title) {
     }
 
     glfwMakeContextCurrent(window);
+    glfwSwapInterval(vsync ? 1 : 0);
     glfwSetFramebufferSizeCallback(window, framebuffer_size_callback);
     glfwSetScrollCallback(window, scroll_callback);
     glfwSetCharCallback(window, char_callback);
@@ -176,10 +232,56 @@ int WindowGLFW::getHeight() const {
     return height;
 }
 
+int WindowGLFW::getScreenWidth() const {
+    GLFWmonitor *monitor = window ? glfwGetWindowMonitor(window) : nullptr;
+    if (!monitor) monitor = glfwGetPrimaryMonitor();
+    if (const GLFWvidmode *mode = monitor ? glfwGetVideoMode(monitor) : nullptr)
+        if (mode->width > 0) return mode->width;
+    return getWidth();
+}
+
+int WindowGLFW::getScreenHeight() const {
+    GLFWmonitor *monitor = window ? glfwGetWindowMonitor(window) : nullptr;
+    if (!monitor) monitor = glfwGetPrimaryMonitor();
+    if (const GLFWvidmode *mode = monitor ? glfwGetVideoMode(monitor) : nullptr)
+        if (mode->height > 0) return mode->height;
+    return getHeight();
+}
+
+void WindowGLFW::setTitle(const std::string &title) {
+    if (window) glfwSetWindowTitle(window, title.c_str());
+}
+
 float WindowGLFW::getPixelDensity() const {
     return 1.0f;
 }
 
+float WindowGLFW::getRefreshRate() const {
+    GLFWmonitor *monitor = glfwGetWindowMonitor(window);
+    if (!monitor) monitor = glfwGetPrimaryMonitor();
+    const GLFWvidmode *mode = monitor ? glfwGetVideoMode(monitor) : nullptr;
+    return mode ? static_cast<float>(mode->refreshRate) : 0.0f;
+}
+
 void *WindowGLFW::getHandle() {
     return window;
+}
+
+void WindowGLFW::setVsync(bool enable) {
+    if (!window) return;
+    glfwMakeContextCurrent(window);
+    glfwSwapInterval(enable ? 1 : 0);
+    vsync = enable;
+}
+
+bool WindowGLFW::getVsync() const {
+    return vsync;
+}
+
+bool WindowGLFW::canOpenURL() const {
+    return genericCanOpenURL();
+}
+
+bool WindowGLFW::openURL(const std::string &url) {
+    return genericOpenURL(url);
 }

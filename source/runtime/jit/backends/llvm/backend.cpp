@@ -507,10 +507,6 @@ class Translator {
         llvm::BasicBlock *entry = llvm::BasicBlock::Create(module_.getContext(), "entry", function_);
         ir_.SetInsertPoint(entry);
         context_ = function_->getArg(0);
-        if (std::getenv("SE_JIT_LLVM_NOALIAS") != nullptr) {
-            function_->addParamAttr(0, llvm::Attribute::NoAlias);
-            function_->addParamAttr(0, llvm::Attribute::NonNull);
-        }
         for (int index = 0; index < 13; index++) {
             if (index == 6) continue;
             gpr_[index] = ir_.CreateAlloca(i64_);
@@ -649,6 +645,9 @@ class Translator {
         case ABS_F64:
             writeFloat(i.dst, i.dstw, ir_.CreateUnaryIntrinsic(llvm::Intrinsic::fabs, readFloat(i.src1, i.src1w)));
             break;
+        case SQRT_F64:
+            writeFloat(i.dst, i.dstw, ir_.CreateUnaryIntrinsic(llvm::Intrinsic::sqrt, readFloat(i.src1, i.src1w)));
+            break;
         case CMP_F64:
             floatLeft_ = readFloat(i.dst, i.dstw);
             floatRight_ = readFloat(i.src1, i.src1w);
@@ -707,10 +706,7 @@ class Translator {
 void *llvmGenerate(Builder &b) {
     Engine *e = engine();
     if (e == nullptr) return nullptr;
-    static const size_t maxInstructions = [] {
-        const char *value = std::getenv("SE_JIT_LLVM_MAX");
-        return value != nullptr ? static_cast<size_t>(std::atol(value)) : static_cast<size_t>(15000);
-    }();
+    constexpr size_t maxInstructions = 15000;
     if (b.code.size() > maxInstructions) {
         if (std::getenv("SE_JIT_LLVM_LOG") != nullptr) std::fprintf(stderr, "[jit llvm] %zu LIR instructions exceed the limit of %zu\n", b.code.size(), maxInstructions);
         return nullptr;
@@ -739,9 +735,7 @@ void *llvmGenerate(Builder &b) {
     }
     if (const char *dump = std::getenv("SE_JIT_LLVM_IR"); dump != nullptr) module->print(llvm::errs(), nullptr);
 
-    int level = 2;
-    if (const char *value = std::getenv("SE_JIT_LLVM_OPT"); value != nullptr) level = std::atoi(value);
-    if (level > 0) {
+    {
         llvm::PassBuilder passes(e->machine.get());
         llvm::LoopAnalysisManager loops;
         llvm::FunctionAnalysisManager functions;
@@ -752,8 +746,7 @@ void *llvmGenerate(Builder &b) {
         passes.registerFunctionAnalyses(functions);
         passes.registerLoopAnalyses(loops);
         passes.crossRegisterProxies(loops, functions, components, modules);
-        llvm::OptimizationLevel optimization = level == 1 ? llvm::OptimizationLevel::O1 : level == 3 ? llvm::OptimizationLevel::O3
-                                                                                                     : llvm::OptimizationLevel::O2;
+        llvm::OptimizationLevel optimization = llvm::OptimizationLevel::O2;
         llvm::ModulePassManager pipeline = passes.buildPerModuleDefaultPipeline(optimization);
         const auto started = std::chrono::steady_clock::now();
         pipeline.run(*module, modules);

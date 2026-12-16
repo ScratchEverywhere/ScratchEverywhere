@@ -8,6 +8,7 @@
 #include <nxdk/net.h>
 #include <os.hpp>
 #include <stdio.h>
+#include <string.h>
 #include <windows.h>
 #include <xboxkrnl/xboxkrnl.h>
 
@@ -204,4 +205,17 @@ extern "C" FILE *xbox_fopen(const char *filename, const char *mode) {
         if (fixed_filename[i] == '/') fixed_filename[i] = '\\';
     }
     return fopen(fixed_filename, mode);
+}
+
+bool OS::getMemoryStats(MemoryStats &out) {
+    MM_STATISTICS stats;
+    memset(&stats, 0, sizeof(stats));
+    stats.Length = sizeof(stats);
+    if (!NT_SUCCESS(MmQueryStatistics(&stats)) || stats.TotalPhysicalPages == 0) return false;
+    constexpr size_t pageSize = 4096;
+    MemoryStats s;
+    s.totalBytes = static_cast<size_t>(stats.TotalPhysicalPages) * pageSize;
+    s.availableBytes = static_cast<size_t>(stats.AvailablePages) * pageSize;
+    out = s;
+    return true;
 }

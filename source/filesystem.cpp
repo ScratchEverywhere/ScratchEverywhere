@@ -1,5 +1,10 @@
+#include <algorithm>
 #include <filesystem.hpp>
 #include <os.hpp>
+#ifdef __PLAYDATE__
+#include <log.hpp>
+#include <playdate.hpp>
+#endif
 
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -108,8 +113,22 @@ void FileSystem::renameFile(const std::string &originalPath, const std::string &
     for (char &c : normNew)
         if (c == '/') c = '\\';
     MoveFileA(normOrig.c_str(), normNew.c_str());
+#elif defined(__PLAYDATE__)
+    if (se_pd->file->rename(originalPath.c_str(), newPath.c_str()) != 0)
+        Log::logError("Could not rename '" + originalPath + "' to '" + newPath + "': " + (se_pd->file->geterr() ? se_pd->file->geterr() : "?"));
 #else
     rename(originalPath.c_str(), newPath.c_str());
+#endif
+}
+
+void FileSystem::removeFile(const std::string &path) {
+#if defined(__XBOX__)
+    std::string norm = path;
+    for (char &c : norm)
+        if (c == '/') c = '\\';
+    DeleteFileA(norm.c_str());
+#else
+    std::remove(path.c_str());
 #endif
 }
 
@@ -268,6 +287,24 @@ std::string FileSystem::parentPath(const std::string &path) {
     return "";
 }
 
+bool FileSystem::isDirectory(const std::string &path) {
+#if defined(__XBOX__)
+    std::string norm = path;
+    for (char &c : norm)
+        if (c == '/') c = '\\';
+    while (norm.size() > 3 && norm.back() == '\\')
+        norm.pop_back();
+    DWORD attrs = GetFileAttributesA(norm.c_str());
+    return attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY);
+#else
+    std::string p = path;
+    while (p.size() > 1 && (p.back() == '/' || p.back() == '\\'))
+        p.pop_back();
+    struct stat st;
+    return stat(p.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+#endif
+}
+
 nonstd::expected<std::vector<std::string>, std::string> FileSystem::listDirectory(const std::string &path) {
     std::vector<std::string> files;
 
@@ -371,18 +408,11 @@ nonstd::expected<std::vector<std::string>, std::string> FileSystem::listDirector
 }
 
 long FileSystem::getFileSize(const std::string &path) {
-    long size;
-    FILE *fp = fopen(path.c_str(), "r");
-    if (!fp) return 0;
-    long current_pos = ftell(fp);
-    fseek(fp, 0L, SEEK_END);
-    size = ftell(fp);
-    fseek(fp, current_pos, SEEK_SET);
-    fclose(fp);
-    return size;
+    struct stat st;
+    return stat(path.c_str(), &st) == 0 ? static_cast<long>(st.st_size) : 0;
 }
 
-long FileSystem::getDirectorySize(const std::string &path) {
+long FileSystem::getDirectorySize(const std::string &path, bool *cancel) {
 #if defined(__XBOX__)
     std::string norm = path;
     for (char &c : norm) {
@@ -483,6 +513,7 @@ long FileSystem::getDirectorySize(const std::string &path) {
     long totalSize = 0;
     struct dirent *entry;
     while ((entry = readdir(dir)) != nullptr) {
+        if (cancel != nullptr && *cancel) break;
         if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) {
             continue;
         }

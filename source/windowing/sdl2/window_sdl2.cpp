@@ -21,6 +21,7 @@
 #include <renderers/sdl2/renderer_sdl2.hpp>
 #endif
 #include <algorithm>
+#include <optional>
 #include <utf8.hpp>
 #ifdef __UBUNTUTOUCH__
 #include <platforms/ut/swkbd_ut.hpp>
@@ -39,6 +40,9 @@ SDL_Point touchPosition;
 
 WindowSDL2::WindowSDL2(int width, int height, const std::string &title) {
     Input::setGlobalInputDevice(new InputDevice_SDL2);
+#ifndef SDL2_NO_TEXT_INPUT
+    Input::textEventsNative = true;
+#endif
 #if defined(VITA)
     SDL_setenv("VITA_DISABLE_TOUCH_BACK", "1", 1);
 #elif defined(__UT1604__)
@@ -116,8 +120,6 @@ WindowSDL2::WindowSDL2(int width, int height, const std::string &title) {
             return;
         }
 
-        SDL_GL_SetSwapInterval(1); // VSync
-
 #if defined(RENDERER_OPENGL_CORE) && !defined(__EMSCRIPTEN__) && !defined(__PS4__)
 #ifdef __SWITCH__
         if (!gladLoadGL()) {
@@ -169,6 +171,46 @@ WindowSDL2::WindowSDL2(int width, int height, const std::string &title) {
     SDL_VERSION(&ver);
     Log::log("SDL v" + std::to_string(ver.major) + "." + std::to_string(ver.minor) + "." + std::to_string(ver.patch));
 }
+
+#ifndef SDL2_NO_TEXT_INPUT
+static std::optional<TextKey> textKeyFromSDL(SDL_Scancode scancode) {
+    switch (scancode) {
+    case SDL_SCANCODE_LEFT:
+        return TextKey::Left;
+    case SDL_SCANCODE_RIGHT:
+        return TextKey::Right;
+    case SDL_SCANCODE_UP:
+        return TextKey::Up;
+    case SDL_SCANCODE_DOWN:
+        return TextKey::Down;
+    case SDL_SCANCODE_HOME:
+        return TextKey::Home;
+    case SDL_SCANCODE_END:
+        return TextKey::End;
+    case SDL_SCANCODE_BACKSPACE:
+        return TextKey::Backspace;
+    case SDL_SCANCODE_DELETE:
+        return TextKey::Delete;
+    case SDL_SCANCODE_RETURN:
+    case SDL_SCANCODE_KP_ENTER:
+        return TextKey::Enter;
+    case SDL_SCANCODE_ESCAPE:
+        return TextKey::Escape;
+    case SDL_SCANCODE_TAB:
+        return TextKey::Tab;
+    case SDL_SCANCODE_A:
+        return TextKey::A;
+    case SDL_SCANCODE_C:
+        return TextKey::C;
+    case SDL_SCANCODE_V:
+        return TextKey::V;
+    case SDL_SCANCODE_X:
+        return TextKey::X;
+    default:
+        return std::nullopt;
+    }
+}
+#endif
 
 void WindowSDL2::cleanup() {
 #ifdef PLATFORM_HAS_CONTROLLER
@@ -276,10 +318,23 @@ void WindowSDL2::pollEvents() {
 #endif
 #ifndef SDL2_NO_TEXT_INPUT
         case SDL_TEXTINPUT:
-            Input::inputText += event.text.text;
+            if (!Input::sendTypedText(event.text.text)) Input::inputText += event.text.text;
             break;
         case SDL_KEYDOWN:
             if (!Input::isTextInputActive()) break;
+            if (Input::textEditorActive) {
+                if (const std::optional<TextKey> key = textKeyFromSDL(event.key.keysym.scancode)) {
+#ifdef __APPLE__
+                    const bool shortcut = (event.key.keysym.mod & KMOD_GUI) != 0;
+                    const bool word = (event.key.keysym.mod & KMOD_ALT) != 0;
+#else
+                    const bool shortcut = (event.key.keysym.mod & KMOD_CTRL) != 0;
+                    const bool word = shortcut;
+#endif
+                    Input::sendTextKey(*key, ((event.key.keysym.mod & KMOD_SHIFT) ? TextMod::Shift : 0) | (shortcut ? TextMod::Shortcut : 0) | (word ? TextMod::Word : 0));
+                }
+                break;
+            }
             switch (event.key.keysym.scancode) {
             case SDL_SCANCODE_RETURN:
             case SDL_SCANCODE_KP_ENTER:
@@ -380,10 +435,68 @@ int WindowSDL2::getHeight() const {
     return height;
 }
 
+int WindowSDL2::getScreenWidth() const {
+    if (window) {
+        SDL_DisplayMode mode;
+        const int display = SDL_GetWindowDisplayIndex(window);
+        if (display >= 0 && SDL_GetDesktopDisplayMode(display, &mode) == 0 && mode.w > 0) return mode.w;
+    }
+    return getWidth();
+}
+
+int WindowSDL2::getScreenHeight() const {
+    if (window) {
+        SDL_DisplayMode mode;
+        const int display = SDL_GetWindowDisplayIndex(window);
+        if (display >= 0 && SDL_GetDesktopDisplayMode(display, &mode) == 0 && mode.h > 0) return mode.h;
+    }
+    return getHeight();
+}
+
+void WindowSDL2::setTitle(const std::string &title) {
+    if (window) SDL_SetWindowTitle(window, title.c_str());
+}
+
 float WindowSDL2::getPixelDensity() const {
     return pixelDensity;
 }
 
+float WindowSDL2::getRefreshRate() const {
+    SDL_DisplayMode mode;
+    const int display = SDL_GetWindowDisplayIndex(window);
+    if (display < 0 || SDL_GetCurrentDisplayMode(display, &mode) != 0) return 0.0f;
+    return static_cast<float>(mode.refresh_rate);
+}
+
 void *WindowSDL2::getHandle() {
     return window;
+}
+
+void WindowSDL2::setVsync(bool enable) {
+    if (Render::currentRenderer == Renderers::OpenGL || Render::currentRenderer == Renderers::OpenGLCore) {
+        if (SDL_GL_SetSwapInterval(enable) < 0) {
+            Log::logError("[SDL2] Failed to set GL swap interval: " + std::string(SDL_GetError()));
+        } else this->vsync = enable;
+    } else {
+#ifdef RENDERER_SDL2
+#if SDL_VERSION_ATLEAST(2, 0, 18)
+        SDL_Renderer *renderer = reinterpret_cast<Renderer_SDL2 *>(Render::getGlobalRenderer())->Sdlrenderer;
+        if (!SDL_RenderSetVSync(renderer, enable)) {
+            Log::logError("[SDL2] Failed to set VSync: " + std::string(SDL_GetError()));
+        } else this->vsync = enable;
+#endif
+#endif
+    }
+}
+
+bool WindowSDL2::getVsync() const {
+    return this->vsync;
+}
+
+bool WindowSDL2::canOpenURL() const {
+    return true;
+}
+
+bool WindowSDL2::openURL(const std::string &url) {
+    return !url.empty() && SDL_OpenURL(url.c_str()) == 0;
 }

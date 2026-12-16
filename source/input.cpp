@@ -1,11 +1,17 @@
 #include "input.hpp"
+#include "gamepad_config.hpp"
 #include "menuManager.hpp"
 #include <algorithm>
 #include <cstdlib>
+#include <iterator>
 #include <keyboard.hpp>
 #include <log.hpp>
 #include <renderer.hpp>
+#include <replay.hpp>
+#include <settings.hpp>
+#include <string>
 #include <textInputMenu.hpp>
+#include <timer.hpp>
 
 InputDevice *globalInputDevice = nullptr;
 
@@ -20,10 +26,43 @@ std::unordered_map<std::string, int> Input::keyHeldDuration;
 std::unordered_set<Block *> Input::codePressedBlockOpcodes;
 Input::Mouse Input::mousePointer;
 Sprite *Input::draggingSprite = nullptr;
+
+static int controllerDeadzone = -1;
+
+void Input::reloadControllerDeadzone() {
+    int percent = 30;
+    const auto j = SettingsManager::getConfigSettings();
+    if (j.contains("ControllerDeadzone") && j["ControllerDeadzone"].is_string()) {
+        const std::string text = j["ControllerDeadzone"].get<std::string>();
+        char *end = nullptr;
+        const long v = std::strtol(text.c_str(), &end, 10);
+        if (end != text.c_str()) percent = static_cast<int>(std::clamp(v, 0L, 90L));
+    }
+    controllerDeadzone = percent;
+}
+
+int Input::controllerDeadzonePercent() {
+    if (controllerDeadzone < 0) reloadControllerDeadzone();
+    return controllerDeadzone;
+}
+
+int Input::deadzoneX() {
+    return controllerDeadzonePercent() * 32767 / 100;
+}
+
+int Input::deadzoneY() {
+    return std::min(32000, deadzoneX() * 9 / 5);
+}
 int Input::mouseScrollDelta = 0;
 float Input::mouseScrollPrecise = 0.0f;
 
 std::string Input::inputText = "";
+bool Input::textAccepted = true;
+static std::function<void(const std::string &)> pendingText;
+std::vector<TextEvent> Input::textEvents;
+bool Input::textEventsNative = false;
+bool Input::textEditorActive = false;
+static std::string appClipboard;
 
 int Input::inputViewportX = 0;
 int Input::inputViewportY = 0;
@@ -115,8 +154,127 @@ bool Input::hasConnectedGamepad() {
 #endif
 }
 
+void Input::applyShiftedKeys() {
+    static constexpr std::pair<char, char> shifted[] = {
+        {'1', '!'}, {'2', '@'}, {'3', '#'}, {'4', '$'}, {'5', '%'}, {'6', '^'}, {'7', '&'}, {'8', '*'}, {'9', '('}, {'0', ')'}, {'-', '_'}, {'=', '+'}, {'[', '{'}, {']', '}'}, {'\\', '|'}, {';', ':'}, {'\'', '"'}, {',', '<'}, {'.', '>'}, {'/', '?'}, {'`', '~'}};
+
+    if (std::find(Input::inputKeys.begin(), Input::inputKeys.end(), "shift") == Input::inputKeys.end()) return;
+    for (std::string &key : Input::inputKeys) {
+        if (key.size() != 1) continue;
+        for (const auto &[base, symbol] : shifted) {
+            if (key[0] == base) {
+                key[0] = symbol;
+                break;
+            }
+        }
+    }
+}
+
+void Input::requestText(const std::string &hintText, std::function<void(const std::string &)> done, const std::string &initialText) {
+#ifdef __PLAYDATE__
+    if (pendingText) return;
+    inputText = initialText;
+    pendingText = std::move(done);
+    startTextInput(hintText);
+    if (!isTextInputActive()) {
+        auto callback = std::move(pendingText);
+        pendingText = nullptr;
+        inputText.clear();
+        callback("");
+    }
+#else
+    (void)initialText;
+    done(openSoftwareKeyboard(hintText.c_str()));
+#endif
+}
+
+void Input::pollText() {
+    if (!pendingText || isTextInputActive()) return;
+    auto callback = std::move(pendingText);
+    pendingText = nullptr;
+    const std::string text = textAccepted ? inputText : std::string();
+    inputText.clear();
+    callback(text);
+}
+
 void Input::getInput() {
     if (globalInputDevice) globalInputDevice->getInput();
+    pollText();
+    Input::applyShiftedKeys();
+}
+
+bool Input::sampling = false;
+
+namespace {
+std::vector<std::string> latchedKeys;
+struct {
+    bool pressed = false;
+    int x = 0;
+    int y = 0;
+    decltype(Input::Mouse::mouseButton) button = Input::Mouse::LEFT;
+} latchedMouse;
+Timer sampleClock(true, true);
+} // namespace
+
+void Input::sample() {
+    if (!globalInputDevice || !globalInputDevice->supportsSampling()) return;
+    if (!sampleClock.hasElapsed(4)) return;
+    sampleClock.start();
+
+    const std::vector<std::string> keys = inputKeys;
+    const std::vector<std::string> buttons = inputButtons;
+    const Mouse mouse = mousePointer;
+    const auto left = leftJoystick;
+    const auto right = rightJoystick;
+
+    sampling = true;
+    globalInputDevice->getInput();
+    sampling = false;
+
+    inputKeys = keys;
+    inputButtons = buttons;
+    mousePointer = mouse;
+    leftJoystick = left;
+    rightJoystick = right;
+}
+
+void Input::latchKeys() {
+    for (const std::string &key : inputKeys) {
+        if (key == "any") continue;
+        if (std::find(latchedKeys.begin(), latchedKeys.end(), key) == latchedKeys.end()) latchedKeys.push_back(key);
+    }
+}
+
+void Input::applyLatchedKeys() {
+    if (latchedKeys.empty()) return;
+    for (const std::string &key : latchedKeys) {
+        if (std::find(inputKeys.begin(), inputKeys.end(), key) == inputKeys.end()) inputKeys.push_back(key);
+    }
+    if (std::find(inputKeys.begin(), inputKeys.end(), "any") == inputKeys.end()) inputKeys.push_back("any");
+    latchedKeys.clear();
+}
+
+void Input::latchMouse() {
+    if (!mousePointer.isPressed || latchedMouse.pressed) return;
+    latchedMouse.pressed = true;
+    latchedMouse.x = mousePointer.x;
+    latchedMouse.y = mousePointer.y;
+    latchedMouse.button = mousePointer.mouseButton;
+}
+
+void Input::applyLatchedMouse() {
+    if (latchedMouse.pressed && !mousePointer.isPressed) {
+        mousePointer.isPressed = true;
+        mousePointer.x = latchedMouse.x;
+        mousePointer.y = latchedMouse.y;
+        mousePointer.mouseButton = latchedMouse.button;
+    }
+    latchedMouse.pressed = false;
+}
+
+void Input::clearLatched() {
+    latchedKeys.clear();
+    latchedMouse.pressed = false;
 }
 
 void Input::startTextInput(const std::string &hintText, bool numberKeyboard) {
@@ -133,13 +291,40 @@ void Input::endTextInput() {
 }
 
 std::string Input::openSoftwareKeyboard(const char *hintText) {
-    if (const char *automatic = std::getenv("SE_AUTOANSWER"); automatic != nullptr) return automatic;
-    if (globalInputDevice) return globalInputDevice->openSoftwareKeyboard(hintText);
-    return "";
+    std::string answer;
+    if (const char *automatic = std::getenv("SE_AUTOANSWER"); automatic != nullptr) answer = automatic;
+    else if (globalInputDevice) answer = globalInputDevice->openSoftwareKeyboard(hintText);
+    Replay::recordAnswer(answer);
+    return answer;
 }
 
 void Input::setClipboardText(const std::string &text) {
+    appClipboard = text;
     if (globalInputDevice) globalInputDevice->setClipboardText(text);
+}
+
+bool Input::sendTypedText(const std::string &text) {
+    if (!textEditorActive) return false;
+    TextEvent event;
+    event.text = text;
+    textEvents.push_back(std::move(event));
+    return true;
+}
+
+bool Input::sendTextKey(TextKey key, uint8_t mods) {
+    if (!textEditorActive) return false;
+    TextEvent event;
+    event.type = TextEvent::Type::Key;
+    event.key = key;
+    event.mods = mods;
+    textEvents.push_back(std::move(event));
+    return true;
+}
+
+std::string Input::getClipboardText() {
+    std::string system;
+    if (globalInputDevice && globalInputDevice->getClipboardText(system)) return system;
+    return appClipboard;
 }
 
 void Input::setInputViewport(int x, int y, int w, int h) {
@@ -190,32 +375,33 @@ void Input::clearInputWindowHandle() {
 
 void Input::applyControls(std::string controlsFilePath) {
     Input::inputControls.clear();
+    GamepadConfig::setCustomControls(false);
 
     if (controlsFilePath != "" && Scratch::projectType == ProjectType::UNEMBEDDED) {
         // Load controls from file
         std::ifstream file(controlsFilePath);
         if (file.is_open()) {
             Log::log("Loading controls from file: " + controlsFilePath);
-            nlohmann::json controlsJson;
-            file >> controlsJson;
+            const std::string controlsText((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+            const sejson::Doc controlsDoc = sejson::Doc::parse(controlsText);
+            const sejson::Value controlsJson = controlsDoc.root();
 
             // Access the "controls" object specifically
             if (controlsJson.contains("controls")) {
-                const auto &controls = controlsJson["controls"];
+                const sejson::Value controls = controlsJson["controls"];
 
-                for (auto it = controls.begin(); it != controls.end(); ++it) {
-                    const std::string key = it.key();
-                    const auto &value = it.value();
+                for (const auto &[keyView, value] : controls.items()) {
+                    const std::string key(keyView);
 
                     if (key.empty() || value.empty())
                         continue;
 
                     // A key can be bound to several physical inputs.
-                    auto bind = [&key](const nlohmann::json &button) {
+                    auto bind = [&key](const sejson::Value &button) {
                         if (!button.is_string())
                             return;
 
-                        const auto name = button.get<std::string>();
+                        const std::string name = button.get<std::string>();
                         if (name.empty())
                             return;
 
@@ -230,6 +416,7 @@ void Input::applyControls(std::string controlsFilePath) {
                     }
                 }
                 file.close();
+                GamepadConfig::setCustomControls(true);
                 return;
             } else {
                 Log::logWarning("settings file does not contain controls.");
@@ -248,7 +435,7 @@ void Input::applyControls(std::string controlsFilePath) {
 
 void Input::buttonPress(std::string button) {
     Input::inputButtons.push_back(button);
-    if (Input::inputControls.find(button) != Input::inputControls.end()) {
+    if (!GamepadConfig::overridesKeys() && Input::inputControls.find(button) != Input::inputControls.end()) {
         Input::inputKeys.push_back(Input::inputControls[button]);
     }
 }

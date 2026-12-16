@@ -49,6 +49,7 @@ enum : Op {
     MUL_F64,
     DIV_F64,
     ABS_F64,
+    SQRT_F64,
     CMP_F64,
     CONV_F64_FROM_SW,
     CONV_F64_FROM_S32,

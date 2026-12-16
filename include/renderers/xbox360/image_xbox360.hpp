@@ -17,6 +17,7 @@ class Image_Xbox360 final : public Image {
     ~Image_Xbox360() override;
     bool ensureColorData() override;
     void *getNativeTexture() override { return texture_.get(); }
+    size_t gpuBytes() const override { return texture_ ? texture_->gpuBytes() : 0; }
     bool setSmooth(bool on) override;
     size_t getGpuResidentBytes() const override;
     bool releaseGpuResource() override;

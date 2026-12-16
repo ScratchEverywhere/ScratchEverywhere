@@ -241,6 +241,22 @@ void FontManager::tick() {
     }
 }
 
+size_t FontManager::memoryBytes() {
+    size_t bytes = 0;
+    for (const auto &[path, weak] : cache) {
+        if (auto atlas = weak.lock()) bytes += atlas->memoryBytes();
+    }
+    return bytes;
+}
+
+size_t FontManager::gpuBytes() {
+    size_t bytes = 0;
+    for (const auto &[path, weak] : cache) {
+        if (auto atlas = weak.lock()) bytes += atlas->gpuBytes();
+    }
+    return bytes;
+}
+
 void FontManager::cleanup() {
     cache.clear();
 }

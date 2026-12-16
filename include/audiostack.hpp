@@ -2,6 +2,10 @@
 #define NO_VORBIS
 #define NO_MP3
 #define NO_MUSIC
+#elif defined(__PLAYDATE__)
+#define NO_VORBIS
+#define NO_MP3
+#define NO_MUSIC
 #endif
 
 #pragma once
@@ -29,6 +33,7 @@
 #include <string>
 #include <thread.hpp>
 #include <unordered_map>
+#include <vector>
 #include <zip_archive.hpp>
 
 enum SoundStreamTypes {
@@ -72,10 +77,25 @@ class SE_EXPORT SoundStream {
     bool loadFromBuffer();
     bool loadFromFile(const std::string &path);
     void commonInit();
+
     void prepareResampler();
 
   public:
     static void clearFileCache();
+
+#ifdef __PLAYDATE__
+    struct PlaydateVoice;
+    enum class Format { Unknown,
+                        WAV,
+                        MP3,
+                        Ogg };
+    PlaydateVoice *voice = nullptr;
+    void applyConfig();
+    void applyPause();
+    void halt();
+    void refresh();
+    bool start(Format format, const std::string &filePath, unsigned char *memory, size_t memorySize, double startSeconds);
+#endif
 
 #ifdef ENABLE_AUDIO
     drwav wav;
@@ -111,7 +131,7 @@ class SE_EXPORT SoundStream {
      */
     std::optional<std::string> error;
 
-    SoundStream(std::string path, bool cached = false, bool on_disk = false);
+    SoundStream(std::string path, bool cached = false, bool on_disk = false, double startSeconds = 0.0);
     SoundStream(ZipArchive *zip, std::string path);
     SoundStream(std::string name, int (*callback)(SoundStream *strm, float *iwave, int length), int channels, int rate);
 
@@ -121,12 +141,25 @@ class SE_EXPORT SoundStream {
     ~SoundStream();
 
     int read(float *output, int frames);
+
+    double positionSeconds() const;
+
+  private:
+    bool seekToSeconds(double seconds);
+    double pendingStartSeconds = 0.0;
+#if defined(__GCC_ATOMIC_LLONG_LOCK_FREE) && __GCC_ATOMIC_LLONG_LOCK_FREE == 2 && !defined(__NDS__)
+    std::atomic<uint64_t> framesDecoded{0};
+#else
+    volatile uint64_t framesDecoded = 0;
+#endif
 };
 
 class SE_EXPORT Mixer {
   public:
 #ifdef __NDS__
     static constexpr unsigned int rate = 16000; // This is what maxmod's example uses.
+#elif defined(__PLAYDATE__)
+    static constexpr unsigned int rate = 44100;
 #else
     static constexpr unsigned int rate = 48000;
 #endif
@@ -138,6 +171,7 @@ class SE_EXPORT Mixer {
     static void *sf2_buffer;
     static int sf2_seq;
     static std::unordered_map<std::string, SoundStream *> streams;
+    static size_t memoryBytes();
     static std::unordered_map<int, float> notes;
     static std::unordered_map<std::string, SoundConfig> configs;
     static bool musicInitialized;
@@ -148,12 +182,29 @@ class SE_EXPORT Mixer {
     static void stopSound(std::string name);
     static bool isSoundPlaying(std::string name);
     static void setAllStreamsPaused(bool paused);
+    static void setPlaybackSpeed(float speed);
     static void setPitch(std::string name, float pitch);
     static void setPan(std::string name, float pan);
     static void setSoundVolume(std::string name, float volume);
     static float getSoundVolume(std::string name);
+    static double getSoundPosition(std::string name);
     static void setAutoClean(std::string name, bool toggle);
     static void cleanupAudio();
+
+    static inline bool audioEnabled = true;
+    static void setAudioEnabled(bool enabled) {
+        audioEnabled = enabled;
+        if (enabled) return;
+        std::vector<std::string> names;
+        for (const auto &entry : streams)
+            names.push_back(entry.first);
+        for (const std::string &name : names) {
+            setAutoClean(name, true);
+            stopSound(name);
+        }
+    }
+    static bool hasLoadFailed(const std::string &name);
+    static void rememberLoadFailure(const std::string &name);
     // Called by main-thread audio controls to destroy streams retired by the audio callback.
     static void drainRetiredStreams();
     static float beatsToSec(float v);

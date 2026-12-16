@@ -62,6 +62,10 @@ with Scratch Everywhere!.
 
 **Wii Remote:** Use the Wii sensor bar to control the mouse.
 
+**Playdate:** Set the project's Crank setting to _Both Axes_. Turn the crank to
+move the mouse (hold B to move it up and down instead) and press A to click
+while the crank is undocked.
+
 **Other Controllers:** Enter Mouse Mode by holding L. Use the D-pad to move the
 mouse, and press R to click.
 

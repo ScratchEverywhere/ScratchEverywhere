@@ -21,6 +21,7 @@ class SE_EXPORT Image_GLCore : public Image {
     void renderNineslice(double xPos, double yPos, double width, double height, double padding, bool centered = false) override;
 
     void *getNativeTexture() override;
+    size_t gpuBytes() const override { return textureID ? static_cast<size_t>(imgData.width) * imgData.height * 4 : 0; } 
 
     nonstd::expected<void, std::string> refreshTexture() override;
     bool setSmooth(bool on) override;

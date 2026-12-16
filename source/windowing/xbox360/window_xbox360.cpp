@@ -102,3 +102,6 @@ void WindowXbox360::pollEvents() {
         Log::log("Controller requested pause: Start held for three seconds");
     }
 }
+
+void WindowXbox360::setVsync(bool enable) {}
+bool WindowXbox360::getVsync() const { return false; }

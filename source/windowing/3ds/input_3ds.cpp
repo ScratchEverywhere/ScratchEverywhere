@@ -1,6 +1,7 @@
 #include "window_3ds.hpp"
 #include <3ds.h>
 #include <blockExecutor.hpp>
+#include <gamepad_config.hpp>
 #include <input_3ds.hpp>
 #include <log.hpp>
 #include <renderer.hpp>
@@ -64,7 +65,10 @@ extern bool cloudProject;
 extern bool useCustomUsername;
 extern std::string customUsername;
 
-InputDevice_3DS::InputDevice_3DS() { Input::setControllerType(ControllerType::Nintendo); }
+InputDevice_3DS::InputDevice_3DS() {
+    Input::setControllerType(ControllerType::Nintendo);
+    GamepadConfig::setBackendSupported(true);
+}
 InputDevice_3DS::~InputDevice_3DS() {}
 
 std::array<int, 2> InputDevice_3DS::getTouchPosition() {
@@ -166,7 +170,9 @@ void InputDevice_3DS::getInput() {
     }
 skipInputCheck:
 
+    GamepadConfig::updateFromButtons(false, false);
     BlockExecutor::executeKeyHats();
+    GamepadConfig::applyCursor();
     BlockExecutor::doSpriteClicking();
 }
 

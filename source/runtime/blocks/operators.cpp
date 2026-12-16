@@ -425,8 +425,8 @@ SCRATCH_BYTECODE_BLOCK(operator, equals) {
 
     outFirstInstr = compiler.here();
     if (compiler.isStaticallyKind(op1, BytecodeStackKind::Number) && compiler.isStaticallyKind(op2, BytecodeStackKind::Number)) {
-        compiler.compileInput(block, "OPERAND1", BytecodeStackKind::Number);
-        compiler.compileInput(block, "OPERAND2", BytecodeStackKind::Number);
+        compiler.compileInputKeepNaN(block, "OPERAND1", BytecodeStackKind::Number);
+        compiler.compileInputKeepNaN(block, "OPERAND2", BytecodeStackKind::Number);
         compiler.emit(BytecodeOp::NumEquals);
         return true;
     }
@@ -456,8 +456,8 @@ SCRATCH_BYTECODE_BLOCK(operator, gt) {
 
     outFirstInstr = compiler.here();
     if (compiler.isStaticallyKind(op1, BytecodeStackKind::Number) && compiler.isStaticallyKind(op2, BytecodeStackKind::Number)) {
-        compiler.compileInput(block, "OPERAND1", BytecodeStackKind::Number);
-        compiler.compileInput(block, "OPERAND2", BytecodeStackKind::Number);
+        compiler.compileInputKeepNaN(block, "OPERAND1", BytecodeStackKind::Number);
+        compiler.compileInputKeepNaN(block, "OPERAND2", BytecodeStackKind::Number);
         compiler.emit(BytecodeOp::NumGreater);
         return true;
     }
@@ -487,8 +487,8 @@ SCRATCH_BYTECODE_BLOCK(operator, lt) {
 
     outFirstInstr = compiler.here();
     if (compiler.isStaticallyKind(op1, BytecodeStackKind::Number) && compiler.isStaticallyKind(op2, BytecodeStackKind::Number)) {
-        compiler.compileInput(block, "OPERAND1", BytecodeStackKind::Number);
-        compiler.compileInput(block, "OPERAND2", BytecodeStackKind::Number);
+        compiler.compileInputKeepNaN(block, "OPERAND1", BytecodeStackKind::Number);
+        compiler.compileInputKeepNaN(block, "OPERAND2", BytecodeStackKind::Number);
         compiler.emit(BytecodeOp::NumLess);
         return true;
     }

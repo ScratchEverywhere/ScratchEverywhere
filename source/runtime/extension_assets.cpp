@@ -87,6 +87,10 @@ bool ExtensionAssets::empty() {
     return assets().empty();
 }
 
+void ExtensionAssets::forgetArchive() {
+    installedOverlay = nullptr;
+}
+
 void ExtensionAssets::clear() {
     assets().clear();
     unwrapArchive();

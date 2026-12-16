@@ -110,3 +110,20 @@ extern "C" int mbedtls_hardware_poll(void *data, unsigned char *output, size_t l
     if (olen) *olen = len;
     return 0;
 }
+
+bool OS::getMemoryStats(MemoryStats &out) {
+    MM_QUERY_STATISTICS_RESULT stats = {};
+    stats.size = sizeof(stats);
+    if (!NT_SUCCESS(MmQueryStatistics(&stats))) return false;
+
+    constexpr size_t pageSize = 4096;
+    const MM_QUERY_STATISTICS_SECTION &title = stats.title;
+    const size_t usedPages = static_cast<size_t>(title.heap_pages) + title.physical_pages + title.image_pages + title.stack_pages;
+    MemoryStats s;
+    s.availableBytes = static_cast<size_t>(title.available_pages) * pageSize;
+    s.processBytes = usedPages * pageSize;
+    s.totalBytes = s.availableBytes + s.processBytes;
+    if (s.totalBytes == 0) return false;
+    out = s;
+    return true;
+}

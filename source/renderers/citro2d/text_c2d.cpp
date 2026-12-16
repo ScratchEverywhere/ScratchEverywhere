@@ -9,6 +9,7 @@ TextObjectC2D::TextObjectC2D(std::string txt, double posX, double posY, std::str
 }
 
 void TextObjectC2D::uploadAtlas(FontGeneration &gen) {
+    gen.gpuBitsPerPixel = 8;
     if (gen.atlasWidth > 1024 || gen.atlasHeight > 1024) {
         Log::logError("[C2D Text] Font atlas exceeds the 3DS's max texture size; some glyphs won't render.");
         gen.dirty = false;

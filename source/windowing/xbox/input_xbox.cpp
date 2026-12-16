@@ -3,6 +3,7 @@
 #include <blockExecutor.hpp>
 #include <cstdint>
 #include <cstring>
+#include <gamepad_config.hpp>
 #include <input.hpp>
 #include <log.hpp>
 #include <math.hpp>
@@ -82,6 +83,7 @@ static void ensureUsbStack() {
 
 InputDevice_Xbox::InputDevice_Xbox() {
     Input::setControllerType(ControllerType::Xbox);
+    GamepadConfig::setBackendSupported(true);
 #ifdef __XBOX__
     ensureUsbStack();
 #endif
@@ -103,6 +105,7 @@ void InputDevice_Xbox::getInput() {
     Input::inputButtons.clear();
     Input::inputKeys.clear();
     Input::mousePointer.isPressed = false;
+    Input::mousePointer.isMoving = false;
 
 #ifdef __XBOX__
     usbh_pooling_hubs();
@@ -172,29 +175,13 @@ void InputDevice_Xbox::getInput() {
             if (btnX > 30) Input::buttonPress("X");
             if (btnY > 30) Input::buttonPress("Y");
 
-            // Shoulders & Virtual Mouse
-            if (btnWhite > 30) {
-                Input::buttonPress("shoulderL");
-                Input::mousePointer.isMoving = true;
-            } else {
-                Input::mousePointer.isMoving = false;
-            }
-
-            if (btnBlack > 30) {
-                Input::buttonPress("shoulderR");
-                if (btnWhite > 30 && Input::mousePointer.isMoving) {
-                    Input::mousePointer.isPressed = true;
-                }
-            }
+            // Shoulders
+            if (btnWhite > 30) Input::buttonPress("shoulderL");
+            if (btnBlack > 30) Input::buttonPress("shoulderR");
 
             // Analog Triggers
             if (triggerL > CONTROLLER_DEADZONE_TRIGGER) Input::buttonPress("LT");
-            if (triggerR > CONTROLLER_DEADZONE_TRIGGER) {
-                Input::buttonPress("RT");
-                if (btnWhite > 30 && Input::mousePointer.isMoving) {
-                    Input::mousePointer.isPressed = true;
-                }
-            }
+            if (triggerR > CONTROLLER_DEADZONE_TRIGGER) Input::buttonPress("RT");
 
             // Left Thumbstick directions
             if (stickLX > CONTROLLER_DEADZONE_X) Input::buttonPress("LeftStickRight");
@@ -213,28 +200,18 @@ void InputDevice_Xbox::getInput() {
             Input::leftJoystick.second = static_cast<float>(-stickLY) / 32767.0f; // invert Y for standard convention
             Input::rightJoystick.first = static_cast<float>(stickRX) / 32767.0f;
             Input::rightJoystick.second = static_cast<float>(-stickRY) / 32767.0f;
-
-            // Move mouse pointer with analog stick when shoulderL is held
-            if (btnWhite > 30) {
-                if (std::abs(stickLX) > CONTROLLER_DEADZONE_X) {
-                    Input::mousePointer.x += static_cast<int>(stickLX / 8000);
-                }
-                if (std::abs(stickLY) > CONTROLLER_DEADZONE_Y) {
-                    Input::mousePointer.y += static_cast<int>(stickLY / 8000);
-                }
-            }
-
-            Input::mousePointer.x = std::clamp((float)Input::mousePointer.x, -Scratch::projectWidth * 0.5f, Scratch::projectWidth * 0.5f);
-            Input::mousePointer.y = std::clamp((float)Input::mousePointer.y, -Scratch::projectHeight * 0.5f, Scratch::projectHeight * 0.5f);
         }
     }
 #endif
+
+    GamepadConfig::updateFromButtons(true);
 
     if (!Input::inputKeys.empty()) {
         Input::inputKeys.push_back("any");
     }
 
     BlockExecutor::executeKeyHats();
+    GamepadConfig::applyCursor();
     BlockExecutor::doSpriteClicking();
 }
 

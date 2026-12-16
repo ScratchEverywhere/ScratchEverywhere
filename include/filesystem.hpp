@@ -1,5 +1,4 @@
 #pragma once
-#include <vector>
 #include <nonstd/expected.hpp>
 #include <se_export.hpp>
 #include <string>
@@ -18,6 +17,12 @@ SE_EXPORT nonstd::expected<void, std::string> createDirectory(const std::string 
  * @param newPath The path to move/rename the file to.
  */
 SE_EXPORT void renameFile(const std::string &originalPath, const std::string &newPath);
+
+/**
+ * Deletes a single file. Does nothing if it doesn't exist.
+ * @param path The path of the file to delete.
+ */
+SE_EXPORT void removeFile(const std::string &path);
 
 /**
  * Remove a directory recursively.
@@ -46,8 +51,14 @@ SE_EXPORT std::string parentPath(const std::string &path);
  */
 SE_EXPORT nonstd::expected<std::vector<std::string>, std::string> listDirectory(const std::string &path);
 
+/**
+ * Check if a path is a directory.
+ * @param path The path to check.
+ */
+SE_EXPORT bool isDirectory(const std::string &path);
+
 SE_EXPORT long getFileSize(const std::string &path);
-SE_EXPORT long getDirectorySize(const std::string &path);
+SE_EXPORT long getDirectorySize(const std::string &path, bool *cancel = nullptr);
 SE_EXPORT long fileModifiedTime(const std::string &path);
 SE_EXPORT std::string formatFilesize(long bytes);
 }; // namespace FileSystem

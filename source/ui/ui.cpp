@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <log.hpp>
 #include <renderer.hpp>
+#include <translation.hpp>
 #include <vector>
 
 namespace UI {
@@ -31,6 +32,7 @@ void Builder::begin(Pool *p) {
     pool->imageCount = 0;
     pool->callbackCount = 0;
     pool->dragCallbackCount = 0;
+    pool->fieldCount = 0;
     pool->viewport = windowRect();
     const Rect &v = pool->viewport;
     pool->safeArea = {
@@ -72,10 +74,14 @@ void Builder::layout() {
 
 void Builder::input() {
     inputHandler.update(*pool, keyboardNav, scale);
+    if (inputHandler.takeRebuildRequest()) dirty = true;
 }
 
 void Builder::cleanup() {
-    if (pool) pool->imageData.clear();
+    if (pool) {
+        pool->imageData.clear();
+        pool->failedImages.clear();
+    }
 }
 
 Element Builder::makeElement(const ElementProps &p) {
@@ -114,7 +120,11 @@ uint16_t Builder::append(const Element &e) {
 
     const uint16_t id = pool->count++;
     Element &el = pool->elements[id];
-    const bool carryFade = el.hasShown && el.id == e.id && (e.id != 0 || el.style == e.style);
+    bool carryFade = el.hasShown && el.id == e.id;
+    if (carryFade && e.id == 0) {
+        const bool sameColor = el.color.r == e.color.r && el.color.g == e.color.g && el.color.b == e.color.b && el.color.a == e.color.a;
+        carryFade = e.style != StyleId::None && el.style == e.style && (!Theme::get(e.style).tint || sameColor);
+    }
     const Color prevColor = el.shownColor, prevBorder = el.shownBorder;
     const uint32_t prevAt = el.shownAtMs;
     el = e;
@@ -189,7 +199,8 @@ uint16_t Builder::text(const TextProps &props) {
     e.kind = ElementKind::Text;
 
     const size_t fontId = std::min<size_t>(props.fontId, Theme::fonts.size() - 1);
-    auto textObject = createTextObject(props.text, 0, 0, Theme::fonts[fontId]);
+    const std::string content = props.translation.empty() ? props.text : TranslationManager::getTranslation(props.translation);
+    auto textObject = createTextObject(content, 0, 0, Theme::fonts[fontId]);
     textObject->setColor(Math::color(props.color.r, props.color.g, props.color.b, props.color.a));
     textObject->setCenterAligned(false);
     textObject->setScale(props.scale * scale);
@@ -197,8 +208,57 @@ uint16_t Builder::text(const TextProps &props) {
     e.payloadId = pool->textCount;
     pool->textAnims[pool->textCount] = props.anim;
     pool->textBaseScale[pool->textCount] = props.scale * scale;
+    pool->textFont[pool->textCount] = static_cast<uint8_t>(fontId);
     pool->texts[pool->textCount++] = std::move(textObject);
 
+    return leaf(e);
+}
+
+uint16_t Builder::textField(const TextFieldProps &props) {
+    if (skipped > 0) return NONE;
+    if (!props.value || !props.edit || props.id == 0) {
+        Log::logError("UI: textField needs a value, an edit state and a nonzero id");
+        return NONE;
+    }
+    if (pool->fieldCount >= MAX_FIELDS) {
+        Log::logError("UI: text field pool full");
+        return NONE;
+    }
+    if (pool->textCount + 2 > MAX_TEXT_ELEMENTS) {
+        Log::logError("UI: text pool full");
+        return NONE;
+    }
+
+    Element e = ElementProps::toElement({.flags = Flag::Focusable, .w = props.w, .h = props.h, .maxW = props.maxW, .padding = props.padding, .color = {255, 255, 255, 255}, .style = props.style, .id = props.id}, scale);
+
+    const size_t fontId = std::min<size_t>(props.fontId, Theme::fonts.size() - 1);
+    const auto makeText = [&](const std::string &content, const Color &color) {
+        auto object = createTextObject(content, 0, 0, Theme::fonts[fontId]);
+        object->setColor(Math::color(color.r, color.g, color.b, color.a));
+        object->setCenterAligned(false);
+        object->setScale(props.scale * scale);
+        return std::shared_ptr<TextObject>(std::move(object));
+    };
+
+    FieldBinding &field = pool->fields[pool->fieldCount];
+    field = FieldBinding{};
+    field.value = props.value;
+    field.edit = props.edit;
+    field.valueText = makeText(*props.value, props.textColor);
+    field.hintText = makeText(props.placeholder, props.placeholderColor);
+    field.onChange = props.onChange;
+    field.onSubmit = props.onSubmit;
+    field.hint = props.hint.empty() ? props.placeholder : props.hint;
+    field.external = props.external;
+    field.selectionColor = props.selectionColor;
+    field.caretColor = props.caretColor;
+
+    if (props.h.mode == SizeMode::Fit) {
+        const float lineHeight = field.hintText->getStringSize("Ag")[1];
+        e.h = Size::fixed(static_cast<uint16_t>(std::lround(lineHeight) + e.padding.up + e.padding.down));
+    }
+
+    e.fieldId = pool->fieldCount++;
     return leaf(e);
 }
 
@@ -206,9 +266,12 @@ Image *Builder::loadImage(const std::string &path) {
     const auto cached = pool->imageData.find(path);
     if (cached != pool->imageData.end()) return cached->second.get();
 
+    if (pool->failedImages.count(path)) return nullptr;
+
     auto loaded = createImageFromFile(path, false, false, 1.0f);
     if (!loaded.has_value()) {
         Log::logError("Failed to load menu image: " + path + ": " + loaded.error());
+        pool->failedImages.insert(path);
         return nullptr;
     }
 
@@ -234,11 +297,17 @@ uint16_t Builder::image(const ImageProps &props) {
         .color = {0, 0, 0, 255},
     });
     e.kind = ElementKind::Image;
+    if (props.fitBox) {
+        e.w = Size::grow();
+        e.h = Size::grow();
+    }
 
     ImageProps payload = props;
     payload.scale *= scale;
+    if (props.fitSize > 0 && img && img->getWidth() > 0 && img->getHeight() > 0)
+        payload.scale = static_cast<float>(props.fitSize) * scale / static_cast<float>(std::max(img->getWidth(), img->getHeight()));
 
-#if defined(__3DS__) || defined(__NDS__) || defined(VITA) || defined(__PSP__) || defined(__WII__) || defined(__GAMECUBE__) || defined(__XBOX__)
+#if defined(__3DS__) || defined(__NDS__) || defined(VITA) || defined(__PSP__) || defined(__WII__) || defined(__GAMECUBE__) || defined(__XBOX__) || defined(__PLAYDATE__)
     constexpr float OVERSCALE = 1.0f;
 #else
     constexpr float OVERSCALE = 2.0f;
@@ -287,7 +356,19 @@ void Builder::measureText(Element &e) {
     if (e.parent == NONE) wrapWidth = pool->safeArea.w;
     else if (!(pool->elements[e.parent].flags & Flag::ScrollY)) wrapWidth = parentContentWidth(e);
 
-    if (wrapWidth > 0) text->setText(text->wrap(wrapWidth));
+    if (wrapWidth > 0) {
+        constexpr size_t MAX_WRAP_CACHE = 2048;
+        const std::string content = text->getText();
+        const std::string key = std::to_string(pool->textFont[e.payloadId]) + '|' + std::to_string(wrapWidth) + '|' + std::to_string(std::lround(text->getScale() * 1000.0f)) + '|' + content;
+        const auto cached = pool->wrapCache.find(key);
+        if (cached != pool->wrapCache.end()) {
+            text->setText(cached->second);
+        } else {
+            std::string wrapped = text->wrap(wrapWidth);
+            if (pool->wrapCache.size() >= MAX_WRAP_CACHE) pool->wrapCache.clear();
+            text->setText(pool->wrapCache.emplace(key, std::move(wrapped)).first->second);
+        }
+    }
 
     const std::vector<float> textSize = text->getSize();
 
@@ -324,7 +405,7 @@ void Builder::measureBox(Element &e) {
         break;
     }
 
-    if (e.kind == ElementKind::Image) {
+    if (e.kind == ElementKind::Image && !pool->images[e.payloadId].fitBox) {
         const ImageProps &image = pool->images[e.payloadId];
         e.rect.w = static_cast<int16_t>(static_cast<float>(e.rect.w) * image.scale);
         e.rect.h = static_cast<int16_t>(static_cast<float>(e.rect.h) * image.scale);
@@ -339,7 +420,7 @@ void Builder::accumulateFit() {
         if (e.childDirection == ChildDir::Grid && e.h.mode == SizeMode::Fit)
             e.rect.h = static_cast<int16_t>(flowChildren(e, false));
         if (e.w.mode == SizeMode::Fit) e.rect.w += (e.padding.left + e.padding.right);
-        if (e.h.mode == SizeMode::Fit) e.rect.h += (e.padding.up + e.padding.down);
+        if (e.h.mode == SizeMode::Fit) e.rect.h = std::max<int>(e.rect.h + e.padding.up + e.padding.down, e.minH);
 
         // floating and root elements don't contribute to a parent
         if (e.flags & Flag::Floating) continue;
@@ -383,6 +464,12 @@ void Builder::arrangeLinear(Element &parent) {
         const Size crossStyle = axis.crossStyle(e);
         if (crossStyle.mode == SizeMode::Grow) axis.crossSize(e) = static_cast<int16_t>(contentCross);
 
+        if (mainStyle.mode == SizeMode::Square && axis.horizontal) {
+            int side = axis.crossSize(e);
+            if (e.maxW > 0) side = std::min<int>(side, e.maxW);
+            axis.mainSize(e) = static_cast<int16_t>(side);
+        }
+
         if (mainStyle.mode == SizeMode::Grow) totalWeight += mainStyle.value ? mainStyle.value : 1;
         else used += axis.mainSize(e);
     }
@@ -399,15 +486,22 @@ void Builder::arrangeLinear(Element &parent) {
 
         accumulatedWeight += mainStyle.value ? mainStyle.value : 1;
         const int share = leftover * accumulatedWeight / totalWeight;
-        axis.mainSize(e) = static_cast<int16_t>(share - given);
+        int size = share - given;
+        if (axis.horizontal && e.maxW > 0) size = std::min<int>(size, e.maxW);
+        axis.mainSize(e) = static_cast<int16_t>(size);
         given = share;
     }
 
+    int occupied = gap * (inFlow - 1);
+    for (uint16_t c = parent.firstChild; c != NONE; c = pool->elements[c].next)
+        if (!(pool->elements[c].flags & Flag::Floating)) occupied += axis.mainSize(pool->elements[c]);
+    const int slack = std::max(0, contentMain - occupied);
+
     int cursor = mainStart;
-    if (totalWeight == 0 && leftover > 0) {
+    if (slack > 0) {
         const Align mainAlign = axis.horizontal ? parent.hAlign : parent.vAlign;
-        if (mainAlign == Align::Center) cursor += leftover / 2;
-        else if (mainAlign == Align::End) cursor += leftover;
+        if (mainAlign == Align::Center) cursor += slack / 2;
+        else if (mainAlign == Align::End) cursor += slack;
     }
 
     for (uint16_t c = parent.firstChild; c != NONE; c = pool->elements[c].next) {

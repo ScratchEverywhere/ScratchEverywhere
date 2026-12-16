@@ -70,6 +70,8 @@ const char *mathOpName(BytecodeMathOp op) {
         return "e ^";
     case BytecodeMathOp::Pow10:
         return "10 ^";
+    case BytecodeMathOp::NanToZero:
+        return "nan to zero";
     }
     return "<unknown mathop>";
 }

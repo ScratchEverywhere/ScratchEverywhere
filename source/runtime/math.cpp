@@ -12,7 +12,7 @@
 #include <limits>
 #include <math.h>
 #include <memory>
-#include <nlohmann/json.hpp>
+#include <se_json.hpp>
 #include <os.hpp>
 #include <random>
 #include <stdexcept>
@@ -58,6 +58,8 @@ int Math::color(int r, int g, int b, int a) {
     case Renderers::OpenGLCore:
     case Renderers::GDI:
     case Renderers::D3D9:
+    case Renderers::Metal:
+    case Renderers::Playdate:
         return (r << 24) |
                (g << 16) |
                (b << 8) |
@@ -230,7 +232,8 @@ nonstd::expected<double, std::string> Math::parseNumber(std::string_view str) {
 
     if (!str.empty() && str.front() == '+') {
         str.remove_prefix(1);
-        if (!str.empty() && (str.front() == '+' || str.front() == '-')) {
+        if (str.empty()) return nonstd::make_unexpected("Invalid Argument");
+        if (str.front() == '+' || str.front() == '-') {
             return nonstd::make_unexpected("Invalid Argument");
         }
     }
@@ -675,9 +678,8 @@ std::string Math::generateRandomString(int length) {
 }
 
 std::string Math::removeQuotations(std::string value) {
-    const nlohmann::json parsed = nlohmann::json::parse(value, nullptr, false);
-    if (parsed.is_discarded()) return value;
-    if (parsed.is_string()) return parsed.get<std::string>();
+    const sejson::Doc parsed = sejson::Doc::parse(value);
+    if (parsed.root().is_string()) return parsed.root().get<std::string>();
     return value;
 }
 

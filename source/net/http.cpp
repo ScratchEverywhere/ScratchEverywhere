@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <cstdlib>
 #include <cstring>
 #include <limits>
@@ -179,7 +180,17 @@ Result request(const NetUrl &url, const HttpSink &sink, HttpResponse &response, 
         response.error = "Malformed status line";
         return Result::Failed;
     }
-    response.status = atoi(line.c_str() + sp + 1);
+    {
+        const char *begin = line.c_str() + sp + 1;
+        const char *end = line.c_str() + line.size();
+        int status = 0;
+        auto [ptr, ec] = std::from_chars(begin, end, status);
+        if (ec != std::errc() || status < 100 || status > 599) {
+            response.error = "Malformed status line";
+            return Result::Failed;
+        }
+        response.status = status;
+    }
     response.headers.clear();
 
     for (;;) {

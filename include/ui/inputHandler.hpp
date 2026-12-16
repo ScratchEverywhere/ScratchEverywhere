@@ -18,12 +18,20 @@ class InputHandler {
     void cancelGestures();
     void restoreFocus(const Pool &pool);
     void resetFocus() {
+        deactivateField();
         focusedIndex = NONE;
         focusOrdinal = -1;
     }
 
     void detachGestures(const Pool &pool);
     void reattachGestures(const Pool &pool);
+
+    bool isEditingText() const { return activeFieldId != 0 && !keyboardOverlayVisible; }
+    bool takeRebuildRequest() {
+        const bool requested = rebuildRequested;
+        rebuildRequested = false;
+        return requested;
+    }
 
     // true after a key/button press, false after the pointer moves.
     bool isNavMode() const { return navMode; }
@@ -77,6 +85,15 @@ class InputHandler {
     int ordinalOf(const Pool &pool, uint16_t index) const;
     uint16_t findNeighbor(const Pool &pool, uint16_t from, Direction dir) const;
 
+    void refreshFields(Pool &pool);
+    void updateFieldPointer(Pool &pool, const Pointer &pointer);
+    void processFieldInput(Pool &pool);
+    uint16_t findField(const Pool &pool, uint16_t id) const;
+    void activateField(Pool &pool, uint16_t index);
+    void deactivateField();
+    size_t fieldOffsetAt(const Pool &pool, uint16_t index, int px) const;
+    void scrollFieldToCaret(Pool &pool, uint16_t index);
+
     void beginSlide(Pool &pool, const Pointer &pointer);
     void updateSlide(Pool &pool, const Pointer &pointer);
 
@@ -104,6 +121,13 @@ class InputHandler {
 
     uint16_t slideId = 0;
     bool sliding = false;
+
+    uint16_t activeFieldId = 0;
+    bool activeFieldExternal = false;
+    bool fieldSelecting = false;
+    bool keyboardOverlayVisible = false;
+    bool rebuildRequested = false;
+    bool selectBlocked = false;
 
     uint16_t dragTargetId = 0, flingTargetId = 0;
     bool dragArmed = false, flingArmed = false;

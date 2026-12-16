@@ -1,6 +1,6 @@
 #pragma once
 #include <cstdint>
-#include <nlohmann/json.hpp>
+#include <se_json.hpp>
 #include <se_export.hpp>
 #include <types.hpp>
 #include <unordered_map>
@@ -20,17 +20,17 @@ struct SE_EXPORT Parser {
     static bool usesExtensionBranchBlocks(Block *start);
     static bool spriteUsesExtensionBranchBlocks(Sprite *sprite);
 
-    static Sprite *loadSpriteSb3(const nlohmann::json &target, bool useBytecodeCache = false);
+    static Sprite *loadSpriteSb3(const sejson::Value &target, bool useBytecodeCache = false);
 
     static bool logParsing;
 
     static void loadUsernameFromSettings();
 
     // Only for JSON-shaped formats (SB3, SB2)
-    static void loadSprites(const nlohmann::json &json, ProjectFormat format = ProjectFormat::SB3);
-    static bool loadExtensions(const nlohmann::json &json);
+    static void loadSprites(const sejson::Value &json, ProjectFormat format = ProjectFormat::SB3);
+    static bool loadExtensions(const sejson::Value &json);
 
-    static void loadAdvancedProjectSettingsSb3(const nlohmann::json &json);
+    static void loadAdvancedProjectSettingsSb3(const sejson::Value &json);
     static void clearSpriteBlockOpcodes(Sprite *sprite);
 
     static void compileBytecode(Sprite *sprite);
@@ -44,14 +44,14 @@ struct SE_EXPORT Parser {
   private:
     static void log(const std::string &message);
 
-    static void loadSpritesSb3(const nlohmann::json &json);
-    static Block *loadBlockSb3(Sprite *newSprite, const std::string &id, const nlohmann::json &blockDatas, Block *parentBlock, int indent);
-    static void loadFieldsSb3(Block &block, const std::string &blockKey, const nlohmann::json &blockDatas, int indent);
-    static void loadInputsSb3(Block &block, Sprite *newSprite, const std::string &blockKey, const nlohmann::json &blockDatas, int indent);
+    static void loadSpritesSb3(const sejson::Value &json);
+    static Block *loadBlockSb3(Sprite *newSprite, const std::string &id, const sejson::Index &blockDatas, Block *parentBlock, int indent);
+    static void loadFieldsSb3(Block &block, const std::string &blockKey, const sejson::Index &blockDatas, int indent);
+    static void loadInputsSb3(Block &block, Sprite *newSprite, const std::string &blockKey, const sejson::Index &blockDatas, int indent);
     static void setSubstackSb3(Block *startBlock, Block *stopBlock = nullptr);
 
     static void resolveVariableTypes(Sprite *sprite);
 
-    static void loadSpritesSb2(const nlohmann::json &json);
-    static void parseSb2Scripts(Sprite *sprite, const nlohmann::json &object);
+    static void loadSpritesSb2(const sejson::Value &json);
+    static void parseSb2Scripts(Sprite *sprite, const sejson::Value &object);
 };

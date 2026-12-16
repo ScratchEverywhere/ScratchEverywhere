@@ -2,11 +2,23 @@
 
 namespace UI {
 
+#ifdef __PLAYDATE__
+namespace PlaydateFonts {
+constexpr const char *system = "/System/Fonts/Roobert-10-Bold.pft";
+} // namespace PlaydateFonts
+
+static void loadPlaydateTheme();
+#endif
+
+Palette Theme::palette;
 std::array<std::string, 2> Theme::fonts;
 std::array<Style, Theme::MAX_STYLES> Theme::styles;
 
 void Theme::loadMenuFonts() {
-#ifdef __NDS__
+#ifdef __PLAYDATE__
+    fonts[0] = PlaydateFonts::system;
+    fonts[1] = PlaydateFonts::system;
+#elif defined(__NDS__)
     fonts[0] = "gfx/ingame/fonts/Grand9KPixel";
     fonts[1] = "gfx/ingame/fonts/Grand9KPixel";
 #else
@@ -16,7 +28,10 @@ void Theme::loadMenuFonts() {
 }
 
 void Theme::loadIngameFonts() {
-#ifdef __NDS__
+#ifdef __PLAYDATE__
+    fonts[0] = PlaydateFonts::system;
+    fonts[1] = PlaydateFonts::system;
+#elif defined(__NDS__)
     fonts[0] = "gfx/ingame/fonts/Grand9KPixel";
     fonts[1] = "gfx/ingame/fonts/Grand9KPixel";
 #else
@@ -27,6 +42,7 @@ void Theme::loadIngameFonts() {
 
 // just a default theme for now, later i want this to load from a file
 void Theme::load() {
+    palette = Palette{};
     styles[StyleId::None] = {
         .normal = {.color = {0, 0, 0, 0}},
         .has = 0,
@@ -94,6 +110,11 @@ void Theme::load() {
         .pressed = {.color = {100, 200, 255, 255}},
         .has = StateFlag::Pressed | StateFlag::Focused,
     };
+    styles[StyleId::TextField] = {
+        .normal = {.color = {92, 60, 90, 255}, .round = CornerRadii::all(8)},
+        .focused = {.color = {104, 68, 102, 255}, .round = CornerRadii::all(8), .borderColor = {164, 114, 160, 255}, .borderThickness = 6},
+        .has = StateFlag::Focused,
+    };
     const Color monitorBorder = {194, 204, 217, 255};
     styles[StyleId::MonitorPanel] = {.normal = {.color = {229, 240, 255, 255}, .round = CornerRadii::all(5), .borderColor = monitorBorder, .borderThickness = 2}};
     styles[StyleId::MonitorLarge] = {.normal = {.color = {0, 0, 0, 255}, .round = CornerRadii::all(5), .borderColor = monitorBorder, .borderThickness = 2}, .tint = true};
@@ -106,6 +127,88 @@ void Theme::load() {
         .has = StateFlag::Pressed | StateFlag::Focused};
     styles[StyleId::MonitorSliderTrack] = {.normal = {.color = {239, 239, 239, 255}, .round = CornerRadii::all(3), .borderColor = {178, 178, 178, 255}, .borderThickness = 2}};
     styles[StyleId::MonitorSliderHandle] = {.normal = {.color = {0, 115, 252, 255}, .round = CornerRadii::all(15), .borderColor = {255, 255, 255, 255}, .borderThickness = 2}};
+
+#ifdef __PLAYDATE__
+    loadPlaydateTheme();
+#endif
 }
+
+#ifdef __PLAYDATE__
+static void loadPlaydateTheme() {
+    constexpr Color black = {0, 0, 0, 255};
+    constexpr Color white = {255, 255, 255, 255};
+    constexpr Color clear = {0, 0, 0, 0};
+
+    Palette &p = Theme::palette;
+    p.text = p.textMuted = p.textError = p.textRecording = p.textReplaying = p.textHint = p.textFieldHint = p.accent = white;
+    p.textOnCard = p.textOnCardBody = p.textOnCardSecondary = p.textOnCardMuted = p.textOnCardHeading = p.textOnKey = black;
+    p.background = p.page = p.pagePanel = p.panel = black;
+    p.card = p.banner = white;
+    p.scrim = {0, 0, 0, 128}; // the renderer dithers transparency
+    p.scrimLight = {0, 0, 0, 96};
+    p.scrollbar = white;
+    p.selection = {128, 128, 128, 255};
+    p.monochrome = true;
+
+    const auto outlined = [&](CornerRadii round, uint8_t border = 2) {
+        return Style{
+            .normal = {.color = black, .textColor = white, .round = round, .borderColor = white, .borderThickness = border},
+            .focused = {.color = white, .textColor = black, .round = round, .borderColor = white, .borderThickness = border},
+            .pressed = {.color = white, .textColor = black, .round = round, .borderColor = white, .borderThickness = border},
+            .has = StateFlag::Pressed | StateFlag::Focused,
+            .fadeMs = 0,
+        };
+    };
+    const auto card = [&](CornerRadii round, uint8_t border) {
+        return Style{
+            .normal = {.color = white, .textColor = black, .round = round},
+            .focused = {.color = black, .textColor = white, .round = round, .borderColor = white, .borderThickness = border},
+            .pressed = {.color = black, .textColor = white, .round = round, .borderColor = white, .borderThickness = border},
+            .has = StateFlag::Pressed | StateFlag::Focused,
+            .fadeMs = 0,
+        };
+    };
+
+    auto &s = Theme::styles;
+    s[StyleId::Tab] = outlined(CornerRadii::bottom(6));
+    s[StyleId::TabPressed] = {.normal = {.color = white, .textColor = black, .round = CornerRadii::bottom(6)}, .fadeMs = 0};
+    s[StyleId::Button] = outlined(CornerRadii::all(4));
+    s[StyleId::TransparentButton] = outlined(CornerRadii::all(4), 0);
+    s[StyleId::TransparentButton].normal = {.color = clear, .textColor = white, .round = CornerRadii::all(4)};
+    s[StyleId::ProjectButton] = card(CornerRadii::all(4), 6);
+    s[StyleId::PageButton] = card(CornerRadii::all(2), 4);
+
+    s[StyleId::Toggle] = {.normal = {.color = black, .round = CornerRadii::all(8), .borderColor = white, .borderThickness = 2}, .fadeMs = 0};
+    s[StyleId::TogglePressed] = {.normal = {.color = white, .round = CornerRadii::all(8), .borderColor = black, .borderThickness = 2}, .fadeMs = 0};
+
+    s[StyleId::TextField] = {
+        .normal = {.color = black, .round = CornerRadii::all(4), .borderColor = white, .borderThickness = 2},
+        .focused = {.color = black, .round = CornerRadii::all(4), .borderColor = white, .borderThickness = 6},
+        .has = StateFlag::Focused,
+        .fadeMs = 0,
+    };
+
+    s[StyleId::AskBox] = {.normal = {.color = white, .round = CornerRadii::all(4), .borderColor = black, .borderThickness = 2}, .fadeMs = 0};
+    s[StyleId::AskTextInput] = {
+        .normal = {.color = white, .round = CornerRadii::all(4), .borderColor = black, .borderThickness = 2},
+        .focused = {.color = white, .round = CornerRadii::all(4), .borderColor = black, .borderThickness = 6},
+        .has = StateFlag::Focused,
+        .fadeMs = 0,
+    };
+    s[StyleId::AskConfirm] = {
+        .normal = {.color = black, .round = CornerRadii::all(4), .borderColor = black, .borderThickness = 2},
+        .focused = {.color = white, .textColor = black, .round = CornerRadii::all(4), .borderColor = black, .borderThickness = 6},
+        .pressed = {.color = white, .textColor = black, .round = CornerRadii::all(4), .borderColor = black, .borderThickness = 6},
+        .has = StateFlag::Pressed | StateFlag::Focused,
+        .fadeMs = 0,
+    };
+
+    s[StyleId::KeyboardBackground] = {.normal = {.color = black}};
+    s[StyleId::KeyboardKey] = card(CornerRadii::all(2), 2);
+
+    for (Style &style : s)
+        style.borderInside = true;
+}
+#endif
 
 } // namespace UI

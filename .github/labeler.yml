@@ -51,3 +51,6 @@ Xbox 360:
 
 Ubuntu Touch:
     - '### Device\(s\)\s*.*Ubuntu Touch'
+
+Playdate:
+    - '### Device\(s\)\s*.*Playdate'

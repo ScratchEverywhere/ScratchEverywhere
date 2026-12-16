@@ -20,6 +20,7 @@ class SE_EXPORT Image_GX2 : public Image {
     void renderNineslice(double xPos, double yPos, double width, double height, double padding, bool centered = false) override;
 
     void *getNativeTexture() override;
+    size_t gpuBytes() const override { return texture.valid ? static_cast<size_t>(texture.gx2.surface.imageSize) + texture.gx2.surface.mipmapSize : 0; }
 
     nonstd::expected<void, std::string> refreshTexture() override;
     bool setSmooth(bool on) override {

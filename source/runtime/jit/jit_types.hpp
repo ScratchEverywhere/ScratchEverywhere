@@ -1,5 +1,6 @@
 #pragma once
 #include "bytecode_jit.hpp"
+#include <atomic>
 
 #ifdef SE_JIT
 
@@ -44,9 +45,12 @@ struct StrEntry {
     enum Kind : uint8_t { Opaque,
                           Const,
                           Temp,
-                          Variable };
+                          Variable,
+                          ValueRef };
     Kind kind = Opaque;
     uint32_t constant = 0;
+    uint8_t valueKind = 0;
+    uint32_t valuePosition = 0;
 };
 
 struct EntryDescriptor {
@@ -66,7 +70,8 @@ struct ValueEntry {
                           VarValue,
                           Argument,
                           Temp,
-                          Boolean
+                          Boolean,
+                          ListItem
     };
     Kind kind = Opaque;
     uint32_t constant = 0;
@@ -94,7 +99,8 @@ struct StringOp {
                           LetterOfString,
                           LengthOfString,
                           ValueToString,
-                          StringToValue };
+                          StringToValue,
+                          LetterOfJoin };
     Kind kind = PushVariable;
     BytecodeCompareKind compare = BytecodeCompareKind::Equals;
     void *fn = nullptr;
@@ -125,6 +131,7 @@ struct CompareDescriptor {
     uint32_t aPosition = 0, bPosition = 0;
     mutable Value memoA, memoB;
     mutable bool memoValid = false, memoResult = false;
+    mutable uint16_t memoMisses = 0;
 };
 
 struct ValueCallDescriptor {
@@ -189,6 +196,7 @@ struct CallDescriptor {
     mutable uint8_t fast = 0;
     bool nativeChecks = false;
     uint32_t argInvalid = 0, argFromFrame = 0, argConstTyped = 0, argNumbers = 0;
+    uint32_t argBoxed = 0;
 };
 
 struct ReturnDescriptor {
@@ -199,9 +207,25 @@ struct ReturnDescriptor {
     uint32_t resultPosition = 0;
 };
 
+inline std::atomic<size_t> &liveCodeBytes() {
+    static std::atomic<size_t> bytes{0};
+    return bytes;
+}
+
 struct Code;
 
 inline constexpr uint32_t constantPoolSize = 64;
+
+namespace Dirty {
+inline constexpr int64_t Untouched = 0;
+inline constexpr int64_t Shadow = 1;
+inline constexpr int64_t String = 2;
+inline constexpr int64_t RawNumber = 3;
+inline constexpr int64_t ValueNumber = 4;
+inline constexpr int64_t Constant = 5;
+inline constexpr bool numeric(int64_t kind) { return kind >= RawNumber; }
+inline constexpr bool plainNumber(int64_t kind) { return kind == RawNumber || kind == ValueNumber; }
+} // namespace Dirty
 
 struct alignas(64) Context {
     BytecodeThread *thread = nullptr;
@@ -253,6 +277,9 @@ struct Code {
     std::deque<ValueCallDescriptor> valueCalls;
     std::deque<ShadowDescriptor> shadows;
     std::vector<uint8_t> constantIsNumber;
+    std::vector<uint8_t> constantNumberKind;
+    std::vector<uint8_t> constantNotNumeric;
+    std::vector<uint8_t> constantCompareNumber;
     std::deque<StringOp> stringOps;
     std::deque<double> doubles;
     std::deque<CompareDescriptor> compares;
@@ -267,8 +294,11 @@ struct Code {
     uint32_t slotValues = 0;
     uint32_t slotVariables = 0;
 
+    size_t machineBytes = 0;
+
     ~Code() {
         if (machine != nullptr && ops != nullptr) BytecodeJitLir::freeMachine(*ops, machine);
+        liveCodeBytes().fetch_sub(machineBytes, std::memory_order_relaxed);
     }
 };
 

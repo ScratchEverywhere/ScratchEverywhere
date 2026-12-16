@@ -912,11 +912,14 @@
 	});
 
 	runtime.extensionManager = vm.extensionManager;
-	runtime.interpolationEnabled = false;
+	Object.defineProperty(runtime, "interpolationEnabled", {
+		enumerable: true,
+		get: () => engineOptions().interpolation,
+	});
 	runtime.setInterpolation = (enabled) => {
 		enabled = !!enabled;
-		if (enabled === runtime.interpolationEnabled) return;
-		runtime.interpolationEnabled = enabled;
+		if (enabled === engineOptions().interpolation) return;
+		setOption("interpolation", enabled);
 		host.vmEmit("INTERPOLATION_CHANGED", enabled);
 	};
 	runtime.frameLoop = {
@@ -1192,11 +1195,17 @@
 				return !util.stackFrame.timer;
 			},
 			startStackTimer(duration) {
-				util.stackFrame.timer = { start: host.now(), duration };
+				const timer = { start: host.now(), duration };
+				timer.timeElapsed = () => host.now() - timer.start;
+				util.stackFrame.timer = timer;
+				util.stackFrame.duration = duration;
 			},
 			stackTimerFinished() {
 				const timer = util.stackFrame.timer;
-				return host.now() - timer.start >= timer.duration;
+				if (!timer) return true;
+				const duration = util.stackFrame.duration;
+				return timer.timeElapsed() >=
+					(duration === undefined ? timer.duration : duration);
 			},
 			startHats: (opcode, fields) => runtime.startHats(opcode, fields),
 			ioQuery: (device, func, args) =>

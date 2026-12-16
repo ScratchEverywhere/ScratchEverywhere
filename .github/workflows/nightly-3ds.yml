@@ -1,35 +1,58 @@
 name: 3DS Nightly Build
 
 on:
-  push:
+  pull_request:
     paths:
       - CMakeLists.txt
-      - cmake/platforms/3ds.cmake
-      - cmake/renderers/citro2d.cmake
-      - cmake/windowing/3ds.cmake
-      - cmake/audio/sdl3.cmake
-      - source/platforms/
-      - source/platforms/3ds/**
-      - cmake/deps/*
-      - source/runtime/**
-      - source/renderers/citro2d/**
-      - source/windowing/3ds/**
+      - cmake/*
+      - cmake/recipes/**
+      - cmake/jit/**
+      - cmake/tls/**
+      - cmake/mbedtls/**
+      - cmake/modules/**
+      - cmake/cpack/**
+      - cmake/patches/mbedtls.patch
+      - cmake/patches/plutovg.patch
+      - cmake/patches/sljit.patch
+      - cmake/sljit/sljitConfigPre.h
+      - cmake/sljit/se_exec_arena.h
+      - include/**
+      - external-include/**
       - source/*
+      - source/runtime/**
       - source/menus/**
+      - source/net/**
+      - source/ui/**
+      - gfx/icon.png
+      - gfx/logo_se.png
+      - gfx/menu/**
+      - gfx/ingame/**
+      - gfx/translations/**
+      - gfx/js/**
+      - romfs/**
+      - .dockerignore
+      - cmake/platforms/3ds.cmake
+      - source/platforms/3ds/**
+      - cmake/renderers/citro2d.cmake
+      - source/renderers/citro2d/**
+      - cmake/windowing/3ds.cmake
+      - source/windowing/3ds/**
+      - cmake/audio/3ds.cmake
       - source/audio/3ds/**
       - gfx/3ds/**
-      - gfx/menu/**
-      - include/**
-      - .github/workflows/nightly-3ds.yml
+      - cmake/sljit/se_exec_3ds.c
       - docker/Dockerfile.3ds
-      - source/main.cpp
-    branches:
-      - main
-  pull_request:
+      - .github/workflows/nightly-3ds.yml
+  workflow_call:
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('pr-{0}-3ds', github.event.pull_request.number) || format('run-{0}-3ds', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   nightly:
+    if: ${{ !startsWith(github.head_ref, 'weblate-') }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout

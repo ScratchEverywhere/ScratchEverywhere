@@ -1,5 +1,6 @@
 #include "window_libretro.hpp"
 #include <blockExecutor.hpp>
+#include <gamepad_config.hpp>
 #include <input_libretro.hpp>
 #include <libretro.h>
 #include <log.hpp>
@@ -14,7 +15,9 @@ extern "C" void retro_set_input_state(retro_input_state_t cb) {
     input_state_cb = cb;
 }
 
-InputDevice_Libretro::InputDevice_Libretro() {}
+InputDevice_Libretro::InputDevice_Libretro() {
+    GamepadConfig::setBackendSupported(true);
+}
 InputDevice_Libretro::~InputDevice_Libretro() {}
 
 std::array<int, 2> InputDevice_Libretro::getTouchPosition() {
@@ -39,6 +42,7 @@ void InputDevice_Libretro::getInput() {
     WindowSE *window = Render::getGlobalRenderer()->window;
     Input::inputButtons.clear();
     Input::inputKeys.clear();
+    Input::mousePointer.isMoving = false;
     Input::mousePointer.isPressed = input_state_cb(0, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_LEFT);
     Input::mousePointer.mouseButton = Input::Mouse::LEFT; // TODO: support multiple mouse buttons
     std::array<int, 2> touchPos = getTouchPosition();
@@ -150,21 +154,24 @@ void InputDevice_Libretro::getInput() {
 
     checkJoy2(RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X, "LeftStickLeft", "LeftStickRight");
     checkJoy2(RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_Y, "LeftStickUp", "LeftStickDown");
-    checkJoy2(RETRO_DEVICE_INDEX_ANALOG_RIGHT, RETRO_DEVICE_ID_ANALOG_X, "RightStickRight", "RightStickRight");
+    checkJoy2(RETRO_DEVICE_INDEX_ANALOG_RIGHT, RETRO_DEVICE_ID_ANALOG_X, "RightStickLeft", "RightStickRight");
     checkJoy2(RETRO_DEVICE_INDEX_ANALOG_RIGHT, RETRO_DEVICE_ID_ANALOG_Y, "RightStickUp", "RightStickDown");
 
     checkJoy(RETRO_DEVICE_ID_JOYPAD_L2, "LT");
     checkJoy(RETRO_DEVICE_ID_JOYPAD_R2, "RT");
-
-    if (!Input::inputKeys.empty()) {
-        Input::inputKeys.push_back("any");
-    }
 
     Input::leftJoystick.first = input_state_cb(0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X) / 0x8000f;
     Input::leftJoystick.second = input_state_cb(0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_Y) / 0x8000f;
     Input::rightJoystick.first = input_state_cb(0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_RIGHT, RETRO_DEVICE_ID_ANALOG_X) / 0x8000f;
     Input::rightJoystick.second = input_state_cb(0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_RIGHT, RETRO_DEVICE_ID_ANALOG_Y) / 0x8000f;
 
+    GamepadConfig::updateFromButtons();
+
+    if (!Input::inputKeys.empty()) {
+        Input::inputKeys.push_back("any");
+    }
+
     BlockExecutor::executeKeyHats();
+    GamepadConfig::applyCursor();
     BlockExecutor::doSpriteClicking();
 }
