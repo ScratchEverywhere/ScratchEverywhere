@@ -10,9 +10,12 @@ namespace Capabilities {
 
 /// Compile-time vs runtime availability state for a platform capability.
 enum class CapabilityState : uint8_t {
-    Unsupported = 0,         ///< Not compiled in, not implemented by active backend, or unknown key.
-    CompiledUnavailable = 1, ///< Compiled/implemented, but unavailable at runtime right now.
-    Available = 2,           ///< Both supported in this build/backend and available at runtime.
+    Unsupported = 0, ///< Not compiled in, not implemented by active backend, or
+                     ///< unknown key.
+    CompiledUnavailable =
+        1, ///< Compiled/implemented, but unavailable at runtime right now.
+    Available =
+        2, ///< Both supported in this build/backend and available at runtime.
 };
 
 struct SE_EXPORT CapabilityQuery {
@@ -34,14 +37,16 @@ struct SE_EXPORT MetadataEntry {
     std::string value;
 };
 
-/// Returns the canonical lowercase string ("available", "compiled_unavailable", "unsupported").
+/// Returns the canonical lowercase string ("available", "compiled_unavailable",
+/// "unsupported").
 SE_EXPORT const char *stateToString(CapabilityState state);
 
 /// Returns true iff `name` matches a registered capability key.
 SE_EXPORT bool isKnown(std::string_view name);
 
-/// Queries compile-time support, runtime availability, and typed state for `name`.
-/// Unknown keys deterministically return `{false, false, false, State::Unsupported}`.
+/// Queries compile-time support, runtime availability, and typed state for
+/// `name`. Unknown keys deterministically return `{false, false, false,
+/// State::Unsupported}`.
 SE_EXPORT CapabilityQuery query(std::string_view name);
 
 /// Convenience helpers matching query(name).

@@ -25,7 +25,8 @@ bool hasActiveRenderer() {
 }
 
 bool isHeadlessRenderer() {
-    return !hasActiveRenderer() || Render::currentRenderer == Renderers::Headless;
+    return !hasActiveRenderer() ||
+           Render::currentRenderer == Renderers::Headless;
 }
 
 bool isFlatlandRenderer() {
@@ -38,6 +39,7 @@ bool isNonVisualRenderer() {
 
 bool rendererImplementsPenDraw() {
     switch (Render::currentRenderer) {
+    case Renderers::Metal:
     case Renderers::D3D9:
     case Renderers::OpenGLCore:
     case Renderers::OpenGL:
@@ -48,6 +50,7 @@ bool rendererImplementsPenDraw() {
     case Renderers::Citro2D:
     case Renderers::SDL1:
     case Renderers::GDI:
+    case Renderers::Playdate:
     case Renderers::Xbox360:
         return true;
     case Renderers::GL2D:     // initPen() explicitly returns false
@@ -61,6 +64,7 @@ bool rendererImplementsPenDraw() {
 
 bool rendererImplementsPenColorSensing() {
     switch (Render::currentRenderer) {
+    case Renderers::Metal:
     case Renderers::D3D9:
     case Renderers::OpenGLCore:
     case Renderers::OpenGL:
@@ -76,6 +80,7 @@ bool rendererImplementsPenColorSensing() {
     case Renderers::GL2D:
     case Renderers::Headless:
     case Renderers::Flatland:
+    case Renderers::Playdate: // Monochrome backend; this full effect is absent.
     case Renderers::_count:
         return false;
     }
@@ -84,6 +89,7 @@ bool rendererImplementsPenColorSensing() {
 
 bool rendererImplementsGhostEffect() {
     switch (Render::currentRenderer) {
+    case Renderers::Metal:
     case Renderers::D3D9:
     case Renderers::OpenGLCore:
     case Renderers::OpenGL:
@@ -99,6 +105,7 @@ bool rendererImplementsGhostEffect() {
     case Renderers::GL2D:
     case Renderers::Headless:
     case Renderers::Flatland:
+    case Renderers::Playdate: // Monochrome backend; this full effect is absent.
     case Renderers::_count:
         return false;
     }
@@ -107,6 +114,7 @@ bool rendererImplementsGhostEffect() {
 
 bool rendererImplementsBrightnessEffect() {
     switch (Render::currentRenderer) {
+    case Renderers::Metal:
     case Renderers::D3D9:
     case Renderers::OpenGLCore:
     case Renderers::Xbox:
@@ -122,6 +130,7 @@ bool rendererImplementsBrightnessEffect() {
     case Renderers::GL2D:
     case Renderers::Headless:
     case Renderers::Flatland:
+    case Renderers::Playdate: // Monochrome backend; this full effect is absent.
     case Renderers::_count:
         return false;
     }
@@ -130,6 +139,7 @@ bool rendererImplementsBrightnessEffect() {
 
 bool rendererImplementsShaderEffects() {
     switch (Render::currentRenderer) {
+    case Renderers::Metal:
     case Renderers::D3D9:
     case Renderers::OpenGLCore:
     case Renderers::Xbox:
@@ -145,6 +155,7 @@ bool rendererImplementsShaderEffects() {
     case Renderers::GDI:
     case Renderers::Headless:
     case Renderers::Flatland:
+    case Renderers::Playdate: // Monochrome backend; this full effect is absent.
     case Renderers::_count:
         return false;
     }
@@ -155,7 +166,12 @@ bool audioCompiledWithRealBackend() {
 #ifndef ENABLE_AUDIO
     return false;
 #else
-#if defined(AUDIO_HEADLESS) && !defined(AUDIO_SDL2) && !defined(AUDIO_SDL3) && !defined(AUDIO_SDL1) && !defined(AUDIO_LIBPULSE) && !defined(AUDIO_WINMM) && !defined(AUDIO_N3DS) && !defined(AUDIO_NDS) && !defined(AUDIO_WIIU) && !defined(AUDIO_XBOX) && !defined(AUDIO_XBOX360) && !defined(AUDIO_LIBRETRO) && !defined(AUDIO_FLATLAND)
+#if defined(AUDIO_HEADLESS) && !defined(AUDIO_SDL2) && !defined(AUDIO_SDL3) && \
+    !defined(AUDIO_SDL1) && !defined(AUDIO_LIBPULSE) &&                        \
+    !defined(AUDIO_WINMM) && !defined(AUDIO_N3DS) && !defined(AUDIO_NDS) &&    \
+    !defined(AUDIO_WIIU) && !defined(AUDIO_XBOX) && !defined(AUDIO_XBOX360) && \
+    !defined(AUDIO_LIBRETRO) && !defined(AUDIO_FLATLAND) &&                    \
+    !defined(AUDIO_COREAUDIO) && !defined(AUDIO_PLAYDATE)
     return false;
 #else
     return SoundPlayer::currentSoundBackend != AudioBackends::Disabled &&
@@ -165,7 +181,9 @@ bool audioCompiledWithRealBackend() {
 }
 
 bool audioOutputAvailable() {
-    if (!audioCompiledWithRealBackend()) return false;
+    if (!audioCompiledWithRealBackend()) {
+        return false;
+    }
     return SoundPlayer::currentSoundBackend != AudioBackends::_default &&
            SoundPlayer::currentSoundBackend != AudioBackends::Disabled &&
            SoundPlayer::currentSoundBackend != AudioBackends::Headless;
@@ -176,6 +194,7 @@ bool audioBackendHasMicrophone() {
     return false;
 #else
     switch (SoundPlayer::currentSoundBackend) {
+    case AudioBackends::CoreAudio:
     case AudioBackends::Libpulse:
     case AudioBackends::WinMM:
     case AudioBackends::N3DS:
@@ -196,6 +215,7 @@ bool audioBackendHasMicrophone() {
     case AudioBackends::Headless:
     case AudioBackends::Disabled:
     case AudioBackends::Flatland:
+    case AudioBackends::Playdate:
     case AudioBackends::_default:
         return false;
     }
@@ -204,26 +224,32 @@ bool audioBackendHasMicrophone() {
 }
 
 bool windowBackendImplementsSoftwareKeyboard() {
+    if (isNonVisualRenderer()) {
+        return false;
+    }
     switch (WindowSE::currentWindowingBackend) {
     case WindowingBackends::SDL3:
+    case WindowingBackends::SDL2:
     case WindowingBackends::GLFW:
     case WindowingBackends::N3DS:
-    case WindowingBackends::SDL1:
-    case WindowingBackends::Flatland:
+    case WindowingBackends::Win32:
+    case WindowingBackends::Cocoa:
+    case WindowingBackends::Playdate:
     case WindowingBackends::Xbox360:
         return true;
-    case WindowingBackends::SDL2:
-#if defined(__WIIU__) || defined(__OGC__)
-        return false;
-#else
-        return true;
-#endif
-    case WindowingBackends::Xbox: // empty stub returning ""
+    case WindowingBackends::Xbox:
     case WindowingBackends::NDS:
     case WindowingBackends::WiiU:
-    case WindowingBackends::Win32:
+    case WindowingBackends::SDL1:
     case WindowingBackends::Libretro:
+#ifdef ENABLE_MENU
+        // InputDevice falls back to SE's in-application keyboard.
+        return true;
+#else
+        return false;
+#endif
     case WindowingBackends::Headless:
+    case WindowingBackends::Flatland:
     case WindowingBackends::_default:
         return false;
     }
@@ -231,9 +257,11 @@ bool windowBackendImplementsSoftwareKeyboard() {
 }
 
 bool platformImplementsOnlineCheck() {
-#if defined(__GAMECUBE__) || defined(__NDS__) || defined(__PSP__) || defined(__VITA__) || defined(__WII__) || defined(__WIIU__)
-    return false; // OS::isOnline() unconditionally returns false
-#elif defined(ENABLE_DOWNLOAD) || defined(ENABLE_CLOUDVARS) || defined(__XBOX360__) || defined(__XBOX__) || defined(__3DS__)
+#if defined(__PLAYDATE__) || defined(GAMECUBE) || defined(__NDS__) || \
+    defined(__WIIU__) || defined(LIBRETRO)
+    return false; // OS::isOnline() or platform networking is disabled
+#elif defined(ENABLE_DOWNLOAD) || defined(ENABLE_CLOUDVARS) || \
+    defined(__XBOX360__) || defined(__XBOX__) || defined(__3DS__)
     return true;
 #else
     return false;
@@ -249,7 +277,9 @@ struct CapabilitySpec {
 };
 
 #define BOOL_FN(name, expr) \
-    bool name() { return (expr); }
+    bool name() {           \
+        return (expr);      \
+    }
 
 // --- runtime.* ---
 BOOL_FN(c_true, true)
@@ -277,7 +307,7 @@ BOOL_FN(c_caching, true)
 BOOL_FN(c_caching, false)
 #endif
 
-#if defined(__NDS__)
+#if defined(__NDS__) || defined(__PLAYDATE__)
 BOOL_FN(c_threads, false)
 #else
 BOOL_FN(c_threads, true)
@@ -304,7 +334,9 @@ BOOL_FN(c_inspector, false)
 // --- ui.* ---
 #ifdef ENABLE_MENU
 BOOL_FN(c_menu, true)
-BOOL_FN(a_pause_menu, Scratch::projectType == ProjectType::UNEMBEDDED || (Scratch::projectType == ProjectType::UNZIPPED && Unzip::UnpackedInSD))
+BOOL_FN(a_pause_menu, Scratch::projectType == ProjectType::UNEMBEDDED ||
+                          (Scratch::projectType == ProjectType::UNZIPPED &&
+                           Unzip::UnpackedInSD))
 #else
 BOOL_FN(c_menu, false)
 BOOL_FN(a_pause_menu, false)
@@ -317,11 +349,14 @@ BOOL_FN(c_loadscreen, false)
 #endif
 
 // --- display.* ---
-BOOL_FN(c_dual_screen, Render::currentRenderer == Renderers::Citro2D || Render::currentRenderer == Renderers::GL2D)
-BOOL_FN(a_dual_screen, c_dual_screen() && Render::renderMode == Render::BOTH_SCREENS)
+BOOL_FN(c_dual_screen, Render::currentRenderer == Renderers::Citro2D ||
+                           Render::currentRenderer == Renderers::GL2D)
+BOOL_FN(a_dual_screen,
+        c_dual_screen() && Render::renderMode == Render::BOTH_SCREENS)
 BOOL_FN(c_bitmap_half_quality, Scratch::bitmapHalfQuality)
 BOOL_FN(c_framebuffer, !isHeadlessRenderer())
-BOOL_FN(a_framebuffer, c_framebuffer() && hasActiveRenderer() && Render::getWidth() > 0 && Render::getHeight() > 0)
+BOOL_FN(a_framebuffer, c_framebuffer() && hasActiveRenderer() &&
+                           Render::getWidth() > 0 && Render::getHeight() > 0)
 
 // --- gfx.* ---
 #ifdef ENABLE_BITMAP
@@ -337,7 +372,8 @@ BOOL_FN(c_svg, false)
 #endif
 
 BOOL_FN(a_has_renderer, hasActiveRenderer())
-BOOL_FN(c_speech_bubbles, !isNonVisualRenderer())
+BOOL_FN(c_speech_bubbles, !isNonVisualRenderer() &&
+                              Render::currentRenderer != Renderers::Playdate)
 BOOL_FN(a_speech_bubbles, c_speech_bubbles() && hasActiveRenderer())
 
 BOOL_FN(c_fx_ghost, rendererImplementsGhostEffect())
@@ -363,7 +399,9 @@ bool soundFontAvailable() {
 #endif
 }
 BOOL_FN(c_audio_music, audioCompiledWithRealBackend())
-BOOL_FN(a_audio_music, audioOutputAvailable() && (Mixer::musicInitialized ? (Mixer::hTsf != nullptr) : soundFontAvailable()))
+BOOL_FN(a_audio_music, audioOutputAvailable() &&
+                           (Mixer::musicInitialized ? (Mixer::hTsf != nullptr)
+                                                    : soundFontAvailable()))
 #else
 BOOL_FN(c_audio_music, false)
 BOOL_FN(a_audio_music, false)
@@ -386,7 +424,8 @@ BOOL_FN(a_audio_tts_online, false)
 #endif
 
 BOOL_FN(c_audio_mic, audioBackendHasMicrophone())
-BOOL_FN(a_audio_mic, c_audio_mic() && audioOutputAvailable() && SoundPlayer::getLoudness() >= 0)
+BOOL_FN(a_audio_mic, c_audio_mic() && audioOutputAvailable() &&
+                         SoundPlayer::getLoudness() >= 0)
 
 // --- net.* ---
 BOOL_FN(c_net_online, platformImplementsOnlineCheck())
@@ -439,67 +478,119 @@ BOOL_FN(c_soft_keyboard, windowBackendImplementsSoftwareKeyboard())
 
 #undef BOOL_FN
 
-constexpr std::array<CapabilitySpec, 38> kRegistry = {{
-    {"runtime.bytecode", "runtime", "Compiled bytecode VM execution support", c_true, a_bytecode},
-    {"runtime.jit", "runtime", "Native machine-code JIT compilation support", c_jit, a_jit},
-    {"runtime.jit_background", "runtime", "Asynchronous background JIT tier-up thread", c_jit_bg, a_jit_bg},
-    {"runtime.caching", "runtime", "Pointer caching for blocks/monitors/inputs", c_caching, c_caching},
-    {"runtime.threads", "runtime", "Platform OS multi-threading support", c_threads, c_threads},
-    {"runtime.js_extensions", "runtime", "JavaScript extension loader (QuickJS)", c_js_ext, c_js_ext},
-    {"runtime.custom_extensions", "runtime", "External Lua (.see) extension loader", c_custom_ext, c_custom_ext},
-    {"runtime.inspector", "runtime", "Runtime inspector debugging bridge", c_inspector, c_inspector},
+constexpr std::array<CapabilitySpec, 41> kRegistry = {{
+    {"runtime.bytecode", "runtime", "Compiled bytecode VM execution support",
+     c_true, a_bytecode},
+    {"runtime.jit", "runtime", "Native machine-code JIT compilation support",
+     c_jit, a_jit},
+    {"runtime.jit_background", "runtime",
+     "Asynchronous background JIT tier-up thread", c_jit_bg, a_jit_bg},
+    {"runtime.caching", "runtime", "Pointer caching for blocks/monitors/inputs",
+     c_caching, c_caching},
+    {"runtime.threads", "runtime", "Platform OS multi-threading support",
+     c_threads, c_threads},
+    {"runtime.js_extensions", "runtime",
+     "JavaScript extension loader (QuickJS)", c_js_ext, c_js_ext},
+    {"runtime.custom_extensions", "runtime",
+     "External Lua (.see) extension loader", c_custom_ext, c_custom_ext},
+    {"runtime.inspector", "runtime", "Runtime inspector debugging bridge",
+     c_inspector, c_inspector},
 
     {"ui.menu", "ui", "Built-in Main Menu & project browser", c_menu, c_menu},
-    {"ui.loadscreen", "ui", "Threaded loading screen support", c_loadscreen, c_loadscreen},
-    {"ui.pause_menu", "ui", "In-game pause menu available for loaded browser/SD projects", c_menu, a_pause_menu},
+    {"ui.loadscreen", "ui", "Threaded loading screen support", c_loadscreen,
+     c_loadscreen},
+    {"ui.pause_menu", "ui",
+     "In-game pause menu available for loaded browser/SD projects", c_menu,
+     a_pause_menu},
 
-    {"display.dual_screen", "display", "Dual-screen layout (3DS/NDS top+bottom screens)", c_dual_screen, a_dual_screen},
-    {"display.bitmap_half_quality", "display", "Half-resolution bitmap scaling flag (NDS/GC/PSP)", c_bitmap_half_quality, c_bitmap_half_quality},
-    {"display.window_framebuffer", "display", "Non-zero interactive graphical framebuffer", c_framebuffer, a_framebuffer},
+    {"display.dual_screen", "display",
+     "Dual-screen layout (3DS/NDS top+bottom screens)", c_dual_screen,
+     a_dual_screen},
+    {"display.bitmap_half_quality", "display",
+     "Half-resolution bitmap scaling flag (NDS/GC/PSP)", c_bitmap_half_quality,
+     c_bitmap_half_quality},
+    {"display.window_framebuffer", "display",
+     "Non-zero interactive graphical framebuffer", c_framebuffer,
+     a_framebuffer},
 
-    {"gfx.bitmap", "gfx", "Raster PNG/JPG costume decoding & rendering", c_bitmap, a_has_renderer},
-    {"gfx.svg", "gfx", "Vector SVG costume decoding & rasterization", c_svg, a_has_renderer},
-    {"gfx.speech_bubbles", "gfx", "Say/think speech bubble rendering manager", c_speech_bubbles, a_speech_bubbles},
-    {"gfx.effect.ghost", "gfx", "Opacity / ghost graphic effect in active renderer", c_fx_ghost, a_has_renderer},
-    {"gfx.effect.brightness", "gfx", "Brightness graphic effect in active renderer", c_fx_brightness, a_has_renderer},
-    {"gfx.effect.color", "gfx", "HSV hue-shift color effect in active renderer", c_fx_shader, a_has_renderer},
-    {"gfx.effect.mosaic", "gfx", "Mosaic tiling effect in active renderer", c_fx_shader, a_has_renderer},
-    {"gfx.effect.pixelate", "gfx", "Pixelate grid effect in active renderer", c_fx_shader, a_has_renderer},
-    {"gfx.effect.whirl", "gfx", "Whirl radial distortion shader effect in active renderer", c_fx_shader, a_has_renderer},
-    {"gfx.effect.fisheye", "gfx", "Fisheye radial lens shader effect in active renderer", c_fx_shader, a_has_renderer},
+    {"gfx.bitmap", "gfx", "Raster PNG/JPG costume decoding & rendering",
+     c_bitmap, a_has_renderer},
+    {"gfx.svg", "gfx", "Vector SVG costume decoding & rasterization", c_svg,
+     a_has_renderer},
+    {"gfx.speech_bubbles", "gfx", "Say/think speech bubble rendering manager",
+     c_speech_bubbles, a_speech_bubbles},
+    {"gfx.effect.ghost", "gfx",
+     "Opacity / ghost graphic effect in active renderer", c_fx_ghost,
+     a_has_renderer},
+    {"gfx.effect.brightness", "gfx",
+     "Brightness graphic effect in active renderer", c_fx_brightness,
+     a_has_renderer},
+    {"gfx.effect.color", "gfx", "HSV hue-shift color effect in active renderer",
+     c_fx_shader, a_has_renderer},
+    {"gfx.effect.mosaic", "gfx", "Mosaic tiling effect in active renderer",
+     c_fx_shader, a_has_renderer},
+    {"gfx.effect.pixelate", "gfx", "Pixelate grid effect in active renderer",
+     c_fx_shader, a_has_renderer},
+    {"gfx.effect.whirl", "gfx",
+     "Whirl radial distortion shader effect in active renderer", c_fx_shader,
+     a_has_renderer},
+    {"gfx.effect.fisheye", "gfx",
+     "Fisheye radial lens shader effect in active renderer", c_fx_shader,
+     a_has_renderer},
 
-    {"pen.draw", "pen", "Persistent pen canvas drawing (lines/dots/clear)", c_pen_draw, a_has_renderer},
-    {"pen.stamp", "pen", "Sprite costume stamping onto persistent pen canvas", c_pen_draw, a_has_renderer},
-    {"pen.color_sensing", "pen", "Pixel readback for touching-color & color-touching-color", c_pen_color_sensing, a_has_renderer},
+    {"pen.draw", "pen", "Persistent pen canvas drawing (lines/dots/clear)",
+     c_pen_draw, a_has_renderer},
+    {"pen.stamp", "pen", "Sprite costume stamping onto persistent pen canvas",
+     c_pen_draw, a_has_renderer},
+    {"pen.color_sensing", "pen",
+     "Pixel readback for touching-color & color-touching-color",
+     c_pen_color_sensing, a_has_renderer},
 
-    {"audio.output", "audio", "Active non-headless audio output mixer device", c_audio_output, a_audio_output},
-    {"audio.music", "audio", "SoundFont2 MIDI synthesizer music extension", c_audio_music, a_audio_music},
-    {"audio.dectalk", "audio", "Local SharpVox/DECtalk speech adapter (audible correctness requires testing)", c_audio_dectalk, a_audio_dectalk},
-    {"audio.tts_online", "audio", "Downloaded Scratch online Text-to-Speech synthesis", c_audio_tts_online, a_audio_tts_online},
-    {"audio.microphone", "audio", "Microphone loudness capture input", c_audio_mic, a_audio_mic},
+    {"audio.output", "audio", "Active non-headless audio output mixer device",
+     c_audio_output, a_audio_output},
+    {"audio.music", "audio", "SoundFont2 MIDI synthesizer music extension",
+     c_audio_music, a_audio_music},
+    {"audio.dectalk", "audio",
+     "Local SharpVox/DECtalk speech adapter (audible correctness requires "
+     "testing)",
+     c_audio_dectalk, a_audio_dectalk},
+    {"audio.tts_online", "audio",
+     "Downloaded Scratch online Text-to-Speech synthesis", c_audio_tts_online,
+     a_audio_tts_online},
+    {"audio.microphone", "audio", "Microphone loudness capture input",
+     c_audio_mic, a_audio_mic},
 
-    {"net.online", "net", "Network stack & link-status online reporting", c_net_online, a_net_online},
-    {"net.download", "net", "HTTPS download manager (libcurl)", c_net_download, a_net_download},
-    {"net.translate", "net", "Scratch Translate web service via download stack", c_net_download, a_net_download},
-    {"net.cloud", "net", "Cloud variables client (Mist++)", c_net_cloud, a_net_cloud},
+    {"net.online", "net", "Network stack & link-status online reporting",
+     c_net_online, a_net_online},
+    {"net.download", "net",
+     "HTTP/HTTPS requests through the configured network backend",
+     c_net_download, a_net_download},
+    {"net.translate", "net", "Scratch Translate web service via download stack",
+     c_net_download, a_net_download},
+    {"net.cloud", "net",
+     "Cloud variables client through the configured WebSocket backend",
+     c_net_cloud, a_net_cloud},
 
-    {"input.controller", "input", "Physical gamepad compiled & currently connected", c_controller, a_controller},
-    {"input.mouse", "input", "Pointer/mouse input supported on active platform", c_mouse, c_mouse},
-}};
-
-// Separate trailing array keeps kRegistry readable and avoids editing unrelated sizes.
-constexpr std::array<CapabilitySpec, 3> kExtraInputRegistry = {{
-    {"input.touch", "input", "Touchscreen pointer input supported on active platform", c_touch, c_touch},
-    {"input.keyboard", "input", "Hardware keyboard key events", c_keyboard, c_keyboard},
-    {"input.software_keyboard", "input", "Interactive ask-block software keyboard dialog", c_soft_keyboard, c_soft_keyboard},
+    {"input.controller", "input",
+     "Physical gamepad compiled & currently connected", c_controller,
+     a_controller},
+    {"input.mouse", "input", "Pointer/mouse input supported on active platform",
+     c_mouse, c_mouse},
+    {"input.touch", "input",
+     "Touchscreen pointer input supported on active platform", c_touch,
+     c_touch},
+    {"input.keyboard", "input", "Hardware keyboard key events", c_keyboard,
+     c_keyboard},
+    {"input.software_keyboard", "input",
+     "Interactive ask-block software keyboard dialog", c_soft_keyboard,
+     c_soft_keyboard},
 }};
 
 const CapabilitySpec *findSpec(std::string_view name) {
     for (const auto &spec : kRegistry) {
-        if (name == spec.name) return &spec;
-    }
-    for (const auto &spec : kExtraInputRegistry) {
-        if (name == spec.name) return &spec;
+        if (name == spec.name) {
+            return &spec;
+        }
     }
     return nullptr;
 }
@@ -509,20 +600,25 @@ CapabilityQuery evalSpec(const CapabilitySpec &spec) {
     const bool available = compiled && spec.isAvailable();
     CapabilityState state = CapabilityState::Unsupported;
     if (compiled) {
-        state = available ? CapabilityState::Available : CapabilityState::CompiledUnavailable;
+        state = available ? CapabilityState::Available
+                          : CapabilityState::CompiledUnavailable;
     }
     return CapabilityQuery{true, compiled, available, state};
 }
 
 std::string rendererName() {
     const size_t idx = static_cast<size_t>(Render::currentRenderer);
-    if (idx < RendererNames.size()) return std::string(RendererNames[idx]);
+    if (idx < RendererNames.size()) {
+        return std::string(RendererNames[idx]);
+    }
     return "Unknown";
 }
 
 std::string audioBackendName() {
     const size_t idx = static_cast<size_t>(SoundPlayer::currentSoundBackend);
-    if (idx < AudioBackendNames.size()) return std::string(AudioBackendNames[idx]);
+    if (idx < AudioBackendNames.size()) {
+        return std::string(AudioBackendNames[idx]);
+    }
     return "Disabled";
 }
 
@@ -559,9 +655,13 @@ std::string jsBackendName() {
 }
 
 std::string executionMode() {
-    if (!Scratch::useBytecode) return "interpreter";
+    if (!Scratch::useBytecode) {
+        return "interpreter";
+    }
 #ifdef SE_JIT
-    if (BytecodeJit::enabled()) return "bytecode+jit";
+    if (BytecodeJit::enabled()) {
+        return "bytecode+jit";
+    }
 #endif
     return "bytecode";
 }
@@ -621,7 +721,10 @@ bool isKnown(std::string_view name) {
 
 CapabilityQuery query(std::string_view name) {
     const CapabilitySpec *spec = findSpec(name);
-    if (!spec) return CapabilityQuery{false, false, false, CapabilityState::Unsupported};
+    if (!spec) {
+        return CapabilityQuery{false, false, false,
+                               CapabilityState::Unsupported};
+    }
     return evalSpec(*spec);
 }
 
@@ -634,36 +737,62 @@ bool isAvailable(std::string_view name) {
 }
 
 std::string metadata(std::string_view key) {
-    if (key == "platform.name") return OS::getPlatform();
-    if (key == "platform.enhanced") return OS::isEnhancedPlatform() ? "true" : "false";
-    if (key == "platform.build_config") return buildConfigString();
-    if (key == "renderer.name") return rendererName();
-    if (key == "audio.backend") return audioBackendName();
-    if (key == "audio.local_tts_backend") return localTtsBackendName();
-    if (key == "js.backend") return jsBackendName();
-    if (key == "jit.backend") return jitBackendName();
-    if (key == "execution.mode") return executionMode();
-    if (key == "display.width") return std::to_string(hasActiveRenderer() ? Render::getWidth() : 0);
-    if (key == "display.height") return std::to_string(hasActiveRenderer() ? Render::getHeight() : 0);
+    if (key == "platform.name") {
+        return OS::getPlatform();
+    }
+    if (key == "platform.enhanced") {
+        return OS::isEnhancedPlatform() ? "true" : "false";
+    }
+    if (key == "platform.build_config") {
+        return buildConfigString();
+    }
+    if (key == "renderer.name") {
+        return rendererName();
+    }
+    if (key == "audio.backend") {
+        return audioBackendName();
+    }
+    if (key == "audio.local_tts_backend") {
+        return localTtsBackendName();
+    }
+    if (key == "js.backend") {
+        return jsBackendName();
+    }
+    if (key == "jit.backend") {
+        return jitBackendName();
+    }
+    if (key == "execution.mode") {
+        return executionMode();
+    }
+    if (key == "display.width") {
+        return std::to_string(hasActiveRenderer() ? Render::getWidth() : 0);
+    }
+    if (key == "display.height") {
+        return std::to_string(hasActiveRenderer() ? Render::getHeight() : 0);
+    }
     if (key == "display.pixel_density") {
         char buf[32];
-        const float density = hasActiveRenderer() ? Render::getGlobalRenderer()->getPixelDensity() : 1.0f;
+        const float density =
+            hasActiveRenderer() ? Render::getGlobalRenderer()->getPixelDensity()
+                                : 1.0f;
         std::snprintf(buf, sizeof(buf), "%.2f", static_cast<double>(density));
         return std::string(buf);
     }
-    if (key == "stage.width") return std::to_string(Scratch::projectWidth);
-    if (key == "stage.height") return std::to_string(Scratch::projectHeight);
+    if (key == "stage.width") {
+        return std::to_string(Scratch::projectWidth);
+    }
+    if (key == "stage.height") {
+        return std::to_string(Scratch::projectHeight);
+    }
     return "";
 }
 
 std::vector<CapabilityInfo> listAll() {
     std::vector<CapabilityInfo> out;
-    out.reserve(kRegistry.size() + kExtraInputRegistry.size());
+    out.reserve(kRegistry.size());
     for (const auto &spec : kRegistry) {
-        out.push_back({spec.name, spec.domain, spec.description, evalSpec(spec).state});
-    }
-    for (const auto &spec : kExtraInputRegistry) {
-        out.push_back({spec.name, spec.domain, spec.description, evalSpec(spec).state});
+        out.push_back(
+            {spec.name, spec.domain, spec.description, evalSpec(spec).state});
     }
     return out;
 }
@@ -696,7 +825,9 @@ std::vector<MetadataEntry> listMetadata() {
 std::string snapshot() {
     std::string out;
     for (const auto &item : listAll()) {
-        if (!out.empty()) out += ';';
+        if (!out.empty()) {
+            out += ';';
+        }
         out += item.name;
         out += '=';
         out += stateToString(item.state);
