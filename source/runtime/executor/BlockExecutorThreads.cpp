@@ -9,6 +9,7 @@
 #include <renderer.hpp>
 #include <runtime.hpp>
 #include <speech_manager.hpp>
+#include <unordered_map>
 #include <vector>
 
 uint64_t BlockExecutor::nextThreadId() {
@@ -44,14 +45,27 @@ uint64_t BlockExecutor::startHat(Sprite *sprite, Block *hat, bool shouldRestart)
 std::vector<uint64_t> BlockExecutor::startBroadcastHats(std::string broadcast) {
     broadcast = Math::toLowerCaseJs(broadcast);
 
+    static const std::string receivedOpcode = "event_whenbroadcastreceived";
+    static const std::string optionField = "BROADCAST_OPTION";
+    struct LoweredOption {
+        std::string raw, lower;
+    };
+    static std::unordered_map<const Block *, LoweredOption> loweredOptions;
+
     std::vector<uint64_t> startedThreads;
     for (auto &spr : Scratch::sprites) {
-        if (spr->hats["event_whenbroadcastreceived"].empty()) continue;
-        for (Block *hat : spr->hats["event_whenbroadcastreceived"]) {
-            std::string broadcastOption = Scratch::getFieldValue(*hat, "BROADCAST_OPTION");
-            broadcastOption = Math::toLowerCaseJs(broadcastOption);
-
-            if (broadcastOption == broadcast) startedThreads.push_back(startHat(spr, hat));
+        const auto hatsIt = spr->hats.find(receivedOpcode);
+        if (hatsIt == spr->hats.end() || hatsIt->second.empty()) continue;
+        for (Block *hat : hatsIt->second) {
+            const ParsedField *field = Scratch::getField(*hat, optionField);
+            static const std::string noValue;
+            const std::string &raw = field != nullptr ? field->value : noValue;
+            LoweredOption &option = loweredOptions[hat];
+            if (option.lower.empty() || option.raw != raw) {
+                option.raw = raw;
+                option.lower = Math::toLowerCaseJs(raw);
+            }
+            if (option.lower == broadcast) startedThreads.push_back(startHat(spr, hat));
         }
     }
     return startedThreads;
@@ -232,8 +246,9 @@ void BlockExecutor::runAllBlocksByOpcode(const std::string &opcode, std::vector<
 }
 
 void BlockExecutor::runAllBlocksByOpcodeInSprite(const std::string &opcode, Sprite *sprite, std::vector<ScriptThread *> *out) {
-    if (sprite->hats[opcode].empty()) return;
-    std::vector<Block *> tempHats(sprite->hats[opcode].begin(), sprite->hats[opcode].end());
+    const std::vector<Block *> &found = sprite->hatsFor(opcode);
+    if (found.empty()) return;
+    std::vector<Block *> tempHats(found.begin(), found.end());
 
     for (auto it = tempHats.begin(); it != tempHats.end(); ++it) {
         auto &hat = *it;

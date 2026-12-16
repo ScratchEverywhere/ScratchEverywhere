@@ -11,8 +11,8 @@
 #include <cstdlib>
 #include <input.hpp>
 #include <log.hpp>
-#include <optional>
 #include <math.hpp>
+#include <optional>
 #include <renderer.hpp>
 #include <thread>
 #ifdef RENDERER_SDL1
@@ -31,23 +31,39 @@ static const int TARGET_FPS = 60; // SDL1 OpenGL target frame rate for VSync-lik
 #ifdef PLATFORM_HAS_KEYBOARD
 static std::optional<TextKey> textKeyFromSDL(SDLKey sym) {
     switch (sym) {
-    case SDLK_LEFT: return TextKey::Left;
-    case SDLK_RIGHT: return TextKey::Right;
-    case SDLK_UP: return TextKey::Up;
-    case SDLK_DOWN: return TextKey::Down;
-    case SDLK_HOME: return TextKey::Home;
-    case SDLK_END: return TextKey::End;
-    case SDLK_BACKSPACE: return TextKey::Backspace;
-    case SDLK_DELETE: return TextKey::Delete;
+    case SDLK_LEFT:
+        return TextKey::Left;
+    case SDLK_RIGHT:
+        return TextKey::Right;
+    case SDLK_UP:
+        return TextKey::Up;
+    case SDLK_DOWN:
+        return TextKey::Down;
+    case SDLK_HOME:
+        return TextKey::Home;
+    case SDLK_END:
+        return TextKey::End;
+    case SDLK_BACKSPACE:
+        return TextKey::Backspace;
+    case SDLK_DELETE:
+        return TextKey::Delete;
     case SDLK_RETURN:
-    case SDLK_KP_ENTER: return TextKey::Enter;
-    case SDLK_ESCAPE: return TextKey::Escape;
-    case SDLK_TAB: return TextKey::Tab;
-    case SDLK_a: return TextKey::A;
-    case SDLK_c: return TextKey::C;
-    case SDLK_v: return TextKey::V;
-    case SDLK_x: return TextKey::X;
-    default: return std::nullopt;
+    case SDLK_KP_ENTER:
+        return TextKey::Enter;
+    case SDLK_ESCAPE:
+        return TextKey::Escape;
+    case SDLK_TAB:
+        return TextKey::Tab;
+    case SDLK_a:
+        return TextKey::A;
+    case SDLK_c:
+        return TextKey::C;
+    case SDLK_v:
+        return TextKey::V;
+    case SDLK_x:
+        return TextKey::X;
+    default:
+        return std::nullopt;
     }
 }
 #endif
@@ -216,10 +232,37 @@ int WindowSDL1::getHeight() const {
     return height;
 }
 
+int WindowSDL1::getScreenWidth() const {
+    if (const SDL_VideoInfo *info = SDL_GetVideoInfo())
+        if (info->current_w > 0) return info->current_w;
+    return getWidth();
+}
+
+int WindowSDL1::getScreenHeight() const {
+    if (const SDL_VideoInfo *info = SDL_GetVideoInfo())
+        if (info->current_h > 0) return info->current_h;
+    return getHeight();
+}
+
+void WindowSDL1::setTitle(const std::string &title) {
+    SDL_WM_SetCaption(title.c_str(), nullptr);
+}
+
 float WindowSDL1::getPixelDensity() const {
     return 1.0f;
 }
 
 void *WindowSDL1::getHandle() {
     return window;
+}
+
+void WindowSDL1::setVsync(bool enable) {}
+bool WindowSDL1::getVsync() const { return false; }
+
+bool WindowSDL1::canOpenURL() const {
+    return genericCanOpenURL();
+}
+
+bool WindowSDL1::openURL(const std::string &url) {
+    return genericOpenURL(url);
 }

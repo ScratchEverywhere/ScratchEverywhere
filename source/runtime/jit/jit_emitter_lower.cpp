@@ -30,8 +30,7 @@ struct Num {
 } // namespace
 
 bool Emitter::lowerBlock(BytecodeJitIR::BlockId blockId) {
-    const long limit = lowerLimit();
-    if (limit <= 0 || lowered_ >= static_cast<uint32_t>(limit) || !shadowSupported) return false;
+    if (!shadowSupported) return false;
     namespace IR = BytecodeJitIR;
     const std::vector<IR::Block> &blocks = hir_.function.blocks;
     const IR::Block &head = blocks[blockId];
@@ -180,7 +179,7 @@ bool Emitter::lowerBlock(BytecodeJitIR::BlockId blockId) {
                 if (slot == static_cast<uint32_t>(region.shadowSlot) || isCounterPin(slot)) return false;
                 if (emit) {
                     storeF(slot, value[instr.args[0]].reg);
-                    lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::S0), dirtyOffset(k), lir::IMM, 2);
+                    lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::S0), dirtyOffset(k), lir::IMM, Dirty::ValueNumber);
                 }
                 Num n = value[instr.args[0]];
                 if (const int pin = pinOf(slot); pin >= 0) {

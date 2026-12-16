@@ -37,6 +37,10 @@ std::array<int, 2> InputDevice_Win32::getTouchPosition() {
 }
 
 /* this misses input events. isn't that bad? but that's how SDL2 did so i am not going to care... */
+bool InputDevice_Win32::supportsSampling() const {
+    return true;
+}
+
 void InputDevice_Win32::getInput() {
     Input::inputButtons.clear();
     Input::inputKeys.clear();

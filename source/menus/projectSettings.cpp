@@ -4,8 +4,10 @@
 #include "groupPickerMenu.hpp"
 #include "menuManager.hpp"
 #include "os.hpp"
+#include "replaysMenu.hpp"
 #include "settings.hpp"
 #include "unpackMenu.hpp"
+#include <replay.hpp>
 #include <unzip.hpp>
 
 ProjectSettingsMenu::ProjectSettingsMenu() : editingDefaults(true) {
@@ -29,6 +31,7 @@ std::string ProjectSettingsMenu::fallbackString(const std::string &key, const st
 }
 
 ProjectSettingsMenu::ProjectSettingsMenu(const std::string &projectPath) {
+    Replay::armRecording(false);
     userDefaults = SettingsManager::getProjectDefaults();
     json = SettingsManager::getProjectSettings(projectPath.substr(0, projectPath.size() - 4));
     this->projectPath = projectPath;
@@ -68,8 +71,36 @@ void ProjectSettingsMenu::info(UI::Builder &b, const std::string &text) {
         .text = text,
         .fontId = 1,
         .scale = 0.8,
-        .color = {255, 255, 255, 255},
+        .color = UI::Theme::palette.text,
     });
+}
+
+bool ProjectSettingsMenu::unpackByDefault() const {
+    const bool isSb3 = projectPath.size() >= 4 && projectPath.compare(projectPath.size() - 4, 4, ".sb3") == 0;
+#if defined(__PC__) || defined(__SWITCH__) || defined(__WIIU__) || defined(__PS4__) // TODO: maybe add more platforms?
+    return editingDefaults || isSb3;
+#elif defined(__PLAYDATE__)
+    return isSb3;
+#else
+    return false;
+#endif
+}
+
+void ProjectSettingsMenu::play(const std::string &projectPath) {
+    ProjectSettingsMenu settings(projectPath);
+    settings.launch(settings.fallbackBool("unpack", settings.unpackByDefault()));
+}
+
+void ProjectSettingsMenu::launch(bool unpackDefault) {
+    SettingsManager::addRecentProject(projectPath);
+    if (isToggled("unpack", unpackDefault)) {
+        MenuManager::unloadMenu(MenuId::UnpackMenu);
+        MenuManager::loadedMenus[MenuId::UnpackMenu] = std::make_unique<UnpackMenu>(projectPath);
+        MenuManager::changeMenu(MenuId::UnpackMenu);
+        return;
+    }
+    Unzip::filePath = OS::getScratchFolderLocation() + projectPath;
+    MenuManager::projectPendingLoad = true;
 }
 
 void ProjectSettingsMenu::goBack() {
@@ -83,25 +114,28 @@ void ProjectSettingsMenu::callback(UI::Builder &b) {
 
 void ProjectSettingsMenu::build(UI::Builder &b) {
 
-#if defined(__NDS__) || defined(__3DS__) || defined(__PSP__)
+#if defined(__NDS__) || defined(__3DS__) || defined(__PSP__) || defined(__PLAYDATE__)
     constexpr bool collisionHard = false;
 #else
     constexpr bool collisionHard = true;
 #endif
-#if defined(__PC__) || defined(__SWITCH__) || defined(__WIIU__) || defined(__PS4__) // TODO: maybe add more platforms?
-    const bool unpackHard = editingDefaults || (projectPath.size() >= 4 && projectPath.compare(projectPath.size() - 4, 4, ".sb3") == 0);
+    const bool unpackHard = unpackByDefault();
+#ifdef __PLAYDATE__
+    constexpr bool svgHard = false;
 #else
-    const bool unpackHard = false;
+    const bool svgHard = unpackHard;
 #endif
 #if defined(__NDS__) || defined(GAMECUBE) || defined(__PSP__) || defined(__XBOX__)
-    constexpr bool ramHard = false;
+    const bool ramHard = false;
+#elif defined(__3DS__)
+    const bool ramHard = OS::isEnhancedPlatform();
 #else
-    constexpr bool ramHard = true;
+    const bool ramHard = true;
 #endif
 
 #if defined(__NDS__) || defined(GAMECUBE) || defined(__PSP__)
     const std::string runtimeHard = "interpreter";
-#elif defined(SE_JIT)
+#elif defined(SE_JIT) && !defined(__PLAYDATE__) // bytecode is faster on PD fsr
     const std::string runtimeHard = "jit";
 #else
     const std::string runtimeHard = "bytecode";
@@ -110,32 +144,31 @@ void ProjectSettingsMenu::build(UI::Builder &b) {
     const bool collisionDefault = fallbackBool("accurateCollision", collisionHard);
     const bool unpackDefault = fallbackBool("unpack", unpackHard);
     const bool ramDefault = fallbackBool("sb3InRam", ramHard);
-    const bool svgDefault = fallbackBool("highQualitySvgs", unpackHard);
+    const bool svgDefault = fallbackBool("highQualitySvgs", svgHard);
     const bool penDefault = fallbackBool("accuratePen", true);
     const bool warpDefault = fallbackBool("warpTimer", true);
-    const bool fpsDefault = fallbackBool("debugVars", false);
+    const bool overlayDefault = fallbackBool("debugVars", false);
     const std::string runtimeDefault = fallbackString("runtime", runtimeHard);
 
     b.element({
                   .w = UI::Size::grow(),
                   .h = UI::Size::grow(),
                   .childGap = 15,
-                  .padding = {5, 5, 15, 0},
+                  .padding = {5, 5, 15, 5},
                   .hAlign = UI::Align::Center,
                   .vAlign = UI::Align::Center,
               },
               [&] {
-                  b.text({.translation = editingDefaults ? "ui.settings.projectDefaults" : "ui.menu.project", .scale = 1.15, .color = {255, 255, 255, 255}, .hAlign = UI::Align::Center});
+                  b.text({.translation = editingDefaults ? "ui.settings.projectDefaults" : "ui.menu.project", .scale = 1.15, .color = UI::Theme::palette.text, .hAlign = UI::Align::Center});
                   button(b, "ui.action.back", [this] { goBack(); });
 
-                  b.element({
-                                .flags = UI::Flag::ScrollY,
-                                .w = UI::Size::grow(),
-                                .h = UI::Size::grow(),
-                                .childDirection = UI::ChildDir::UpDown,
-                                .childGap = 20,
-                                .hAlign = UI::Align::Start,
-                                .id = 0xF022},
+                  b.element({.flags = UI::Flag::ScrollY,
+                             .w = UI::Size::grow(),
+                             .h = UI::Size::grow(),
+                             .childDirection = UI::ChildDir::UpDown,
+                             .childGap = 20,
+                             .hAlign = UI::Align::Start,
+                             .id = 0xF022},
                             [&] {
                                 if (!editingDefaults) {
                                     b.element({
@@ -149,24 +182,14 @@ void ProjectSettingsMenu::build(UI::Builder &b) {
                                                   .vAlign = UI::Align::Center,
                                                   .style = UI::StyleId::Button,
                                                   .onClick = [&, unpackDefault] {
-                                                      SettingsManager::addRecentProject(projectPath);
-                                                      if (isToggled("unpack", unpackDefault)) {
-                                                          MenuManager::unloadMenu(MenuId::UnpackMenu);
-                                                          MenuManager::loadedMenus[MenuId::UnpackMenu] = std::make_unique<UnpackMenu>(projectPath);
-                                                          MenuManager::changeMenu(MenuId::UnpackMenu);
-                                                          return;
-                                                      } else {
-                                                          Unzip::filePath = OS::getScratchFolderLocation() + projectPath;
-                                                          MenuManager::projectPendingLoad = true;
-                                                      }
-
-                                                      return;
+                                                      Replay::cancelPending();
+                                                      launch(unpackDefault);
                                                   },
                                               },
                                               [&] {
                                                   b.text({
                                                       .translation = "ui.menu.play",
-                                                      .color = {255, 255, 255, 255},
+                                                      .color = UI::Theme::palette.text,
                                                       .hAlign = UI::Align::Center,
                                                   });
                                               });
@@ -197,6 +220,12 @@ void ProjectSettingsMenu::build(UI::Builder &b) {
                                         });
                                     }
 
+                                    button(b, "ui.replays.open", [this, unpackHard] {
+                                        MenuManager::unloadMenu(MenuId::ReplaysMenu);
+                                        MenuManager::loadedMenus[MenuId::ReplaysMenu] = std::make_unique<ReplaysMenu>(projectPath, [this, unpackHard] { launch(fallbackBool("unpack", unpackHard)); });
+                                        MenuManager::changeMenu(MenuId::ReplaysMenu);
+                                    });
+
                                     section(b, "ui.menu.projectSettings"); // no double title
                                 }
 
@@ -213,7 +242,17 @@ void ProjectSettingsMenu::build(UI::Builder &b) {
                                 dropdown(b, "onScreenControls", "ui.settings.onScreenControls", {"auto", "on", "off"}, fallbackString("onScreenControls", "auto"));
 #endif
 
-                                toggle(b, "debugVars", "ui.settings.fps", fpsDefault);
+#if !defined(PLATFORM_HAS_MOUSE) && !defined(PLATFORM_HAS_TOUCH)
+                                toggle(b, "mouseMode", "ui.settings.mouseMode", fallbackBool("mouseMode", true));
+#endif
+
+#ifdef __PLAYDATE__
+                                dropdown(b, "crankMode", "ui.settings.crank", {"none", "horizontal", "vertical", "both"}, fallbackString("crankMode", "none"), "ui.settings.crank.");
+                                dropdown(b, "ditherMode", "ui.settings.dither", {"bayer", "bayer4", "diffusion", "threshold"}, fallbackString("ditherMode", "bayer"), "ui.settings.dither.");
+                                dropdown(b, "ditherLevel", "ui.settings.ditherLevel", {"darkest", "darker", "normal", "lighter", "lightest"}, fallbackString("ditherLevel", "normal"), "ui.settings.ditherLevel.");
+#endif
+
+                                toggle(b, "debugVars", "ui.settings.debugOverlay", overlayDefault);
 #if defined(__3DS__) || defined(__NDS__)
                                 toggle(b, "bottomScreen", "ui.settings.bottom", fallbackBool("bottomScreen", false));
 #endif
@@ -221,6 +260,9 @@ void ProjectSettingsMenu::build(UI::Builder &b) {
                                 toggle(b, "unpack", hasUnpackedCopy ? "ui.settings.useUnpacked" : "ui.settings.unpack", unpackDefault);
 
                                 dropdown(b, "runtime", "ui.settings.runtime", getRuntimeBackends(), runtimeDefault);
+#ifdef SE_SLJIT_SOFT_F64
+                                toggle(b, "accurateFloats", "ui.settings.accurateFloats", false);
+#endif
 
                                 toggle(b, "highQualitySvgs", "ui.settings.svg", svgDefault);
 
@@ -229,6 +271,8 @@ void ProjectSettingsMenu::build(UI::Builder &b) {
                                 toggle(b, "accurateCollision", "ui.settings.collisionMode", collisionDefault);
 
                                 toggle(b, "warpTimer", "ui.settings.warp", warpDefault);
+
+                                if (!editingDefaults) flagToggle(b, "recordReplay", "ui.settings.recordReplay", Replay::recordingArmed(), [](bool on) { Replay::armRecording(on); });
 
                                 if (!isToggled("unpack", unpackDefault))
                                     toggle(b, "sb3InRam", "ui.settings.keepProjectInRam", ramDefault);

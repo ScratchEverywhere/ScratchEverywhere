@@ -7,6 +7,7 @@
 #include "discord.hpp"
 #include "math.hpp"
 #include "menuManager.hpp"
+#include "replay.hpp"
 #include "settings.hpp"
 #include "translation.hpp"
 #include "types.hpp"
@@ -17,12 +18,14 @@
 #include <cstddef>
 #include <cstring>
 #include <downloader.hpp>
+#include <font_atlas.hpp>
 #include <image.hpp>
 #include <input.hpp>
 #include <iostream>
 #include <log.hpp>
 #include <math.h>
 #include <memory>
+#include <memory_monitor.hpp>
 #include <os.hpp>
 #include <parser.hpp>
 #include <renderer.hpp>
@@ -82,12 +85,14 @@ bool Scratch::hasNativeExtensions = false;
 
 double Scratch::tempo = 60;
 
+std::unordered_map<std::string, std::string> Scratch::unresolvedVariableNames;
 int Scratch::projectWidth = 480;
 int Scratch::projectHeight = 360;
 int Scratch::cloneCount;
 int Scratch::maxClones = 300;
 int Scratch::FPS = 30;
 bool Scratch::turbo = false;
+bool Scratch::interpolation = false;
 bool Scratch::hqpen = false;
 bool Scratch::fencing = true;
 bool Scratch::miscellaneousLimits = true;
@@ -108,8 +113,6 @@ std::string Scratch::runtimeOverride;
 bool Scratch::bytecodeCacheTooNew = false;
 bool Scratch::highQualitySvgs = true;
 
-Timer Scratch::fpsTimer(false);
-
 double Scratch::counter = 0;
 
 bool Scratch::nextProject = false;
@@ -122,6 +125,70 @@ std::string Scratch::customUsername;
 std::unordered_map<std::string, std::shared_ptr<Image>> Scratch::costumeImages;
 std::set<std::string> Scratch::failedCostumeImages;
 
+namespace {
+template <class F>
+void forEachImage(F &&visit) {
+    std::unordered_set<const Image *> seen;
+    auto add = [&](const Image *image) {
+        if (image && seen.insert(image).second) visit(*image);
+    };
+    for (const auto &[name, image] : Scratch::costumeImages)
+        add(image.get());
+    for (const Sprite *sprite : Scratch::sprites) {
+        for (const Costume &costume : sprite->costumes) {
+            if (costume.collisionMask) add(costume.collisionMask->image.get());
+        }
+    }
+#ifdef ENABLE_MENU
+    if (MenuManager::elements) {
+        for (const auto &[path, image] : MenuManager::elements->imageData)
+            add(image.get());
+    }
+#endif
+}
+
+void registerMemoryReporters() {
+    using MemoryMonitor::Category;
+    static const auto gpuIsInProcess = [] { return MemoryMonitor::lastStats().secondaryTotal == 0 && Render::currentRenderer != Renderers::GL2D; };
+    MemoryMonitor::registerReporter(Category::Images, [] {
+        size_t bytes = 0;
+        const bool gpu = gpuIsInProcess();
+        forEachImage([&](const Image &image) { bytes += image.cpuBytes() + (gpu ? image.gpuBytes() : 0); });
+        return bytes;
+    });
+    MemoryMonitor::registerReporter(Category::Graphics, [] {
+        const size_t os = MemoryMonitor::lastStats().graphicsBytes;
+        if (os) {
+            size_t counted = FontManager::gpuBytes();
+            forEachImage([&](const Image &image) { counted += image.gpuBytes(); });
+            return os > counted ? os - counted : size_t(0);
+        }
+        return size_t(0);
+    });
+    MemoryMonitor::registerReporter(Category::Audio, [] { return Mixer::memoryBytes(); });
+    MemoryMonitor::registerReporter(Category::Fonts, [] { return FontManager::memoryBytes() + (gpuIsInProcess() ? FontManager::gpuBytes() : 0); });
+    MemoryMonitor::registerReporter(Category::Project, [] { return Scratch::projectMemoryBytes() + (Scratch::sb3InRam ? Unzip::zipBuffer.capacity() : size_t(0)); });
+#ifdef VITA
+    OS::setTexturePoolUsage([]() -> size_t {
+        size_t bytes = FontManager::gpuBytes();
+        forEachImage([&](const Image &image) { bytes += image.gpuBytes(); });
+        return bytes;
+    });
+#endif
+    MemoryMonitor::registerSecondaryReporter(Category::Images, [] {
+        size_t bytes = 0;
+        forEachImage([&](const Image &image) { bytes += image.gpuBytes(); });
+        return bytes;
+    });
+    MemoryMonitor::registerSecondaryReporter(Category::Fonts, [] { return FontManager::gpuBytes(); });
+    MemoryMonitor::registerSecondaryReporter(Category::Audio, [] { return globalSoundDevice ? globalSoundDevice->secondaryMemoryBytes() : size_t(0); });
+#ifdef SE_JIT
+    MemoryMonitor::registerReporter(Category::Code, [] { return BytecodeJit::codeBytes(); });
+    MemoryMonitor::registerReporter(Category::BytecodeData, [] { return BytecodeJit::analysisBytes(); });
+#endif
+}
+} // namespace
+
 bool Scratch::initializeRuntime() {
     if (!OS::init()) {
         return false;
@@ -129,6 +196,16 @@ bool Scratch::initializeRuntime() {
 #ifndef __XBOX__
     // Logging is already cleared on boot in OS::init on the Xbox.
     Log::deleteLogFile();
+#endif
+    MemoryMonitor::logStats("startup");
+    MemoryMonitor::initReserve();
+    registerMemoryReporters();
+    MemoryMonitor::registerReclaimer("project archive", [](MemoryMonitor::ReclaimLevel level) {
+        if (level == MemoryMonitor::ReclaimLevel::Hard) Scratch::releaseProjectArchive();
+    });
+    MemoryMonitor::registerReclaimer("costume images", [](MemoryMonitor::ReclaimLevel level) { Scratch::reclaimMemory(level == MemoryMonitor::ReclaimLevel::Hard); });
+#ifdef ENABLE_AUDIO
+    MemoryMonitor::registerReclaimer("sound file cache", [](MemoryMonitor::ReclaimLevel) { SoundStream::clearFileCache(); });
 #endif
     TranslationManager::loadLanguage();
 #ifndef LIBRETRO
@@ -146,24 +223,24 @@ bool Scratch::initializeRuntime() {
     return true;
 }
 
-#ifdef __EMSCRIPTEN__
+#ifdef SE_FRAME_STEPPED
 bool Scratch::projectStepping = false;
-static ScriptThread *wasmMonitorThread = nullptr;
+static ScriptThread *steppedMonitorThread = nullptr;
 
 static bool stepProjectOnce() {
-    std::pair<bool, bool> code = Scratch::stepScratchProject(*wasmMonitorThread);
+    std::pair<bool, bool> code = Scratch::stepScratchProject(*steppedMonitorThread);
     if (code.first) return false;
 
     Scratch::projectStepping = false;
-    delete wasmMonitorThread;
-    wasmMonitorThread = nullptr;
+    delete steppedMonitorThread;
+    steppedMonitorThread = nullptr;
     Scratch::cleanupScratchProject();
     return code.second;
 }
 #endif
 
 bool Scratch::startScratchProject() {
-#ifdef __EMSCRIPTEN__
+#ifdef SE_FRAME_STEPPED
     if (projectStepping) return stepProjectOnce();
 #endif
 
@@ -183,7 +260,7 @@ bool Scratch::startScratchProject() {
     };
 
     if (hasNativeExtensions) {
-        PopupMenu *popupMenu = popup(PopupType::AcceptOrCancel, TranslationManager::getTranslation("ui.popup.extensions"));
+        PopupMenu *popupMenu = popup(PopupType::AcceptOrCancel, TranslationManager::getProjectTranslation("ui.popup.extensions"));
 
         while (Render::appShouldRun() && popupMenu->accepted == -1) {
             renderMenu();
@@ -209,14 +286,13 @@ bool Scratch::startScratchProject() {
 
 #endif
 
-#ifdef __EMSCRIPTEN__
+#ifdef SE_FRAME_STEPPED
 #ifdef ENABLE_JS_EXTENSIONS
     jsext::emit("PROJECT_LOADED");
 #endif
     initializeScratchProject();
     Discord::setPlaying(Unzip::filePath);
-    wasmMonitorThread = new ScriptThread;
-    toggleDebugVars(debugVars);
+    steppedMonitorThread = new ScriptThread;
     projectStepping = true;
     return stepProjectOnce();
 #else
@@ -227,7 +303,6 @@ bool Scratch::startScratchProject() {
     initializeScratchProject();
     Discord::setPlaying(Unzip::filePath);
     ScriptThread monitorDisplayThread;
-    toggleDebugVars(debugVars);
     while (true) {
         code = stepScratchProject(monitorDisplayThread);
         if (!code.first) {
@@ -242,6 +317,8 @@ bool Scratch::startScratchProject() {
 }
 
 void Scratch::cleanupScratchProject() {
+    Replay::end();
+    Render::setWindowTitle("Scratch Everywhere!");
 #ifdef SE_JIT
     BytecodeJit::shutdownBackground();
 #endif
@@ -324,6 +401,7 @@ void Scratch::cleanupScratchProject() {
     blocks.shrink_to_fit();
     sprites.shrink_to_fit();
     stageSprite = nullptr;
+    unresolvedVariableNames.clear();
     answer.clear();
     customUsername.clear();
     projectWidth = 480;
@@ -334,6 +412,7 @@ void Scratch::cleanupScratchProject() {
     counter = 0;
     hasNativeExtensions = false;
     turbo = false;
+    interpolation = false;
     hqpen = false;
     fencing = true;
     miscellaneousLimits = true;

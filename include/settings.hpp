@@ -6,7 +6,6 @@
 #include <vector>
 
 namespace SettingsManager {
-SE_EXPORT void migrate();
 
 SE_EXPORT sejson::Mut getConfigSettings();
 SE_EXPORT void saveConfigSettings(const sejson::Mut &json);

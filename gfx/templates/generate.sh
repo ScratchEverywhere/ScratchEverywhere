@@ -13,6 +13,7 @@ ITCHY_PATH="itchy.svg"
 BG_PATH="background.png"
 LOGO_PATH="../menu/logo.svg"
 OUTLINED_LOGO_PATH="../menu/logo.svg"
+BW_LOGO_PATH="../playdate/src/logo.svg"
 GENERATION_PATH="generated"
 mkdir -p "$GENERATION_PATH"
 CENTER_COLOR=$(magick "$BG_PATH" -gravity center -crop 1x1+0+0 +repage -format "%[pixel:p{0,0}]" info:)
@@ -112,6 +113,7 @@ mkdir -p \
     ../ps4 \
     ../linux \
     ../windows \
+    ../playdate/launcher \
     ../wii \
     ../wiiu \
     ../ut \
@@ -180,6 +182,31 @@ echo "[PLATFORMS]-> Ubuntu Touch"
 magick "$GENERATION_PATH/icon.png" \
     -resize 256x256! \
     ../ut/assets/logo.png
+
+
+echo "[PLATFORMS]-> Playdate"
+
+PD_CAT="-density 600 -background white $ITCHY_PATH -resize 1000x1000 -alpha remove -alpha off -colorspace Gray -threshold 85% -trim +repage"
+PD_LOGO="-density 600 -background white $BW_LOGO_PATH -resize 1000x -alpha remove -alpha off -colorspace Gray -threshold 50% -trim +repage"
+
+magick -size 32x32 xc:white +size \
+    \( -density 600 -background white $ITCHY_PATH -resize 1000x1000 -alpha remove -alpha off -colorspace Gray -trim +repage -resize 30x30 -threshold 88% \) \
+    -gravity center -compose darken -composite \
+    -type bilevel ../playdate/launcher/icon.png
+
+magick -size 350x155 xc:white +size \
+    \( $PD_CAT -resize x105 -threshold 50% \) \
+    -gravity west -geometry +16+0 -compose darken -composite \
+    \( $PD_LOGO -resize 180x -threshold 50% \) \
+    -gravity east -geometry +16+4 -compose darken -composite \
+    -type bilevel ../playdate/launcher/card.png
+
+magick -size 400x240 xc:white +size \
+    \( $PD_CAT -resize x72 -threshold 50% \) \
+    -gravity north -geometry +0+16 -compose darken -composite \
+    \( $PD_LOGO -resize 250x -threshold 50% \) \
+    -gravity south -geometry +0+20 -compose darken -composite \
+    -type bilevel ../playdate/launcher/launchImage.png
 
 
 # --- Wii ---

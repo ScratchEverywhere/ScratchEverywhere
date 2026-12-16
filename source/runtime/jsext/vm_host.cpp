@@ -348,7 +348,7 @@ void jsext::vm::registerNatives(js::Context &context) {
 
         ExtensionAssets::add(costume.fullName, bytes->data);
         for (Sprite *owner : owners) {
-            owner->costumeNameIndex.emplace(costume.name, owner->costumes.size());
+            owner->costumeNameIndex.mutate().emplace(costume.name, owner->costumes.size());
             owner->costumes.push_back(costume);
         }
         return costume.name;
@@ -447,6 +447,7 @@ void jsext::vm::registerNatives(js::Context &context) {
                                {"miscLimits", Scratch::miscellaneousLimits},
                                {"maxClones", Scratch::maxClones >= 1000000000 ? -1 : Scratch::maxClones},
                                {"turbo", Scratch::turbo},
+                               {"interpolation", Scratch::interpolation},
                                {"hqpen", Scratch::hqpen},
                                {"fps", Scratch::FPS}})
             .dump();
@@ -458,6 +459,7 @@ void jsext::vm::registerNatives(js::Context &context) {
         else if (name == "miscLimits") Scratch::miscellaneousLimits = value != 0;
         else if (name == "maxClones") Scratch::maxClones = value < 0 || value >= 1e9 ? std::numeric_limits<int>::max() : std::max(0, static_cast<int>(value));
         else if (name == "turbo") Scratch::turbo = value != 0;
+        else if (name == "interpolation") Scratch::setInterpolation(value != 0);
         else if (name == "hqpen") Scratch::setHighQualityPen(value != 0);
         else if (name == "fps") Scratch::setFramerate(static_cast<int>(value));
         else return false;
@@ -493,8 +495,11 @@ void jsext::vm::registerNatives(js::Context &context) {
                 bytes.data[y * mask->width + x] = mask->getPixel(static_cast<int>(x), static_cast<int>(y)) ? 1 : 0;
         return bytes;
     });
-    context.defineNative("__se.screen", [](const std::vector<Scalar> &) -> Scalar {
+    context.defineNative("__se.window", [](const std::vector<Scalar> &) -> Scalar {
         return sejson::Mut::object({{"width", Render::getWidth()}, {"height", Render::getHeight()}}).dump();
+    });
+    context.defineNative("__se.screen", [](const std::vector<Scalar> &) -> Scalar {
+        return sejson::Mut::object({{"width", Render::getScreenWidth()}, {"height", Render::getScreenHeight()}}).dump();
     });
     context.defineNative("__se.vm.requestRedraw", [](const std::vector<Scalar> &) -> Scalar {
         Scratch::forceRedraw = true;

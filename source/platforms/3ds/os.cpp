@@ -9,6 +9,48 @@
 
 extern "C" u32 __stacksize__ = 128 * 1024;
 
+extern "C" {
+extern char *fake_heap_start;
+extern char *fake_heap_end;
+extern u32 __ctru_heap, __ctru_heap_size;
+extern u32 __ctru_linear_heap, __ctru_linear_heap_size;
+
+void __system_allocateHeaps(void) {
+    Handle reslimit = 0;
+    if (R_FAILED(svcGetResourceLimit(&reslimit, CUR_PROCESS_HANDLE)))
+        svcBreak(USERBREAK_PANIC);
+
+    s64 maxCommit = 0, currentCommit = 0;
+    ResourceLimitType type = RESLIMIT_COMMIT;
+    svcGetResourceLimitLimitValues(&maxCommit, reslimit, &type, 1);
+    svcGetResourceLimitCurrentValues(&currentCommit, reslimit, &type, 1);
+    svcCloseHandle(reslimit);
+
+    const u32 remaining = (u32)(maxCommit - currentCommit) & ~0xFFF;
+
+    constexpr u32 MIN_LINEAR = 20 * 1024 * 1024;
+    constexpr u32 MAX_HEAP = OS_HEAP_AREA_END - OS_HEAP_AREA_BEGIN;
+
+    u32 linear = MIN_LINEAR;
+    if (remaining - linear > MAX_HEAP) linear = remaining - MAX_HEAP;
+    __ctru_linear_heap_size = linear;
+    __ctru_heap_size = remaining - linear;
+
+    if (R_FAILED(svcControlMemory(&__ctru_heap, OS_HEAP_AREA_BEGIN, 0, __ctru_heap_size,
+                                  MEMOP_ALLOC, (MemPerm)(MEMPERM_READ | MEMPERM_WRITE))))
+        svcBreak(USERBREAK_PANIC);
+
+    if (R_FAILED(svcControlMemory(&__ctru_linear_heap, 0, 0, __ctru_linear_heap_size,
+                                  MEMOP_ALLOC_LINEAR, (MemPerm)(MEMPERM_READ | MEMPERM_WRITE))))
+        svcBreak(USERBREAK_PANIC);
+
+    mappableInit(OS_MAP_AREA_BEGIN, OS_MAP_AREA_END);
+
+    fake_heap_start = (char *)__ctru_heap;
+    fake_heap_end = fake_heap_start + __ctru_heap_size;
+}
+}
+
 namespace OS {
 bool toExit = false;
 bool loadedSettings = false;
@@ -116,4 +158,30 @@ std::string OS::getUsername() {
         username.resize(static_cast<size_t>(length));
         return username;
     }
+}
+
+extern "C" u32 __ctru_heap_size;
+extern "C" u32 __ctru_linear_heap_size;
+bool OS::getMemoryStats(MemoryStats &out) {
+    const u32 heapSize = envGetHeapSize();
+    if (heapSize == 0) return false;
+
+    static bool firstCall = true;
+    if (firstCall) {
+        firstCall = false;
+        if (void *probe = linearAlloc(0x80)) linearFree(probe); // the probe doesn't work until linear mem is allocated
+    }
+    struct mallinfo mi = mallinfo();
+    MemoryStats s;
+    s.totalBytes = heapSize;
+    s.processBytes = static_cast<size_t>(mi.uordblks);
+    s.availableBytes = s.totalBytes > s.processBytes ? s.totalBytes - s.processBytes : 0;
+    const u32 linearSize = envGetLinearHeapSize();
+    if (linearSize != 0) {
+        s.secondaryTotal = linearSize;
+        s.secondaryName = "linear";
+        s.secondaryAvailable = linearSpaceFree();
+    }
+    out = s;
+    return true;
 }

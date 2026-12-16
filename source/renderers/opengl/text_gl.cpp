@@ -9,6 +9,7 @@ TextObjectGL::TextObjectGL(std::string txt, double posX, double posY, std::strin
 }
 
 void TextObjectGL::uploadAtlas(FontGeneration &gen) {
+    gen.gpuBitsPerPixel = 8;
     GLuint texId;
     if (gen.backendHandle) {
         texId = (GLuint)(uintptr_t)gen.backendHandle;

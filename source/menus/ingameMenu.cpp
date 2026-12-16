@@ -1,11 +1,19 @@
 #include "ingameMenu.hpp"
+#include "input.hpp"
+#include "keyboard.hpp"
 #include "menuManager.hpp"
 #include "theme.hpp"
 #include "types.hpp"
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <log.hpp>
+#include <memory_monitor.hpp>
+#include <overlay.hpp>
+#include <replay.hpp>
 #include <runtime.hpp>
+#include <runtime/bytecode_executor.hpp>
+#include <translation.hpp>
 
 namespace {
 
@@ -29,7 +37,7 @@ void labelBold(UI::Builder &b, const std::string &s, float fontScale, UI::Color 
 
 void label(UI::Builder &b, const std::string &s, float fontScale, UI::Color color,
            UI::Align hAlign = UI::Align::Start) {
-    b.text({.text = s, .fontId = 1, .scale = fontScale, .color = color, .hAlign = hAlign});
+    b.text({.text = s, .fontId = 0, .scale = fontScale, .color = color, .hAlign = hAlign});
 }
 
 void minWidth(UI::Builder &b, float w) {
@@ -124,6 +132,19 @@ void pageButton(UI::Builder &b, float scale, const char *glyph, bool enabled, st
 }
 
 } // namespace
+
+bool IngameMenu::hasLiveContent() {
+    for (const auto &[id, var] : Render::monitors)
+        if (var.visible) return true;
+    if (Input::isTextInputActive() || Keyboard::isOpen()) return true;
+    const bool replayIdle = Replay::status().mode == Replay::Status::Mode::Idle;
+    for (const Overlay::Module module : Overlay::order()) {
+        if (!Overlay::visible(module)) continue;
+        if ((module == Overlay::Module::Recording || module == Overlay::Module::Replay) && replayIdle) continue;
+        return true;
+    }
+    return false;
+}
 
 IngameMenu::IngameMenu() {
     MenuManager::canChangeTabs = false;
@@ -333,7 +354,7 @@ void IngameMenu::askMenu(UI::Builder &b) {
                                     .id = 3,
                                     .padding = UI::Padding::axis(8, 4),
                                     .style = UI::StyleId::AskTextInput,
-                                    .fontId = 1,
+                                    .fontId = 0,
                                     .scale = 0.75,
                                     .textColor = {0, 0, 0, 255},
                                     .selectionColor = {170, 205, 255, 255},
@@ -357,6 +378,217 @@ void IngameMenu::askMenu(UI::Builder &b) {
               });
 }
 
+static std::string clockText(double seconds) {
+    const int total = static_cast<int>(seconds);
+    char text[16];
+    std::snprintf(text, sizeof(text), "%d:%02d", total / 60, total % 60);
+    return text;
+}
+
+namespace {
+
+constexpr UI::Color kOverlayBackground{0, 0, 0, 150};
+
+UI::Align overlayAlign = UI::Align::Start;
+
+void overlayPanel(UI::Builder &b, const std::function<void()> &content) {
+    b.element({
+                  .w = UI::Size::fit(),
+                  .h = UI::Size::fit(),
+                  .childDirection = UI::ChildDir::UpDown,
+                  .childGap = 4,
+                  .padding = UI::Padding::axis(8, 5),
+                  .hAlign = overlayAlign,
+                  .color = kOverlayBackground,
+              },
+              content);
+}
+
+void overlayText(UI::Builder &b, const std::string &text, float scale = 0.8f, UI::Color color = kWhite) {
+    b.text({.text = text, .fontId = 0, .scale = scale, .color = color});
+}
+
+void overlayLine(UI::Builder &b, const std::string &name, const std::string &value) {
+    overlayPanel(b, [&] { overlayText(b, name + " " + value); });
+}
+
+} // namespace
+
+void IngameMenu::overlayModule(UI::Builder &b, Overlay::Module module) {
+    using Overlay::Module;
+    const Overlay::Stats &stats = Overlay::stats();
+
+    switch (module) {
+    case Module::Recording:
+    case Module::Replay: {
+        const Replay::Status status = Replay::status();
+        const bool recording = status.mode == Replay::Status::Mode::Recording;
+        if (status.mode == Replay::Status::Mode::Idle || recording != (module == Module::Recording)) return;
+        constexpr uint16_t barWidth = 110;
+        overlayPanel(b, [&] {
+            b.element({
+                          .w = UI::Size::fit(),
+                          .h = UI::Size::fit(),
+                          .childDirection = UI::ChildDir::LeftRight,
+                          .childGap = 6,
+                          .vAlign = UI::Align::Center,
+                      },
+                      [&] {
+                          if (recording) b.element({.w = UI::Size::fixed(10), .h = UI::Size::fixed(10), .color = {230, 50, 50, 255}});
+                          overlayText(b, recording ? "REC " + clockText(status.seconds)
+                                                   : clockText(status.seconds) + " / " + clockText(status.totalSeconds));
+                      });
+            if (!recording && status.divergedAt >= 0)
+                overlayText(b, TranslationManager::getTranslation("ui.replay.diverged") + " " + std::to_string(status.divergedAt), 0.7f, {255, 190, 90, 255});
+            if (!recording && status.totalFrames > 0) {
+                const float progress = std::clamp(static_cast<float>(status.frame) / status.totalFrames, 0.0f, 1.0f);
+                b.element({.w = UI::Size::fixed(barWidth), .h = UI::Size::fixed(4), .color = {255, 255, 255, 70}}, [&] {
+                    b.element({.w = UI::Size::fixed(static_cast<uint16_t>(barWidth * progress)), .h = UI::Size::grow(), .color = {110, 220, 130, 255}});
+                });
+            }
+        });
+        break;
+    }
+    case Module::FPS: {
+        const auto shownFps = [](double fps) {
+            if (Scratch::FPS > 0 && !Scratch::turbo) fps = std::min(fps, static_cast<double>(Scratch::FPS));
+            return std::to_string(static_cast<int>(fps + 0.5));
+        };
+        overlayPanel(b, [&] {
+            overlayText(b, TranslationManager::getTranslation("ui.overlay.fps") + " " + shownFps(stats.fps));
+            if (Overlay::options().fpsAdvanced)
+                overlayText(b, TranslationManager::getTranslation("ui.overlay.fps.average") + " " + shownFps(stats.fpsAverage) + "  " + TranslationManager::getTranslation("ui.overlay.fps.low") + " " + shownFps(stats.fpsLow) + "  " + TranslationManager::getTranslation("ui.overlay.fps.high") + " " + shownFps(stats.fpsHigh),
+                            0.65f, {220, 220, 220, 255});
+        });
+        break;
+    }
+    case Module::Memory: {
+        const Overlay::Memory &memory = Overlay::memory();
+        if (!memory.valid) return;
+        constexpr uint16_t barWidth = 140;
+        overlayPanel(b, [&] {
+            std::string text = TranslationManager::getTranslation("ui.overlay.memory") + " " + MemoryMonitor::formatBytes(memory.processBytes);
+            if (memory.availableBytes > 0) text += " (" + MemoryMonitor::formatBytes(memory.availableBytes) + " " + TranslationManager::getTranslation("ui.overlay.memory.free") + ")";
+            overlayText(b, text);
+            if (Overlay::options().memoryBar && memory.breakdown.total > 0) {
+                b.element({.w = UI::Size::fixed(barWidth), .h = UI::Size::fixed(6), .childDirection = UI::ChildDir::LeftRight, .childGap = 1}, [&] {
+                    for (size_t i = 0; i < memory.breakdown.count; i++) {
+                        const MemoryMonitor::Segment &segment = memory.breakdown.segments[i];
+                        if (segment.bytes == 0) continue;
+                        const size_t weight = std::clamp<size_t>(segment.bytes * 1000 / memory.breakdown.total, 1, 1000);
+                        const MemoryMonitor::Rgb rgb = MemoryMonitor::categoryColor(segment.category);
+                        const UI::Color color{rgb.r, rgb.g, rgb.b, 255};
+                        b.element({.w = UI::Size::make(UI::SizeMode::Grow, static_cast<uint16_t>(weight)), .h = UI::Size::grow(), .color = color});
+                    }
+                });
+            }
+        });
+        break;
+    }
+    case Module::ScriptTime:
+        overlayLine(b, TranslationManager::getTranslation("ui.overlay.script"), Overlay::formatMs(stats.scriptMs));
+        break;
+    case Module::FrameTime:
+        overlayLine(b, TranslationManager::getTranslation("ui.overlay.frame"),
+                    Overlay::formatMs(stats.frameMs) + " (" + TranslationManager::getTranslation("ui.overlay.render") + " " + Overlay::formatMs(stats.renderMs) + ")");
+        break;
+    case Module::Sprites:
+        overlayLine(b, TranslationManager::getTranslation("ui.overlay.sprites"),
+                    std::to_string(Scratch::sprites.size() - Scratch::cloneCount) + "  " + TranslationManager::getTranslation("ui.overlay.clones") + " " +
+                        std::to_string(Scratch::cloneCount) + "/" + std::to_string(Scratch::maxClones));
+        break;
+    case Module::Runtime: {
+        const char *backend = !Scratch::useBytecode ? "Interpreter" : Scratch::useJit ? "JIT"
+                                                                                      : "Bytecode";
+        overlayLine(b, TranslationManager::getTranslation("ui.overlay.runtime"),
+                    std::string(backend) + "  " + TranslationManager::getTranslation("ui.overlay.threads") + " " +
+                        std::to_string(BlockExecutor::threads.size() + BytecodeExecutor::threads.size()));
+        break;
+    }
+    case Module::Passes:
+        overlayLine(b, TranslationManager::getTranslation("ui.overlay.passes"), std::to_string(stats.passes));
+        break;
+    case Module::Turbo:
+        if (Scratch::turbo) overlayText(b, TranslationManager::getTranslation("ui.overlay.turbo"));
+        break;
+    default:
+        break;
+    }
+}
+
+namespace {
+constexpr uint16_t LEFT_ID = 0xE1A0, RIGHT_ID = 0xE1A1;
+constexpr float PADDING = 8, GAP = 12;
+bool merged = false;
+float neededWidth = 0;
+float overlayScale = 1.0f;
+} // namespace
+
+void IngameMenu::measureOverlay(UI::Builder &b) {
+    if (!MenuManager::elements || overlayScale <= 0) return;
+    float left = -1, right = -1;
+    for (uint16_t i = 0; i < MenuManager::elements->count; i++) {
+        const UI::Element &e = MenuManager::elements->elements[i];
+        if (e.id == LEFT_ID) left = e.rect.w;
+        else if (e.id == RIGHT_ID) right = e.rect.w;
+    }
+    if (!merged && left >= 0 && right >= 0) neededWidth = (left + right) / overlayScale + GAP;
+    if (neededWidth <= 0) return;
+    const float available = Render::getWidth() / overlayScale - PADDING * 2;
+    const bool shouldMerge = merged ? neededWidth > available - 24 : neededWidth > available;
+    if (shouldMerge != merged) {
+        merged = shouldMerge;
+        b.dirty = true;
+    }
+}
+
+void IngameMenu::overlay(UI::Builder &b) {
+    // custom scaling logic
+    const float savedScale = b.scale;
+    const float menuScale = UI::Scaling::forViewport(Render::getWidth(), Render::getHeight());
+    b.scale = menuScale > 1.0f ? menuScale
+                               : std::clamp(std::min(Render::getWidth() / 900.0f, Render::getHeight() / 600.0f), 0.5f, 1.0f);
+
+    overlayScale = b.scale;
+
+    const auto column = [&](uint16_t id, Overlay::Side side, bool all) {
+        const UI::Align align = side == Overlay::Side::Right && !all ? UI::Align::End : UI::Align::Start;
+        b.element({
+                      .w = UI::Size::fit(),
+                      .h = UI::Size::fit(),
+                      .childDirection = UI::ChildDir::UpDown,
+                      .childGap = 4,
+                      .hAlign = align,
+                      .id = id,
+                  },
+                  [&] {
+                      overlayAlign = align;
+                      for (const Overlay::Module module : Overlay::order()) {
+                          if (!all && Overlay::placement(module).side != side) continue;
+                          if (!Overlay::visible(module)) continue;
+                          overlayModule(b, module);
+                      }
+                  });
+    };
+
+    b.element({
+                  .w = UI::Size::grow(),
+                  .h = UI::Size::fit(),
+                  .childDirection = UI::ChildDir::LeftRight,
+                  .padding = UI::Padding::all(8),
+              },
+              [&] {
+                  if (merged) {
+                      column(LEFT_ID, Overlay::Side::Left, true);
+                      return;
+                  }
+                  column(LEFT_ID, Overlay::Side::Left, false);
+                  b.element({.w = UI::Size::grow(), .h = UI::Size::fixed(1)});
+                  column(RIGHT_ID, Overlay::Side::Right, false);
+              });
+    b.scale = savedScale;
+}
+
 void IngameMenu::build(UI::Builder &b) {
     scale = Render::renderScale;
 
@@ -378,6 +610,8 @@ void IngameMenu::build(UI::Builder &b) {
                   .childDirection = UI::ChildDir::UpDown,
               },
               [&] {
+                  overlay(b);
+
                   b.element({
                       .w = UI::Size::grow(),
                       .h = UI::Size::grow(),

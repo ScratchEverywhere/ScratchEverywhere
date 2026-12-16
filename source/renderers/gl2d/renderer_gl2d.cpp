@@ -135,10 +135,10 @@ void Renderer_GL2D::renderSprites() {
         Sprite *currentSprite = *it;
         if (!currentSprite->visible || currentSprite->ghostEffect > 70) continue;
 
-        auto imgFind = Scratch::costumeImages.find(currentSprite->costumes[currentSprite->currentCostume].fullName);
-        if (imgFind != Scratch::costumeImages.end()) {
-            Image_GL2D *image = reinterpret_cast<Image_GL2D *>(imgFind->second.get());
-            glBindTexture(GL_TEXTURE_2D, image->textureID);
+        Image *image = currentSprite->currentCostumeImage;
+        if (image) {
+            Image_GL2D *glImage = reinterpret_cast<Image_GL2D *>(image);
+            glBindTexture(GL_TEXTURE_2D, glImage->textureID);
 
             const bool isSVG = currentSprite->costumes[currentSprite->currentCostume].isSVG;
             Render::calculateRenderPosition(currentSprite, isSVG);
@@ -160,14 +160,6 @@ void Renderer_GL2D::renderSprites() {
 
     if (speechManager) {
         speechManager->render();
-    }
-
-    if (Input::mousePointer.isMoving) {
-        glBoxFilled((Input::mousePointer.x * Render::renderScale) + (SCREEN_HALF_WIDTH - 3), (-Input::mousePointer.y * Render::renderScale) + (SCREEN_HALF_HEIGHT - 3),
-                    (Input::mousePointer.x * Render::renderScale) + (SCREEN_HALF_WIDTH + 3), (-Input::mousePointer.y * Render::renderScale) + (SCREEN_HALF_HEIGHT + 3),
-                    RGB15(0, 0, 15));
-        Input::mousePointer.x = std::clamp((float)Input::mousePointer.x, -Scratch::projectWidth * 0.5f, Scratch::projectWidth * 0.5f);
-        Input::mousePointer.y = std::clamp((float)Input::mousePointer.y, -Scratch::projectHeight * 0.5f, Scratch::projectHeight * 0.5f);
     }
 
     MenuManager::render();
@@ -197,5 +189,6 @@ void Renderer_GL2D::clearClip() {
 }
 
 bool Renderer_GL2D::appShouldRun() {
+    if (OS::toExit) return false;
     return true;
 }

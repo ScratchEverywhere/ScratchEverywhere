@@ -25,6 +25,7 @@ struct FontGeneration {
     bool dirty = true;
 
     void *backendHandle = nullptr;
+    uint8_t gpuBitsPerPixel = 0;
     std::function<void(void *)> destroyBackendHandle;
 
     unsigned int idleFrames = 0;
@@ -61,6 +62,21 @@ class FontAtlas {
 
     void tickEviction();
 
+    size_t gpuBytes() const {
+        size_t bytes = 0;
+        for (const auto &[bucket, gen] : generations) {
+            if (gen.backendHandle) bytes += static_cast<size_t>(gen.atlasWidth) * gen.atlasHeight * gen.gpuBitsPerPixel / 8;
+        }
+        return bytes;
+    }
+
+    size_t memoryBytes() const {
+        size_t bytes = fontBuffer.capacity();
+        for (const auto &[bucket, gen] : generations)
+            bytes += gen.pixels.capacity() + gen.packedChars.capacity() * sizeof(stbtt_packedchar) + gen.bakedCodepoints.capacity() * sizeof(uint32_t);
+        return bytes;
+    }
+
     stbtt_fontinfo info{};
 
   private:
@@ -77,6 +93,8 @@ class FontManager {
     static std::shared_ptr<FontAtlas> acquire(const std::string &resolvedPath);
     static void tick();
     static void cleanup();
+    static size_t memoryBytes();
+    static size_t gpuBytes();
 
   private:
     static std::unordered_map<std::string, std::weak_ptr<FontAtlas>> cache;

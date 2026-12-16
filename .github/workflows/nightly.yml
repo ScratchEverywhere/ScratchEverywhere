@@ -60,6 +60,11 @@ jobs:
     if: needs.changes.outputs.build == 'true'
     uses: ./.github/workflows/nightly-pc.yml
 
+  playdate:
+    needs: changes
+    if: needs.changes.outputs.build == 'true'
+    uses: ./.github/workflows/nightly-playdate.yml
+
   ps4:
     needs: changes
     if: needs.changes.outputs.build == 'true'

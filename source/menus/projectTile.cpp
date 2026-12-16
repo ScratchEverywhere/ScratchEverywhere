@@ -1,7 +1,9 @@
 #include "projectTile.hpp"
 #include <image.hpp>
 
-#if defined(ENABLE_SVG) && !defined(__NDS__)
+#if defined(__PLAYDATE__)
+static const std::string defaultIcon = "gfx/menu/default-icon.png";
+#elif defined(ENABLE_SVG) && !defined(__NDS__)
 static const std::string defaultIcon = "gfx/menu/default-icon.svg";
 #else
 static const std::string defaultIcon;
@@ -21,19 +23,19 @@ void ProjectTile::build(UI::Builder &b, const std::string &label, const std::str
                .padding = UI::Padding::axis(tilePadding, hasIcon ? tilePadding : 12),
                .hAlign = hasIcon ? UI::Align::Start : UI::Align::Center,
                .vAlign = UI::Align::Center,
-               .color = {225, 225, 235, 255},
+               .color = UI::Theme::palette.card,
                .style = UI::StyleId::ProjectButton,
                .onClick = std::move(onClick)},
               [&] {
                   if (!hasIcon) {
-                      b.text({.text = label, .fontId = 1, .color = {0, 0, 0, 255}, .hAlign = UI::Align::Center});
+                      b.text({.text = label, .fontId = 1, .color = UI::Theme::palette.textOnCard, .hAlign = UI::Align::Center});
                       return;
                   }
                   b.element({.w = UI::Size::square(), .h = UI::Size::grow(), .maxW = iconColumn, .vAlign = UI::Align::Center}, [&] {
                       b.image({.imagePath = iconPath, .fitSize = iconColumn, .fitBox = true});
                   });
                   b.element({.w = UI::Size::fixed(tileWidth - 2 * tilePadding - iconColumn - iconGap)}, [&] {
-                      b.text({.text = label, .fontId = 1, .color = {0, 0, 0, 255}});
+                      b.text({.text = label, .fontId = 1, .color = UI::Theme::palette.textOnCard});
                   });
               });
 }

@@ -18,6 +18,7 @@ TextObjectMetal::TextObjectMetal(std::string txt, double posX, double posY, std:
 }
 
 void TextObjectMetal::uploadAtlas(FontGeneration &gen) {
+    gen.gpuBitsPerPixel = 8;
     Renderer_Metal *renderer = metalRenderer();
     if (!renderer || gen.atlasWidth <= 0 || gen.atlasHeight <= 0) return;
 

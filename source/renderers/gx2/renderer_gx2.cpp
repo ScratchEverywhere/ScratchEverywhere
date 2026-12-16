@@ -441,13 +441,14 @@ void Renderer_GX2::penDotFast(Sprite *sprite) {
 }
 
 void Renderer_GX2::penMoveAccurate(double x1, double y1, double x2, double y2, Sprite *sprite) {
+    const double penOffset = Render::penAlignOffset(sprite);
     if (!penTarget.valid) return;
 
     const double scale = penHeight / static_cast<double>(Scratch::projectHeight);
-    float px1 = static_cast<float>(x1 * scale + penWidth / 2.0);
-    float py1 = static_cast<float>(-y1 * scale + penHeight / 2.0);
-    float px2 = static_cast<float>(x2 * scale + penWidth / 2.0);
-    float py2 = static_cast<float>(-y2 * scale + penHeight / 2.0);
+    float px1 = static_cast<float>((x1 + penOffset) * scale + penWidth / 2.0);
+    float py1 = static_cast<float>(-(y1 + penOffset) * scale + penHeight / 2.0);
+    float px2 = static_cast<float>((x2 + penOffset) * scale + penWidth / 2.0);
+    float py2 = static_cast<float>(-(y2 + penOffset) * scale + penHeight / 2.0);
     float radius = static_cast<float>((sprite->penData.size / 2.0) * scale);
 
     if (!rectOverlapsPenCanvas(std::min(px1, px2) - radius, std::min(py1, py2) - radius,
@@ -464,11 +465,12 @@ void Renderer_GX2::penMoveAccurate(double x1, double y1, double x2, double y2, S
 }
 
 void Renderer_GX2::penDotAccurate(Sprite *sprite) {
+    const double penOffset = Render::penAlignOffset(sprite);
     if (!penTarget.valid) return;
 
     const double scale = penHeight / static_cast<double>(Scratch::projectHeight);
-    float px = static_cast<float>(sprite->xPosition * scale + penWidth / 2.0);
-    float py = static_cast<float>(-sprite->yPosition * scale + penHeight / 2.0);
+    float px = static_cast<float>((sprite->xPosition + penOffset) * scale + penWidth / 2.0);
+    float py = static_cast<float>(-(sprite->yPosition + penOffset) * scale + penHeight / 2.0);
     float radius = static_cast<float>((sprite->penData.size / 2.0) * scale);
 
     if (!rectOverlapsPenCanvas(px - radius, py - radius, px + radius, py + radius)) return;
@@ -485,13 +487,8 @@ void Renderer_GX2::penDotAccurate(Sprite *sprite) {
 void Renderer_GX2::penStamp(Sprite *sprite) {
     if (!penTarget.valid) return;
 
-    const auto &imgFind = Scratch::costumeImages.find(sprite->costumes[sprite->currentCostume].fullName);
-    if (imgFind == Scratch::costumeImages.end()) {
-        Log::logWarning("Invalid Image for Stamp");
-        return;
-    }
-
-    Image_GX2 *image = reinterpret_cast<Image_GX2 *>(imgFind->second.get());
+    Image *image = sprite->currentCostumeImage;
+    if (!image) return;
 
     const bool isSVG = sprite->costumes[sprite->currentCostume].isSVG;
 
@@ -586,7 +583,8 @@ void Renderer_GX2::drawRotatedBox(int w, int h, int x, int y, float angleDeg,
     const float cr = colorR / 255.0f, cg = colorG / 255.0f, cb = colorB / 255.0f, ca = colorA / 255.0f;
     std::vector<float> verts;
     verts.reserve(4 * 6);
-    for (int i = 0; i < 4; ++i) verts.insert(verts.end(), {px[i], py[i], cr, cg, cb, ca});
+    for (int i = 0; i < 4; ++i)
+        verts.insert(verts.end(), {px[i], py[i], cr, cg, cb, ca});
 
     float proj[16];
     GX2Gfx::buildOrtho(proj, 0.0f, static_cast<float>(getWidth()), static_cast<float>(getHeight()), 0.0f);
@@ -710,7 +708,8 @@ void Renderer_GX2::renderPenLayer() {
     GX2Gfx::bindProgram(program);
     GX2Gfx::setBlend(GX2Gfx::Blend::Premultiplied);
     GX2Gfx::setSpriteUniforms(model, proj, params);
-    GX2Gfx::bindTexture(penTarget.texture, program.samplerLocation, GX2Gfx::Filter::Nearest);
+    const GX2Gfx::Filter penFilter = drawW < static_cast<float>(penWidth) ? GX2Gfx::Filter::Linear : GX2Gfx::Filter::Nearest;
+    GX2Gfx::bindTexture(penTarget.texture, program.samplerLocation, penFilter);
     GX2Gfx::drawUnitQuad();
 }
 
@@ -731,10 +730,8 @@ void Renderer_GX2::renderSprites() {
     for (auto it = Scratch::sprites.rbegin(); it != Scratch::sprites.rend(); ++it) {
         Sprite *currentSprite = *it;
 
-        auto imgFind = Scratch::costumeImages.find(currentSprite->costumes[currentSprite->currentCostume].fullName);
-        if (imgFind != Scratch::costumeImages.end()) {
-            Image_GX2 *image = reinterpret_cast<Image_GX2 *>(imgFind->second.get());
-
+        Image *image = currentSprite->currentCostumeImage;
+        if (image) {
             const bool isSVG = currentSprite->costumes[currentSprite->currentCostume].isSVG;
             Render::calculateRenderPosition(currentSprite, isSVG);
             if (!currentSprite->visible) continue;

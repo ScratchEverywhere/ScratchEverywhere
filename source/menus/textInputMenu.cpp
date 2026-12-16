@@ -31,7 +31,7 @@ void TextInputMenu::build(UI::Builder &b) {
                   .padding = UI::Padding::all(10),
               },
               [&] {
-                  b.text({.text = "Enter Text", .color = {255, 255, 255, 255}, .hAlign = UI::Align::Center});
+                  b.text({.text = "Enter Text", .color = UI::Theme::palette.text, .hAlign = UI::Align::Center});
               });
     b.element({
                   .w = UI::Size::grow(),
@@ -42,7 +42,7 @@ void TextInputMenu::build(UI::Builder &b) {
                   .vAlign = UI::Align::Center,
               },
               [&] {
-                  b.text({.text = hintText, .scale = 0.75, .color = {255, 255, 255, 150}});
-                  b.text({.text = Input::inputText + "|", .fontId = 1, .color = {255, 255, 255, 255}});
+                  b.text({.text = hintText, .scale = 0.75, .color = UI::Theme::palette.textHint});
+                  b.text({.text = Input::inputText + "|", .fontId = 1, .color = UI::Theme::palette.text});
               });
 }

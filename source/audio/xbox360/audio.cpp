@@ -50,16 +50,7 @@ SoundDevice_Xbox360::SoundDevice_Xbox360() {
     }
     opened_ = true;
     running_.store(true, std::memory_order_release);
-    try {
-        worker_ = std::thread(&SoundDevice_Xbox360::audioLoop, this);
-    } catch (const std::exception &e) {
-        running_.store(false, std::memory_order_release);
-        xsdk_audio_close();
-        opened_ = false;
-        error = std::string("Failed to start Xbox 360 audio thread: ") + e.what();
-        Log::logError(*error);
-        return;
-    }
+    worker_ = std::thread(&SoundDevice_Xbox360::audioLoop, this);
     Log::log("Xbox 360 audio backend initialized");
 #else
     error = "Audio is not enabled.";

@@ -4,6 +4,7 @@
 #include <audio.hpp>
 #include <input.hpp>
 #include <renderer.hpp>
+#include <replay.hpp>
 #ifdef ENABLE_MENU
 #include <menuManager.hpp>
 #endif
@@ -15,8 +16,33 @@
 #include <vector>
 
 // ToDo: That could be optimized, but it works for now and i want to move on to other stuff
+namespace {
+struct HatPresence {
+    bool known = false;
+    bool keyPressed = false, makeyKeyPressed = false, makeyCodePressed = false, greaterThan = false;
+} hatPresence;
+
+void scanHatPresence() {
+    hatPresence = {};
+    hatPresence.known = true;
+    for (Sprite *sprite : Scratch::sprites) {
+        hatPresence.keyPressed = hatPresence.keyPressed || !sprite->hatsFor("event_whenkeypressed").empty();
+        hatPresence.makeyKeyPressed = hatPresence.makeyKeyPressed || !sprite->hatsFor("makeymakey_whenMakeyKeyPressed").empty();
+        hatPresence.makeyCodePressed = hatPresence.makeyCodePressed || !sprite->hatsFor("makeymakey_whenCodePressed").empty();
+        hatPresence.greaterThan = hatPresence.greaterThan || !sprite->hatsFor("event_whengreaterthan").empty();
+    }
+}
+} // namespace
+
 void BlockExecutor::executeKeyHats() {
+    if (Replay::suppressingRealInput()) return;
     TouchControls::update();
+    Input::applyShiftedKeys();
+    if (Input::sampling) {
+        Input::latchKeys();
+        return;
+    }
+    Input::applyLatchedKeys();
 
     for (const auto &key : Input::keyHeldDuration) {
         if (std::find(Input::inputKeys.begin(), Input::inputKeys.end(), key.first) == Input::inputKeys.end()) {
@@ -59,18 +85,27 @@ void BlockExecutor::executeKeyHats() {
         if (Input::inputBuffer.size() == 101) Input::inputBuffer.erase(Input::inputBuffer.begin());
     }
 
+    // storing here prevents heap allocations every frame
+    static const std::string whenKeyPressed("event_whenkeypressed");
+    static const std::string whenMakeyKeyPressed("makeymakey_whenMakeyKeyPressed");
+    static const std::string whenCodePressed("makeymakey_whenCodePressed");
+    if (!hatPresence.known) scanHatPresence();
+    if (!hatPresence.keyPressed && !hatPresence.makeyKeyPressed && !hatPresence.makeyCodePressed) return;
+
     for (Sprite *currentSprite : Scratch::sprites) {
-        if (!currentSprite->hats["event_whenkeypressed"].empty()) {
-            for (Block *block : currentSprite->hats["event_whenkeypressed"]) {
+        if (!hatPresence.keyPressed && !hatPresence.makeyKeyPressed) break;
+        const std::vector<Block *> &keyHats = currentSprite->hatsFor(whenKeyPressed);
+        if (!keyHats.empty()) {
+            for (Block *block : keyHats) {
                 std::string key = Scratch::getFieldValue(*block, "KEY_OPTION");
                 if (Input::keyHeldDuration.find(key) != Input::keyHeldDuration.end() && (Input::keyHeldDuration.find(key)->second == 1 || Input::keyHeldDuration.find(key)->second > 15 * (Scratch::FPS / 30.0f))) {
                     BlockExecutor::startThread(currentSprite, block, false);
                 }
             }
         }
-        BlockExecutor::runAllBlocksByOpcodeInSprite("makeymakey_whenMakeyKeyPressed", currentSprite);
+        BlockExecutor::runAllBlocksByOpcodeInSprite(whenMakeyKeyPressed, currentSprite);
     }
-    BlockExecutor::runAllBlocksByOpcode("makeymakey_whenCodePressed");
+    BlockExecutor::runAllBlocksByOpcode(whenCodePressed);
 }
 
 namespace {
@@ -79,13 +114,17 @@ std::unordered_map<Block *, bool> whenGreaterThanPrevState;
 
 void BlockExecutor::resetWhenGreaterThanHats() {
     whenGreaterThanPrevState.clear();
+    hatPresence.known = false;
 }
 
 void BlockExecutor::executeWhenGreaterThanHats() {
     static ScriptThread conditionThread;
+    static const std::string whenGreaterThan("event_whengreaterthan"); // storing this makes this skip an allocation every frame
+    if (!hatPresence.known) scanHatPresence();
+    if (!hatPresence.greaterThan) return;
 
     for (Sprite *currentSprite : Scratch::sprites) {
-        auto hatIt = currentSprite->hats.find("event_whengreaterthan");
+        auto hatIt = currentSprite->hats.find(whenGreaterThan);
         if (hatIt == currentSprite->hats.end()) continue;
 
         for (Block *block : hatIt->second) {
@@ -93,7 +132,7 @@ void BlockExecutor::executeWhenGreaterThanHats() {
             std::transform(menu.begin(), menu.end(), menu.begin(), ::tolower);
 
             double current = 0;
-            if (menu == "timer") current = BlockExecutor::timer.getTimeMs() / 1000.0;
+            if (menu == "timer") current = BlockExecutor::timerSeconds();
             else if (menu == "loudness") current = SoundPlayer::getLoudness();
 
             double threshold = 0;
@@ -111,6 +150,12 @@ void BlockExecutor::executeWhenGreaterThanHats() {
 }
 
 void BlockExecutor::doSpriteClicking() {
+    if (Replay::suppressingRealInput()) return;
+    if (Input::sampling) {
+        Input::latchMouse();
+        return;
+    }
+    Input::applyLatchedMouse();
     // Pointer edges are shared with menu input, even when project clicks stop.
     if (Input::mousePointer.isPressed) Input::mousePointer.heldFrames++;
     else Input::mousePointer.heldFrames = 0;

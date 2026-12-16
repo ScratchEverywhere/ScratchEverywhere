@@ -21,6 +21,7 @@ enum class SE_EXPORT AudioBackends : uint8_t {
     Headless,
     Disabled,
     Flatland,
+    Playdate,
     _default,
 };
 
@@ -39,7 +40,8 @@ constexpr std::array AudioBackendNames = {
     "Libretro",
     "Headless",
     "Disabled",
-    "Flatland"};
+    "Flatland",
+    "Playdate"};
 
 struct AudioBackendInfo {
     uint8_t id;
@@ -57,6 +59,8 @@ class SE_EXPORT SoundDevice {
     std::optional<std::string> error;
 
     virtual int getLoudness() { return -1; }
+
+    virtual size_t secondaryMemoryBytes() const { return 0; }
 };
 
 extern SoundDevice *globalSoundDevice;

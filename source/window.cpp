@@ -4,6 +4,25 @@
 #include "log.hpp"
 #include "renderer.hpp"
 #include "window.hpp"
+
+#if defined(_WIN32) && !defined(__XBOX__) && !defined(NXDK) && !defined(_XBOX)
+#define SE_GENERIC_OPEN_URL_WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+
+#include <shellapi.h>
+#elif defined(__APPLE__) || (defined(__linux__) && !defined(__ANDROID__)) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__)
+#define SE_GENERIC_OPEN_URL_POSIX
+#include <cstdlib>
+#include <fcntl.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
 #ifdef WINDOWING_XBOX360
 #include <window_xbox360.hpp>
 #endif
@@ -27,6 +46,9 @@
 #endif
 #ifdef WINDOWING_NDS
 #include <window_nds.hpp>
+#endif
+#ifdef WINDOWING_PLAYDATE
+#include <window_playdate.hpp>
 #endif
 #ifdef WINDOWING_WIIU
 #include <window_wiiu.hpp>
@@ -105,6 +127,9 @@ WindowSE *createWindow(int width, int height, const std::string &title, Windowin
             break;
         case Renderers::GL2D:
             b = WindowingBackends::NDS;
+            break;
+        case Renderers::Playdate:
+            b = WindowingBackends::Playdate;
             break;
         case Renderers::GX2:
             b = WindowingBackends::WiiU;
@@ -220,6 +245,14 @@ WindowSE *createWindow(int width, int height, const std::string &title, Windowin
 #endif
         break;
     }
+    case WindowingBackends::Playdate: {
+#ifdef WINDOWING_PLAYDATE
+        WindowSE::currentWindowingBackend = WindowingBackends::Playdate;
+        window = new WindowPlaydate(width, height, title);
+        break;
+#endif
+        break;
+    }
     case WindowingBackends::WiiU: {
 #ifdef WINDOWING_WIIU
         WindowSE::currentWindowingBackend = WindowingBackends::WiiU;
@@ -307,6 +340,9 @@ const std::vector<std::string> WindowSE::getAvailableWindowingBackends() {
 #ifdef WINDOWING_NDS
     add(WindowingBackends::NDS);
 #endif
+#ifdef WINDOWING_PLAYDATE
+    add(WindowingBackends::Playdate);
+#endif
 #ifdef WINDOWING_WIIU
     add(WindowingBackends::WiiU);
 #endif
@@ -330,4 +366,82 @@ const std::vector<std::string> WindowSE::getAvailableWindowingBackends() {
     add(WindowingBackends::Xbox360);
 #endif
     return windowingBackends;
+}
+
+#if defined(SE_GENERIC_OPEN_URL_POSIX)
+namespace {
+#if !defined(__APPLE__)
+std::string findInPath(const std::string &name) {
+    const char *path = std::getenv("PATH");
+    if (!path) return "";
+    const std::string paths = path;
+    size_t start = 0;
+    while (start <= paths.size()) {
+        size_t end = paths.find(':', start);
+        if (end == std::string::npos) end = paths.size();
+        if (end > start) {
+            const std::string candidate = paths.substr(start, end - start) + "/" + name;
+            if (access(candidate.c_str(), X_OK) == 0) return candidate;
+        }
+        start = end + 1;
+    }
+    return "";
+}
+#endif
+
+std::string urlOpenerPath() {
+#if defined(__APPLE__)
+    return "/usr/bin/open";
+#else
+    return findInPath("xdg-open");
+#endif
+}
+} // namespace
+#endif
+
+bool WindowSE::genericCanOpenURL() {
+#if defined(SE_GENERIC_OPEN_URL_WIN32)
+    return true;
+#elif defined(SE_GENERIC_OPEN_URL_POSIX)
+    return !urlOpenerPath().empty();
+#else
+    return false;
+#endif
+}
+
+bool WindowSE::genericOpenURL(const std::string &url) {
+    if (url.empty()) return false;
+#if defined(SE_GENERIC_OPEN_URL_WIN32)
+    const int len = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, url.c_str(), -1, nullptr, 0);
+    if (len <= 0) return false;
+    std::wstring wide(static_cast<size_t>(len), L'\0');
+    if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, url.c_str(), -1, &wide[0], len) <= 0) return false;
+    return reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", wide.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) > 32;
+#elif defined(SE_GENERIC_OPEN_URL_POSIX)
+    if (url[0] == '-') return false;
+    const std::string opener = urlOpenerPath();
+    if (opener.empty()) return false;
+
+    const pid_t child = fork();
+    if (child < 0) return false;
+    if (child == 0) {
+        if (fork() == 0) {
+            const int devNull = open("/dev/null", O_RDWR);
+            if (devNull >= 0) {
+                dup2(devNull, STDIN_FILENO);
+                dup2(devNull, STDOUT_FILENO);
+                dup2(devNull, STDERR_FILENO);
+                if (devNull > STDERR_FILENO) close(devNull);
+            }
+            execl(opener.c_str(), opener.c_str(), url.c_str(), static_cast<char *>(nullptr));
+            _exit(127);
+        }
+        _exit(0);
+    }
+    int status = 0;
+    if (waitpid(child, &status, 0) < 0) return false;
+    return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+#else
+    return false;
+#endif
 }

@@ -2,6 +2,7 @@
 #include <Metal/Metal.hpp>
 #include <QuartzCore/QuartzCore.hpp>
 
+#include "interpolation.hpp"
 #include "menuManager.hpp"
 #include "metal_shaders.hpp"
 #include "renderer_metal.hpp"
@@ -72,6 +73,11 @@ Renderer_Metal::Renderer_Metal() {
 
 void Renderer_Metal::redrawForLiveResize() {
     if (hasFrameBegan) return;
+
+    if (overlayRedraw) {
+        overlayRedraw();
+        return;
+    }
 
     if (!Scratch::sprites.empty()) {
         renderSprites();
@@ -390,8 +396,8 @@ void Renderer_Metal::renderSprites() {
     for (auto it = Scratch::sprites.rbegin(); it != Scratch::sprites.rend(); ++it) {
         Sprite *currentSprite = *it;
 
-        auto imgFind = Scratch::costumeImages.find(currentSprite->costumes[currentSprite->currentCostume].fullName);
-        if (imgFind != Scratch::costumeImages.end()) {
+        Image *image = currentSprite->currentCostumeImage;
+        if (image) {
             const bool isSVG = currentSprite->costumes[currentSprite->currentCostume].isSVG;
             Render::calculateRenderPosition(currentSprite, isSVG);
             if (!currentSprite->visible) continue;
@@ -413,7 +419,7 @@ void Renderer_Metal::renderSprites() {
             params.pixelateEffect = currentSprite->pixelateEffect;
             params.mosaicEffect = currentSprite->mosaicEffect;
 
-            imgFind->second->render(params);
+            image->render(params);
         }
 
         if (currentSprite->isStage) renderPenLayer();
@@ -568,8 +574,9 @@ bool Renderer_Metal::appShouldRun() {
 #endif
     if (throttle) {
         using namespace std::chrono;
+        const double wakeMs = Interpolation::msUntilWake();
         const auto due = lastPresentTime + microseconds(1000000 / Scratch::FPS);
-        const double remaining = duration<double>(due - steady_clock::now()).count();
+        const double remaining = wakeMs >= 0.0 ? wakeMs / 1000.0 : duration<double>(due - steady_clock::now()).count();
         if (remaining > 0.002 && remaining < 1.0) cocoaWindow->waitForEvents(remaining - 0.001);
     }
 

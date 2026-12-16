@@ -1,6 +1,10 @@
 #include <algorithm>
 #include <filesystem.hpp>
 #include <os.hpp>
+#ifdef __PLAYDATE__
+#include <log.hpp>
+#include <playdate.hpp>
+#endif
 
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -109,6 +113,9 @@ void FileSystem::renameFile(const std::string &originalPath, const std::string &
     for (char &c : normNew)
         if (c == '/') c = '\\';
     MoveFileA(normOrig.c_str(), normNew.c_str());
+#elif defined(__PLAYDATE__)
+    if (se_pd->file->rename(originalPath.c_str(), newPath.c_str()) != 0)
+        Log::logError("Could not rename '" + originalPath + "' to '" + newPath + "': " + (se_pd->file->geterr() ? se_pd->file->geterr() : "?"));
 #else
     rename(originalPath.c_str(), newPath.c_str());
 #endif
@@ -401,18 +408,11 @@ nonstd::expected<std::vector<std::string>, std::string> FileSystem::listDirector
 }
 
 long FileSystem::getFileSize(const std::string &path) {
-    long size;
-    FILE *fp = fopen(path.c_str(), "r");
-    if (!fp) return 0;
-    long current_pos = ftell(fp);
-    fseek(fp, 0L, SEEK_END);
-    size = ftell(fp);
-    fseek(fp, current_pos, SEEK_SET);
-    fclose(fp);
-    return size;
+    struct stat st;
+    return stat(path.c_str(), &st) == 0 ? static_cast<long>(st.st_size) : 0;
 }
 
-long FileSystem::getDirectorySize(const std::string &path) {
+long FileSystem::getDirectorySize(const std::string &path, bool *cancel) {
 #if defined(__XBOX__)
     std::string norm = path;
     for (char &c : norm) {
@@ -513,6 +513,7 @@ long FileSystem::getDirectorySize(const std::string &path) {
     long totalSize = 0;
     struct dirent *entry;
     while ((entry = readdir(dir)) != nullptr) {
+        if (cancel != nullptr && *cancel) break;
         if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) {
             continue;
         }

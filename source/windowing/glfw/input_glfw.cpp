@@ -1,5 +1,6 @@
 #include "window_glfw.hpp"
 #include <blockExecutor.hpp>
+#include <gamepad_config.hpp>
 #include <input_glfw.hpp>
 #include <renderer.hpp>
 #include <string>
@@ -42,7 +43,9 @@ static constexpr uint32_t GLFW_GAMEPAD_KEYS[] = {
     NULL  // Right Analog Trigger
 };
 
-InputDevice_GLFW::InputDevice_GLFW() {}
+InputDevice_GLFW::InputDevice_GLFW() {
+    GamepadConfig::setBackendSupported(true);
+}
 InputDevice_GLFW::~InputDevice_GLFW() {}
 
 static GLFWwindow *inputWindow() {
@@ -65,9 +68,14 @@ std::array<int, 2> InputDevice_GLFW::getTouchPosition() {
     return pos;
 }
 
+bool InputDevice_GLFW::supportsSampling() const {
+    return true;
+}
+
 void InputDevice_GLFW::getInput() {
     Input::inputButtons.clear();
     Input::inputKeys.clear();
+    Input::mousePointer.isMoving = false;
     Input::mousePointer.isPressed = (glfwGetMouseButton(inputWindow(), GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS);
     Input::mousePointer.mouseButton = Input::Mouse::LEFT; // TODO: support multiple mouse buttons
 
@@ -195,14 +203,20 @@ void InputDevice_GLFW::getInput() {
 
             Input::leftJoystick.first = state.axes[GLFW_GAMEPAD_AXIS_LEFT_X];
             Input::leftJoystick.second = state.axes[GLFW_GAMEPAD_AXIS_LEFT_Y];
+            Input::rightJoystick.first = state.axes[GLFW_GAMEPAD_AXIS_RIGHT_X];
+            Input::rightJoystick.second = state.axes[GLFW_GAMEPAD_AXIS_RIGHT_Y];
         }
     }
+
+    if (Input::sampling) GamepadConfig::sampleFromButtons();
+    else GamepadConfig::updateFromButtons();
 
     if (!Input::inputKeys.empty()) {
         Input::inputKeys.push_back("any");
     }
 
     BlockExecutor::executeKeyHats();
+    GamepadConfig::applyCursor();
     BlockExecutor::doSpriteClicking();
 }
 

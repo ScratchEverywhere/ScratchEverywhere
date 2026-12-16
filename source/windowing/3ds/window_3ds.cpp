@@ -48,3 +48,11 @@ float Window3DS::getPixelDensity() const {
 void *Window3DS::getHandle() {
     return nullptr;
 }
+
+void Window3DS::setVsync(bool enable) {
+    vsync = enable;
+}
+
+bool Window3DS::getVsync() const {
+    return vsync;
+}

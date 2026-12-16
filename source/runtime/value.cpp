@@ -156,6 +156,13 @@ void StringPool::computeNumeric(Entry &e) {
     e.hasDot = e.data.find('.') != std::string::npos;
 }
 
+bool StringPool::isAscii(uint32_t id) {
+    auto &pool = storageRef();
+    Entry &e = pool[id < pool.size() ? id : 0];
+    ensureUtf16(e);
+    return e.utf16State == Entry::Utf16State::ASCII;
+}
+
 bool StringPool::isNumeric(uint32_t id, bool &hasDot) {
     auto &pool = storageRef();
     Entry &e = pool[id < pool.size() ? id : 0];
@@ -219,6 +226,12 @@ const std::string &StringPool::get(uint32_t id) {
     auto &pool = storageRef();
     if (id >= pool.size()) return pool[0].data;
     return pool[id].data;
+}
+
+size_t StringPool::memoryBytes() {
+    const auto &lookup = lookupRef();
+    const size_t index = lookup.bucket_count() * sizeof(void *) + lookup.size() * (sizeof(std::pair<const Key, uint32_t>) + 2 * sizeof(void *));
+    return storageRef().memoryBytes() + index + freeListRef().capacity() * sizeof(uint32_t);
 }
 
 void StringPool::resetAll() {

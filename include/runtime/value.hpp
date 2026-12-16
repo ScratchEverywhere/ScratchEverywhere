@@ -78,6 +78,18 @@ class SE_EXPORT StringPool {
             chunks_[chunk][size_ & (chunkSize - 1)] = std::move(e);
             ++size_;
         }
+        size_t memoryBytes() const {
+            size_t bytes = chunks_.capacity() * sizeof(chunks_[0]) + chunks_.size() * chunkSize * sizeof(Entry);
+            for (size_t i = 0; i < size_; ++i) {
+                const Entry &e = chunks_[i >> chunkBits][i & (chunkSize - 1)];
+                const char *object = reinterpret_cast<const char *>(&e.data);
+                const bool inlineText = e.data.data() >= object && e.data.data() < object + sizeof(e.data);
+                if (!inlineText) bytes += e.data.capacity() + 1;
+                bytes += e.utf16Offsets.capacity() * sizeof(uint32_t);
+            }
+            return bytes;
+        }
+
         void clear() {
             for (size_t i = 0; i < size_; ++i)
                 (*this)[i] = Entry{};
@@ -104,9 +116,12 @@ class SE_EXPORT StringPool {
     static std::string utf16CharAt(uint32_t id, size_t index);
     static uint32_t utf16CharId(uint32_t id, size_t index);
 
+    static bool isAscii(uint32_t id);
     static bool isNumeric(uint32_t id, bool &hasDot);
     static double toNumber(uint32_t id);
     static void resetAll();
+
+    static size_t memoryBytes();
 
     static void ensureConstructed();
 };
@@ -221,6 +236,7 @@ class SE_EXPORT Value {
     struct Layout {
         size_t size, tag, flags, number;
         uint8_t numberTag, stringTag, stringTypedFlag, booleanTag;
+        uint8_t numericComputedFlag, numericFlag;
     };
 #if defined(__clang__) || defined(__GNUC__)
 #pragma GCC diagnostic push
@@ -229,7 +245,7 @@ class SE_EXPORT Value {
     static Layout layout() {
         return {sizeof(Value), offsetof(Value, tag), offsetof(Value, flags), offsetof(Value, storage),
                 static_cast<uint8_t>(Tag::NUMBER), static_cast<uint8_t>(Tag::STRING_ID), FLAG_STRING_TYPED,
-                static_cast<uint8_t>(Tag::BOOLEAN)};
+                static_cast<uint8_t>(Tag::BOOLEAN), FLAG_NUMERIC_COMPUTED, FLAG_IS_NUMERIC};
     }
 #if defined(__clang__) || defined(__GNUC__)
 #pragma GCC diagnostic pop
@@ -288,6 +304,8 @@ class SE_EXPORT Value {
         return tag == Tag::UNDEFINED;
     }
     bool isNumeric() const;
+    bool numericKnown() const { return (flags & FLAG_NUMERIC_COMPUTED) != 0; }
+    bool numericFast() const { return numericKnown() ? (flags & FLAG_IS_NUMERIC) != 0 : isNumeric(); }
     bool plainNumber(double &out) const;
     static bool compareStrings(int kind, std::string_view a, std::string_view b);
     inline bool isNaN() const {

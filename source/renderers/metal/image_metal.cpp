@@ -35,6 +35,10 @@ Image_Metal::Image_Metal(std::string filePath, ZipArchive *zip, bool bitmapHalfQ
     if (!setInitialTexture()) error = "Failed to create Metal texture.";
 }
 
+size_t Image_Metal::gpuBytes() const {
+    return texture ? static_cast<size_t>(texture->allocatedSize()) : 0;
+}
+
 Image_Metal::~Image_Metal() {
     if (texture) {
         texture->release();

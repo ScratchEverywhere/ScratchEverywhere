@@ -11,27 +11,39 @@
 #include <cstdio>
 #include <filesystem.hpp>
 
+static bool needsUnpack(const UnpackTask &task) {
+    const std::string marker = task.unpackedPath + "/.unpacking";
+    if (!FileSystem::fileExists(task.unpackedPath)) return true;
+    return FileSystem::fileExists(marker) || FileSystem::fileModifiedTime(task.sb3Path) > FileSystem::fileModifiedTime(task.unpackedPath);
+}
+
+static void markUnpackStarted(const UnpackTask &task) {
+    const auto madeFolder = FileSystem::createDirectory(task.unpackedPath + "/");
+    if (madeFolder.has_value()) {
+        if (FILE *markerFile = std::fopen((task.unpackedPath + "/.unpacking").c_str(), "wb")) std::fclose(markerFile);
+    }
+}
+
+static void markUnpackFinished(const UnpackTask &task, bool success, bool aborted) {
+    if (success) {
+        std::remove((task.unpackedPath + "/.unpacking").c_str());
+    } else if (aborted) {
+        const auto err = FileSystem::removeDirectory(task.unpackedPath);
+        if (!err.has_value()) {
+            Log::logError("Failed to delete unpacked project: " + err.error());
+        }
+    }
+}
+
 static void unpackWorker(void *arg) {
     UnpackTask *task = static_cast<UnpackTask *>(arg);
 
-    const std::string marker = task->unpackedPath + "/.unpacking";
-
-    bool shouldUnpack = false;
-    if (FileSystem::fileExists(task->unpackedPath)) {
-        if (FileSystem::fileExists(marker) || FileSystem::fileModifiedTime(task->sb3Path) > FileSystem::fileModifiedTime(task->unpackedPath)) {
-            shouldUnpack = true;
-        }
-    } else {
-        shouldUnpack = true;
-    }
+    const bool shouldUnpack = needsUnpack(*task);
 
     bool success = true;
     bool aborted = false;
     if (shouldUnpack) {
-        const auto madeFolder = FileSystem::createDirectory(task->unpackedPath + "/");
-        if (madeFolder.has_value()) {
-            if (FILE *markerFile = std::fopen(marker.c_str(), "wb")) std::fclose(markerFile);
-        }
+        markUnpackStarted(*task);
 
         success = Unzip::extractProject(task->sb3Path, task->unpackedPath, [task](size_t done, size_t total) {
             task->mtx.lock();
@@ -46,11 +58,7 @@ static void unpackWorker(void *arg) {
         aborted = task->cancel;
         task->mtx.unlock();
 
-        if (success) {
-            std::remove(marker.c_str());
-        } else if (aborted) {
-            FileSystem::removeDirectory(task->unpackedPath);
-        }
+        markUnpackFinished(*task, success, aborted);
     }
 
     task->mtx.lock();
@@ -71,12 +79,60 @@ UnpackMenu::UnpackMenu(const std::string &projectPath) {
     task.unpackedPath = unpackedPath;
     task.mtx.init();
 
+#ifndef __PLAYDATE__
     if (thread.create(unpackWorker, &task, 32 * 1024, 1, -1, "UnpackThread")) {
         threadStarted = true;
     } else {
         unpackWorker(&task);
     }
+#endif
 }
+
+#ifdef __PLAYDATE__
+void UnpackMenu::step() {
+    task.mtx.lock();
+    const bool finished = task.done;
+    task.mtx.unlock();
+    if (finished) return;
+    if (framesShown++ < 2) return;
+
+    if (!task.started) {
+        task.started = true;
+        if (!needsUnpack(task)) {
+            task.alreadyUnpacked = true;
+            task.success = true;
+            task.done = true;
+            return;
+        }
+        markUnpackStarted(task);
+    }
+
+    const auto status = Unzip::extractProjectStep(task.sb3Path, task.unpackedPath, task.nextFile, task.totalFiles, 1500, [this] {
+        task.mtx.lock();
+        const bool cancel = task.cancel;
+        task.mtx.unlock();
+        return cancel;
+    });
+    task.doneFiles = task.nextFile;
+
+    switch (status) {
+    case Unzip::ExtractStatus::Working:
+        return;
+    case Unzip::ExtractStatus::Done:
+        task.success = true;
+        break;
+    case Unzip::ExtractStatus::Cancelled:
+        task.aborted = true;
+        task.success = false;
+        break;
+    case Unzip::ExtractStatus::Failed:
+        task.success = false;
+        break;
+    }
+    markUnpackFinished(task, task.success, task.aborted);
+    task.done = true;
+}
+#endif
 
 UnpackMenu::~UnpackMenu() {
     if (threadStarted) {
@@ -93,6 +149,9 @@ void UnpackMenu::requestCancel() {
 
 void UnpackMenu::callback(UI::Builder &b) {
     if (MenuManager::backPressed()) requestCancel();
+#ifdef __PLAYDATE__
+    step();
+#endif
 
     task.mtx.lock();
     const bool done = task.done;
@@ -144,7 +203,7 @@ void UnpackMenu::build(UI::Builder &b) {
               [&] {
                   b.text({
                       .translation = "ui.unpack.wait",
-                      .color = {255, 255, 255, 255},
+                      .color = UI::Theme::palette.text,
                       .hAlign = UI::Align::Center,
                   });
 
@@ -168,13 +227,13 @@ void UnpackMenu::build(UI::Builder &b) {
                           .text = std::to_string(doneFiles) + " / " + std::to_string(totalFiles),
                           .fontId = 1,
                           .scale = 0.85f,
-                          .color = {255, 255, 255, 255},
+                          .color = UI::Theme::palette.text,
                           .hAlign = UI::Align::Center,
                       });
                   }
                   b.text({
                       .translation = "ui.unpack.warning",
-                      .color = {255, 255, 255, 255},
+                      .color = UI::Theme::palette.text,
                       .hAlign = UI::Align::Center,
                   });
 
@@ -191,7 +250,7 @@ void UnpackMenu::build(UI::Builder &b) {
                             [&] {
                                 b.text({
                                     .translation = "ui.action.cancel",
-                                    .color = {255, 255, 255, 255},
+                                    .color = UI::Theme::palette.text,
                                     .hAlign = UI::Align::Center,
                                 });
                             });

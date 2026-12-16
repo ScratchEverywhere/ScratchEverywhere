@@ -35,6 +35,9 @@
 #ifdef RENDERER_GL2D
 #include <renderers/gl2d/text_gl2d.hpp>
 #endif
+#ifdef RENDERER_PLAYDATE
+#include <renderers/playdate/text_playdate.hpp>
+#endif
 #ifdef RENDERER_OPENGL_CORE
 #include <renderers/opengl_core/text_gl_core.hpp>
 #endif
@@ -96,6 +99,10 @@ std::unique_ptr<TextObject> createTextObject(std::string txt, double posX, doubl
 #ifdef RENDERER_GL2D
     case Renderers::GL2D:
         return std::make_unique<TextObjectGL2D>(txt, posX, posY, fontPath);
+#endif
+#ifdef RENDERER_PLAYDATE
+    case Renderers::Playdate:
+        return std::make_unique<TextObjectPlaydate>(txt, posX, posY, fontPath);
 #endif
 #ifdef RENDERER_OPENGL_CORE
     case Renderers::OpenGLCore:

@@ -120,8 +120,6 @@ WindowSDL2::WindowSDL2(int width, int height, const std::string &title) {
             return;
         }
 
-        SDL_GL_SetSwapInterval(1); // VSync
-
 #if defined(RENDERER_OPENGL_CORE) && !defined(__EMSCRIPTEN__) && !defined(__PS4__)
 #ifdef __SWITCH__
         if (!gladLoadGL()) {
@@ -177,23 +175,39 @@ WindowSDL2::WindowSDL2(int width, int height, const std::string &title) {
 #ifndef SDL2_NO_TEXT_INPUT
 static std::optional<TextKey> textKeyFromSDL(SDL_Scancode scancode) {
     switch (scancode) {
-    case SDL_SCANCODE_LEFT: return TextKey::Left;
-    case SDL_SCANCODE_RIGHT: return TextKey::Right;
-    case SDL_SCANCODE_UP: return TextKey::Up;
-    case SDL_SCANCODE_DOWN: return TextKey::Down;
-    case SDL_SCANCODE_HOME: return TextKey::Home;
-    case SDL_SCANCODE_END: return TextKey::End;
-    case SDL_SCANCODE_BACKSPACE: return TextKey::Backspace;
-    case SDL_SCANCODE_DELETE: return TextKey::Delete;
+    case SDL_SCANCODE_LEFT:
+        return TextKey::Left;
+    case SDL_SCANCODE_RIGHT:
+        return TextKey::Right;
+    case SDL_SCANCODE_UP:
+        return TextKey::Up;
+    case SDL_SCANCODE_DOWN:
+        return TextKey::Down;
+    case SDL_SCANCODE_HOME:
+        return TextKey::Home;
+    case SDL_SCANCODE_END:
+        return TextKey::End;
+    case SDL_SCANCODE_BACKSPACE:
+        return TextKey::Backspace;
+    case SDL_SCANCODE_DELETE:
+        return TextKey::Delete;
     case SDL_SCANCODE_RETURN:
-    case SDL_SCANCODE_KP_ENTER: return TextKey::Enter;
-    case SDL_SCANCODE_ESCAPE: return TextKey::Escape;
-    case SDL_SCANCODE_TAB: return TextKey::Tab;
-    case SDL_SCANCODE_A: return TextKey::A;
-    case SDL_SCANCODE_C: return TextKey::C;
-    case SDL_SCANCODE_V: return TextKey::V;
-    case SDL_SCANCODE_X: return TextKey::X;
-    default: return std::nullopt;
+    case SDL_SCANCODE_KP_ENTER:
+        return TextKey::Enter;
+    case SDL_SCANCODE_ESCAPE:
+        return TextKey::Escape;
+    case SDL_SCANCODE_TAB:
+        return TextKey::Tab;
+    case SDL_SCANCODE_A:
+        return TextKey::A;
+    case SDL_SCANCODE_C:
+        return TextKey::C;
+    case SDL_SCANCODE_V:
+        return TextKey::V;
+    case SDL_SCANCODE_X:
+        return TextKey::X;
+    default:
+        return std::nullopt;
     }
 }
 #endif
@@ -421,10 +435,68 @@ int WindowSDL2::getHeight() const {
     return height;
 }
 
+int WindowSDL2::getScreenWidth() const {
+    if (window) {
+        SDL_DisplayMode mode;
+        const int display = SDL_GetWindowDisplayIndex(window);
+        if (display >= 0 && SDL_GetDesktopDisplayMode(display, &mode) == 0 && mode.w > 0) return mode.w;
+    }
+    return getWidth();
+}
+
+int WindowSDL2::getScreenHeight() const {
+    if (window) {
+        SDL_DisplayMode mode;
+        const int display = SDL_GetWindowDisplayIndex(window);
+        if (display >= 0 && SDL_GetDesktopDisplayMode(display, &mode) == 0 && mode.h > 0) return mode.h;
+    }
+    return getHeight();
+}
+
+void WindowSDL2::setTitle(const std::string &title) {
+    if (window) SDL_SetWindowTitle(window, title.c_str());
+}
+
 float WindowSDL2::getPixelDensity() const {
     return pixelDensity;
 }
 
+float WindowSDL2::getRefreshRate() const {
+    SDL_DisplayMode mode;
+    const int display = SDL_GetWindowDisplayIndex(window);
+    if (display < 0 || SDL_GetCurrentDisplayMode(display, &mode) != 0) return 0.0f;
+    return static_cast<float>(mode.refresh_rate);
+}
+
 void *WindowSDL2::getHandle() {
     return window;
+}
+
+void WindowSDL2::setVsync(bool enable) {
+    if (Render::currentRenderer == Renderers::OpenGL || Render::currentRenderer == Renderers::OpenGLCore) {
+        if (SDL_GL_SetSwapInterval(enable) < 0) {
+            Log::logError("[SDL2] Failed to set GL swap interval: " + std::string(SDL_GetError()));
+        } else this->vsync = enable;
+    } else {
+#ifdef RENDERER_SDL2
+#if SDL_VERSION_ATLEAST(2, 0, 18)
+        SDL_Renderer *renderer = reinterpret_cast<Renderer_SDL2 *>(Render::getGlobalRenderer())->Sdlrenderer;
+        if (!SDL_RenderSetVSync(renderer, enable)) {
+            Log::logError("[SDL2] Failed to set VSync: " + std::string(SDL_GetError()));
+        } else this->vsync = enable;
+#endif
+#endif
+    }
+}
+
+bool WindowSDL2::getVsync() const {
+    return this->vsync;
+}
+
+bool WindowSDL2::canOpenURL() const {
+    return true;
+}
+
+bool WindowSDL2::openURL(const std::string &url) {
+    return !url.empty() && SDL_OpenURL(url.c_str()) == 0;
 }

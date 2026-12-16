@@ -28,12 +28,15 @@ struct SE_EXPORT ImageRenderParams {
     float scale = 1.0f;
     float stretchX = 1.0f;
     float stretchY = 1.0f;
+    float rotCos = 1.0f;
+    float rotSin = 0.0f;
     bool centered = true;
     float opacity = 1.0f;
     int brightness = 0;
     float rotation = 0;
     bool flip = false;
     bool blend = true;
+    bool hasRotationTrig = false;
     ImageSubrect *subrect = nullptr;
 
     float colorEffect = 0.0f;
@@ -150,6 +153,15 @@ class SE_EXPORT Image {
     int alphaMaskPitch = 0;
 #endif
 
+    inline size_t cpuBytes() const {
+        return (imgData.pixels ? static_cast<size_t>(imgData.pitch) * imgData.height : 0) + alpha8.capacity()
+#ifdef __XBOX__
+               + alphaMask.capacity()
+#endif
+            ;
+    }
+    virtual size_t gpuBytes() const { return 0; }
+
     inline int getPixelWidth() const { return imgData.width; }
     inline int getPixelHeight() const { return imgData.height; }
     inline bool hasAlphaData() const {
@@ -195,7 +207,7 @@ class SE_EXPORT Image {
     float getExactHeight();
 
     inline float getScale() const { return imgData.scale; }
-    inline std::pair<float, float> getSVGViewOffset() const { return svgViewOffset; }
+    inline const std::pair<float, float> &getSVGViewOffset() const { return svgViewOffset; }
 
     nonstd::expected<void, std::string> resizeSVG(float scale);
 

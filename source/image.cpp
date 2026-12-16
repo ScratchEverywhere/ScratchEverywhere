@@ -28,8 +28,12 @@ static bool hasSVGExtension(const std::string &path) {
            std::tolower(static_cast<unsigned char>(path[offset + 3])) == 'g';
 }
 
+static bool defaultSmoothScaling(bool isSVG) {
+    return isSVG && Render::currentRenderer != Renderers::SDL1;
+}
+
 #ifdef ENABLE_BITMAP
-#if defined(__WIIU__) || defined(__XBOX__)
+#if defined(__WIIU__) || defined(__XBOX__) || defined(__PLAYDATE__)
 #define STBI_NO_THREAD_LOCALS
 #endif
 #define STB_IMAGE_IMPLEMENTATION
@@ -62,6 +66,9 @@ static bool hasSVGExtension(const std::string &path) {
 #endif
 #if defined(RENDERER_GL2D)
 #include <image_gl2d.hpp>
+#endif
+#if defined(RENDERER_PLAYDATE)
+#include <image_playdate.hpp>
 #endif
 #if defined(RENDERER_OPENGL_CORE)
 #include <image_gl_core.hpp>
@@ -231,6 +238,11 @@ nonstd::expected<std::shared_ptr<Image>, std::string> createImageFromFile(std::s
         rawImg = new Image_GL2D(filePath, fromScratchProject, bitmapHalfQuality, scale);
         break;
 #endif
+#if defined(RENDERER_PLAYDATE)
+    case Renderers::Playdate:
+        rawImg = new Image_Playdate(filePath, fromScratchProject, bitmapHalfQuality, scale);
+        break;
+#endif
 #if defined(RENDERER_OPENGL_CORE)
     case Renderers::OpenGLCore:
         rawImg = new Image_GLCore(filePath, fromScratchProject, bitmapHalfQuality, scale);
@@ -339,6 +351,11 @@ nonstd::expected<std::shared_ptr<Image>, std::string> createImageFromZip(std::st
 #if defined(RENDERER_GL2D)
     case Renderers::GL2D:
         rawImg = new Image_GL2D(filePath, zip, bitmapHalfQuality, scale);
+        break;
+#endif
+#if defined(RENDERER_PLAYDATE)
+    case Renderers::Playdate:
+        rawImg = new Image_Playdate(filePath, zip, bitmapHalfQuality, scale);
         break;
 #endif
 #if defined(RENDERER_OPENGL_CORE)
@@ -870,6 +887,7 @@ nonstd::expected<void, std::string> Image::init(std::string filePath, bool fromS
 
     const bool isSVG = hasSVGExtension(filePath);
     isSVGImage = isSVG;
+    smoothScaling = defaultSmoothScaling(isSVG);
 
     nonstd::expected<std::vector<unsigned char>, std::string> buffer = nonstd::make_unexpected(std::string());
     if (const auto *extra = fromScratchProject ? ExtensionAssets::find(projectAssetName) : nullptr) {
@@ -968,6 +986,7 @@ nonstd::expected<void, std::string> Image::init(std::string filePath, ZipArchive
 
     const bool isSVG = hasSVGExtension(filePath);
     isSVGImage = isSVG;
+    smoothScaling = defaultSmoothScaling(isSVG);
 
     if (isSVG) {
         std::vector<unsigned char> buffer(file_size + 1);

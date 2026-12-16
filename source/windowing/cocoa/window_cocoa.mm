@@ -1,5 +1,6 @@
 #import <Cocoa/Cocoa.h>
 #import <QuartzCore/CAMetalLayer.h>
+#include <TargetConditionals.h>
 
 #include "input_cocoa.hpp"
 #include "window_cocoa.hpp"
@@ -440,7 +441,7 @@ static bool textKeyForCode(unsigned short code, TextKey &out) {
 
 @end
 
-@interface SECocoaDelegate : NSObject <NSWindowDelegate>
+@interface SECocoaDelegate : NSObject <NSWindowDelegate, NSApplicationDelegate>
 @property(nonatomic, assign) WindowCocoa *owner;
 - (void)requestQuit:(id)sender;
 @end
@@ -455,6 +456,16 @@ static bool textKeyForCode(unsigned short code, TextKey &out) {
 - (void)requestQuit:(id)sender {
     if (_owner) _owner->requestClose();
 }
+
+#ifdef SE_FILE_DROP
+- (void)application:(NSApplication *)application openURLs:(NSArray<NSURL *> *)urls {
+    for (NSURL *url in urls) {
+        if (!url.isFileURL || !url.path) continue;
+        if (OS::pendingOpenFile.empty()) OS::pendingOpenFile = url.path.UTF8String;
+        break;
+    }
+}
+#endif
 
 - (void)windowDidResize:(NSNotification *)notification {
     if (_owner) _owner->handleResizeNotification();
@@ -512,6 +523,7 @@ static void setupApplication(SECocoaDelegate *delegate) {
         [NSApp setMainMenu:menuBar];
     }
 
+    [NSApp setDelegate:delegate];
     [NSApp finishLaunching];
 }
 
@@ -705,6 +717,14 @@ float WindowCocoa::getPixelDensity() const {
     return pixelDensity;
 }
 
+float WindowCocoa::getRefreshRate() const {
+    if (!impl) return 0.0f;
+    NSScreen *screen = impl->window.screen ?: NSScreen.mainScreen;
+    if (!screen) return 0.0f;
+    if (@available(macOS 12.0, *)) return static_cast<float>(screen.maximumFramesPerSecond);
+    return 0.0f;
+}
+
 void *WindowCocoa::getHandle() {
     return impl ? (__bridge void *)impl->window : nullptr;
 }
@@ -736,4 +756,49 @@ void WindowCocoa::requestClose() {
 
 void WindowCocoa::markResized() {
     resizePending = true;
+}
+
+static CAMetalLayer *metalLayerOf(SECocoaView *view) {
+    if (!view || view.usesOpenGL) return nil;
+    CALayer *layer = view.layer;
+    return [layer isKindOfClass:[CAMetalLayer class]] ? (CAMetalLayer *)layer : nil;
+}
+
+void WindowCocoa::setVsync(bool enable) {
+    vsyncEnabled = enable;
+    if (!impl) return;
+
+    if (impl->glContext) {
+        GLint interval = enable ? 1 : 0;
+        [impl->glContext setValues:&interval forParameter:NSOpenGLContextParameterSwapInterval];
+        return;
+    }
+    if (CAMetalLayer *layer = metalLayerOf(impl->view))
+        layer.displaySyncEnabled = enable ? YES : NO;
+}
+
+bool WindowCocoa::getVsync() const {
+    if (impl && impl->glContext) {
+        GLint interval = 0;
+        [impl->glContext getValues:&interval forParameter:NSOpenGLContextParameterSwapInterval];
+        return interval != 0;
+    }
+    if (impl) {
+        if (CAMetalLayer *layer = metalLayerOf(impl->view))
+            return layer.displaySyncEnabled;
+    }
+    return vsyncEnabled;
+}
+
+bool WindowCocoa::canOpenURL() const {
+    return true;
+}
+
+bool WindowCocoa::openURL(const std::string &url) {
+    if (url.empty()) return false;
+    @autoreleasepool {
+        NSURL *nsURL = [NSURL URLWithString:toNSString(url)];
+        if (!nsURL) return false;
+        return [[NSWorkspace sharedWorkspace] openURL:nsURL] == YES;
+    }
 }

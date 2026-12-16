@@ -1,0 +1,39 @@
+FROM debian:trixie AS main_builder
+ENV CATALOG_NON_INTERACTIVE=1
+WORKDIR /app
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
+    cmake \
+    curl \
+    gcc-arm-none-eabi \
+    git \
+    libnewlib-arm-none-eabi \
+    libstdc++-arm-none-eabi-newlib \
+    libpng16-16t64 \
+    make \
+    ninja-build \
+    patch \
+    python3 \
+    zip && \
+    rm -rf /var/lib/apt/lists/*
+
+ARG PLAYDATE_SDK_URL=https://download.panic.com/playdate_sdk/Linux/PlaydateSDK-latest.tar.gz
+ENV PLAYDATE_SDK_PATH=/opt/playdate-sdk
+RUN mkdir -p "$PLAYDATE_SDK_PATH" && \
+    curl -fsSL "$PLAYDATE_SDK_URL" | tar -xz --strip-components=1 -C "$PLAYDATE_SDK_PATH" && \
+    test -f "$PLAYDATE_SDK_PATH/C_API/pd_api.h"
+ENV PATH="${PLAYDATE_SDK_PATH}/bin:${PATH}"
+
+COPY . .
+
+RUN cmake -B build/playdate -S . -G Ninja \
+    -DCMAKE_TOOLCHAIN_FILE=cmake/playdate-toolchain.cmake \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DSE_OUTPUT_NAME=scratch-playdate && \
+    cmake --build build/playdate -j 2 && \
+    cd build/playdate && zip -qr scratch-playdate.zip scratch-playdate.pdx
+
+FROM scratch AS exporter
+
+COPY --from=main_builder /app/build/playdate/scratch-playdate.zip /

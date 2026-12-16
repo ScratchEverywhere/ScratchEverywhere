@@ -4,9 +4,11 @@
 #include "news.hpp"
 #include "newsMenu.hpp"
 #include "os.hpp"
+#include "projectSettings.hpp"
 #include "projectTile.hpp"
 #include "settings.hpp"
 #include "types.hpp"
+#include <replay.hpp>
 #include <translation.hpp>
 #include <unzip.hpp>
 #include <version_config.h>
@@ -53,10 +55,18 @@ MainMenu::~MainMenu() {
 }
 
 void MainMenu::build(UI::Builder &b) {
-#if defined(__NDS__) || defined(__PSP__) || defined(GAMECUBE) || defined(__3DS__)
+#if defined(__NDS__) || defined(__PSP__) || defined(GAMECUBE) || defined(__3DS__) || defined(__PLAYDATE__)
     const std::string logoPath = "gfx/menu/logo.png";
 #else
     const std::string logoPath = "gfx/menu/logo.svg";
+#endif
+
+#ifdef __PLAYDATE__
+    const float logoScale = 1.0f / b.scale;
+    const UI::Anim logoAnim = {};
+#else
+    const float logoScale = 1.25f;
+    const UI::Anim logoAnim = {.pulse = 0.03f, .pulseHz = 0.5f};
 #endif
 
     b.element({
@@ -75,8 +85,8 @@ void MainMenu::build(UI::Builder &b) {
                   b.element({.padding = {24, 24, 0, 10}, .hAlign = UI::Align::Center}, [&] {
                       b.image({
                           .imagePath = logoPath,
-                          .scale = 1.25,
-                          .anim = {.pulse = 0.03f, .pulseHz = 0.5f},
+                          .scale = logoScale,
+                          .anim = logoAnim,
                       });
                   });
                   b.element({.padding = {48, 48, 0, 44}, .hAlign = UI::Align::Center}, [&] {
@@ -84,14 +94,14 @@ void MainMenu::build(UI::Builder &b) {
                           .text = splash,
                           .fontId = 0,
                           .scale = 1.0f,
-                          .color = {0, 0, 0, 255},
+                          .color = UI::Theme::palette.textOnCard,
                           .hAlign = UI::Align::Center,
-                          .anim = {.pulse = 0.03f, .pulseHz = 1.0f, .swingDeg = 6.0f, .swingHz = 0.2f, .label = {219, 144, 226, 255}},
+                          .anim = {.pulse = 0.03f, .pulseHz = 1.0f, .swingDeg = 6.0f, .swingHz = 0.2f, .label = UI::Theme::palette.accent},
                       });
                   });
 
                   if (!recentProjects.empty()) {
-                      b.text({.translation = "ui.menu.recentlyPlayed", .fontId = 0, .scale = 0.9f, .color = {255, 255, 255, 255}, .hAlign = UI::Align::Center});
+                      b.text({.translation = "ui.menu.recentlyPlayed", .fontId = 0, .scale = 0.9f, .color = UI::Theme::palette.text, .hAlign = UI::Align::Center});
                       b.element({.flags = UI::Flag::EqualRowHeight,
                                  .w = UI::Size::grow(),
                                  .h = UI::Size::fit(),
@@ -107,9 +117,15 @@ void MainMenu::build(UI::Builder &b) {
                                         const size_t slash = project.find_last_of('/');
                                         const std::string shown = project.substr(slash == std::string::npos ? 0 : slash + 1);
                                         ProjectTile::build(b, shown.substr(0, shown.size() - 4), iconPath, [project] {
+                                            Replay::cancelPending();
+                                            Replay::armRecording(false);
+#ifdef __PLAYDATE__
+                                            ProjectSettingsMenu::play(project);
+#else
                                             SettingsManager::addRecentProject(project);
                                             Unzip::filePath = OS::getScratchFolderLocation() + project;
                                             MenuManager::projectPendingLoad = true;
+#endif
                                         });
                                     }
                                 });
@@ -123,6 +139,6 @@ void MainMenu::build(UI::Builder &b) {
         });
     }
     b.element({.padding = UI::Padding::axis(10, 3), .hAlign = UI::Align::End}, [&] {
-        b.text({.text = version, .fontId = 1, .scale = 0.75, .color = {255, 255, 255, 255}, .hAlign = UI::Align::End});
+        b.text({.text = version, .fontId = 1, .scale = 0.75, .color = UI::Theme::palette.text, .hAlign = UI::Align::End});
     });
 }
