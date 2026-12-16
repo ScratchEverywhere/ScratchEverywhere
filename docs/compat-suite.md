@@ -1,11 +1,11 @@
 # Compatibility Suite & Capability Reporting
 
 This document covers Scratch Everywhere!'s runtime capability registry, the
-internal capability reporting blocks, and the Python-generated compatibility
-and regression suite in `tools/compat_suite/`.
+internal capability reporting blocks, and the Python-generated compatibility and
+regression suite in `tools/compat_suite/`.
 
-The suite is designed for bringing up new ports, validating backend changes,
-and catching regressions in shared runtime behavior across platforms and build
+The suite is designed for bringing up new ports, validating backend changes, and
+catching regressions in shared runtime behavior across platforms and build
 configurations. It is **not** intended for verifying parity with the vanilla
 Scratch VM.
 
@@ -36,16 +36,16 @@ Capability invariants:
 
 ### Capability Domains (41 Keys)
 
-| Domain | Keys |
-| --- | --- |
-| `runtime.*` | `runtime.bytecode`, `runtime.jit`, `runtime.jit_background`, `runtime.caching`, `runtime.threads`, `runtime.js_extensions`, `runtime.custom_extensions`, `runtime.inspector` |
-| `ui.*` | `ui.menu`, `ui.loadscreen`, `ui.pause_menu` |
-| `display.*` | `display.dual_screen`, `display.bitmap_half_quality`, `display.window_framebuffer` |
-| `gfx.*` | `gfx.bitmap`, `gfx.svg`, `gfx.speech_bubbles`, `gfx.effect.ghost`, `gfx.effect.brightness`, `gfx.effect.color`, `gfx.effect.mosaic`, `gfx.effect.pixelate`, `gfx.effect.whirl`, `gfx.effect.fisheye` |
-| `pen.*` | `pen.draw`, `pen.stamp`, `pen.color_sensing` |
-| `audio.*` | `audio.output`, `audio.music`, `audio.dectalk`, `audio.tts_online`, `audio.microphone` |
-| `net.*` | `net.online`, `net.download`, `net.translate`, `net.cloud` |
-| `input.*` | `input.controller`, `input.mouse`, `input.touch`, `input.keyboard`, `input.software_keyboard` |
+| Domain      | Keys                                                                                                                                                                                                 |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `runtime.*` | `runtime.bytecode`, `runtime.jit`, `runtime.jit_background`, `runtime.caching`, `runtime.threads`, `runtime.js_extensions`, `runtime.custom_extensions`, `runtime.inspector`                         |
+| `ui.*`      | `ui.menu`, `ui.loadscreen`, `ui.pause_menu`                                                                                                                                                          |
+| `display.*` | `display.dual_screen`, `display.bitmap_half_quality`, `display.window_framebuffer`                                                                                                                   |
+| `gfx.*`     | `gfx.bitmap`, `gfx.svg`, `gfx.speech_bubbles`, `gfx.effect.ghost`, `gfx.effect.brightness`, `gfx.effect.color`, `gfx.effect.mosaic`, `gfx.effect.pixelate`, `gfx.effect.whirl`, `gfx.effect.fisheye` |
+| `pen.*`     | `pen.draw`, `pen.stamp`, `pen.color_sensing`                                                                                                                                                         |
+| `audio.*`   | `audio.output`, `audio.music`, `audio.dectalk`, `audio.tts_online`, `audio.microphone`                                                                                                               |
+| `net.*`     | `net.online`, `net.download`, `net.translate`, `net.cloud`                                                                                                                                           |
+| `input.*`   | `input.controller`, `input.mouse`, `input.touch`, `input.keyboard`, `input.software_keyboard`                                                                                                        |
 
 ### Metadata Keys (14 Keys)
 
@@ -82,9 +82,8 @@ extension palettes) and are emitted programmatically by `sb3_builder.py`.
 - Python 3.10+
 - Pillow (`python3 -m pip install Pillow`)
 - TrueType fonts for procedural UI asset generation (defaults to
-  `/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf` and
-  `DejaVuSans-Bold.ttf`; overrideable on non-Debian hosts via `--font-regular`
-  and `--font-bold`)
+  `/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf` and `DejaVuSans-Bold.ttf`;
+  overrideable on non-Debian hosts via `--font-regular` and `--font-bold`)
 
 ### Main Compatibility Suite
 
@@ -126,8 +125,8 @@ Outputs written to `--out` (both packed `.sb3` and unpacked directories, plus
 `PROBES.json`):
 
 - `SE-JS-Runtime-Probe`: Automated QuickJS extension checks (primitive/BigInt/
-  TypedArray/UTF-8 values, numeric argument evaluation, `Promise` suspension
-  and resumption, and VM target resolution).
+  TypedArray/UTF-8 values, numeric argument evaluation, `Promise` suspension and
+  resumption, and VM target resolution).
 - `SE-Axis-Stretch-Probe`: Automated native drawable scale checks paired with
   manual visual comparison of live and stamped sprites across independent X/Y
   stretch ratios and rotation.
@@ -184,8 +183,8 @@ Parser flags and verdicts:
   resolved with zero `FAIL`, zero `PENDING`, and zero schema/integrity errors).
 - `--require-manual`: Exit non-zero if any manual tests remain `PENDING`.
 - Verdicts:
-  - `PASS`: All 41 roster tests resolved (`PASS`, `SKIP`, or `N/A`), 0
-    failures, all capability snapshot parts and summary counts verified.
+  - `PASS`: All 41 roster tests resolved (`PASS`, `SKIP`, or `N/A`), 0 failures,
+    all capability snapshot parts and summary counts verified.
   - `INCOMPLETE`: Valid structured session with 0 failures, but one or more
     tests (such as manual checks during an automated smoke run) are `PENDING`.
   - `FAIL`: Valid structured session with one or more `FAIL` test results.
@@ -211,14 +210,14 @@ Parser flags and verdicts:
 
 ### Adding a Test to the Compatibility Suite
 
-1. **Register the test in `tools/compat_suite/schema.py`**:
-   Append `(slot_index, test_id, kind, category, title)` to `TEST_ROSTER`,
-   keeping `AUTO` entries first and `MANUAL` entries grouped afterward, with
-   sequential 1-based slot numbers.
-2. **Add UI assets if needed (`tools/compat_suite/assets_gen.py`)**:
-   If a manual test needs a new instruction banner or calibration costume, add
-   it in `BANNER_SPECS` / `assets_gen.py` using procedural drawing so builds
-   remain deterministic.
+1. **Register the test in `tools/compat_suite/schema.py`**: Append
+   `(slot_index, test_id, kind, category, title)` to `TEST_ROSTER`, keeping
+   `AUTO` entries first and `MANUAL` entries grouped afterward, with sequential
+   1-based slot numbers.
+2. **Add UI assets if needed (`tools/compat_suite/assets_gen.py`)**: If a manual
+   test needs a new instruction banner or calibration costume, add it in
+   `BANNER_SPECS` / `assets_gen.py` using procedural drawing so builds remain
+   deterministic.
 3. **Implement the test script (`tools/compat_suite/suite_scripts.py`)**:
    - Build block ASTs through the helpers in `tools/compat_suite/sb3_builder.py`
      rather than raw `project.json` dictionaries.
@@ -231,8 +230,8 @@ Parser flags and verdicts:
      rules in `EvaluateManualApplicability` if the test is `N/A` on headless or
      unsupported builds.
 4. **Regenerate and validate**:
-   - Run `suite_scripts.py` twice into separate directories and confirm
-     matching `GENERATION.json` SHA-256 digests (`validate_project` runs
-     automatically during generation).
+   - Run `suite_scripts.py` twice into separate directories and confirm matching
+     `GENERATION.json` SHA-256 digests (`validate_project` runs automatically
+     during generation).
    - Run a smoke log through `parse_compat_logs.py` to confirm all roster IDs
      and summary counts match.
