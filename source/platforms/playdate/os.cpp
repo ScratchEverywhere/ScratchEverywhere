@@ -1,10 +1,6 @@
 #include <os.hpp>
 #include <playdate.hpp>
 
-extern "C" {
-PlaydateAPI *se_pd = nullptr;
-}
-
 namespace OS {
 bool toExit = false;
 bool loadedSettings = false;
@@ -66,7 +62,7 @@ std::string OS::getUsername() {
     return "Player";
 }
 
-float OS::getBatteryLevel() {
+float OS::getDeviceBatteryLevel() {
     return se_pd->system->getBatteryPercentage() / 100.0f;
 }
 

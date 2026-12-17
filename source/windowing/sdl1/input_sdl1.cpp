@@ -191,15 +191,15 @@ void InputDevice_SDL1::getInput() {
         float joyRightX = SDL_JoystickGetAxis(controller, 2);
         float joyRightY = SDL_JoystickGetAxis(controller, 3);
 
-        if (joyRightX > CONTROLLER_DEADZONE_X)  Input::buttonPress( CONTROLLER_STRINGS[ SKEY_ID()R_STICK_RIGHT] );
-        if (joyRightX < -CONTROLLER_DEADZONE_X) Input::buttonPress( CONTROLLER_STRINGS[ SKEY_ID()R_STICK_LEFT] );
-        if (joyRightY > CONTROLLER_DEADZONE_Y)  Input::buttonPress( CONTROLLER_STRINGS[ SKEY_ID()R_STICK_DOWN] );
-        if (joyRightY < -CONTROLLER_DEADZONE_Y) Input::buttonPress( CONTROLLER_STRINGS[ SKEY_ID()R_STICK_UP] );
+        if (joyRightX > CONTROLLER_DEADZONE_X)  Input::buttonPress( CONTROLLER_STRINGS[ SKEY_ID(R_STICK_RIGHT)] );
+        if (joyRightX < -CONTROLLER_DEADZONE_X) Input::buttonPress( CONTROLLER_STRINGS[ SKEY_ID(R_STICK_LEFT)] );
+        if (joyRightY > CONTROLLER_DEADZONE_Y)  Input::buttonPress( CONTROLLER_STRINGS[ SKEY_ID(R_STICK_DOWN)] );
+        if (joyRightY < -CONTROLLER_DEADZONE_Y) Input::buttonPress( CONTROLLER_STRINGS[ SKEY_ID(R_STICK_UP)] );
 
-        if (joyLeftX > CONTROLLER_DEADZONE_X)  Input::buttonPress( CONTROLLER_STRINGS[ SKEY_ID()L_STICK_RIGHT] );
-        if (joyLeftX < -CONTROLLER_DEADZONE_X) Input::buttonPress( CONTROLLER_STRINGS[ SKEY_ID()L_STICK_LEFT] );
-        if (joyLeftY > CONTROLLER_DEADZONE_Y)  Input::buttonPress( CONTROLLER_STRINGS[ SKEY_ID()L_STICK_DOWN] );
-        if (joyLeftY < -CONTROLLER_DEADZONE_Y) Input::buttonPress( CONTROLLER_STRINGS[ SKEY_ID()L_STICK_UP] );
+        if (joyLeftX > CONTROLLER_DEADZONE_X)  Input::buttonPress( CONTROLLER_STRINGS[ SKEY_ID(L_STICK_RIGHT)] );
+        if (joyLeftX < -CONTROLLER_DEADZONE_X) Input::buttonPress( CONTROLLER_STRINGS[ SKEY_ID(L_STICK_LEFT)] );
+        if (joyLeftY > CONTROLLER_DEADZONE_Y)  Input::buttonPress( CONTROLLER_STRINGS[ SKEY_ID(L_STICK_DOWN)] );
+        if (joyLeftY < -CONTROLLER_DEADZONE_Y) Input::buttonPress( CONTROLLER_STRINGS[ SKEY_ID(L_STICK_UP)] );
 
         if (SDL_JoystickGetAxis(controller, 4) > CONTROLLER_DEADZONE_TRIGGER) Input::buttonPress( CONTROLLER_STRINGS[SKEY_ID(LEFT_TRIGGER)] );
         if (SDL_JoystickGetAxis(controller, 5) > CONTROLLER_DEADZONE_TRIGGER) Input::buttonPress( CONTROLLER_STRINGS[SKEY_ID(RIGHT_TRIGGER)] );

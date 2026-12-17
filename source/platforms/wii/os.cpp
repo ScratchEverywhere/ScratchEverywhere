@@ -97,7 +97,7 @@ std::string OS::getUsername() {
     return "Player";
 }
 
-float OS::getBatteryLevel() {
+float OS::getDeviceBatteryLevel() {
     return -1.0f;
 }
 

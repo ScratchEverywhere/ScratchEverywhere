@@ -170,7 +170,7 @@ std::string OS::getUsername() {
     return "Player";
 }
 
-float OS::getBatteryLevel() {
+float OS::getDeviceBatteryLevel() {
     int battery_level = scePowerGetBatteryLifePercent();
     if (battery_level < 0 || scePowerIsBatteryExist() != 1) {
         return -1.0f;

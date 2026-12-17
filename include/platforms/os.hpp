@@ -122,6 +122,7 @@ SE_EXPORT std::string getUsername();
  * Gets the device's battery level between 0 and 1.
  */
 SE_EXPORT float getBatteryLevel();
+SE_EXPORT float getDeviceBatteryLevel();
 
 struct MemoryStats {
     size_t totalBytes = 0;       // total bytes we can use (system RAM, heap size, etc.)

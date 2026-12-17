@@ -7,6 +7,13 @@
 #include <os.hpp>
 #include <timer.hpp>
 
+/*
+    Borrowed Directly From Calico.
+    https://github.com/devkitPro/calico/blob/81b75e314d57ed1784545e28554e567f26f572f1/include/calico/nds/pm.h  
+*/
+
+#define PM_BATT_CHARGING  (1U<<7)
+
 namespace OS {
 bool toExit = false;
 bool loadedSettings = false;
@@ -90,8 +97,9 @@ std::string OS::getUsername() {
     return "Player";
 }
 
-float OS::getBatteryLevel() {
-    return  static_cast<float>(getBatteryLevel() & ~PM_BATT_CHARGING) / 15.0f;
+float OS::getDeviceBatteryLevel() {
+    u32 battery_level = getBatteryLevel() & ~PM_BATT_CHARGING;
+    return  static_cast<float>(battery_level) / 15.0f;
 }
 
 bool OS::getMemoryStats(MemoryStats &out) {

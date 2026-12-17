@@ -1,4 +1,5 @@
 #include <emscripten/heap.h>
+#include <emscripten/html5.h>
 #include <malloc.h>
 #include <os.hpp>
 
@@ -61,8 +62,13 @@ std::string OS::getUsername() {
     return "Player";
 }
 
-float OS::getBatteryLevel() {
-    return -1.0f;
+float OS::getDeviceBatteryLevel() {
+    EmscriptenBatteryEvent batteryState;
+    if (emscripten_get_battery_status(&batteryState) != EMSCRIPTEN_RESULT_SUCCESS) {
+        return -1.0f;
+    }
+    
+    return static_cast<float>(batteryState.level);
 }
 
 bool OS::getMemoryStats(MemoryStats &out) {

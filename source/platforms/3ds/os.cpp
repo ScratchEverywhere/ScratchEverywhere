@@ -162,7 +162,7 @@ std::string OS::getUsername() {
     }
 }
 
-float OS::getBatteryLevel() {
+float OS::getDeviceBatteryLevel() {
     u8 batteryLevel;
     if (R_FAILED(MCUHWC_GetBatteryLevel(&batteryLevel))) {
         return -1.0f;

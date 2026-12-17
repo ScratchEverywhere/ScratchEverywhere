@@ -123,7 +123,7 @@ std::string OS::getUsername() {
     return "Player";
 }
 
-float OS::getBatteryLevel() {
+float OS::getDeviceBatteryLevel() {
     u32 battery_percent;
     if (R_FAILED(psmGetBatteryChargePercentage(&battery_percent))) {
         return -1.0f;

@@ -276,8 +276,22 @@ bool OS::initWifi() {
 void OS::deInitWifi() {
 }
 
-float OS::getBatteryLevel() {
-    return -1.0f; // Implement Later
+float OS::getDeviceBatteryLevel() {
+#if defined(_WIN32) || defined(_WIN64)
+    LPSYSTEM_POWER_STATUS lpSystemPowerStatus;
+    if (!GetSystemPowerStatus(lpSystemPowerStatus) || lpSystemPowerStatus->BatteryLifePercent == 255) {
+        return -1.0f;
+    }
+
+    return static_cast<float>(lpSystemPowerStatus->BatteryLifePercent) / 100.0f;
+    
+#elif defined(__APPLE__)
+    return -1.0f;
+#elif defined(__HAIKU__)
+    return -1.0f;
+#elif defined(__linux__) || defined(__FreeBSD__) || defined(__NetBSD__) || defined(__OpenBSD__) || defined(__DragonFly__) || (defined(__sun) && defined(__SVR4))
+    return -1.0f;
+#endif
 }
 
 std::string OS::getUsername() {

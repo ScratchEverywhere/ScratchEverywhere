@@ -75,7 +75,7 @@ std::string OS::getUsername() {
     return std::string(miiName, miiName + sizeof(miiName) / sizeof(miiName[0]));
 }
 
-float OS::getBatteryLevel() {
+float OS::getDeviceBatteryLevel() {
     VPADStatus status;
     VPADReadError error = VPAD_READ_SUCCESS;
     if (VPADRead(VPAD_CHAN_0, &status, 1, &error) < 1 || error != VPAD_READ_SUCCESS) return -1.0f;
