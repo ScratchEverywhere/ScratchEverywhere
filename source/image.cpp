@@ -1289,7 +1289,7 @@ ImageData Image::getPixels(ImageSubrect rect) {
 }
 
 namespace {
-constexpr uint8_t kCacheVersion = 1;
+constexpr uint8_t kCacheVersion = 2;
 constexpr uint32_t kMaxCachePayload = 64u * 1024u * 1024u;
 
 enum CacheFlags : uint8_t {
