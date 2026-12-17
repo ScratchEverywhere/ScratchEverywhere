@@ -873,7 +873,7 @@ Sprite *loadSnapshot(const std::string &snapshot, BytecodeChunk &&chunk) {
             const sejson::Doc wrapperDoc = sejson::Doc::parse(wrapper.dump());
             Parser::loadAdvancedProjectSettingsSb3(wrapperDoc.root());
         } else {
-            const sejson::Doc emptyDoc = sejson::Doc::parse("{}");
+            const sejson::Doc emptyDoc = sejson::Doc::parse("{\"comments\":{}}");
             Parser::loadAdvancedProjectSettingsSb3(emptyDoc.root());
         }
     }
