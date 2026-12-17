@@ -258,12 +258,14 @@ std::pair<bool, bool> Scratch::stepScratchProject(ScriptThread &monitorDisplayTh
             Interpolation::apply();
             Render::renderSprites();
             Interpolation::restore();
+#ifdef ENABLE_MENU
             {
                 static bool wasLive = false;
                 const bool live = MenuManager::currentMenu != MenuId::Ingame || IngameMenu::hasLiveContent();
                 if (live || wasLive) MenuManager::builder.dirty = true;
                 wasLive = live;
             }
+#endif
             Scratch::flushCostumeImages();
             MemoryMonitor::update();
             if (MemoryMonitor::takePendingWarning() && MemoryWarning::show()) shouldStop = true;
