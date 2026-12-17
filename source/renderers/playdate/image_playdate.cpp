@@ -6,12 +6,44 @@
 #include <cmath>
 #include <cstdio>
 #include <filesystem.hpp>
+#include <memory_monitor.hpp>
 #include <os.hpp>
 #include <vector>
 
 namespace {
 bool isAssetName(const std::string &name);
 }
+
+namespace {
+constexpr float MaxShrunkArea = 100000.0f;                         // a shrunk copy of something this big takes half a second to build, and effects resize every frame
+constexpr float QuantizedArea = 64.0f * 64.0f;                     // sprites bigger than this have their stretch rounded (see render()), so the result can be cached
+constexpr float QuantizedStep = 50.0f;                             // in steps of 1/50, 2%
+constexpr float QuantizedTurn = 5.0f * 3.14159265358979f / 180.0f; // small sprites are turned in steps of 5 degrees
+constexpr int TinyVariantArea = 64 * 64;                           // up to this size a variant is built straight away, it costs about as much as drawing it once
+constexpr int SmallVariantArea = 256 * 256;                        // up to this size it is only built the second time it's needed
+constexpr int MaxVariantArea = 200000;                             // none bigger than this
+constexpr size_t MaxVariantBytes = 2 * 1024 * 1024;                // all variants of all images together...
+constexpr size_t MinFreeBytes = 3 * 1024 * 1024;                   // ...as long as this much of the heap stays free
+size_t variantBytesInUse = 0;
+
+size_t variantBytes(int width, int height) { return 2 * static_cast<size_t>((width + 31) / 32 * 4) * height + 128; }
+
+uint64_t packKey(const bool flip, const int rotation, const int width, const int height, const int baseWidth) {
+    const uint64_t degrees = static_cast<uint64_t>(((rotation % 360) + 360) % 360);
+    uint64_t key = flip ? 1 : 0;
+    key = key << 9 | degrees;
+    key = key << 14 | static_cast<uint64_t>(width & 0x3fff);
+    key = key << 14 | static_cast<uint64_t>(height & 0x3fff);
+    key = key << 14 | static_cast<uint64_t>(baseWidth & 0x3fff);
+    return key;
+}
+
+bool memoryFor(const size_t bytes) {
+    if (variantBytesInUse + bytes > MaxVariantBytes) return false;
+    const auto &stats = MemoryMonitor::lastStats();
+    return stats.totalBytes == 0 || stats.availableBytes >= MinFreeBytes + bytes;
+}
+} // namespace
 
 Image_Playdate::Image_Playdate(std::string filePath, bool fromScratchProject, bool bitmapHalfQuality, float scale) {
     maxTextureSize = {640, 480};
@@ -182,56 +214,62 @@ Image_Playdate::~Image_Playdate() {
 }
 
 void Image_Playdate::clearVariants() {
-    for (Variant &variant : variants) {
-        if (variant.bitmap) se_pd->graphics->freeBitmap(variant.bitmap);
-        variant = Variant();
+    for (auto &[key, variant] : variants) {
+        if (!variant.bitmap) continue;
+        variantBytesInUse -= variantBytes(variant.width, variant.height);
+        se_pd->graphics->freeBitmap(variant.bitmap);
     }
+    variants.clear();
     for (VariantKey &key : recentKeys)
         key = VariantKey();
 }
 
 Image_Playdate::Variant *Image_Playdate::variantFor(const VariantKey &key, LCDBitmap *source, float rotationDegrees, float xScale, float yScale) {
-    for (Variant &variant : variants) {
-        if (variant.used && variant.key == key) {
-            variant.lastUsed = ++variantClock;
-            return &variant;
+    const uint64_t id = packKey(key.flip, key.rotation, key.width, key.height, key.baseWidth);
+    if (const auto found = variants.find(id); found != variants.end()) {
+        found->second.lastUsed = ++variantClock;
+        return &found->second;
+    }
+
+    const int area = key.width * key.height;
+    if (area > MaxVariantArea) return nullptr;
+    const int tinyLimit = TinyVariantArea;
+    if (area > tinyLimit && area <= SmallVariantArea) {
+        bool seen = false;
+        for (const VariantKey &recent : recentKeys)
+            if (recent == key) seen = true;
+        if (!seen) {
+            recentKeys[recentNext++ % RecentCount] = key;
+            return nullptr;
         }
     }
 
-    bool seen = false;
-    for (const VariantKey &recent : recentKeys)
-        if (recent == key) seen = true;
-    if (!seen) {
-        recentKeys[recentNext++ % RecentCount] = key;
-        return nullptr;
+    const size_t needed = variantBytes(key.width, key.height);
+    while (!memoryFor(needed)) {
+        auto oldest = variants.end();
+        for (auto it = variants.begin(); it != variants.end(); ++it)
+            if (oldest == variants.end() || it->second.lastUsed < oldest->second.lastUsed) oldest = it;
+        if (oldest == variants.end()) return nullptr;
+        variantBytesInUse -= variantBytes(oldest->second.width, oldest->second.height);
+        se_pd->graphics->freeBitmap(oldest->second.bitmap);
+        variants.erase(oldest);
     }
-    if (key.width * key.height > 256 * 256) return nullptr;
 
     const auto *gfx = se_pd->graphics;
     int allocated = 0;
     LCDBitmap *made = gfx->rotatedBitmap(source, rotationDegrees, xScale, yScale, &allocated);
     if (!made) return nullptr;
 
-    Variant *slot = nullptr;
-    for (Variant &variant : variants)
-        if (!variant.used) slot = &variant;
-    if (!slot) {
-        slot = &variants[0];
-        for (Variant &variant : variants)
-            if (variant.lastUsed < slot->lastUsed) slot = &variant;
-        if (slot->bitmap) gfx->freeBitmap(slot->bitmap);
-    }
-
     int width, height, rowBytes;
     uint8_t *mask, *data;
     gfx->getBitmapData(made, &width, &height, &rowBytes, &mask, &data);
-    slot->used = true;
-    slot->key = key;
-    slot->bitmap = made;
-    slot->width = width;
-    slot->height = height;
-    slot->lastUsed = ++variantClock;
-    return slot;
+    Variant &slot = variants[id];
+    slot.bitmap = made;
+    slot.width = width;
+    slot.height = height;
+    slot.lastUsed = ++variantClock;
+    variantBytesInUse += variantBytes(width, height);
+    return &slot;
 }
 
 void Image_Playdate::freeBitmaps() {
@@ -395,7 +433,9 @@ void Image_Playdate::render(ImageRenderParams &params) {
     const float drawHeight = imgData.height / imgData.scale * params.scale * params.stretchY;
     if (drawWidth < 0.5f || drawHeight < 0.5f) return;
 
-    const bool rotated = std::abs(params.rotation) > 0.0005f;
+    float rotation = params.rotation;
+    if (drawWidth * drawHeight <= TinyVariantArea) rotation = std::round(rotation / QuantizedTurn) * QuantizedTurn;
+    const bool rotated = std::abs(rotation) > 0.0005f;
 
     float left = params.centered ? params.x - drawWidth / 2.0f : params.x;
     float top = params.centered ? params.y - drawHeight / 2.0f : params.y;
@@ -413,7 +453,7 @@ void Image_Playdate::render(ImageRenderParams &params) {
 
     LCDBitmap *base = bitmap;
     LCDBitmap *baseFlipped = nullptr;
-    if (xScale < 0.9f && yScale < 0.9f) {
+    if (xScale < 0.9f && yScale < 0.9f && drawWidth * drawHeight <= MaxShrunkArea) {
         const int wantedWidth = std::max(1, static_cast<int>(std::lround(drawWidth)));
         const int wantedHeight = std::max(1, static_cast<int>(std::lround(drawHeight)));
         if (LCDBitmap *small = getShrunk(wantedWidth, wantedHeight)) {
@@ -441,18 +481,29 @@ void Image_Playdate::render(ImageRenderParams &params) {
     const int baseWidth = base == bitmap ? imgData.width : shrunkWidth;
     const int baseHeight = base == bitmap ? imgData.height : shrunkHeight;
 
+    float shownWidth = drawWidth, shownHeight = drawHeight;
+    if (!rotated && drawWidth * drawHeight > QuantizedArea && (xScale != 1.0f || yScale != 1.0f)) {
+        const float middleX = left + drawWidth / 2.0f, middleY = top + drawHeight / 2.0f;
+        xScale = std::max(1.0f / QuantizedStep, std::round(xScale * QuantizedStep) / QuantizedStep);
+        yScale = std::max(1.0f / QuantizedStep, std::round(yScale * QuantizedStep) / QuantizedStep);
+        shownWidth = baseWidth * xScale;
+        shownHeight = baseHeight * yScale;
+        left = middleX - shownWidth / 2.0f;
+        top = middleY - shownHeight / 2.0f;
+    }
+
     if (!rotated && xScale == 1.0f && yScale == 1.0f) {
         gfx->drawBitmap(source, static_cast<int>(std::lround(left)), static_cast<int>(std::lround(top)), kBitmapUnflipped);
     } else {
-        const float centerX = xScale == 1.0f ? left + baseWidth / 2.0f : left + drawWidth / 2.0f;
-        const float centerY = yScale == 1.0f ? top + baseHeight / 2.0f : top + drawHeight / 2.0f;
-        const float degrees = std::round(params.rotation * 180.0f / 3.14159265358979f);
+        const float centerX = xScale == 1.0f ? left + baseWidth / 2.0f : left + shownWidth / 2.0f;
+        const float centerY = yScale == 1.0f ? top + baseHeight / 2.0f : top + shownHeight / 2.0f;
+        const float degrees = std::round(rotation * 180.0f / 3.14159265358979f);
 
         VariantKey key;
         key.flip = params.flip;
         key.rotation = rotated ? static_cast<int>(degrees) : 0;
-        key.width = static_cast<int>(std::lround(drawWidth));
-        key.height = static_cast<int>(std::lround(drawHeight));
+        key.width = static_cast<int>(std::lround(shownWidth));
+        key.height = static_cast<int>(std::lround(shownHeight));
         key.baseWidth = base == bitmap ? 0 : shrunkWidth;
 
         if (const Variant *variant = variantFor(key, source, rotated ? degrees : 0.0f, xScale, yScale)) {
@@ -460,7 +511,7 @@ void Image_Playdate::render(ImageRenderParams &params) {
                             static_cast<int>(std::lround(centerY - variant->height / 2.0f)), kBitmapUnflipped);
         } else if (rotated) {
             gfx->drawRotatedBitmap(source, static_cast<int>(std::lround(centerX)), static_cast<int>(std::lround(centerY)),
-                                   params.rotation * 180.0f / 3.14159265358979f, 0.5f, 0.5f, xScale, yScale);
+                                   rotation * 180.0f / 3.14159265358979f, 0.5f, 0.5f, xScale, yScale);
         } else {
             gfx->drawScaledBitmap(source, static_cast<int>(std::lround(left)), static_cast<int>(std::lround(top)), xScale, yScale);
         }
@@ -487,8 +538,8 @@ size_t Image_Playdate::gpuBytes() const {
     const size_t rowBytes = (static_cast<size_t>(imgData.width) + 7) / 8;
     const size_t one = rowBytes * imgData.height * 2;
     const size_t small = ((static_cast<size_t>(shrunkWidth) + 7) / 8) * shrunkHeight * 2;
-    size_t variantBytes = 0;
-    for (const Variant &variant : variants)
-        if (variant.used) variantBytes += ((static_cast<size_t>(variant.width) + 7) / 8) * variant.height * 2;
-    return (bitmap ? one : 0) + (flippedBitmap ? one : 0) + (shrunk ? small : 0) + (shrunkFlipped ? small : 0) + variantBytes;
+    size_t kept = 0;
+    for (const auto &[key, variant] : variants)
+        kept += ::variantBytes(variant.width, variant.height);
+    return (bitmap ? one : 0) + (flippedBitmap ? one : 0) + (shrunk ? small : 0) + (shrunkFlipped ? small : 0) + kept;
 }

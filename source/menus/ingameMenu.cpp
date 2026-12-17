@@ -1,4 +1,6 @@
 #include "ingameMenu.hpp"
+#include "input.hpp"
+#include "keyboard.hpp"
 #include "menuManager.hpp"
 #include "theme.hpp"
 #include "types.hpp"
@@ -130,6 +132,19 @@ void pageButton(UI::Builder &b, float scale, const char *glyph, bool enabled, st
 }
 
 } // namespace
+
+bool IngameMenu::hasLiveContent() {
+    for (const auto &[id, var] : Render::monitors)
+        if (var.visible) return true;
+    if (Input::isTextInputActive() || Keyboard::isOpen()) return true;
+    const bool replayIdle = Replay::status().mode == Replay::Status::Mode::Idle;
+    for (const Overlay::Module module : Overlay::order()) {
+        if (!Overlay::visible(module)) continue;
+        if ((module == Overlay::Module::Recording || module == Overlay::Module::Replay) && replayIdle) continue;
+        return true;
+    }
+    return false;
+}
 
 IngameMenu::IngameMenu() {
     MenuManager::canChangeTabs = false;

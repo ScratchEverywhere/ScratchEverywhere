@@ -30,6 +30,7 @@
 #include <utility>
 
 #ifdef ENABLE_MENU
+#include <ingameMenu.hpp>
 #include <pauseMenu.hpp>
 #endif
 #ifdef __XBOX360__
@@ -257,7 +258,12 @@ std::pair<bool, bool> Scratch::stepScratchProject(ScriptThread &monitorDisplayTh
             Interpolation::apply();
             Render::renderSprites();
             Interpolation::restore();
-            MenuManager::builder.dirty = true; // TODO: way of not having to do this every frame
+            {
+                static bool wasLive = false;
+                const bool live = MenuManager::currentMenu != MenuId::Ingame || IngameMenu::hasLiveContent();
+                if (live || wasLive) MenuManager::builder.dirty = true;
+                wasLive = live;
+            }
             Scratch::flushCostumeImages();
             MemoryMonitor::update();
             if (MemoryMonitor::takePendingWarning() && MemoryWarning::show()) shouldStop = true;

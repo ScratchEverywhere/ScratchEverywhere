@@ -133,9 +133,9 @@ void ProjectSettingsMenu::build(UI::Builder &b) {
     const bool ramHard = true;
 #endif
 
-#if defined(__NDS__) || defined(GAMECUBE) || defined(__PSP__)
+#if defined(__NDS__) || defined(GAMECUBE)
     const std::string runtimeHard = "interpreter";
-#elif defined(SE_JIT) && !defined(__PLAYDATE__) // bytecode is faster on PD fsr
+#elif defined(SE_JIT) && !defined(__PLAYDATE__) && !defined(__PSP__) // bytecode is faster on PD fsr, and JIT crashes on PSP
     const std::string runtimeHard = "jit";
 #else
     const std::string runtimeHard = "bytecode";

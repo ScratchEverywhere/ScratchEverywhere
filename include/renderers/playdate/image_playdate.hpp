@@ -4,6 +4,7 @@
 #include <image.hpp>
 #include <playdate.hpp>
 #include <se_export.hpp>
+#include <unordered_map>
 
 class SE_EXPORT Image_Playdate : public Image {
   public:
@@ -31,15 +32,12 @@ class SE_EXPORT Image_Playdate : public Image {
         bool operator==(const VariantKey &o) const { return flip == o.flip && rotation == o.rotation && width == o.width && height == o.height && baseWidth == o.baseWidth; }
     };
     struct Variant {
-        bool used = false;
-        VariantKey key;
         LCDBitmap *bitmap = nullptr;
         int width = 0, height = 0;
         uint32_t lastUsed = 0;
     };
-    static constexpr int VariantCount = 3;
     static constexpr int RecentCount = 4;
-    Variant variants[VariantCount];
+    std::unordered_map<uint64_t, Variant> variants;
     VariantKey recentKeys[RecentCount];
     int recentNext = 0;
     uint32_t variantClock = 0;
