@@ -1,7 +1,6 @@
 #include "image_gl.hpp"
 #include "nonstd/expected.hpp"
 #include "renderer_gl.hpp"
-#include <OpenGL/gl.h>
 #include <algorithm>
 #include <cctype>
 #include <cstddef>
