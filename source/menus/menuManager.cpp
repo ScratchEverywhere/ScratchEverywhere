@@ -1,4 +1,5 @@
 #include "menuManager.hpp"
+#include "downloadMenu.hpp"
 #include "ingameMenu.hpp"
 #include "input.hpp"
 #include "inputHandler.hpp"
@@ -95,11 +96,29 @@ static MenuId rootOf(MenuId id) {
     return id;
 }
 
-static bool isTab(MenuId id) {
-    return id == MenuId::MainMenu || id == MenuId::ProjectMenu || id == MenuId::GlobalSettingsMenu;
+static const std::vector<MenuId> &tabOrder() {
+    static const std::vector<MenuId> order = {
+        MenuId::MainMenu,
+        MenuId::ProjectMenu,
+#ifdef ENABLE_DOWNLOAD
+        MenuId::DownloadMenu,
+#endif
+        MenuId::GlobalSettingsMenu,
+    };
+    return order;
 }
 
-static MenuId lastPageOfTab[4] = {};
+static int tabIndex(MenuId id) {
+    const auto &order = tabOrder();
+    const auto it = std::find(order.begin(), order.end(), id);
+    return it == order.end() ? -1 : static_cast<int>(it - order.begin());
+}
+
+static bool isTab(MenuId id) {
+    return tabIndex(id) >= 0;
+}
+
+static MenuId lastPageOfTab[8] = {};
 
 static void startSlide(MenuId from, MenuId to) {
     slide.active = false;
@@ -129,7 +148,7 @@ static void startSlide(MenuId from, MenuId to) {
         const MenuId fromTab = rootOf(from), toTab = rootOf(to);
         if (!isTab(fromTab) || !isTab(toTab) || fromTab == toTab) return;
         slide.kind = decltype(slide.kind)::Horizontal;
-        slide.forwards = fromTab < toTab;
+        slide.forwards = tabIndex(fromTab) < tabIndex(toTab);
         slide.first = slide.forwards ? from : to;
         slide.second = slide.forwards ? to : from;
     } else return;
@@ -258,6 +277,9 @@ bool MenuManager::initMainMenu() {
 
     loadedMenus[MenuId::MainMenu] = std::make_unique<MainMenu>();
     loadedMenus[MenuId::ProjectMenu] = std::make_unique<ProjectMenu>();
+#ifdef ENABLE_DOWNLOAD
+    loadedMenus[MenuId::DownloadMenu] = std::make_unique<DownloadMenu>();
+#endif
     loadedMenus[MenuId::GlobalSettingsMenu] = std::make_unique<GlobalSettingsMenu>();
 
     if (const auto prepared = MemoryWarning::prepare(); !prepared.has_value()) {
@@ -295,6 +317,12 @@ void MenuManager::changeMenu(MenuId id) {
             loadedMenus[id] = std::make_unique<GlobalSettingsMenu>();
             break;
         }
+#ifdef ENABLE_DOWNLOAD
+        case MenuId::DownloadMenu: {
+            loadedMenus[id] = std::make_unique<DownloadMenu>();
+            break;
+        }
+#endif
         case MenuId::LanguageMenu: {
             loadedMenus[id] = std::make_unique<LanguageMenu>();
             break;
@@ -340,17 +368,18 @@ void MenuManager::changeMenu(MenuId id) {
 }
 
 void MenuManager::switchTab(MenuId tab) {
+    if (!isTab(tab)) return;
     const MenuId fromTab = activeTab();
     if (fromTab == tab) {
-        lastPageOfTab[static_cast<size_t>(tab)] = MenuId::None;
+        lastPageOfTab[tabIndex(tab)] = MenuId::None;
         if (currentMenu != tab) changeMenu(tab);
         return;
     }
 
-    if (isTab(fromTab)) lastPageOfTab[static_cast<size_t>(fromTab)] = currentMenu;
+    if (isTab(fromTab)) lastPageOfTab[tabIndex(fromTab)] = currentMenu;
 
     MenuId target = tab;
-    const MenuId remembered = lastPageOfTab[static_cast<size_t>(tab)];
+    const MenuId remembered = lastPageOfTab[tabIndex(tab)];
     if (remembered != MenuId::None && loaded(remembered) && rootOf(remembered) == tab) target = remembered;
     changeMenu(target);
 }
@@ -503,16 +532,15 @@ void MenuManager::render() {
     menu->callback(builder);
     if (slide.active) animateSlide();
 
-    constexpr int tabCount = 3;
-
     if (canChangeTabs && !builder.isEditingText()) {
         const bool tabPressed = !Keyboard::isOpen() && Input::keyHeldDuration["tab"] == 1;
         const bool shiftHeld = Input::keyHeldDuration["shift"] > 0;
-        const uint8_t tab = static_cast<uint8_t>(activeTab());
-        if (Input::keyHeldDuration["r"] == 1 || (tabPressed && !shiftHeld))
-            switchTab(static_cast<MenuId>((tab % tabCount) + 1));
-        else if (Input::keyHeldDuration["l"] == 1 || (tabPressed && shiftHeld))
-            switchTab(static_cast<MenuId>(((tab + 1) % tabCount) + 1));
+        const int tab = tabIndex(activeTab());
+        const int tabCount = static_cast<int>(tabOrder().size());
+        if (tab >= 0 && (Input::keyHeldDuration["r"] == 1 || (tabPressed && !shiftHeld)))
+            switchTab(tabOrder()[(tab + 1) % tabCount]);
+        else if (tab >= 0 && (Input::keyHeldDuration["l"] == 1 || (tabPressed && shiftHeld)))
+            switchTab(tabOrder()[(tab + tabCount - 1) % tabCount]);
     }
 
     if (!slide.active) builder.input();
@@ -604,6 +632,11 @@ void MenuManager::buildMenuBar(UI::Builder &b) {
                   tab("gfx/menu/projects.svg", MenuId::ProjectMenu, []() {
                       MenuManager::switchTab(MenuId::ProjectMenu);
                   });
+#ifdef ENABLE_DOWNLOAD
+                  tab("gfx/menu/download.svg", MenuId::DownloadMenu, []() {
+                      MenuManager::switchTab(MenuId::DownloadMenu);
+                  });
+#endif
                   tab("gfx/menu/settings.svg", MenuId::GlobalSettingsMenu, []() {
                       MenuManager::switchTab(MenuId::GlobalSettingsMenu);
                   });
