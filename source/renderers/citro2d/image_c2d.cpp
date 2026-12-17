@@ -2,6 +2,7 @@
 #include "nonstd/expected.hpp"
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <log.hpp>
 #include <math.hpp>
 #include <os.hpp>
@@ -209,7 +210,16 @@ void Image_C2D::swizzleTileRows(uint32_t *dst, uint32_t texW, uint32_t texH, uin
     }
 }
 
-bool Image_C2D::uploadToVram(C3D_Tex *tex) {
+void Image_C2D::fillTileRows(void *dst, const C3D_Tex *tex, size_t bpp, uint32_t firstTileRow, uint32_t tileRows) {
+    if (cachedNative) {
+        const size_t rowBytes = static_cast<size_t>(tex->width >> 3) * 64 * bpp;
+        std::memcpy(dst, static_cast<const uint8_t *>(imgData.pixels) + rowBytes * firstTileRow, rowBytes * tileRows);
+    } else {
+        swizzleTileRows(static_cast<uint32_t *>(dst), tex->width, tex->height, firstTileRow, tileRows);
+    }
+}
+
+bool Image_C2D::uploadToVram(C3D_Tex *tex, CacheWriter &cache) {
     const size_t bpp = (tex->fmt == GPU_RGBA8) ? 4 : 2;
     const uint32_t totalTileRows = tex->height >> 3;
     const size_t rowBytes = static_cast<size_t>(tex->width >> 3) * 64 * bpp;
@@ -221,7 +231,8 @@ bool Image_C2D::uploadToVram(C3D_Tex *tex) {
     for (uint32_t row = 0; row < totalTileRows; row += rowsPerChunk) {
         const uint32_t rows = std::min(rowsPerChunk, totalTileRows - row);
         const size_t bytes = rowBytes * rows;
-        swizzleTileRows(staging, tex->width, tex->height, row, rows);
+        fillTileRows(staging, tex, bpp, row, rows);
+        cache.write(staging, bytes);
         GSPGPU_FlushDataCache(staging, bytes);
         C3D_SyncTextureCopy(staging, 0, reinterpret_cast<u32 *>(static_cast<u8 *>(tex->data) + rowBytes * row), 0, bytes, 8);
     }
@@ -244,11 +255,19 @@ nonstd::expected<void, std::string> Image_C2D::setInitialTexture() {
         bpp = 2;
     }
 
-    C3D_Tex *tex = new C3D_Tex();
-
     // Texture dimensions must be powers of two between 8 and 1024
-    tex->width = std::clamp(Math::next_pow2(texWidth), static_cast<uint32_t>(8), static_cast<uint32_t>(1024));
-    tex->height = std::clamp(Math::next_pow2(texHeight), static_cast<uint32_t>(8), static_cast<uint32_t>(1024));
+    const uint32_t potWidth = std::clamp(Math::next_pow2(texWidth), static_cast<uint32_t>(8), static_cast<uint32_t>(1024));
+    const uint32_t potHeight = std::clamp(Math::next_pow2(texHeight), static_cast<uint32_t>(8), static_cast<uint32_t>(1024));
+    const size_t textureSize = static_cast<size_t>(potWidth) * potHeight * bpp;
+
+    if (cachedNative && cachePayloadBytes != textureSize) {
+        if (!dropCachedTexture()) return nonstd::make_unexpected("Bad cached texture, and the image failed to decode");
+        return setInitialTexture();
+    }
+
+    C3D_Tex *tex = new C3D_Tex();
+    tex->width = potWidth;
+    tex->height = potHeight;
 
     // Subtexture
     Tex3DS_SubTexture *subtex = new Tex3DS_SubTexture();
@@ -261,13 +280,13 @@ nonstd::expected<void, std::string> Image_C2D::setInitialTexture() {
     subtex->right = (float)texWidth / (float)tex->width;
     subtex->bottom = 1.0 - ((float)texHeight / (float)tex->height);
 
-    const size_t textureSize = static_cast<size_t>(tex->width) * tex->height * bpp;
+    CacheWriter cache(*this, tex->width, tex->height, textureSize);
     inVram = false;
 
     if (vramHasRoomFor(textureSize)) {
         if (!C3D_TexInitVRAM(tex, tex->width, tex->height, gpuFormat)) {
             Log::logWarning("[C2D] VRAM allocation failed for a " + std::to_string(tex->width) + "x" + std::to_string(tex->height) + " texture, using linear memory.");
-        } else if (uploadToVram(tex)) {
+        } else if (uploadToVram(tex, cache)) {
             inVram = true;
         } else {
             C3D_TexDelete(tex);
@@ -287,9 +306,11 @@ nonstd::expected<void, std::string> Image_C2D::setInitialTexture() {
             delete subtex;
             return nonstd::make_unexpected("Texture data is null!");
         }
-        swizzleTileRows(static_cast<uint32_t *>(tex->data), tex->width, tex->height, 0, tex->height >> 3);
+        fillTileRows(tex->data, tex, bpp, 0, tex->height >> 3);
         C3D_TexFlush(tex);
+        cache.write(tex->data, textureSize);
     }
+    cache.finish();
 
     C3D_TexSetFilter(tex, smoothScaling ? GPU_LINEAR : GPU_NEAREST, GPU_LINEAR);
 
@@ -297,6 +318,7 @@ nonstd::expected<void, std::string> Image_C2D::setInitialTexture() {
     texture.subtex = subtex;
     free(imgData.pixels);
     imgData.pixels = nullptr;
+    cachedNative = false;
     return {};
 }
 
@@ -423,8 +445,9 @@ nonstd::expected<void, std::string> Image_C2D::refreshTexture() {
 
 Image_C2D::Image_C2D(std::string filePath, bool fromScratchProject, bool bitmapHalfQuality, float scale) {
     maxTextureSize = {1024, 1024};
+    nativeCache = true;
 
-    const auto initResult = init(filePath, fromScratchProject, bitmapHalfQuality, scale);
+    const auto initResult = initCached(filePath, fromScratchProject, bitmapHalfQuality, scale);
 
     if (!initResult.has_value()) {
         error = initResult.error();
@@ -437,7 +460,8 @@ Image_C2D::Image_C2D(std::string filePath, bool fromScratchProject, bool bitmapH
 
 Image_C2D::Image_C2D(std::string filePath, ZipArchive *zip, bool bitmapHalfQuality, float scale) {
     maxTextureSize = {1024, 1024};
-    const auto initResult = init(filePath, zip, bitmapHalfQuality, scale);
+    nativeCache = true;
+    const auto initResult = initCached(filePath, zip, bitmapHalfQuality, scale);
 
     if (!initResult.has_value()) {
         error = initResult.error();

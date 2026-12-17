@@ -204,7 +204,7 @@ Image_GL::Image_GL(std::string filePath, bool fromScratchProject, bool bitmapHal
     glGetIntegerv(GL_MAX_TEXTURE_SIZE, &glMaxTextureSize);
     maxTextureSize = {glMaxTextureSize, glMaxTextureSize};
 
-    const auto initResult = init(filePath, fromScratchProject, bitmapHalfQuality, scale);
+    const auto initResult = initCached(filePath, fromScratchProject, bitmapHalfQuality, scale);
     if (!initResult.has_value()) {
         error = initResult.error();
         return;
@@ -218,7 +218,7 @@ Image_GL::Image_GL(std::string filePath, ZipArchive *zip, bool bitmapHalfQuality
     glGetIntegerv(GL_MAX_TEXTURE_SIZE, &glMaxTextureSize);
     maxTextureSize = {glMaxTextureSize, glMaxTextureSize};
 
-    const auto initResult = init(filePath, zip, bitmapHalfQuality, scale);
+    const auto initResult = initCached(filePath, zip, bitmapHalfQuality, scale);
     if (!initResult.has_value()) {
         error = initResult.error();
         return;

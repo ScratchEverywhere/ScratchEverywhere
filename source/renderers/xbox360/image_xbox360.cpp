@@ -94,12 +94,12 @@ void initXbox360Image(const std::string &path, ImageData &imgData, std::optional
 // Use the engine's normal filesystem/archive resolution and bitmap/SVG decoding.
 Image_Xbox360::Image_Xbox360(std::string path, bool fromProject, bool halfQuality, float scale) {
     maxTextureSize = {XSDK_TEXTURE_MAX_SIZE, XSDK_TEXTURE_MAX_SIZE};
-    initXbox360Image(path, imgData, error, [&]() { return Image::init(path, fromProject, halfQuality, scale); }, [&]() { return refreshTexture(); });
+    initXbox360Image(path, imgData, error, [&]() { return Image::initCached(path, fromProject, halfQuality, scale); }, [&]() { return refreshTexture(); });
 }
 
 Image_Xbox360::Image_Xbox360(std::string path, ZipArchive *zip, bool halfQuality, float scale) {
     maxTextureSize = {XSDK_TEXTURE_MAX_SIZE, XSDK_TEXTURE_MAX_SIZE};
-    initXbox360Image(path, imgData, error, [&]() { return Image::init(path, zip, halfQuality, scale); }, [&]() { return refreshTexture(); });
+    initXbox360Image(path, imgData, error, [&]() { return Image::initCached(path, zip, halfQuality, scale); }, [&]() { return refreshTexture(); });
 }
 
 Image_Xbox360::~Image_Xbox360() = default;

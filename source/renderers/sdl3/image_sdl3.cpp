@@ -185,7 +185,7 @@ Image_SDL3::Image_SDL3(std::string filePath, ZipArchive *zip, bool bitmapHalfQua
     const unsigned int maxTextureSizeSquare = SDL_GetNumberProperty(SDL_GetRendererProperties(sdlRenderer), SDL_PROP_RENDERER_MAX_TEXTURE_SIZE_NUMBER, 0);
     maxTextureSize = {maxTextureSizeSquare, maxTextureSizeSquare};
 
-    const auto initResult = init(filePath, zip, bitmapHalfQuality, scale);
+    const auto initResult = initCached(filePath, zip, bitmapHalfQuality, scale);
     if (!initResult.has_value()) {
         error = initResult.error();
         return;
@@ -201,7 +201,7 @@ Image_SDL3::Image_SDL3(std::string filePath, bool fromScratchProject, bool bitma
     const unsigned int maxTextureSizeSquare = SDL_GetNumberProperty(SDL_GetRendererProperties(sdlRenderer), SDL_PROP_RENDERER_MAX_TEXTURE_SIZE_NUMBER, 0);
     maxTextureSize = {maxTextureSizeSquare, maxTextureSizeSquare};
 
-    const auto initResult = init(filePath, fromScratchProject, bitmapHalfQuality, scale);
+    const auto initResult = initCached(filePath, fromScratchProject, bitmapHalfQuality, scale);
     if (!initResult.has_value()) {
         error = initResult.error();
         return;

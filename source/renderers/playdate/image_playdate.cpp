@@ -5,7 +5,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
-#include <filesystem.hpp>
+#include <cstring>
 #include <memory_monitor.hpp>
 #include <os.hpp>
 #include <vector>
@@ -47,12 +47,10 @@ bool memoryFor(const size_t bytes) {
 
 Image_Playdate::Image_Playdate(std::string filePath, bool fromScratchProject, bool bitmapHalfQuality, float scale) {
     maxTextureSize = {640, 480};
+    nativeCache = true;
     if (fromScratchProject) dither = PlaydateGfx::projectDither();
 
-    if (fromScratchProject && loadFromCache(filePath, true, nullptr, bitmapHalfQuality, scale)) return;
-    const std::string assetName = filePath;
-
-    const auto initResult = init(filePath, fromScratchProject, bitmapHalfQuality, scale);
+    const auto initResult = initCached(filePath, fromScratchProject, bitmapHalfQuality, scale);
     if (!initResult.has_value()) {
         error = initResult.error();
         return;
@@ -60,17 +58,14 @@ Image_Playdate::Image_Playdate(std::string filePath, bool fromScratchProject, bo
 
     const auto potentialError = setInitialTexture();
     if (!potentialError.has_value()) error = potentialError.error();
-    else if (fromScratchProject) saveToCache(assetName, scale);
 }
 
 Image_Playdate::Image_Playdate(std::string filePath, ZipArchive *zip, bool bitmapHalfQuality, float scale) {
     maxTextureSize = {640, 480};
+    nativeCache = true;
     if (isAssetName(filePath)) dither = PlaydateGfx::projectDither();
 
-    if (loadFromCache(filePath, false, zip, bitmapHalfQuality, scale)) return;
-    const std::string assetName = filePath;
-
-    const auto initResult = init(filePath, zip, bitmapHalfQuality, scale);
+    const auto initResult = initCached(filePath, zip, bitmapHalfQuality, scale);
     if (!initResult.has_value()) {
         error = initResult.error();
         return;
@@ -78,19 +73,9 @@ Image_Playdate::Image_Playdate(std::string filePath, ZipArchive *zip, bool bitma
 
     const auto potentialError = setInitialTexture();
     if (!potentialError.has_value()) error = potentialError.error();
-    else saveToCache(assetName, scale);
 }
 
 namespace {
-constexpr uint32_t CacheMagic = 0x32494553; // "SEI2"; bump when the dithering or the format changes
-
-struct CacheHeader {
-    uint32_t magic;
-    int32_t width, height, rowBytes;
-    float scale, logicalWidth, logicalHeight, viewX, viewY;
-    uint8_t logicalSizeKnown, isSVG, isOpaque, smooth;
-};
-
 bool isAssetName(const std::string &name) {
     const size_t dot = name.find('.');
     if (dot != 32) return false;
@@ -100,113 +85,9 @@ bool isAssetName(const std::string &name) {
 }
 } // namespace
 
-std::string Image_Playdate::cachePath(const std::string &name, bool halfQuality, float scale) const {
-    return OS::getScratchFolderLocation() + "cache/images/" + name + (halfQuality ? ".h" : ".f") + std::to_string(static_cast<int>(std::lround(scale * 1000.0f))) + PlaydateGfx::ditherCacheSuffix(dither);
-}
-
-bool Image_Playdate::loadFromCache(const std::string &name, bool fromProject, ZipArchive *zip, bool halfQuality, float scale) {
-    cacheable = isAssetName(name);
-    cacheHalfQuality = halfQuality;
-    if (!cacheable) return false;
-
-    FILE *f = std::fopen(cachePath(name, halfQuality, scale).c_str(), "rb");
-    if (!f) return false;
-
-    const auto *gfx = se_pd->graphics;
-    CacheHeader header;
-    bool ok = std::fread(&header, sizeof(header), 1, f) == 1 && header.magic == CacheMagic && header.width > 0 && header.height > 0 &&
-              header.width <= static_cast<int>(maxTextureSize.first) * 2 && header.height <= static_cast<int>(maxTextureSize.second) * 2;
-    LCDBitmap *loaded = nullptr;
-    if (ok) {
-        loaded = gfx->newBitmap(header.width, header.height, kColorClear);
-        ok = loaded != nullptr;
-    }
-    uint8_t *mask = nullptr, *data = nullptr;
-    if (ok) {
-        int width, height, rowBytes;
-        gfx->getBitmapData(loaded, &width, &height, &rowBytes, &mask, &data);
-        const size_t bytes = static_cast<size_t>(rowBytes) * height;
-        ok = data && mask && rowBytes == header.rowBytes &&
-             std::fread(data, 1, bytes, f) == bytes && std::fread(mask, 1, bytes, f) == bytes;
-    }
-    std::fclose(f);
-    if (!ok) {
-        if (loaded) gfx->freeBitmap(loaded);
-        return false;
-    }
-
-    bitmap = loaded;
-    imgData.width = header.width;
-    imgData.height = header.height;
-    imgData.pitch = header.width * 4;
-    imgData.scale = header.scale;
-    logicalWidth = header.logicalWidth;
-    logicalHeight = header.logicalHeight;
-    logicalSizeKnown = header.logicalSizeKnown != 0;
-    svgViewOffset = {header.viewX, header.viewY};
-    isSVGImage = header.isSVG != 0;
-    isOpaque = header.isOpaque != 0;
-    smoothScaling = header.smooth != 0;
-
-    reloadInfo.path = name;
-    reloadInfo.zip = zip;
-    reloadInfo.useZip = zip != nullptr || !fromProject;
-    reloadInfo.fromProject = fromProject;
-    reloadInfo.halfQuality = halfQuality;
-    reloadInfo.valid = true;
-
-    if (!isOpaque) {
-        int width, height, rowBytes;
-        gfx->getBitmapData(bitmap, &width, &height, &rowBytes, &mask, &data);
-        alpha8.resize(static_cast<size_t>(width) * height);
-        for (int y = 0; y < height; y++) {
-            const uint8_t *maskRow = mask + static_cast<size_t>(y) * rowBytes;
-            uint8_t *out = alpha8.data() + static_cast<size_t>(y) * width;
-            for (int x = 0; x < width; x++)
-                out[x] = (maskRow[x >> 3] & (0x80 >> (x & 7))) ? 255 : 0;
-        }
-    }
-    return true;
-}
-
-void Image_Playdate::saveToCache(const std::string &name, float scale) {
-    if (!cacheable || !bitmap) return;
-
-    static bool directoryMade = false;
-    if (!directoryMade) {
-        FileSystem::createDirectory(OS::getScratchFolderLocation() + "cache/images/");
-        directoryMade = true;
-    }
-
-    int width, height, rowBytes;
-    uint8_t *mask, *data;
-    se_pd->graphics->getBitmapData(bitmap, &width, &height, &rowBytes, &mask, &data);
-    if (!data || !mask) return;
-
-    CacheHeader header = {};
-    header.magic = CacheMagic;
-    header.width = width;
-    header.height = height;
-    header.rowBytes = rowBytes;
-    header.scale = imgData.scale;
-    header.logicalWidth = logicalWidth;
-    header.logicalHeight = logicalHeight;
-    header.viewX = svgViewOffset.first;
-    header.viewY = svgViewOffset.second;
-    header.logicalSizeKnown = logicalSizeKnown;
-    header.isSVG = isSVGImage;
-    header.isOpaque = isOpaque;
-    header.smooth = smoothScaling;
-
-    const std::string path = cachePath(name, cacheHalfQuality, scale);
-    const std::string partial = path + ".tmp";
-    FILE *f = std::fopen(partial.c_str(), "wb");
-    if (!f) return;
-    const size_t bytes = static_cast<size_t>(rowBytes) * height;
-    const bool ok = std::fwrite(&header, sizeof(header), 1, f) == 1 && std::fwrite(data, 1, bytes, f) == bytes && std::fwrite(mask, 1, bytes, f) == bytes;
-    std::fclose(f);
-    if (ok) FileSystem::renameFile(partial, path);
-    else FileSystem::removeFile(partial);
+// Dithering depends on the setting, so each setting gets its own cache files.
+std::string Image_Playdate::cacheVariant() const {
+    return PlaydateGfx::ditherCacheSuffix(dither);
 }
 
 Image_Playdate::~Image_Playdate() {
@@ -293,6 +174,32 @@ nonstd::expected<void, std::string> Image_Playdate::setInitialTexture() {
     uint8_t *mask, *data;
     gfx->getBitmapData(bitmap, &width, &height, &rowBytes, &mask, &data);
     if (!data || !mask) return nonstd::make_unexpected("Bitmap has no pixel data");
+    const size_t planeBytes = static_cast<size_t>(rowBytes) * height;
+
+    if (cachedNative) {
+        if (cachePayloadBytes != planeBytes * 2) {
+            gfx->freeBitmap(bitmap);
+            bitmap = nullptr;
+            if (!dropCachedTexture()) return nonstd::make_unexpected("Bad cached bitmap, and the image failed to decode");
+            return setInitialTexture();
+        }
+        const uint8_t *payload = static_cast<const uint8_t *>(imgData.pixels);
+        std::memcpy(data, payload, planeBytes);
+        std::memcpy(mask, payload + planeBytes, planeBytes);
+        freePixels();
+        cachedNative = false;
+
+        if (!isOpaque) {
+            alpha8.resize(static_cast<size_t>(width) * height);
+            for (int y = 0; y < height; y++) {
+                const uint8_t *maskRow = mask + static_cast<size_t>(y) * rowBytes;
+                uint8_t *out = alpha8.data() + static_cast<size_t>(y) * width;
+                for (int x = 0; x < width; x++)
+                    out[x] = (maskRow[x >> 3] & (0x80 >> (x & 7))) ? 255 : 0;
+            }
+        }
+        return {};
+    }
 
     PlaydateGfx::Ditherer ditherer(dither, width);
     for (int y = 0; y < height; y++) {
@@ -314,6 +221,9 @@ nonstd::expected<void, std::string> Image_Playdate::setInitialTexture() {
             maskRow[x >> 3] = maskBits;
         }
     }
+
+    CacheWriter cache(*this, width, height, planeBytes * 2);
+    if (cache.write(data, planeBytes) && cache.write(mask, planeBytes)) cache.finish();
 
     discardColorData();
     return {};

@@ -6,6 +6,8 @@
 #include "lunasvg.h"
 #endif
 #include <cstddef>
+#include <cstdint>
+#include <cstdio>
 #include <memory.h>
 #include <string>
 #include <types.hpp>
@@ -96,6 +98,7 @@ class SE_EXPORT Image {
         bool useZip = false;
         bool fromProject = true;
         bool halfQuality = false;
+        float scale = 1.0f;
         bool valid = false;
     } reloadInfo;
     std::vector<uint8_t> alpha8;
@@ -110,17 +113,65 @@ class SE_EXPORT Image {
     void discardColorData();
     virtual nonstd::expected<void, std::string> refreshTexture() = 0;
 
+    // cache stuff
+
+    // set by the renderer's constructor before initCached(). if true, the renderer has a custom cache writer/reader.
+    bool nativeCache = false;
+
+    bool loadedFromCache = false;
+    bool cachedNative = false;
+    size_t cachePayloadBytes = 0;
+
+    nonstd::expected<void, std::string> initCached(std::string filePath, bool fromScratchProject, bool bitmapHalfQuality, float scale);
+    nonstd::expected<void, std::string> initCached(std::string filePath, ZipArchive *zip, bool bitmapHalfQuality, float scale);
+
+    // stores imgData.pixels for renderers without a native cache.
+    void addToCache();
+
+    // if the cached image is invalid fsr, this function decodes the image the normal way.
+    bool dropCachedTexture(bool corrupt = true);
+
+    // re-decodes image
+    bool reloadSourcePixels();
+
+    bool willWriteCache() const { return !cacheKey.empty() && !loadedFromCache; }
+    virtual std::string cacheVariant() const { return ""; }
+
+    class CacheWriter {
+      public:
+        CacheWriter(Image &image, int textureWidth, int textureHeight, size_t payloadBytes);
+        ~CacheWriter();
+        CacheWriter(const CacheWriter &) = delete;
+        CacheWriter &operator=(const CacheWriter &) = delete;
+
+        bool ok() const { return file != nullptr; }
+        bool write(const void *data, size_t bytes);
+        bool finish();
+
+      private:
+        void abort();
+        FILE *file = nullptr;
+        std::string path;
+        std::string tempPath;
+        size_t remaining = 0;
+    };
+
+  private:
+    std::string cacheKey;
+    std::string makeCacheKey(const std::string &filePath, bool fromScratchProject, bool bitmapHalfQuality, float scale) const;
+    bool loadFromCache(const std::string &filePath, bool fromScratchProject, ZipArchive *zip, bool useZip, bool bitmapHalfQuality, float scale);
+
   public:
+    static inline bool textureCacheEnabled = true;
+
+    static std::string textureCacheKey(const std::string &filePath, bool fromScratchProject, bool bitmapHalfQuality, float scale, const std::string &variant);
+    static bool hasTextureCacheFile(const std::string &key);
     /**
      * Set if an error occurs in the constructor.
      */
     std::optional<std::string> error;
 
-#ifdef __XBOX__
-    const unsigned int maxFreeTimer = 30;
-#else
     const unsigned int maxFreeTimer = 540;
-#endif
     unsigned int freeTimer = maxFreeTimer;
     bool isOpaque = false;
 
@@ -174,34 +225,8 @@ class SE_EXPORT Image {
             ;
     }
 
-    inline uint8_t getAlphaAt(int x, int y) const {
-        if (x < 0 || x >= imgData.width || y < 0 || y >= imgData.height)
-            return 0;
-        if (isOpaque)
-            return 255;
-#ifdef __XBOX__
-        if (!alphaMask.empty())
-            return ((alphaMask[static_cast<size_t>(y) * alphaMaskPitch + (x >> 3)] >> (x & 7)) & 1) ? 255 : 0;
-#endif
-        if (!imgData.pixels)
-            return alpha8.empty() ? 0 : alpha8[static_cast<size_t>(y) * imgData.width + x];
-        const uint8_t *px =
-            static_cast<const uint8_t *>(imgData.pixels) + y * imgData.pitch + x * 4;
-        return px[3];
-    }
-
-    // Only valid for ImageFormat::RGBA8
-    inline void getColorAt(int x, int y, uint8_t &r, uint8_t &g, uint8_t &b) const {
-        if (!imgData.pixels || x < 0 || x >= imgData.width || y < 0 || y >= imgData.height) {
-            r = g = b = 0;
-            return;
-        }
-        const uint8_t *px =
-            static_cast<const uint8_t *>(imgData.pixels) + y * imgData.pitch + x * 4;
-        r = px[0];
-        g = px[1];
-        b = px[2];
-    }
+    uint8_t getAlphaAt(int x, int y) const;
+    void getColorAt(int x, int y, uint8_t &r, uint8_t &g, uint8_t &b) const;
 
     int getWidth();
     int getHeight();

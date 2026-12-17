@@ -278,7 +278,7 @@ Image_D3D9::Image_D3D9(std::string filePath, ZipArchive *zip, bool bitmapHalfQua
 
     this->pTex = nullptr;
 
-    const auto initResult = this->init(filePath, zip, bitmapHalfQuality, scale);
+    const auto initResult = this->initCached(filePath, zip, bitmapHalfQuality, scale);
     if (!initResult.has_value()) {
         error = initResult.error();
         return;
@@ -292,7 +292,7 @@ Image_D3D9::Image_D3D9(std::string filePath, bool fromScratchProject, bool bitma
 
     this->pTex = nullptr;
 
-    const auto initResult = this->init(filePath, fromScratchProject, bitmapHalfQuality, scale);
+    const auto initResult = this->initCached(filePath, fromScratchProject, bitmapHalfQuality, scale);
     if (!initResult.has_value()) {
         error = initResult.error();
         return;

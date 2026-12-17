@@ -223,7 +223,7 @@ void Image_GX2::setInitialTexture() {
 }
 
 nonstd::expected<void, std::string> Image_GX2::refreshTexture() {
-    if (!GX2Gfx::replaceTexture(texture, imgData.width, imgData.height, GX2_SURFACE_FORMAT_UNORM_R8_G8_B8_A8,
+    if (!GX2Gfx::replaceTexture(texture, imgData.width, imgData.height, toGX2Format(imgData.format),
                                 imgData.pixels, imgData.pitch)) {
         return nonstd::make_unexpected(std::string("Failed to refresh GX2 texture"));
     }
@@ -234,7 +234,7 @@ nonstd::expected<void, std::string> Image_GX2::refreshTexture() {
 Image_GX2::Image_GX2(std::string filePath, bool fromScratchProject, bool bitmapHalfQuality, float scale) {
     maxTextureSize = {kMaxTextureSize, kMaxTextureSize};
 
-    const auto result = init(filePath, fromScratchProject, bitmapHalfQuality, scale);
+    const auto result = initCached(filePath, fromScratchProject, bitmapHalfQuality, scale);
     if (!result.has_value()) {
         error = result.error();
         return;
@@ -245,7 +245,7 @@ Image_GX2::Image_GX2(std::string filePath, bool fromScratchProject, bool bitmapH
 Image_GX2::Image_GX2(std::string filePath, ZipArchive *zip, bool bitmapHalfQuality, float scale) {
     maxTextureSize = {kMaxTextureSize, kMaxTextureSize};
 
-    const auto result = init(filePath, zip, bitmapHalfQuality, scale);
+    const auto result = initCached(filePath, zip, bitmapHalfQuality, scale);
     if (!result.has_value()) {
         error = result.error();
         return;

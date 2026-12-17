@@ -9,12 +9,11 @@
 #include <cstdlib>
 #include <cstring>
 #include <extension_assets.hpp>
+#include <filesystem.hpp>
 #include <log.hpp>
 #include <replay.hpp>
-#include <sb2_bitmap_layers.hpp>
-#ifdef __XBOX__
 #include <runtime.hpp>
-#endif
+#include <sb2_bitmap_layers.hpp>
 #include <stdexcept>
 #include <string_view>
 #include <unzip.hpp>
@@ -803,6 +802,7 @@ nonstd::expected<void, std::string> Image::resizeSVG(float scale) {
         if (!rgba8Torgba565()) return nonstd::make_unexpected("No memory to convert RGBA8 to RGB565");
     }
 
+    cacheKey.clear();
     return refreshTexture();
 #endif
 
@@ -955,6 +955,7 @@ nonstd::expected<void, std::string> Image::init(std::string filePath, bool fromS
     reloadInfo.useZip = false;
     reloadInfo.fromProject = fromScratchProject;
     reloadInfo.halfQuality = bitmapHalfQuality;
+    reloadInfo.scale = scale;
     reloadInfo.valid = true;
     const auto layers = fromScratchProject && Unzip::currentFormat == ProjectFormat::SB2
                             ? Sb2BitmapLayers::split(filePath)
@@ -1033,6 +1034,7 @@ nonstd::expected<void, std::string> Image::init(std::string filePath, ZipArchive
     reloadInfo.zip = zip;
     reloadInfo.useZip = true;
     reloadInfo.halfQuality = bitmapHalfQuality;
+    reloadInfo.scale = scale;
     reloadInfo.valid = true;
     const auto layers = Unzip::currentFormat == ProjectFormat::SB2 ? Sb2BitmapLayers::split(filePath) : std::nullopt;
     if (layers) filePath = layers->first;
@@ -1179,6 +1181,66 @@ Image::~Image() {
         free(imgData.pixels);
 }
 
+uint8_t Image::getAlphaAt(int x, int y) const {
+    if (x < 0 || x >= imgData.width || y < 0 || y >= imgData.height) return 0;
+    if (isOpaque) return 255;
+#ifdef __XBOX__
+    if (!alphaMask.empty())
+        return ((alphaMask[static_cast<size_t>(y) * alphaMaskPitch + (x >> 3)] >> (x & 7)) & 1) ? 255 : 0;
+#endif
+    if (!imgData.pixels) return alpha8.empty() ? 0 : alpha8[static_cast<size_t>(y) * imgData.width + x];
+
+    const uint8_t *row = static_cast<const uint8_t *>(imgData.pixels) + static_cast<size_t>(y) * imgData.pitch;
+    switch (imgData.format) {
+    case ImageFormat::RGBA8:
+        return row[x * 4 + 3];
+    case ImageFormat::RGBA4: {
+        uint16_t px;
+        std::memcpy(&px, row + x * 2, 2);
+        return static_cast<uint8_t>((px & 0x000F) * 17);
+    }
+    case ImageFormat::RGB565:
+        return 255;
+    case ImageFormat::PAL8:
+        return row[x] != 0 ? 255 : 0; // index 0 is the transparent colour
+    default:
+        return 0;
+    }
+}
+
+void Image::getColorAt(int x, int y, uint8_t &r, uint8_t &g, uint8_t &b) const {
+    r = g = b = 0;
+    if (!imgData.pixels || x < 0 || x >= imgData.width || y < 0 || y >= imgData.height) return;
+
+    const uint8_t *row = static_cast<const uint8_t *>(imgData.pixels) + static_cast<size_t>(y) * imgData.pitch;
+    switch (imgData.format) {
+    case ImageFormat::RGBA8:
+        r = row[x * 4 + 0];
+        g = row[x * 4 + 1];
+        b = row[x * 4 + 2];
+        break;
+    case ImageFormat::RGBA4: {
+        uint16_t px;
+        std::memcpy(&px, row + x * 2, 2);
+        r = static_cast<uint8_t>(((px >> 12) & 0xF) * 17);
+        g = static_cast<uint8_t>(((px >> 8) & 0xF) * 17);
+        b = static_cast<uint8_t>(((px >> 4) & 0xF) * 17);
+        break;
+    }
+    case ImageFormat::RGB565: {
+        uint16_t px;
+        std::memcpy(&px, row + x * 2, 2);
+        const uint8_t r5 = (px >> 11) & 0x1F, g6 = (px >> 5) & 0x3F, b5 = px & 0x1F;
+        r = static_cast<uint8_t>((r5 << 3) | (r5 >> 2));
+        g = static_cast<uint8_t>((g6 << 2) | (g6 >> 4));
+        b = static_cast<uint8_t>((b5 << 3) | (b5 >> 2));
+        break;
+    }
+    default: // PAL8 keeps no CPU palette
+        break;
+    }
+}
+
 int Image::getWidth() {
     return imgData.width / imgData.scale;
 }
@@ -1224,4 +1286,314 @@ ImageData Image::getPixels(ImageSubrect rect) {
     out.pixels = base;
 
     return out;
+}
+
+namespace {
+constexpr uint8_t kCacheVersion = 1;
+constexpr uint32_t kMaxCachePayload = 64u * 1024u * 1024u;
+
+enum CacheFlags : uint8_t {
+    CacheOpaque = 1 << 0,
+    CacheSVG = 1 << 1,
+    CacheLogicalSize = 1 << 2,
+    CacheNative = 1 << 3,
+};
+
+struct CacheHeader {
+    char magic[4];          // "ITCH"
+    uint8_t version;        // kCacheVersion
+    uint8_t renderer;       // Renderers
+    uint8_t imageFormat;    // ImageFormat
+    uint8_t textureQuality; // Scratch::textureQuality
+    uint16_t imageWidth;    // imgData.width
+    uint16_t imageHeight;   // imgData.height
+    uint16_t textureWidth;  // padded width (renderer-defined for native payloads)
+    uint16_t textureHeight; // padded height
+    uint8_t flags;          // CacheFlags
+    uint8_t reserved;
+    uint16_t maxTextureSide; // renderer's texture size limit when written (it decides SVG and downscale sizes)
+    float scale;             // imgData.scale
+    float logicalWidth;
+    float logicalHeight;
+    float viewOffsetX;
+    float viewOffsetY;
+    uint32_t payloadBytes;
+};
+static_assert(sizeof(CacheHeader) == 44, "CacheHeader must have no padding");
+
+size_t bytesPerPixel(ImageFormat format) {
+    switch (format) {
+    case ImageFormat::RGBA8:
+        return 4;
+    case ImageFormat::RGBA4:
+    case ImageFormat::RGB565:
+        return 2;
+    case ImageFormat::PAL8:
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+uint16_t currentMaxTextureSide(const std::pair<unsigned int, unsigned int> &maxTextureSize) {
+    return static_cast<uint16_t>(std::min(65535u, std::min(maxTextureSize.first, maxTextureSize.second)));
+}
+
+std::string cacheDirectory() {
+    return OS::getScratchFolderLocation() + "cache/";
+}
+
+std::string cacheFilePath(const std::string &key) {
+    std::string path = cacheDirectory() + key + ".set";
+#ifdef __XBOX__
+    path = OS::normalizePath(path);
+#endif
+    return path;
+}
+} // namespace
+
+std::string Image::textureCacheKey(const std::string &filePath, bool fromScratchProject, bool bitmapHalfQuality, float scale, const std::string &variant) {
+    if (!textureCacheEnabled || !fromScratchProject) return "";
+    if (Render::currentRenderer == Renderers::Headless || Render::currentRenderer == Renderers::Flatland) return "";
+
+    if (filePath.size() < 34 || filePath[32] != '.') return "";
+    for (size_t i = 0; i < 32; i++)
+        if (!std::isxdigit(static_cast<unsigned char>(filePath[i]))) return "";
+    for (size_t i = 33; i < filePath.size(); i++)
+        if (!std::isalnum(static_cast<unsigned char>(filePath[i]))) return "";
+    if (ExtensionAssets::find(filePath)) return "";
+
+    std::string key = filePath.substr(0, 32);
+    if (hasSVGExtension(filePath)) {
+        if (Scratch::highQualitySvgs) return ""; // needs the SVG document to re-render sharper later
+        if constexpr (maxScale != 0) scale = std::min(scale, static_cast<float>(maxScale));
+        key += "_s" + std::to_string(static_cast<long>(std::lround(scale * 1000.0f)));
+    } else if (bitmapHalfQuality) {
+        key += "_h";
+    }
+    return key + variant;
+}
+
+bool Image::hasTextureCacheFile(const std::string &key) {
+    return !key.empty() && FileSystem::fileExists(cacheFilePath(key));
+}
+
+std::string Image::makeCacheKey(const std::string &filePath, bool fromScratchProject, bool bitmapHalfQuality, float scale) const {
+    return textureCacheKey(filePath, fromScratchProject, bitmapHalfQuality, scale, cacheVariant());
+}
+
+bool Image::loadFromCache(const std::string &filePath, bool fromScratchProject, ZipArchive *zip, bool useZip, bool bitmapHalfQuality, float scale) {
+    loadedFromCache = cachedNative = false;
+    cachePayloadBytes = 0;
+    cacheKey = makeCacheKey(filePath, fromScratchProject, bitmapHalfQuality, scale);
+    if (cacheKey.empty()) return false;
+
+    const std::string path = cacheFilePath(cacheKey);
+    FILE *f = fopen(path.c_str(), "rb");
+    if (!f) return false;
+
+    CacheHeader header{};
+    bool valid = fread(&header, sizeof(header), 1, f) == 1;
+
+    const ImageFormat format = static_cast<ImageFormat>(header.imageFormat);
+    const size_t bpp = bytesPerPixel(format);
+    const bool native = (header.flags & CacheNative) != 0;
+    valid = valid && std::memcmp(header.magic, "ITCH", 4) == 0 && header.version == kCacheVersion &&
+            header.renderer == static_cast<uint8_t>(Render::currentRenderer) &&
+            header.textureQuality == static_cast<uint8_t>(Scratch::textureQuality) &&
+            header.maxTextureSide == currentMaxTextureSide(maxTextureSize) && native == nativeCache &&
+            header.imageWidth > 0 && header.imageHeight > 0 && bpp > 0 &&
+            std::isfinite(header.scale) && header.scale > 0.0f &&
+            header.payloadBytes > 0 && header.payloadBytes <= kMaxCachePayload;
+    if (valid && !native) {
+        valid = header.textureWidth == header.imageWidth && header.textureHeight == header.imageHeight &&
+                header.payloadBytes == static_cast<size_t>(header.imageWidth) * header.imageHeight * bpp;
+    }
+
+    void *payload = nullptr;
+    if (valid) {
+        payload = malloc(header.payloadBytes);
+        if (!payload) {
+            fclose(f);
+            Log::logError("Failed to load image from cache: " + filePath + ": out of memory!");
+            return false;
+        }
+        valid = fread(payload, 1, header.payloadBytes, f) == header.payloadBytes;
+    }
+    fclose(f);
+
+    if (!valid) {
+        free(payload);
+        FileSystem::removeFile(path);
+        Log::logWarning("Cached image is invalid: " + filePath + ": re-caching...");
+        return false;
+    }
+
+    freePixels();
+    alpha8.clear();
+#ifdef ENABLE_SVG
+    svgDocument.reset();
+#endif
+    imgData.width = header.imageWidth;
+    imgData.height = header.imageHeight;
+    imgData.format = format;
+    imgData.pitch = native ? 0 : static_cast<int>(header.imageWidth * bpp);
+    imgData.scale = header.scale;
+    imgData.pixels = payload;
+
+    isOpaque = (header.flags & CacheOpaque) != 0;
+    isSVGImage = (header.flags & CacheSVG) != 0;
+    smoothScaling = defaultSmoothScaling(isSVGImage);
+    logicalSizeKnown = (header.flags & CacheLogicalSize) != 0;
+    logicalWidth = header.logicalWidth;
+    logicalHeight = header.logicalHeight;
+    svgViewOffset = {header.viewOffsetX, header.viewOffsetY};
+    colorDataUnavailable = false;
+
+    reloadInfo.path = filePath;
+    reloadInfo.zip = zip;
+    reloadInfo.useZip = useZip;
+    reloadInfo.fromProject = fromScratchProject;
+    reloadInfo.halfQuality = bitmapHalfQuality;
+    reloadInfo.scale = scale;
+    reloadInfo.valid = true;
+
+    loadedFromCache = true;
+    cachedNative = native;
+    cachePayloadBytes = header.payloadBytes;
+    return true;
+}
+
+nonstd::expected<void, std::string> Image::initCached(std::string filePath, bool fromScratchProject, bool bitmapHalfQuality, float scale) {
+    if (loadFromCache(filePath, fromScratchProject, nullptr, false, bitmapHalfQuality, scale)) return {};
+    auto result = init(filePath, fromScratchProject, bitmapHalfQuality, scale);
+    if (result.has_value() && !nativeCache) addToCache();
+    return result;
+}
+
+nonstd::expected<void, std::string> Image::initCached(std::string filePath, ZipArchive *zip, bool bitmapHalfQuality, float scale) {
+    if (loadFromCache(filePath, true, zip, true, bitmapHalfQuality, scale)) return {};
+    auto result = init(filePath, zip, bitmapHalfQuality, scale);
+    if (result.has_value() && !nativeCache) addToCache();
+    return result;
+}
+
+void Image::addToCache() {
+    const size_t bpp = bytesPerPixel(imgData.format);
+    if (!imgData.pixels || bpp == 0 || imgData.width <= 0 || imgData.height <= 0) return;
+
+    const size_t rowBytes = static_cast<size_t>(imgData.width) * bpp;
+    const size_t pitch = imgData.pitch > 0 ? static_cast<size_t>(imgData.pitch) : rowBytes;
+    CacheWriter cache(*this, imgData.width, imgData.height, rowBytes * imgData.height);
+    if (!cache.ok()) return;
+
+    const uint8_t *pixels = static_cast<const uint8_t *>(imgData.pixels);
+    if (pitch == rowBytes) {
+        if (!cache.write(pixels, rowBytes * imgData.height)) return;
+    } else {
+        for (int y = 0; y < imgData.height; y++)
+            if (!cache.write(pixels + static_cast<size_t>(y) * pitch, rowBytes)) return;
+    }
+    cache.finish();
+}
+
+bool Image::dropCachedTexture(bool corrupt) {
+    if (corrupt && !cacheKey.empty()) FileSystem::removeFile(cacheFilePath(cacheKey));
+    if (!corrupt) cacheKey.clear();
+    loadedFromCache = cachedNative = false;
+    cachePayloadBytes = 0;
+    return reloadSourcePixels();
+}
+
+bool Image::reloadSourcePixels() {
+    freePixels();
+    imgData = ImageData{};
+    const auto info = reloadInfo;
+    if (!info.valid) return false;
+    const auto result = info.useZip ? init(info.path, info.zip, info.halfQuality, info.scale)
+                                    : init(info.path, info.fromProject, info.halfQuality, info.scale);
+    return result.has_value() && imgData.pixels != nullptr;
+}
+
+Image::CacheWriter::CacheWriter(Image &image, int textureWidth, int textureHeight, size_t payloadBytes) : remaining(payloadBytes) {
+    const ImageData &data = image.imgData;
+    if (image.cacheKey.empty() || image.loadedFromCache || payloadBytes == 0 || payloadBytes > kMaxCachePayload) return;
+    if (data.width <= 0 || data.height <= 0 || data.width > 65535 || data.height > 65535) return;
+    if (textureWidth <= 0 || textureHeight <= 0 || textureWidth > 65535 || textureHeight > 65535) return;
+    if (bytesPerPixel(data.format) == 0) return;
+
+    static bool directoryMade = false;
+    if (!directoryMade) {
+        const auto err = FileSystem::createDirectory(cacheDirectory());
+        if (!err.has_value()) {
+            Log::logError("Failed to create cache folder for images.");
+        } else
+            directoryMade = true;
+    }
+
+    path = cacheFilePath(image.cacheKey);
+    tempPath = path + ".tmp";
+    file = fopen(tempPath.c_str(), "wb");
+    if (!file) return;
+
+    CacheHeader header{};
+    std::memcpy(header.magic, "ITCH", 4);
+    header.version = kCacheVersion;
+    header.renderer = static_cast<uint8_t>(Render::currentRenderer);
+    header.imageFormat = static_cast<uint8_t>(data.format);
+    header.textureQuality = static_cast<uint8_t>(Scratch::textureQuality);
+    header.imageWidth = static_cast<uint16_t>(data.width);
+    header.imageHeight = static_cast<uint16_t>(data.height);
+    header.textureWidth = static_cast<uint16_t>(textureWidth);
+    header.textureHeight = static_cast<uint16_t>(textureHeight);
+    header.flags = (image.isOpaque ? CacheOpaque : 0) | (image.isSVGImage ? CacheSVG : 0) |
+                   (image.logicalSizeKnown ? CacheLogicalSize : 0) | (image.nativeCache ? CacheNative : 0);
+    header.maxTextureSide = currentMaxTextureSide(image.maxTextureSize);
+    header.scale = data.scale;
+    header.logicalWidth = image.logicalWidth;
+    header.logicalHeight = image.logicalHeight;
+    header.viewOffsetX = image.svgViewOffset.first;
+    header.viewOffsetY = image.svgViewOffset.second;
+    header.payloadBytes = static_cast<uint32_t>(payloadBytes);
+
+    if (fwrite(&header, sizeof(header), 1, file) != 1) abort();
+}
+
+Image::CacheWriter::~CacheWriter() {
+    abort();
+}
+
+void Image::CacheWriter::abort() {
+    if (!file) return;
+    fclose(file);
+    file = nullptr;
+    FileSystem::removeFile(tempPath);
+}
+
+bool Image::CacheWriter::write(const void *data, size_t bytes) {
+    if (!file) return false;
+    if (bytes > remaining || fwrite(data, 1, bytes, file) != bytes) {
+        Log::logError("Failed to create cached image: most likely out of storage....");
+        abort();
+        return false;
+    }
+    remaining -= bytes;
+    return true;
+}
+
+bool Image::CacheWriter::finish() {
+    if (!file) return false;
+    if (remaining != 0) {
+        abort();
+        return false;
+    }
+    const bool closed = fclose(file) == 0;
+    file = nullptr;
+    if (!closed) {
+        FileSystem::removeFile(tempPath);
+        return false;
+    }
+    FileSystem::removeFile(path);
+    FileSystem::renameFile(tempPath, path);
+    return true;
 }
