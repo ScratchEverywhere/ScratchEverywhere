@@ -98,8 +98,10 @@ void Parser::initCloud() {
                     assetHash *= FNV_PRIME_64;
                 }
             };
-            for (const auto &costume : sprite->costumes) mix(costume.id);
-            for (const auto &sound : sprite->sounds) mix(sound.id);
+            for (const auto &costume : sprite->costumes)
+                mix(costume.id);
+            for (const auto &sound : sprite->sounds)
+                mix(sound.id);
         }
 
         std::ostringstream hashId;

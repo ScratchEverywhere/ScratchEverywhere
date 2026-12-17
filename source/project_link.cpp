@@ -1,5 +1,5 @@
 #ifdef ENABLE_DOWNLOAD
-#include "projectlink.hpp"
+#include "project_link.hpp"
 #include <algorithm>
 #include <cctype>
 #include <string_view>
@@ -15,14 +15,17 @@ bool isScratchId(std::string_view text) { return text.size() <= 10 && allOf(text
 bool isScratchBoxId(std::string_view text) { return text.size() == 12 && allOf(text, isalnum); }
 
 std::string_view trim(std::string_view text) {
-    while (!text.empty() && std::isspace(static_cast<unsigned char>(text.front()))) text.remove_prefix(1);
-    while (!text.empty() && std::isspace(static_cast<unsigned char>(text.back()))) text.remove_suffix(1);
+    while (!text.empty() && std::isspace(static_cast<unsigned char>(text.front())))
+        text.remove_prefix(1);
+    while (!text.empty() && std::isspace(static_cast<unsigned char>(text.back())))
+        text.remove_suffix(1);
     return text;
 }
 
 std::string lower(std::string_view text) {
     std::string out(text);
-    for (char &c : out) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    for (char &c : out)
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     return out;
 }
 
@@ -37,8 +40,8 @@ std::optional<ProjectLink> ProjectLinks::parse(const std::string &input) {
     if (text.empty()) return std::nullopt;
 
     if (text.find_first_of("./") == std::string_view::npos) {
-        if (isScratchBoxId(text)) return ProjectLink{ProjectSource::ScratchBox, std::string(text)};
-        if (isScratchId(text)) return ProjectLink{ProjectSource::Scratch, std::string(text)};
+        if (isScratchBoxId(text)) return ProjectLink{"scratchbox", std::string(text)};
+        if (isScratchId(text)) return ProjectLink{"scratch", std::string(text)};
         return std::nullopt;
     }
 
@@ -66,12 +69,12 @@ std::optional<ProjectLink> ProjectLinks::parse(const std::string &input) {
     const auto at = [&](size_t i) { return i < segments.size() ? segments[i] : std::string_view(); };
 
     if (host == "scratch.mit.edu" || host == "api.scratch.mit.edu") {
-        if (at(0) == "projects" && isScratchId(at(1))) return ProjectLink{ProjectSource::Scratch, std::string(at(1))};
+        if (at(0) == "projects" && isScratchId(at(1))) return ProjectLink{"scratch", std::string(at(1))};
     } else if (host == "projects.scratch.mit.edu") {
-        if (isScratchId(at(0))) return ProjectLink{ProjectSource::Scratch, std::string(at(0))};
+        if (isScratchId(at(0))) return ProjectLink{"scratch", std::string(at(0))};
     } else if (host == "scratchbox.dev") {
         const size_t base = at(0) == "api" ? 1 : 0;
-        if (at(base) == "project" && isScratchBoxId(at(base + 1))) return ProjectLink{ProjectSource::ScratchBox, std::string(at(base + 1))};
+        if (at(base) == "project" && isScratchBoxId(at(base + 1))) return ProjectLink{"scratchbox", std::string(at(base + 1))};
     }
     return std::nullopt;
 }

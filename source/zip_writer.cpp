@@ -1,5 +1,5 @@
 #ifdef ENABLE_DOWNLOAD
-#include "zipwriter.hpp"
+#include "zip_writer.hpp"
 #include <array>
 #include <limits>
 

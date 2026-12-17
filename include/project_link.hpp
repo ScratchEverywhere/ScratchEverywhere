@@ -1,14 +1,10 @@
 #pragma once
-#include <cstdint>
 #include <optional>
 #include <se_export.hpp>
 #include <string>
 
-enum class ProjectSource : uint8_t { ScratchBox,
-                                     Scratch };
-
 struct SE_EXPORT ProjectLink {
-    ProjectSource source;
+    std::string source;
     std::string id;
 };
 

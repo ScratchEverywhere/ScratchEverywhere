@@ -25,6 +25,7 @@ enum class MenuId : uint8_t {
     ReplaysMenu,
     OverlayMenu,
     DownloadMenu,
+    DownloadSheetMenu,
 };
 
 enum class Presentation : uint8_t {
