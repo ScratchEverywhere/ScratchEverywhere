@@ -22,6 +22,7 @@ class SE_EXPORT IngameMenu : public Menu {
     static void overlayModule(UI::Builder &b, Overlay::Module module);
 
   public:
+    static bool hasLiveContent();
     static void overlay(UI::Builder &b);
     static void measureOverlay(UI::Builder &b);
 

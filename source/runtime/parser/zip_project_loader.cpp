@@ -420,11 +420,11 @@ bool ZipProjectLoader::load(std::istream *file) {
         Scratch::useBytecode = runtime != "interpreter";
         Scratch::useJit = runtime == "jit";
     } else if (useBytecodeSetting.is_null()) {
-#if defined(__NDS__) || defined(GAMECUBE) || defined(__PSP__)
+#if defined(__NDS__) || defined(GAMECUBE)
         Scratch::useBytecode = false;
 #else
         Scratch::useBytecode = true;
-#if defined(SE_JIT) && !defined(__PLAYDATE__)
+#if defined(SE_JIT) && !defined(__PLAYDATE__) && !defined(__PSP__)
         Scratch::useJit = true;
 #endif
 #endif
