@@ -90,6 +90,10 @@ std::string OS::getUsername() {
     return "Player";
 }
 
+float OS::getBatteryLevel() {
+    return  static_cast<float>(getBatteryLevel() & ~PM_BATT_CHARGING) / 15.0f;
+}
+
 bool OS::getMemoryStats(MemoryStats &out) {
     const size_t heapStart = reinterpret_cast<size_t>(getHeapStart());
     const size_t heapLimit = reinterpret_cast<size_t>(getHeapLimit());

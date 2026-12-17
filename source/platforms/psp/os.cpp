@@ -7,6 +7,7 @@
 #include <pspnet_inet.h>
 #include <pspnet_resolver.h>
 #include <psputility.h>
+#include <psppower.h>
 #include <string>
 // #include <pspkernel.h>
 // #include <pspuser.h>
@@ -168,6 +169,16 @@ std::string OS::getUsername() {
     // TODO: implement
     return "Player";
 }
+
+float OS::getBatteryLevel() {
+    int battery_level = scePowerGetBatteryLifePercent();
+    if (battery_level < 0 || scePowerIsBatteryExist() != 1) {
+        return -1.0f;
+    }
+
+    return static_cast<float>(battery_level) / 100.0f;
+}
+
 
 // TODO: not implemented yet.
 bool OS::getMemoryStats(MemoryStats &) {

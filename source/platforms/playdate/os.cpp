@@ -1,6 +1,10 @@
 #include <os.hpp>
 #include <playdate.hpp>
 
+extern "C" {
+PlaydateAPI *se_pd = nullptr;
+}
+
 namespace OS {
 bool toExit = false;
 bool loadedSettings = false;
@@ -60,6 +64,10 @@ void OS::deInitWifi() {
 
 std::string OS::getUsername() {
     return "Player";
+}
+
+float OS::getBatteryLevel() {
+    return se_pd->system->getBatteryPercentage() / 100.0f;
 }
 
 #if TARGET_PLAYDATE

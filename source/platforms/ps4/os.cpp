@@ -92,6 +92,10 @@ std::string OS::getUsername() {
     return "Player";
 }
 
+float OS::getBatteryLevel() {
+    return -1.0f;
+}
+
 bool OS::getMemoryStats(MemoryStats &out) {
     size_t available = 0;
     if (sceKernelAvailableFlexibleMemorySize(&available) != 0) return false;

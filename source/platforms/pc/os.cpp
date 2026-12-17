@@ -276,6 +276,10 @@ bool OS::initWifi() {
 void OS::deInitWifi() {
 }
 
+float OS::getBatteryLevel() {
+    return -1.0f; // Implement Later
+}
+
 std::string OS::getUsername() {
 #if defined(_WIN32) || defined(_WIN64)
     TCHAR username[UNLEN + 1];

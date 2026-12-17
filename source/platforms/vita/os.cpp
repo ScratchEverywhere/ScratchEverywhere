@@ -112,6 +112,15 @@ std::string OS::getUsername() {
     return "Player";
 }
 
+float OS::getBatteryLevel() {
+    int battery_level = scePowerGetBatteryLifePercent();
+    if (battery_level < 0) {
+        return -1.0f;
+    }
+
+    return static_cast<float>(battery_level) / 100.0f;
+}
+
 namespace {
 size_t texturePoolCapacity = 0;
 size_t (*texturePoolUsed)() = nullptr;

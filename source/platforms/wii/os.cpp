@@ -97,6 +97,10 @@ std::string OS::getUsername() {
     return "Player";
 }
 
+float OS::getBatteryLevel() {
+    return -1.0f;
+}
+
 bool OS::getMemoryStats(MemoryStats &out) {
     const size_t arenaLo = reinterpret_cast<size_t>(SYS_GetArena1Lo());
     const size_t arenaHi = reinterpret_cast<size_t>(SYS_GetArena1Hi());

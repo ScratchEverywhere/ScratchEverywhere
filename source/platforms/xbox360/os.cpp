@@ -100,6 +100,10 @@ std::string getUsername() {
     }
     return "Player";
 }
+
+float OS::getBatteryLevel() {
+    return -1.0f;
+}
 } // namespace OS
 
 extern "C" int mbedtls_hardware_poll(void *data, unsigned char *output, size_t len, size_t *olen) {

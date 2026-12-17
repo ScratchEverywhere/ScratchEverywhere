@@ -61,6 +61,10 @@ std::string OS::getUsername() {
     return "Player";
 }
 
+float OS::getBatteryLevel() {
+    return -1.0f;
+}
+
 bool OS::getMemoryStats(MemoryStats &out) {
     const size_t heapMax = emscripten_get_heap_max();
     if (heapMax == 0) return false;
