@@ -214,5 +214,7 @@
   "ui.settings.onScreenControls": "Controlos No Ecrã",
   "ui.settings.safeArea": "Mudar a Área Segura do Ecrã",
   "ui.settings.auto": "AUTOMÁTICO",
-  "ui.popup.ok": "Ok"
+  "ui.popup.ok": "Ok",
+  "ui.popup.jsRemote": "Este projeto quer descarregar e rodar {count} extensões de JavaScript a partit de: {hosts}. Apenas permite isto se confiar nestes endereços.",
+  "ui.popup.jsNetwork": "As extensões JavaScript neste projeto (começando com \"{name}\") querem utilizar a internet. Elas poderão enviar e receber dados a partir da internet."
 }
