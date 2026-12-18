@@ -128,4 +128,17 @@ bool Http::get(const std::string &url, std::string &, HttpResponse &response, co
     return false;
 }
 
+struct Http::Session::Impl {};
+
+Http::Session::Session() = default;
+Http::Session::~Session() = default;
+
+bool Http::Session::get(const std::string &url, const HttpSink &sink, HttpResponse &response, const HttpOptions &options) {
+    return Http::get(url, sink, response, options);
+}
+
+bool Http::Session::get(const std::string &url, std::string &body, HttpResponse &response, const HttpOptions &options) {
+    return Http::get(url, body, response, options);
+}
+
 #endif

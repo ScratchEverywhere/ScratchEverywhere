@@ -77,12 +77,10 @@ void ProjectSettingsMenu::info(UI::Builder &b, const std::string &text) {
 
 bool ProjectSettingsMenu::unpackByDefault() const {
     const bool isSb3 = projectPath.size() >= 4 && projectPath.compare(projectPath.size() - 4, 4, ".sb3") == 0;
-#if defined(__PC__) || defined(__SWITCH__) || defined(__WIIU__) || defined(__PS4__) // TODO: maybe add more platforms?
-    return editingDefaults || isSb3;
-#elif defined(__PLAYDATE__)
+#if defined(__PLAYDATE__)
     return isSb3;
 #else
-    return false;
+    return Unzip::unpacksByDefault() && (editingDefaults || isSb3);
 #endif
 }
 
