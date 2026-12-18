@@ -207,5 +207,13 @@
   "ui.popup.cancel": "",
   "ui.popup.ok": "",
   "ui.safeArea.directions": "",
-  "ui.pause.unpause": ""
+  "ui.pause.unpause": "",
+  "ui.action.cancel": "Stornieren",
+  "ui.sort.label": "Sortieren",
+  "ui.menu.menu": "Menü",
+  "ui.menu.advanced": "Fortschrittlich",
+  "ui.menu.project": "Projekt",
+  "ui.menu.projects": "Projekte",
+  "ui.menu.info": "Info",
+  "ui.action.back": "Zurück"
 }
