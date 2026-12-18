@@ -12,6 +12,13 @@
 #include <xsdk/shader.h>
 #include <xsdk/texture.h>
 
+#ifdef SE_SMART_TEXTURES
+namespace se {
+class XenosTextureBackend;
+class ScopedTextureBackend;
+} // namespace se
+#endif
+
 class SE_EXPORT Renderer_Xbox360 final : public Renderer {
     WindowXbox360 *surface_ = nullptr;
     SpeechManagerXbox360 *speechManager_ = nullptr;
@@ -122,6 +129,13 @@ class SE_EXPORT Renderer_Xbox360 final : public Renderer {
 
     bool appShouldRun() override;
 
+#ifdef SE_SMART_TEXTURES
+  private:
+    std::unique_ptr<se::XenosTextureBackend> smartTextureBackend_;
+    std::unique_ptr<se::ScopedTextureBackend> smartTextureScope_;
+
+  public:
+#endif
     void penMoveFast(double x1, double y1, double x2, double y2, Sprite *sprite) override;
     void penMoveAccurate(double x1, double y1, double x2, double y2, Sprite *sprite) override;
     void penDotFast(Sprite *sprite) override;

@@ -75,18 +75,18 @@ UdpSocketOps defaultPosixSocketOps() {
 
 const char *udpTracePrefix(UdpTraceLevel level) {
     switch (level) {
-    case UdpTraceLevel::Log:
-        return "<LOG>";
-    case UdpTraceLevel::Warning:
-        return "<WARN>";
-    case UdpTraceLevel::Error:
-        return "<ERR>";
-    case UdpTraceLevel::Critical:
-        return "<CRIT>";
-    case UdpTraceLevel::Fatal:
-        return "<FATAL>";
-    case UdpTraceLevel::Raw:
-        return "";
+        case UdpTraceLevel::Log:
+            return "<LOG>";
+        case UdpTraceLevel::Warning:
+            return "<WARN>";
+        case UdpTraceLevel::Error:
+            return "<ERR>";
+        case UdpTraceLevel::Critical:
+            return "<CRIT>";
+        case UdpTraceLevel::Fatal:
+            return "<FATAL>";
+        case UdpTraceLevel::Raw:
+            return "";
     }
     return "<LOG>";
 }
@@ -163,7 +163,8 @@ bool isAggregateTelemetryMessage(UdpTraceLevel level, const char *message) {
         return true;
     }
     if (!message || message[0] == '\0') return false;
-    return startsWith(message, "[XenosStats:") ||
+    return startsWith(message, "[TexMgr:") ||
+           startsWith(message, "[XenosStats:") ||
            startsWith(message, "[Telemetry]") ||
            startsWith(message, "[Telemetry:") ||
            startsWith(message, "[PROJECT]") ||
@@ -180,16 +181,20 @@ size_t formatTelemetryStartBanner(char *buffer,
                                   const char *host,
                                   uint16_t port,
                                   bool aggregateOnly,
+                                  bool smartTextures,
+                                  bool debugConfig,
                                   const char *buildHash) {
     if (!buffer || capacity == 0) return 0;
     const int n = std::snprintf(
         buffer,
         capacity,
-        "[Telemetry] platform=%s host=%s port=%u mode=%s build=%s",
+        "[Telemetry] platform=%s host=%s port=%u mode=%s smartTex=%d dbgCfg=%d build=%s",
         platform ? platform : "unknown",
         host ? host : "",
         static_cast<unsigned>(port),
         aggregateOnly ? "aggregate" : "detailed",
+        smartTextures ? 1 : 0,
+        debugConfig ? 1 : 0,
         (buildHash && buildHash[0]) ? buildHash : "unknown");
     if (n <= 0) {
         buffer[0] = '\0';
