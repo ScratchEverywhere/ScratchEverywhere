@@ -213,5 +213,7 @@
   "ui.replays.realTimeOff": "",
   "ui.replay.finished": "",
   "ui.replay.diverged": "",
-  "ui.pause.speed": "Velocidad"
+  "ui.pause.speed": "Velocidad",
+  "ui.popup.jsRemote": "Este proyecto necesita descargar y ejecutar {count} extensión(es) de JavaScript desde: {hosts}. Permítelo solo si confías en las direcciones.",
+  "ui.popup.jsNetwork": "Las extensiones de JavaScript en este proyecto (que empiezan con \"{name}\") requieren acceso a la red. Podrán enviar y recibir datos a través de internet."
 }
