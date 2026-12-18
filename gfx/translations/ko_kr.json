@@ -213,5 +213,7 @@
   "ui.settings.controllerDeadzone": "",
   "ui.memory.pool.linear": "",
   "ui.memory.pool.cdram": "",
-  "ui.memory.pool.secondary": ""
+  "ui.memory.pool.secondary": "",
+  "ui.popup.jsRemote": "이 프로젝트가 다음 주소에서 JavaScript 확장 기능 {count}개를 다운로드하고 실행하려고 합니다: {hosts}. 해당 주소를 신뢰하는 경우에만 허용하세요.",
+  "ui.popup.jsNetwork": "이 프로젝트의 JavaScript 확장 기능(첫 번째 확장 기능: \"{name}\")이 네트워크 사용을 요청합니다. 허용하면 인터넷을 통해 데이터를 주고받을 수 있습니다."
 }
