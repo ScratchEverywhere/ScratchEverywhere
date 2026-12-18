@@ -129,7 +129,7 @@
   "ui.settings.controllerDeadzone": "Zona muerta del control",
   "ui.safeArea.directions": "Ajusta el área segura hasta que todos los cuadros sean totalmente visibles.",
   "ui.settings.recordReplay": "",
-  "ui.settings.debugOverlay": "",
+  "ui.settings.debugOverlay": "Overlay de depuración",
   "ui.settings.accurateFloats": "",
   "ui.settings.audio": "",
   "ui.settings.crank": "",
