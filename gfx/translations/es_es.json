@@ -213,5 +213,7 @@
   "ui.settings.auto": "AUTO",
   "ui.safeArea.directions": "Ajusta el área segura hasta que todos los cuadros sean totalmente visibles.",
   "ui.settings.safeArea": "Ajustar área segura de pantalla",
-  "ui.pause.unpause": "Reanudar proyecto"
+  "ui.pause.unpause": "Reanudar proyecto",
+  "ui.popup.jsRemote": "Este proyecto pretende descargar y ejecutar {count} extensión(es) de JavaScript desde: {hosts}. Permítelo solo si confías en estas direcciones.",
+  "ui.popup.jsNetwork": "Las extensiones de JavaScript en este proyecto (que comienzan con \"{name}\") requieren acceso a la red. Podrán enviar y recibir datos a través de internet."
 }
