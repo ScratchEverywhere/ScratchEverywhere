@@ -213,5 +213,7 @@
   "ui.popup.deny": "Refuză",
   "ui.popup.alwaysAllowAll": "Mereu Accepta Toate",
   "ui.settings.safeArea": "Setare Safe-Screen",
-  "ui.settings.onScreenControls": "Controale pe Ecran"
+  "ui.settings.onScreenControls": "Controale pe Ecran",
+  "ui.popup.jsNetwork": "Extensiile JavaScript în proiectul ăsta (începund cu \"{name}\") vrea să folosească internetul. Se poate să trimite și să primește data pe internetul.",
+  "ui.popup.jsRemote": "Proiectul ăsta vrea să instală și să dă {count} extensii JavaScript de la: {hosts}. Dar să o lași dacă știi adresele astea."
 }
