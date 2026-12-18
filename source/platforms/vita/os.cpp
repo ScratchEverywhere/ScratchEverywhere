@@ -11,6 +11,7 @@
 #include <psp2/sysmodule.h>
 #include <psp2/system_param.h>
 #include <psp2/touch.h>
+#include <psp2/power.h> 
 
 namespace OS {
 bool toExit = false;
@@ -110,6 +111,15 @@ std::string OS::getUsername() {
     }
 
     return "Player";
+}
+
+float OS::getDeviceBatteryLevel() {
+    int battery_level = scePowerGetBatteryLifePercent();
+    if (battery_level < 0) {
+        return -1.0f;
+    }
+
+    return static_cast<float>(battery_level) / 100.0f;
 }
 
 namespace {

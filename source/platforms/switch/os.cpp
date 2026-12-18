@@ -22,6 +22,11 @@ bool OS::init() {
         goto postAccount;
     }
 
+    rc = psmInitialize();
+    if (R_FAILED(rc)) {
+        Log::logWarning("psmInitialize failed.");
+    }
+
     rc = accountInitialize(AccountServiceType_Application);
     if (R_FAILED(rc)) {
         Log::logError("accountInitialize failed.");
@@ -64,6 +69,7 @@ postAccount:
 
 void OS::deinit() {
     romfsExit();
+    psmExit();
 }
 
 std::string OS::getPlatform() {
@@ -116,6 +122,16 @@ std::string OS::getUsername() {
     }
     return "Player";
 }
+
+float OS::getDeviceBatteryLevel() {
+    u32 battery_percent;
+    if (R_FAILED(psmGetBatteryChargePercentage(&battery_percent))) {
+        return -1.0f;
+    }
+
+    return static_cast<float>(battery_percent) / 100.0f;
+}
+
 
 bool OS::getMemoryStats(MemoryStats &out) {
     u64 total = 0, used = 0;

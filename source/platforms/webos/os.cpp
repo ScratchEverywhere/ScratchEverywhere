@@ -65,6 +65,10 @@ std::string OS::getUsername() {
     return "Player";
 }
 
+float OS::getDeviceBatteryLevel() {
+    return -1.0f;
+}
+
 bool OS::getMemoryStats(MemoryStats &out) {
     FILE *f = fopen("/proc/meminfo", "r");
     if (!f) return false;

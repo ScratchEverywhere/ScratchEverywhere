@@ -483,3 +483,4 @@ std::vector<std::string> Scratch::getUsedControls() {
 
     return controls;
 }
+

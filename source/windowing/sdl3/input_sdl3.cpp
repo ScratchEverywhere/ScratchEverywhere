@@ -74,6 +74,33 @@ InputDevice_SDL3::InputDevice_SDL3() {
 }
 InputDevice_SDL3::~InputDevice_SDL3() {}
 
+static constexpr SDL_GamepadButton SDL3_GAMEPAD_KEYS[] = {
+    SDL_GamepadButton::SDL_GAMEPAD_BUTTON_DPAD_UP,
+    SDL_GamepadButton::SDL_GAMEPAD_BUTTON_DPAD_DOWN,
+    SDL_GamepadButton::SDL_GAMEPAD_BUTTON_DPAD_LEFT,
+    SDL_GamepadButton::SDL_GAMEPAD_BUTTON_DPAD_RIGHT,
+    SDL_GamepadButton::SDL_GAMEPAD_BUTTON_SOUTH,
+    SDL_GamepadButton::SDL_GAMEPAD_BUTTON_EAST,
+    SDL_GamepadButton::SDL_GAMEPAD_BUTTON_WEST,
+    SDL_GamepadButton::SDL_GAMEPAD_BUTTON_NORTH,
+    SDL_GamepadButton::SDL_GAMEPAD_BUTTON_LEFT_SHOULDER,
+    SDL_GamepadButton::SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER,
+    SDL_GamepadButton::SDL_GAMEPAD_BUTTON_START,
+    SDL_GamepadButton::SDL_GAMEPAD_BUTTON_BACK,
+    SDL_GAMEPAD_BUTTON_INVALID,
+    SDL_GAMEPAD_BUTTON_INVALID,
+    SDL_GAMEPAD_BUTTON_INVALID,
+    SDL_GAMEPAD_BUTTON_INVALID,
+    SDL_GamepadButton::SDL_GAMEPAD_BUTTON_RIGHT_STICK,
+    SDL_GAMEPAD_BUTTON_INVALID,
+    SDL_GAMEPAD_BUTTON_INVALID,
+    SDL_GAMEPAD_BUTTON_INVALID,
+    SDL_GAMEPAD_BUTTON_INVALID,
+    SDL_GamepadButton::SDL_GAMEPAD_BUTTON_LEFT_STICK,
+    SDL_GAMEPAD_BUTTON_INVALID,
+    SDL_GAMEPAD_BUTTON_INVALID,
+};
+
 std::array<int, 2> InputDevice_SDL3::getTouchPosition() {
     std::array<int, 2> pos = {0, 0};
     float rawMouseX, rawMouseY;
@@ -182,73 +209,83 @@ void InputDevice_SDL3::getInput() {
 #endif
 
 #ifdef PLATFORM_HAS_CONTROLLER
+    auto simple_btn = [&](SCRATCH_KEY_INDEX scratch_button, SDL_GamepadButton gamepad_button=SDL_GAMEPAD_BUTTON_INVALID) {
+        if (gamepad_button != SDL_GAMEPAD_BUTTON_INVALID && SDL_GetGamepadButton(controller, gamepad_button)) {
+            Input::buttonPress(CONTROLLER_STRINGS[SKEY_IDE(scratch_button)] );
+            return;
+        }
+        if (SDL_GetGamepadButton(controller, SDL3_GAMEPAD_KEYS[SKEY_IDE(scratch_button)])) {
+            Input::buttonPress(CONTROLLER_STRINGS[SKEY_IDE(scratch_button)] );
+        }
+    };
 
-    if (SDL_GetGamepadButton(controller, SDL_GamepadButton::SDL_GAMEPAD_BUTTON_DPAD_UP)) {
-        Input::buttonPress("dpadUp");
-    }
-    if (SDL_GetGamepadButton(controller, SDL_GamepadButton::SDL_GAMEPAD_BUTTON_DPAD_DOWN)) {
-        Input::buttonPress("dpadDown");
-    }
-    if (SDL_GetGamepadButton(controller, SDL_GamepadButton::SDL_GAMEPAD_BUTTON_DPAD_LEFT)) {
-        Input::buttonPress("dpadLeft");
-    }
-    if (SDL_GetGamepadButton(controller, SDL_GamepadButton::SDL_GAMEPAD_BUTTON_DPAD_RIGHT)) {
-        Input::buttonPress("dpadRight");
-    }
+    simple_btn( SCRATCH_KEY_INDEX::DPAD_UP     );
+    simple_btn( SCRATCH_KEY_INDEX::DPAD_DOWN   );
+    simple_btn( SCRATCH_KEY_INDEX::DPAD_LEFT   );
+    simple_btn( SCRATCH_KEY_INDEX::DPAD_RIGHT  );
+    
     // Swap face buttons for Switch
 #ifdef __SWITCH__
-    if (SDL_GetGamepadButton(controller, SDL_GamepadButton::SDL_GAMEPAD_BUTTON_SOUTH)) Input::buttonPress("B");
-    if (SDL_GetGamepadButton(controller, SDL_GamepadButton::SDL_GAMEPAD_BUTTON_EAST)) Input::buttonPress("A");
-    if (SDL_GetGamepadButton(controller, SDL_GamepadButton::SDL_GAMEPAD_BUTTON_WEST)) Input::buttonPress("Y");
-    if (SDL_GetGamepadButton(controller, SDL_GamepadButton::SDL_GAMEPAD_BUTTON_NORTH)) Input::buttonPress("X");
+    simple_btn(SCRATCH_KEY_INDEX::B, SDL3_GAMEPAD_KEYS[SKEY_ID(A)]);
+    simple_btn(SCRATCH_KEY_INDEX::A, SDL3_GAMEPAD_KEYS[SKEY_ID(B)]);
+    simple_btn(SCRATCH_KEY_INDEX::Y, SDL3_GAMEPAD_KEYS[SKEY_ID(X)]);
+    simple_btn(SCRATCH_KEY_INDEX::X, SDL3_GAMEPAD_KEYS[SKEY_ID(Y)]);
 #else
-    if (SDL_GetGamepadButton(controller, SDL_GamepadButton::SDL_GAMEPAD_BUTTON_SOUTH)) Input::buttonPress("A");
-    if (SDL_GetGamepadButton(controller, SDL_GamepadButton::SDL_GAMEPAD_BUTTON_EAST)) Input::buttonPress("B");
-    if (SDL_GetGamepadButton(controller, SDL_GamepadButton::SDL_GAMEPAD_BUTTON_WEST)) Input::buttonPress("X");
-    if (SDL_GetGamepadButton(controller, SDL_GamepadButton::SDL_GAMEPAD_BUTTON_NORTH)) Input::buttonPress("Y");
+    simple_btn(SCRATCH_KEY_INDEX::A);
+    simple_btn(SCRATCH_KEY_INDEX::B);
+    simple_btn(SCRATCH_KEY_INDEX::X);
+    simple_btn(SCRATCH_KEY_INDEX::Y);
 #endif
+
     Input::mousePointer.isMoving = false;
-    if (SDL_GetGamepadButton(controller, SDL_GamepadButton::SDL_GAMEPAD_BUTTON_LEFT_SHOULDER)) Input::buttonPress("shoulderL");
-    if (SDL_GetGamepadButton(controller, SDL_GamepadButton::SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER)) Input::buttonPress("shoulderR");
-    if (SDL_GetGamepadButton(controller, SDL_GamepadButton::SDL_GAMEPAD_BUTTON_START)) Input::buttonPress("start");
-    if (SDL_GetGamepadButton(controller, SDL_GamepadButton::SDL_GAMEPAD_BUTTON_BACK)) Input::buttonPress("back");
-    if (SDL_GetGamepadButton(controller, SDL_GamepadButton::SDL_GAMEPAD_BUTTON_LEFT_STICK)) Input::buttonPress("LeftStickPressed");
-    if (SDL_GetGamepadButton(controller, SDL_GamepadButton::SDL_GAMEPAD_BUTTON_RIGHT_STICK)) Input::buttonPress("RightStickPressed");
+    simple_btn(SCRATCH_KEY_INDEX::SHOULDER_L);
+    simple_btn(SCRATCH_KEY_INDEX::SHOULDER_R);
+    simple_btn(SCRATCH_KEY_INDEX::START);
+    simple_btn(SCRATCH_KEY_INDEX::BACK);
+    simple_btn(SCRATCH_KEY_INDEX::L_STICK_PRESSED);
+    simple_btn(SCRATCH_KEY_INDEX::R_STICK_PRESSED);
+
     float joyLeftX = SDL_GetGamepadAxis(controller, SDL_GamepadAxis::SDL_GAMEPAD_AXIS_LEFTX);
     float joyLeftY = SDL_GetGamepadAxis(controller, SDL_GamepadAxis::SDL_GAMEPAD_AXIS_LEFTY);
-    if (joyLeftX > CONTROLLER_DEADZONE_X) Input::buttonPress("LeftStickRight");
-    if (joyLeftX < -CONTROLLER_DEADZONE_X) Input::buttonPress("LeftStickLeft");
-    if (joyLeftY > CONTROLLER_DEADZONE_Y) Input::buttonPress("LeftStickDown");
-    if (joyLeftY < -CONTROLLER_DEADZONE_Y) Input::buttonPress("LeftStickUp");
     float joyRightX = SDL_GetGamepadAxis(controller, SDL_GamepadAxis::SDL_GAMEPAD_AXIS_RIGHTX);
     float joyRightY = SDL_GetGamepadAxis(controller, SDL_GamepadAxis::SDL_GAMEPAD_AXIS_RIGHTY);
-    if (joyRightX > CONTROLLER_DEADZONE_X) Input::buttonPress("RightStickRight");
-    if (joyRightX < -CONTROLLER_DEADZONE_X) Input::buttonPress("RightStickLeft");
-    if (joyRightY > CONTROLLER_DEADZONE_Y) Input::buttonPress("RightStickDown");
-    if (joyRightY < -CONTROLLER_DEADZONE_Y) Input::buttonPress("RightStickUp");
-    if (SDL_GetGamepadAxis(controller, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > CONTROLLER_DEADZONE_TRIGGER) Input::buttonPress("LT");
-    if (SDL_GetGamepadAxis(controller, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > CONTROLLER_DEADZONE_TRIGGER) Input::buttonPress("RT");
+
+    if (joyRightX > CONTROLLER_DEADZONE_X)  Input::buttonPress( CONTROLLER_STRINGS[ SKEY_ID(R_STICK_RIGHT) ] );
+    if (joyRightX < -CONTROLLER_DEADZONE_X) Input::buttonPress( CONTROLLER_STRINGS[ SKEY_ID(R_STICK_LEFT) ] );
+    if (joyRightY > CONTROLLER_DEADZONE_Y)  Input::buttonPress( CONTROLLER_STRINGS[ SKEY_ID(R_STICK_DOWN) ] );
+    if (joyRightY < -CONTROLLER_DEADZONE_Y) Input::buttonPress( CONTROLLER_STRINGS[ SKEY_ID(R_STICK_UP) ] );
+
+    if (joyLeftX > CONTROLLER_DEADZONE_X)  Input::buttonPress( CONTROLLER_STRINGS[ SKEY_ID(L_STICK_RIGHT) ] );
+    if (joyLeftX < -CONTROLLER_DEADZONE_X) Input::buttonPress( CONTROLLER_STRINGS[ SKEY_ID(L_STICK_LEFT) ] );
+    if (joyLeftY > CONTROLLER_DEADZONE_Y)  Input::buttonPress( CONTROLLER_STRINGS[ SKEY_ID(L_STICK_DOWN) ] );
+    if (joyLeftY < -CONTROLLER_DEADZONE_Y) Input::buttonPress( CONTROLLER_STRINGS[ SKEY_ID(L_STICK_UP) ] );
+
+    if (SDL_GetGamepadAxis(controller, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > CONTROLLER_DEADZONE_TRIGGER) 
+        Input::buttonPress( CONTROLLER_STRINGS[ SKEY_ID(LEFT_TRIGGER) ] );
+
+    if (SDL_GetGamepadAxis(controller, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > CONTROLLER_DEADZONE_TRIGGER) 
+        Input::buttonPress( CONTROLLER_STRINGS[ SKEY_ID(RIGHT_TRIGGER) ] );
 
     GamepadConfig::State padState;
     {
         auto btn = [&](SDL_GamepadButton b) { return SDL_GetGamepadButton(controller, b) ? 1.0f : 0.0f; };
         auto axis = [&](SDL_GamepadAxis a) { return std::clamp(SDL_GetGamepadAxis(controller, a) / 32767.0f, -1.0f, 1.0f); };
-        padState.buttons[0] = btn(SDL_GAMEPAD_BUTTON_SOUTH);
-        padState.buttons[1] = btn(SDL_GAMEPAD_BUTTON_EAST);
-        padState.buttons[2] = btn(SDL_GAMEPAD_BUTTON_WEST);
-        padState.buttons[3] = btn(SDL_GAMEPAD_BUTTON_NORTH);
-        padState.buttons[4] = btn(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER);
-        padState.buttons[5] = btn(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER);
+        padState.buttons[0] = btn( SDL3_GAMEPAD_KEYS[ SKEY_ID(A) ]);
+        padState.buttons[1] = btn( SDL3_GAMEPAD_KEYS[ SKEY_ID(B) ]);
+        padState.buttons[2] = btn( SDL3_GAMEPAD_KEYS[ SKEY_ID(X) ]);
+        padState.buttons[3] = btn( SDL3_GAMEPAD_KEYS[ SKEY_ID(Y) ]);
+        padState.buttons[4] = btn( SDL3_GAMEPAD_KEYS[ SKEY_ID(SHOULDER_L)] );
+        padState.buttons[5] = btn( SDL3_GAMEPAD_KEYS[ SKEY_ID(SHOULDER_R)] );
         padState.buttons[6] = std::max(0.0f, axis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER));
         padState.buttons[7] = std::max(0.0f, axis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER));
-        padState.buttons[8] = btn(SDL_GAMEPAD_BUTTON_BACK);
-        padState.buttons[9] = btn(SDL_GAMEPAD_BUTTON_START);
-        padState.buttons[10] = btn(SDL_GAMEPAD_BUTTON_LEFT_STICK);
-        padState.buttons[11] = btn(SDL_GAMEPAD_BUTTON_RIGHT_STICK);
-        padState.buttons[12] = btn(SDL_GAMEPAD_BUTTON_DPAD_UP);
-        padState.buttons[13] = btn(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
-        padState.buttons[14] = btn(SDL_GAMEPAD_BUTTON_DPAD_LEFT);
-        padState.buttons[15] = btn(SDL_GAMEPAD_BUTTON_DPAD_RIGHT);
+        padState.buttons[8] = btn( SDL3_GAMEPAD_KEYS[ SKEY_ID(BACK) ] );
+        padState.buttons[9] = btn( SDL3_GAMEPAD_KEYS[ SKEY_ID(START) ] );
+        padState.buttons[10] = btn( SDL3_GAMEPAD_KEYS[ SKEY_ID(L_STICK_PRESSED) ] );
+        padState.buttons[11] = btn( SDL3_GAMEPAD_KEYS[ SKEY_ID(R_STICK_PRESSED) ] );
+        padState.buttons[12] = btn( SDL3_GAMEPAD_KEYS[ SKEY_ID(DPAD_UP) ]);
+        padState.buttons[13] = btn( SDL3_GAMEPAD_KEYS[ SKEY_ID(DPAD_DOWN) ]);
+        padState.buttons[14] = btn( SDL3_GAMEPAD_KEYS[ SKEY_ID(DPAD_LEFT) ]);
+        padState.buttons[15] = btn( SDL3_GAMEPAD_KEYS[ SKEY_ID(DPAD_RIGHT) ]);
         padState.axes[0] = axis(SDL_GAMEPAD_AXIS_LEFTX);
         padState.axes[1] = axis(SDL_GAMEPAD_AXIS_LEFTY);
         padState.axes[2] = axis(SDL_GAMEPAD_AXIS_RIGHTX);
