@@ -41,6 +41,8 @@
   "ui.sort.mostLiked": "Most liked",
   "ui.sort.popular": "Popular",
   "ui.download.source": "Source",
+  "ui.download.linkOrId": "Project link or ID",
+  "ui.download.notFound": "Couldn't find that project.",
   "ui.download.download": "Download",
   "ui.download.downloadPlay": "Download & play",
   "ui.download.retry": "Retry",

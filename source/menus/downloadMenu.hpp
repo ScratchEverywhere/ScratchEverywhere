@@ -1,6 +1,7 @@
 #pragma once
 #include "menuManager.hpp"
 #include <install_index.hpp>
+#include <optional>
 #include <project_source.hpp>
 #include <set>
 #include <thread.hpp>
@@ -39,6 +40,15 @@ class SE_EXPORT DownloadMenu : public Menu {
     SE_Thread thread;
     SE_Mutex mutex;
     bool cancelFlag = false;
+
+    SE_Thread lookupThread;
+    bool lookupRunning = false;
+    bool lookupDone = false;
+    bool lookupFailed = false;
+    bool closing = false;
+    std::string lookupSource;
+    std::string lookupId;
+    std::optional<RemoteProject> lookupResult;
     uint32_t jobSerial = 0;
     uint32_t workerJob = 0;
     RemoteListRequest workerRequest;
@@ -51,6 +61,10 @@ class SE_EXPORT DownloadMenu : public Menu {
 
     static void workerMain(void *self);
     void run();
+    static void lookupMain(void *self);
+    void runLookup();
+    void lookupLink(const std::string &text);
+    bool isClosing();
     bool isCancelled();
     void setCancelled(bool value);
     void startJob();

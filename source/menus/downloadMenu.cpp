@@ -5,9 +5,11 @@
 #include "theme.hpp"
 #include <algorithm>
 #include <filesystem.hpp>
+#include <input.hpp>
 #include <log.hpp>
 #include <memory>
 #include <net/http.hpp>
+#include <project_link.hpp>
 #include <translation.hpp>
 
 namespace {
@@ -26,11 +28,62 @@ DownloadMenu::DownloadMenu() {
 
 DownloadMenu::~DownloadMenu() {
     setCancelled(true);
+    mutex.lock();
+    closing = true;
+    mutex.unlock();
     thread.join();
+    lookupThread.join();
     evictThumbs();
 }
 
 void DownloadMenu::workerMain(void *self) { static_cast<DownloadMenu *>(self)->run(); }
+
+bool DownloadMenu::isClosing() {
+    mutex.lock();
+    const bool value = closing;
+    mutex.unlock();
+    return value;
+}
+
+void DownloadMenu::lookupMain(void *self) { static_cast<DownloadMenu *>(self)->runLookup(); }
+
+void DownloadMenu::runLookup() {
+    std::optional<RemoteProject> found;
+    if (ProjectSource *source = ProjectSources::find(lookupSource)) {
+        Http::Session session;
+        NetContext net{session, [this] { return isClosing(); }};
+        found = source->lookup(lookupId, net);
+        if (found) source->fetchThumbnail(*found, ProjectSources::cardThumbWidth(), net);
+    }
+
+    mutex.lock();
+    lookupResult = std::move(found);
+    lookupDone = true;
+    mutex.unlock();
+}
+
+void DownloadMenu::lookupLink(const std::string &text) {
+    if (text.empty() || lookupRunning) return;
+
+    const auto link = ProjectLinks::parse(text);
+    if (!link || !ProjectSources::find(link->source)) {
+        lookupFailed = true;
+        MenuManager::builder.dirty = true;
+        return;
+    }
+
+    lookupThread.join();
+    lookupFailed = false;
+    lookupSource = link->source;
+    lookupId = link->id;
+    mutex.lock();
+    lookupDone = false;
+    lookupResult.reset();
+    mutex.unlock();
+    lookupRunning = true;
+    MenuManager::builder.dirty = true;
+    if (!lookupThread.create(lookupMain, this, 128 * 1024, 1, -1, "downloadLookup")) runLookup();
+}
 
 bool DownloadMenu::isCancelled() {
     mutex.lock();
@@ -98,6 +151,7 @@ void DownloadMenu::startJob() {
 }
 
 void DownloadMenu::queue() {
+    lookupFailed = false;
     hasQueued = true;
     setCancelled(true);
     MenuManager::builder.dirty = true;
@@ -143,6 +197,19 @@ void DownloadMenu::openProject(const RemoteProject &project) {
 }
 
 void DownloadMenu::callback(UI::Builder &b) {
+    if (lookupRunning) {
+        mutex.lock();
+        const bool finished = lookupDone;
+        mutex.unlock();
+        if (finished) {
+            lookupThread.join();
+            lookupRunning = false;
+            b.dirty = true;
+            if (lookupResult) openProject(*lookupResult);
+            else lookupFailed = true;
+        }
+    }
+
     if (searchPending && searchTimer.hasElapsed(searchDelayMs)) {
         searchPending = false;
         request.query = searchText;
@@ -251,6 +318,9 @@ void DownloadMenu::build(UI::Builder &b) {
                                         queue();
                                     });
                                 }
+                                actionButton(TranslationManager::getTranslation("ui.download.linkOrId"), [this] {
+                                    Input::requestText(TranslationManager::getTranslation("ui.download.linkOrId"), [this](const std::string &answer) { lookupLink(answer); });
+                                });
                                 b.textField({
                                     .value = &searchText,
                                     .edit = &searchEdit,
@@ -263,6 +333,9 @@ void DownloadMenu::build(UI::Builder &b) {
                                     },
                                 });
                             });
+
+                  if (lookupRunning) b.text({.translation = "ui.news.loading", .fontId = 1, .scale = 0.85, .color = UI::Theme::palette.text, .hAlign = UI::Align::Center});
+                  if (lookupFailed) b.text({.translation = "ui.download.notFound", .fontId = 1, .scale = 0.85, .color = UI::Theme::palette.textError, .hAlign = UI::Align::Center});
 
                   if (state == State::Loading) {
                       b.text({.translation = "ui.news.loading", .fontId = 1, .scale = 0.85, .color = UI::Theme::palette.text, .hAlign = UI::Align::Center});
