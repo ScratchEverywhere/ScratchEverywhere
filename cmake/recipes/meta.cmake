@@ -14,4 +14,5 @@ set(CATALOG_RECIPES
     nxaudio:nxaudio.cmake
     sljit:sljit.cmake
     metal-cpp:metal-cpp.cmake
+    replxx:replxx.cmake
 )
