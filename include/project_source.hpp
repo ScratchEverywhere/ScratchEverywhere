@@ -39,6 +39,7 @@ struct SE_EXPORT RemoteListResult {
 struct SE_EXPORT InstallProgress {
     std::atomic<long> done{0};
     std::atomic<long> total{0};
+    std::atomic<bool> countsItems{false};
     std::atomic<bool> cancel{false};
 };
 
@@ -71,5 +72,5 @@ SE_EXPORT int cardThumbWidth();
 SE_EXPORT std::string thumbnailPath(const RemoteProject &project, int width);
 SE_EXPORT std::string safeFileName(const std::string &name);
 SE_EXPORT std::string pickBaseName(const RemoteProject &project, const std::string &extension);
-SE_EXPORT bool downloadToFile(const std::string &url, const std::string &path, const std::atomic<bool> *cancel, std::atomic<long> *done, std::atomic<long> *total, std::string &error, bool &cancelled);
+SE_EXPORT bool downloadToFile(const std::string &url, const std::string &path, const std::atomic<bool> *cancel, std::atomic<long> *done, std::atomic<long> *total, std::string &error, bool &cancelled, const std::string &requiredType = "");
 } // namespace ProjectSources

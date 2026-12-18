@@ -993,6 +993,15 @@ Unzip::ExtractStatus Unzip::extractProjectStep(const std::string &zipPath, const
 }
 #endif
 
+bool Unzip::unpacksByDefault() {
+    // TODO: maybe add more platforms?
+#if defined(__PC__) || defined(__SWITCH__) || defined(__WIIU__) || defined(__PS4__) || defined(__PLAYDATE__)
+    return true;
+#else
+    return false;
+#endif
+}
+
 std::string Unzip::unpackedFolderFor(const std::string &projectPath) {
     std::string name = projectPath.size() >= 4 ? projectPath.substr(0, projectPath.size() - 4) : projectPath;
     while (!name.empty() && (name.back() == ' ' || name.back() == '.'))
@@ -1040,6 +1049,7 @@ sejson::Mut Unzip::getSetting(const std::string &settingName) {
 
 sejson::Mut Unzip::getProjectFileSetting(const std::string &settingName) {
     std::string folderPath = filePath + ".json";
+    if (filePath.size() > 4 && filePath.compare(filePath.size() - 4, 4, ".sb2") == 0) folderPath = filePath.substr(0, filePath.size() - 4) + ".sb3.json";
     std::string content;
 
     if (UnpackedInSD) {

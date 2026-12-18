@@ -208,29 +208,20 @@ void DownloadMenu::build(UI::Builder &b) {
 
                   b.element({.w = UI::Size::grow(),
                              .h = UI::Size::fit(),
-                             .childDirection = UI::ChildDir::LeftRight,
+                             .childDirection = UI::ChildDir::Grid,
                              .childGap = 10,
                              .hAlign = UI::Align::Center,
                              .vAlign = UI::Align::Center},
                             [&] {
-                                if (ProjectSources::all().size() > 1) {
-                                    for (ProjectSource *other : ProjectSources::all()) {
-                                        const std::string otherId = other->id();
-                                        b.element({.flags = UI::Flag::Focusable,
-                                                   .w = UI::Size::fit(),
-                                                   .h = UI::Size::fit(),
-                                                   .padding = UI::Padding::axis(18, 14),
-                                                   .hAlign = UI::Align::Center,
-                                                   .vAlign = UI::Align::Center,
-                                                   .style = otherId == request.source ? UI::StyleId::TogglePressed : UI::StyleId::Button,
-                                                   .onClick = [this, otherId] {
-                                                       selectSource(otherId);
-                                                       queue();
-                                                   }},
-                                                  [&] {
-                                                      b.text({.text = other->name(), .color = UI::Theme::palette.text, .hAlign = UI::Align::Center});
-                                                  });
-                                    }
+                                if (source && ProjectSources::all().size() > 1) {
+                                    actionButton(TranslationManager::getTranslation("ui.download.source") + ": " + source->name(), [this] {
+                                        const auto &sources = ProjectSources::all();
+                                        size_t index = 0;
+                                        for (size_t i = 0; i < sources.size(); i++)
+                                            if (sources[i]->id() == request.source) index = i;
+                                        selectSource(sources[(index + 1) % sources.size()]->id());
+                                        queue();
+                                    });
                                 }
                                 if (source && source->sorts().size() > 1) {
                                     actionButton(TranslationManager::getTranslation("ui.sort.label") + ": " + sortLabel(*source), [this, source] {

@@ -39,6 +39,8 @@
   "ui.sort.trending": "Trending",
   "ui.sort.newest": "Newest",
   "ui.sort.mostLiked": "Most liked",
+  "ui.sort.popular": "Popular",
+  "ui.download.source": "Source",
   "ui.download.download": "Download",
   "ui.download.downloadPlay": "Download & play",
   "ui.download.retry": "Retry",

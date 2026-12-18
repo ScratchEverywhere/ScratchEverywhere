@@ -40,6 +40,7 @@ void DownloadSheetMenu::start(bool play) {
     thread.join();
     playAfter = play;
     progress.done = 0;
+    progress.countsItems = false;
     progress.total = 0;
     progress.cancel = false;
     mutex.lock();
@@ -170,7 +171,7 @@ void DownloadSheetMenu::build(UI::Builder &b) {
                                         if (offset > 0) b.element({.w = UI::Size::fixed(offset), .h = UI::Size::fixed(16)});
                                         b.element({.w = UI::Size::fixed(fill), .h = UI::Size::fixed(16), .style = UI::StyleId::TogglePressed});
                                     });
-                                    b.text({.text = FileSystem::formatFilesize(done) + (total > 0 ? " / " + FileSystem::formatFilesize(total) : ""), .fontId = 1, .scale = 0.85, .color = UI::Theme::palette.text, .hAlign = UI::Align::Center});
+                                    b.text({.text = progress.countsItems ? std::to_string(done) + " / " + std::to_string(total) : FileSystem::formatFilesize(done) + (total > 0 ? " / " + FileSystem::formatFilesize(total) : ""), .fontId = 1, .scale = 0.85, .color = UI::Theme::palette.text, .hAlign = UI::Align::Center});
                                     button(t("ui.action.cancel"), [this] { progress.cancel = true; });
                                     return;
                                 }

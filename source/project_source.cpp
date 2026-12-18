@@ -1,6 +1,7 @@
 #ifdef ENABLE_DOWNLOAD
 #include "project_source.hpp"
 #include "install_index.hpp"
+#include "scratch_source.hpp"
 #include "scratchbox_source.hpp"
 #include <algorithm>
 #include <cstdio>
@@ -13,7 +14,8 @@
 const std::vector<ProjectSource *> &ProjectSources::all() {
     static const std::vector<ProjectSource *> sources = [] {
         static ScratchBoxSource scratchBox;
-        return std::vector<ProjectSource *>{&scratchBox};
+        static ScratchSource scratch;
+        return std::vector<ProjectSource *>{&scratchBox, &scratch};
     }();
     return sources;
 }
@@ -71,7 +73,7 @@ std::string ProjectSources::pickBaseName(const RemoteProject &project, const std
     return base;
 }
 
-bool ProjectSources::downloadToFile(const std::string &url, const std::string &path, const std::atomic<bool> *cancel, std::atomic<long> *done, std::atomic<long> *total, std::string &error, bool &cancelled) {
+bool ProjectSources::downloadToFile(const std::string &url, const std::string &path, const std::atomic<bool> *cancel, std::atomic<long> *done, std::atomic<long> *total, std::string &error, bool &cancelled, const std::string &requiredType) {
     const std::string part = path + ".part";
     FILE *file = std::fopen(part.c_str(), "wb");
     if (!file) {
@@ -82,6 +84,7 @@ bool ProjectSources::downloadToFile(const std::string &url, const std::string &p
     HttpResponse response;
     bool totalSet = false;
     bool writeFailed = false;
+    bool wrongType = false;
     cancelled = false;
     const bool ok = Http::get(url, [&](const uint8_t *data, size_t len) {
         if (cancel && cancel->load()) {
@@ -90,6 +93,11 @@ bool ProjectSources::downloadToFile(const std::string &url, const std::string &p
         }
         if (!totalSet) {
             totalSet = true;
+            const auto type = response.headers.find("content-type");
+            if (!requiredType.empty() && (type == response.headers.end() || type->second.compare(0, requiredType.size(), requiredType) != 0)) {
+                wrongType = true;
+                return false;
+            }
             const auto length = response.headers.find("content-length");
             if (total && length != response.headers.end()) total->store(std::atol(length->second.c_str()));
         }
@@ -103,7 +111,8 @@ bool ProjectSources::downloadToFile(const std::string &url, const std::string &p
     const bool closed = std::fclose(file) == 0;
     if (!ok || writeFailed || !closed) {
         std::remove(part.c_str());
-        error = writeFailed || !closed ? "Could not write " + part : response.error;
+        error = wrongType ? "Unexpected content type" : writeFailed || !closed ? "Could not write " + part
+                                                                               : response.error;
         return false;
     }
     FileSystem::renameFile(part, path);
