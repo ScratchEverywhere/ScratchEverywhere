@@ -438,7 +438,7 @@ void GlobalSettingsMenu::build(UI::Builder &b) {
                                 }
 #ifdef ENABLE_DECTALK
 #ifdef DECTALK_USE_KONTALK
-                                toggle(b, "UseDectalk", "ui.settings.sharpvox", false);
+                                toggle(b, "UseDectalk", "ui.settings.kontalk", false);
 #else
                                 toggle(b, "UseDectalk", "ui.settings.dectalk", false);
 #endif

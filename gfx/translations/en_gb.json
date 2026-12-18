@@ -95,7 +95,7 @@
   "ui.settings.language": "Language",
   "ui.settings.safeArea": "Set Screen Safe Area",
   "ui.settings.dectalk": "Use DECtalk For Text-to-Speech",
-  "ui.settings.sharpvox": "Use SharpVox For Text-to-Speech",
+  "ui.settings.kontalk": "Use KonTalk For Text-to-Speech",
   "ui.settings.memoryFreeHeap": "Show Free Heap in Memory Warning",
   "ui.settings.discord": "Discord Presence",
   "ui.settings.controllerDeadzone": "Controller Deadzone",
