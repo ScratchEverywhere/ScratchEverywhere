@@ -1,9 +1,14 @@
 #pragma once
-#include <atomic>
+#include <functional>
 #include <optional>
 #include <se_export.hpp>
 #include <string>
+#include <thread.hpp>
 #include <vector>
+
+namespace Http {
+class Session;
+}
 
 struct SE_EXPORT SortOption {
     std::string id;
@@ -36,11 +41,49 @@ struct SE_EXPORT RemoteListResult {
     bool hasMore = false;
 };
 
-struct SE_EXPORT InstallProgress {
-    std::atomic<long> done{0};
-    std::atomic<long> total{0};
-    std::atomic<bool> countsItems{false};
-    std::atomic<bool> cancel{false};
+class SE_EXPORT InstallProgress {
+  public:
+    InstallProgress() { mutex.init(); }
+    InstallProgress(const InstallProgress &) = delete;
+    InstallProgress &operator=(const InstallProgress &) = delete;
+
+    long done() const { return read(doneCount); }
+    long total() const { return read(totalCount); }
+    bool countsItems() const { return read(itemsUnit); }
+    bool cancelled() const { return read(cancelRequested); }
+
+    void setDone(long value) { write(doneCount, value); }
+    void addDone(long value) { write(doneCount, doneCount + value); }
+    void setTotal(long value) { write(totalCount, value); }
+    void setCountsItems(bool value) { write(itemsUnit, value); }
+    void requestCancel() { write(cancelRequested, true); }
+    void reset() {
+        mutex.lock();
+        doneCount = totalCount = 0;
+        itemsUnit = cancelRequested = false;
+        mutex.unlock();
+    }
+
+  private:
+    template <typename T>
+    T read(const T &field) const {
+        mutex.lock();
+        const T copy = field;
+        mutex.unlock();
+        return copy;
+    }
+    template <typename T>
+    void write(T &field, T value) {
+        mutex.lock();
+        field = value;
+        mutex.unlock();
+    }
+
+    mutable SE_Mutex mutex;
+    long doneCount = 0;
+    long totalCount = 0;
+    bool itemsUnit = false;
+    bool cancelRequested = false;
 };
 
 struct SE_EXPORT InstallResult {
@@ -48,6 +91,11 @@ struct SE_EXPORT InstallResult {
     bool cancelled = false;
     std::string error;
     std::string projectPath;
+};
+
+struct SE_EXPORT NetContext {
+    Http::Session &session;
+    std::function<bool()> cancelled;
 };
 
 class SE_EXPORT ProjectSource {
@@ -58,9 +106,9 @@ class SE_EXPORT ProjectSource {
     virtual std::string name() const = 0;
     virtual std::vector<SortOption> sorts() const = 0;
 
-    virtual RemoteListResult list(const RemoteListRequest &request) = 0;
-    virtual std::optional<RemoteProject> lookup(const std::string &projectId) = 0;
-    virtual bool fetchThumbnail(const RemoteProject &project, int width, const std::atomic<bool> &cancel) = 0;
+    virtual RemoteListResult list(const RemoteListRequest &request, NetContext &net) = 0;
+    virtual std::optional<RemoteProject> lookup(const std::string &projectId, NetContext &net) = 0;
+    virtual bool fetchThumbnail(const RemoteProject &project, int width, NetContext &net) = 0;
     virtual InstallResult install(const RemoteProject &project, InstallProgress &progress) = 0;
 };
 
@@ -72,5 +120,5 @@ SE_EXPORT int cardThumbWidth();
 SE_EXPORT std::string thumbnailPath(const RemoteProject &project, int width);
 SE_EXPORT std::string safeFileName(const std::string &name);
 SE_EXPORT std::string pickBaseName(const RemoteProject &project, const std::string &extension);
-SE_EXPORT bool downloadToFile(const std::string &url, const std::string &path, const std::atomic<bool> *cancel, std::atomic<long> *done, std::atomic<long> *total, std::string &error, bool &cancelled, const std::string &requiredType = "");
+SE_EXPORT bool downloadToFile(NetContext &net, const std::string &url, const std::string &path, InstallProgress *progress, std::string &error, bool &cancelled, const std::string &requiredType = "");
 } // namespace ProjectSources

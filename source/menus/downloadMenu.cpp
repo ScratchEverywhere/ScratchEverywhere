@@ -7,6 +7,7 @@
 #include <filesystem.hpp>
 #include <log.hpp>
 #include <memory>
+#include <net/http.hpp>
 #include <translation.hpp>
 
 namespace {
@@ -24,17 +25,32 @@ DownloadMenu::DownloadMenu() {
 }
 
 DownloadMenu::~DownloadMenu() {
-    cancelFlag = true;
+    setCancelled(true);
     thread.join();
     evictThumbs();
 }
 
 void DownloadMenu::workerMain(void *self) { static_cast<DownloadMenu *>(self)->run(); }
 
+bool DownloadMenu::isCancelled() {
+    mutex.lock();
+    const bool cancelled = cancelFlag;
+    mutex.unlock();
+    return cancelled;
+}
+
+void DownloadMenu::setCancelled(bool value) {
+    mutex.lock();
+    cancelFlag = value;
+    mutex.unlock();
+}
+
 void DownloadMenu::run() {
     ProjectSource *source = ProjectSources::find(workerRequest.source);
+    Http::Session session;
+    NetContext net{session, [this] { return isCancelled(); }};
     RemoteListResult list;
-    if (source) list = source->list(workerRequest);
+    if (source) list = source->list(workerRequest, net);
     else list.error = "No download source available";
     mutex.lock();
     if (outJob == workerJob) {
@@ -47,8 +63,8 @@ void DownloadMenu::run() {
     if (list.ok && source) {
         const int width = ProjectSources::cardThumbWidth();
         for (const RemoteProject &project : list.items) {
-            if (cancelFlag) break;
-            if (!source->fetchThumbnail(project, width, cancelFlag)) continue;
+            if (isCancelled()) break;
+            if (!source->fetchThumbnail(project, width, net)) continue;
             mutex.lock();
             if (outJob == workerJob) {
                 outThumbs.insert(project.id);
@@ -75,7 +91,7 @@ void DownloadMenu::startJob() {
     outThumbs.clear();
     workerDone = false;
     mutex.unlock();
-    cancelFlag = false;
+    setCancelled(false);
     hasQueued = false;
     state = State::Loading;
     if (!thread.create(workerMain, this, 128 * 1024, 1, -1, "downloadList")) workerMain(this);
@@ -83,7 +99,7 @@ void DownloadMenu::startJob() {
 
 void DownloadMenu::queue() {
     hasQueued = true;
-    cancelFlag = true;
+    setCancelled(true);
     MenuManager::builder.dirty = true;
 }
 

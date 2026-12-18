@@ -7,8 +7,8 @@ class ScratchSource : public ProjectSource {
     std::string name() const override { return "Scratch"; }
     std::vector<SortOption> sorts() const override;
 
-    RemoteListResult list(const RemoteListRequest &request) override;
-    std::optional<RemoteProject> lookup(const std::string &projectId) override;
-    bool fetchThumbnail(const RemoteProject &project, int width, const std::atomic<bool> &cancel) override;
+    RemoteListResult list(const RemoteListRequest &request, NetContext &net) override;
+    std::optional<RemoteProject> lookup(const std::string &projectId, NetContext &net) override;
+    bool fetchThumbnail(const RemoteProject &project, int width, NetContext &net) override;
     InstallResult install(const RemoteProject &project, InstallProgress &progress) override;
 };

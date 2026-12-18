@@ -19,7 +19,7 @@ DownloadSheetMenu::DownloadSheetMenu(const RemoteProject &project) : project(pro
 }
 
 DownloadSheetMenu::~DownloadSheetMenu() {
-    progress.cancel = true;
+    progress.requestCancel();
     thread.join();
     MenuManager::canChangeTabs = true;
 }
@@ -39,10 +39,7 @@ void DownloadSheetMenu::workerMain(void *self) {
 void DownloadSheetMenu::start(bool play) {
     thread.join();
     playAfter = play;
-    progress.done = 0;
-    progress.countsItems = false;
-    progress.total = 0;
-    progress.cancel = false;
+    progress.reset();
     mutex.lock();
     workerDone = false;
     mutex.unlock();
@@ -83,7 +80,7 @@ void DownloadSheetMenu::callback(UI::Builder &b) {
         if (done) finish();
     }
     if (MenuManager::backPressed()) {
-        if (phase == Phase::Downloading) progress.cancel = true;
+        if (phase == Phase::Downloading) progress.requestCancel();
         else MenuManager::changeMenu(parent());
     }
 }
@@ -153,8 +150,8 @@ void DownloadSheetMenu::build(UI::Builder &b) {
                                 }
 
                                 if (phase == Phase::Downloading) {
-                                    const long done = progress.done.load();
-                                    const long total = progress.total.load();
+                                    const long done = progress.done();
+                                    const long total = progress.total();
                                     constexpr int barWidth = 300;
                                     const float fraction = total > 0 ? std::min(1.0f, static_cast<float>(done) / static_cast<float>(total)) : 0.0f;
                                     constexpr int minFill = 12;
@@ -171,8 +168,8 @@ void DownloadSheetMenu::build(UI::Builder &b) {
                                         if (offset > 0) b.element({.w = UI::Size::fixed(offset), .h = UI::Size::fixed(16)});
                                         b.element({.w = UI::Size::fixed(fill), .h = UI::Size::fixed(16), .style = UI::StyleId::TogglePressed});
                                     });
-                                    b.text({.text = progress.countsItems ? std::to_string(done) + " / " + std::to_string(total) : FileSystem::formatFilesize(done) + (total > 0 ? " / " + FileSystem::formatFilesize(total) : ""), .fontId = 1, .scale = 0.85, .color = UI::Theme::palette.text, .hAlign = UI::Align::Center});
-                                    button(t("ui.action.cancel"), [this] { progress.cancel = true; });
+                                    b.text({.text = progress.countsItems() ? std::to_string(done) + " / " + std::to_string(total) : FileSystem::formatFilesize(done) + (total > 0 ? " / " + FileSystem::formatFilesize(total) : ""), .fontId = 1, .scale = 0.85, .color = UI::Theme::palette.text, .hAlign = UI::Align::Center});
+                                    button(t("ui.action.cancel"), [this] { progress.requestCancel(); });
                                     return;
                                 }
 

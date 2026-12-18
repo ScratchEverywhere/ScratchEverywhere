@@ -73,7 +73,7 @@ std::string ProjectSources::pickBaseName(const RemoteProject &project, const std
     return base;
 }
 
-bool ProjectSources::downloadToFile(const std::string &url, const std::string &path, const std::atomic<bool> *cancel, std::atomic<long> *done, std::atomic<long> *total, std::string &error, bool &cancelled, const std::string &requiredType) {
+bool ProjectSources::downloadToFile(NetContext &net, const std::string &url, const std::string &path, InstallProgress *progress, std::string &error, bool &cancelled, const std::string &requiredType) {
     const std::string part = path + ".part";
     FILE *file = std::fopen(part.c_str(), "wb");
     if (!file) {
@@ -82,12 +82,14 @@ bool ProjectSources::downloadToFile(const std::string &url, const std::string &p
     }
 
     HttpResponse response;
+    HttpOptions options;
+    options.cancelled = net.cancelled;
     bool totalSet = false;
     bool writeFailed = false;
     bool wrongType = false;
     cancelled = false;
-    const bool ok = Http::get(url, [&](const uint8_t *data, size_t len) {
-        if (cancel && cancel->load()) {
+    const bool ok = net.session.get(url, [&](const uint8_t *data, size_t len) {
+        if (net.cancelled && net.cancelled()) {
             cancelled = true;
             return false;
         }
@@ -99,18 +101,19 @@ bool ProjectSources::downloadToFile(const std::string &url, const std::string &p
                 return false;
             }
             const auto length = response.headers.find("content-length");
-            if (total && length != response.headers.end()) total->store(std::atol(length->second.c_str()));
+            if (progress && length != response.headers.end()) progress->setTotal(std::atol(length->second.c_str()));
         }
         if (std::fwrite(data, 1, len, file) != len) {
             writeFailed = true;
             return false;
         }
-        if (done) done->fetch_add(static_cast<long>(len));
-        return true; }, response, HttpOptions{});
+        if (progress) progress->addDone(static_cast<long>(len));
+        return true; }, response, options);
 
     const bool closed = std::fclose(file) == 0;
     if (!ok || writeFailed || !closed) {
         std::remove(part.c_str());
+        cancelled = cancelled || (net.cancelled && net.cancelled());
         error = wrongType ? "Unexpected content type" : writeFailed || !closed ? "Could not write " + part
                                                                                : response.error;
         return false;

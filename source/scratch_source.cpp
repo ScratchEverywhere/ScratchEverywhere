@@ -8,6 +8,7 @@
 #include <log.hpp>
 #include <net/http.hpp>
 #include <os.hpp>
+#include <parallel_fetcher.hpp>
 #include <se_json.hpp>
 #include <settings.hpp>
 #include <unordered_map>
@@ -133,7 +134,7 @@ std::vector<SortOption> ScratchSource::sorts() const {
     return {{"popular", "ui.sort.popular"}, {"trending", "ui.sort.trending"}, {"recent", "ui.sort.newest"}};
 }
 
-RemoteListResult ScratchSource::list(const RemoteListRequest &request) {
+RemoteListResult ScratchSource::list(const RemoteListRequest &request, NetContext &net) {
     RemoteListResult result;
 
     std::string url = apiUrl;
@@ -143,7 +144,9 @@ RemoteListResult ScratchSource::list(const RemoteListRequest &request) {
 
     std::string body;
     HttpResponse response;
-    if (!Http::get(url, body, response, HttpOptions{})) {
+    HttpOptions options;
+    options.cancelled = net.cancelled;
+    if (!net.session.get(url, body, response, options)) {
         result.error = response.error;
         return result;
     }
@@ -164,10 +167,12 @@ RemoteListResult ScratchSource::list(const RemoteListRequest &request) {
     return result;
 }
 
-std::optional<RemoteProject> ScratchSource::lookup(const std::string &projectId) {
+std::optional<RemoteProject> ScratchSource::lookup(const std::string &projectId, NetContext &net) {
     std::string body;
     HttpResponse response;
-    if (!Http::get(apiUrl + "/projects/" + urlEncode(projectId), body, response, HttpOptions{})) return std::nullopt;
+    HttpOptions options;
+    options.cancelled = net.cancelled;
+    if (!net.session.get(apiUrl + "/projects/" + urlEncode(projectId), body, response, options)) return std::nullopt;
     const sejson::Doc doc = sejson::Doc::parse(body);
     if (!doc.root().is_object()) return std::nullopt;
     RemoteProject project = parseProject(doc.root());
@@ -175,7 +180,7 @@ std::optional<RemoteProject> ScratchSource::lookup(const std::string &projectId)
     return project;
 }
 
-bool ScratchSource::fetchThumbnail(const RemoteProject &project, int width, const std::atomic<bool> &cancel) {
+bool ScratchSource::fetchThumbnail(const RemoteProject &project, int width, NetContext &net) {
     const std::string path = ProjectSources::thumbnailPath(project, width);
     if (FileSystem::fileExists(path)) return true;
     const auto made = FileSystem::createDirectory(FileSystem::parentPath(path) + "/");
@@ -183,16 +188,21 @@ bool ScratchSource::fetchThumbnail(const RemoteProject &project, int width, cons
     std::string error;
     bool cancelled = false;
     const std::string size = width >= 300 ? "480x360" : "144x108";
-    return ProjectSources::downloadToFile(thumbnailsUrl + project.id + "_" + size + ".png", path, &cancel, nullptr, nullptr, error, cancelled, "image/png");
+    return ProjectSources::downloadToFile(net, thumbnailsUrl + project.id + "_" + size + ".png", path, nullptr, error, cancelled, "image/png");
 }
 
 InstallResult ScratchSource::install(const RemoteProject &project, InstallProgress &progress) {
     InstallResult result;
-    progress.countsItems = true;
+    progress.setCountsItems(true);
 
     std::string body;
     HttpResponse response;
-    if (!Http::get(apiUrl + "/projects/" + urlEncode(project.id), body, response, HttpOptions{})) {
+    Http::Session session;
+    NetContext net{session, [&progress] { return progress.cancelled(); }};
+    HttpOptions options;
+    options.cancelled = net.cancelled;
+
+    if (!session.get(apiUrl + "/projects/" + urlEncode(project.id), body, response, options)) {
         result.error = response.error;
         return result;
     }
@@ -204,7 +214,7 @@ InstallResult ScratchSource::install(const RemoteProject &project, InstallProgre
     }
 
     body.clear();
-    if (!Http::get(projectsUrl + "/" + urlEncode(project.id) + "?token=" + urlEncode(token), body, response, HttpOptions{})) {
+    if (!session.get(projectsUrl + "/" + urlEncode(project.id) + "?token=" + urlEncode(token), body, response, options)) {
         result.error = response.error;
         return result;
     }
@@ -223,7 +233,7 @@ InstallResult ScratchSource::install(const RemoteProject &project, InstallProgre
         result.error = "Invalid asset name in project " + project.id;
         return result;
     }
-    progress.total = static_cast<long>(package.assets.size()) + 1;
+    progress.setTotal(static_cast<long>(package.assets.size()) + 1);
 
     const std::string root = OS::getScratchFolderLocation();
     const std::string base = ProjectSources::pickBaseName(project, package.extension);
@@ -267,33 +277,54 @@ InstallResult ScratchSource::install(const RemoteProject &project, InstallProgre
     };
 
     if (!openCopy("project.json") || (copy && std::fwrite(package.json.data(), 1, package.json.size(), copy) != package.json.size()) || !closeCopy() || !zip.addEntry("project.json", package.json.data(), package.json.size())) return fail("Could not write project.json");
-    progress.done = 1;
+    progress.setDone(1);
 
-    for (const Asset &asset : package.assets) {
-        if (progress.cancel) {
-            discard();
-            result.cancelled = true;
-            return result;
-        }
-        if (!zip.beginEntry(asset.entry) || !openCopy(asset.entry)) return fail("Could not write " + asset.entry);
+    const size_t threads = ParallelFetcher::defaultThreads();
+    if (threads > 1) {
+        std::vector<std::string> urls;
+        for (const Asset &asset : package.assets)
+            urls.push_back(assetsUrl + asset.remote + "/get/");
+        ParallelFetcher fetcher(std::move(urls), threads, [&progress] { return progress.cancelled(); });
 
-        bool writeFailed = false;
-        HttpResponse assetResponse;
-        const bool ok = Http::get(assetsUrl + asset.remote + "/get/", [&](const uint8_t *data, size_t len) {
-            if (progress.cancel) return false;
-            if (!zip.write(data, len) || (copy && std::fwrite(data, 1, len, copy) != len)) {
-                writeFailed = true;
-                return false;
+        for (size_t fetched = 0; fetched < package.assets.size(); fetched++) {
+            FetchResult item;
+            if (!fetcher.next(item) || progress.cancelled()) {
+                discard();
+                result.cancelled = true;
+                return result;
             }
-            return true; }, assetResponse, HttpOptions{});
-
-        if (progress.cancel) {
-            discard();
-            result.cancelled = true;
-            return result;
+            const Asset &asset = package.assets[item.index];
+            if (!item.ok) return fail("Could not download " + asset.remote + ": " + item.error);
+            if (!openCopy(asset.entry) || (copy && std::fwrite(item.data.data(), 1, item.data.size(), copy) != item.data.size()) || !closeCopy() || !zip.addEntry(asset.entry, item.data.data(), item.data.size())) return fail("Could not write " + asset.entry);
+            progress.addDone(1);
         }
-        if (!ok || writeFailed || !closeCopy() || !zip.endEntry()) return fail(writeFailed ? "Could not write " + asset.entry : "Could not download " + asset.remote + ": " + assetResponse.error);
-        progress.done++;
+    } else {
+        for (const Asset &asset : package.assets) {
+            if (progress.cancelled()) {
+                discard();
+                result.cancelled = true;
+                return result;
+            }
+            if (!zip.beginEntry(asset.entry) || !openCopy(asset.entry)) return fail("Could not write " + asset.entry);
+
+            bool writeFailed = false;
+            HttpResponse assetResponse;
+            const bool ok = session.get(assetsUrl + asset.remote + "/get/", [&](const uint8_t *data, size_t len) {
+                if (progress.cancelled()) return false;
+                if (!zip.write(data, len) || (copy && std::fwrite(data, 1, len, copy) != len)) {
+                    writeFailed = true;
+                    return false;
+                }
+                return true; }, assetResponse, options);
+
+            if (progress.cancelled()) {
+                discard();
+                result.cancelled = true;
+                return result;
+            }
+            if (!ok || writeFailed || !closeCopy() || !zip.endEntry()) return fail(writeFailed ? "Could not write " + asset.entry : "Could not download " + asset.remote + ": " + assetResponse.error);
+            progress.addDone(1);
+        }
     }
 
     if (!zip.finish()) return fail("Could not finish " + part);
@@ -304,7 +335,7 @@ InstallResult ScratchSource::install(const RemoteProject &project, InstallProgre
 #ifdef ENABLE_BITMAP
     std::string iconError;
     bool iconCancelled = false;
-    if (!ProjectSources::downloadToFile(thumbnailsUrl + project.id + "_144x108.png", root + base + ".png", &progress.cancel, nullptr, nullptr, iconError, iconCancelled, "image/png"))
+    if (!ProjectSources::downloadToFile(net, thumbnailsUrl + project.id + "_144x108.png", root + base + ".png", nullptr, iconError, iconCancelled, "image/png"))
         Log::logWarning("Could not download icon for " + project.name + ": " + iconError);
 #endif
 

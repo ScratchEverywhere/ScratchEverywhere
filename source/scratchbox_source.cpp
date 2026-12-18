@@ -46,7 +46,7 @@ std::vector<SortOption> ScratchBoxSource::sorts() const {
     return {{"trending", "ui.sort.trending"}, {"newest", "ui.sort.newest"}, {"likes", "ui.sort.mostLiked"}};
 }
 
-RemoteListResult ScratchBoxSource::list(const RemoteListRequest &request) {
+RemoteListResult ScratchBoxSource::list(const RemoteListRequest &request, NetContext &net) {
     RemoteListResult result;
 
     std::string url = baseUrl();
@@ -60,7 +60,9 @@ RemoteListResult ScratchBoxSource::list(const RemoteListRequest &request) {
 
     std::string body;
     HttpResponse response;
-    if (!Http::get(url, body, response, HttpOptions{})) {
+    HttpOptions options;
+    options.cancelled = net.cancelled;
+    if (!net.session.get(url, body, response, options)) {
         result.error = response.error;
         return result;
     }
@@ -81,10 +83,12 @@ RemoteListResult ScratchBoxSource::list(const RemoteListRequest &request) {
     return result;
 }
 
-std::optional<RemoteProject> ScratchBoxSource::lookup(const std::string &projectId) {
+std::optional<RemoteProject> ScratchBoxSource::lookup(const std::string &projectId, NetContext &net) {
     std::string body;
     HttpResponse response;
-    if (!Http::get(baseUrl() + "/api/project/" + urlEncode(projectId), body, response, HttpOptions{})) return std::nullopt;
+    HttpOptions options;
+    options.cancelled = net.cancelled;
+    if (!net.session.get(baseUrl() + "/api/project/" + urlEncode(projectId), body, response, options)) return std::nullopt;
     const sejson::Doc doc = sejson::Doc::parse(body);
     if (!doc.root().is_object()) return std::nullopt;
     RemoteProject project = parseProject(doc.root());
@@ -92,14 +96,14 @@ std::optional<RemoteProject> ScratchBoxSource::lookup(const std::string &project
     return project;
 }
 
-bool ScratchBoxSource::fetchThumbnail(const RemoteProject &project, int width, const std::atomic<bool> &cancel) {
+bool ScratchBoxSource::fetchThumbnail(const RemoteProject &project, int width, NetContext &net) {
     const std::string path = ProjectSources::thumbnailPath(project, width);
     if (FileSystem::fileExists(path)) return true;
     const auto made = FileSystem::createDirectory(FileSystem::parentPath(path) + "/");
     (void)made;
     std::string error;
     bool cancelled = false;
-    return ProjectSources::downloadToFile(baseUrl() + "/api/project/" + project.id + "/assets/4x3?w=" + std::to_string(width), path, &cancel, nullptr, nullptr, error, cancelled);
+    return ProjectSources::downloadToFile(net, baseUrl() + "/api/project/" + project.id + "/assets/4x3?w=" + std::to_string(width), path, nullptr, error, cancelled);
 }
 
 InstallResult ScratchBoxSource::install(const RemoteProject &project, InstallProgress &progress) {
@@ -109,8 +113,11 @@ InstallResult ScratchBoxSource::install(const RemoteProject &project, InstallPro
     const std::string base = ProjectSources::pickBaseName(project, extension);
     const std::string relative = base + "." + extension;
 
+    Http::Session session;
+    NetContext net{session, [&progress] { return progress.cancelled(); }};
+
     std::string error;
-    if (!ProjectSources::downloadToFile(baseUrl() + "/api/project/" + project.id + "/download", root + relative, &progress.cancel, &progress.done, &progress.total, error, result.cancelled)) {
+    if (!ProjectSources::downloadToFile(net, baseUrl() + "/api/project/" + project.id + "/download", root + relative, &progress, error, result.cancelled)) {
         result.error = error;
         return result;
     }
@@ -118,7 +125,7 @@ InstallResult ScratchBoxSource::install(const RemoteProject &project, InstallPro
 #ifdef ENABLE_BITMAP
     std::string iconError;
     bool iconCancelled = false;
-    if (!ProjectSources::downloadToFile(baseUrl() + "/api/project/" + project.id + "/assets/1x1?w=128", root + base + ".png", &progress.cancel, nullptr, nullptr, iconError, iconCancelled))
+    if (!ProjectSources::downloadToFile(net, baseUrl() + "/api/project/" + project.id + "/assets/1x1?w=128", root + base + ".png", nullptr, iconError, iconCancelled))
         Log::logWarning("Could not download icon for " + project.name + ": " + iconError);
 #endif
 

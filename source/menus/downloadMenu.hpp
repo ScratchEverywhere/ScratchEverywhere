@@ -1,6 +1,5 @@
 #pragma once
 #include "menuManager.hpp"
-#include <atomic>
 #include <install_index.hpp>
 #include <project_source.hpp>
 #include <set>
@@ -39,7 +38,7 @@ class SE_EXPORT DownloadMenu : public Menu {
 
     SE_Thread thread;
     SE_Mutex mutex;
-    std::atomic<bool> cancelFlag{false};
+    bool cancelFlag = false;
     uint32_t jobSerial = 0;
     uint32_t workerJob = 0;
     RemoteListRequest workerRequest;
@@ -52,6 +51,8 @@ class SE_EXPORT DownloadMenu : public Menu {
 
     static void workerMain(void *self);
     void run();
+    bool isCancelled();
+    void setCancelled(bool value);
     void startJob();
     void queue();
     void evictThumbs();

@@ -1,5 +1,7 @@
 #include "menuManager.hpp"
+#ifdef ENABLE_DOWNLOAD
 #include "downloadMenu.hpp"
+#endif
 #include "ingameMenu.hpp"
 #include "input.hpp"
 #include "inputHandler.hpp"
