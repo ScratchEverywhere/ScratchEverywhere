@@ -214,5 +214,7 @@
   "ui.settings.controllerDeadzone": "",
   "ui.memory.pool.secondary": "",
   "ui.memory.usage": "",
-  "ui.popup.lowMemory": ""
+  "ui.popup.lowMemory": "",
+  "ui.popup.jsRemote": "このプロジェクトは{count}のJavaScript拡張機能を{hosts}から読み込もうとしています。あなたがそれらを信用する場合のみ、許可してください。",
+  "ui.popup.jsNetwork": "JavaScript拡張機能(「{name}」で始まる名前)がネットワークを使おうとしています。インターネット越しでデータのやりとりができるようになります。"
 }
