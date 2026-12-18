@@ -33,6 +33,7 @@
 #endif
 #if defined(__linux__) || defined(__FreeBSD__) || defined(__NetBSD__) || defined(__OpenBSD__) || defined(__DragonFly__) || (defined(__sun) && defined(__SVR4))
 #include <sstream>
+#include <fstream>
 #endif
 
 namespace OS {
@@ -299,7 +300,27 @@ float OS::getDeviceBatteryLevel() {
 
     return battery_percent;
 #elif defined(__linux__) || defined(__FreeBSD__) || defined(__NetBSD__) || defined(__OpenBSD__) || defined(__DragonFly__) || (defined(__sun) && defined(__SVR4))
-    return -1.0f; // Someone smarter than me needs to take the wheels.
+    std::filesystem::path main_path = "/sys/class/power_supply/BAT0";
+    if (!std::filesystem::exists(main_path)) {
+        return -1.0f;
+    }
+
+    std::ifstream capacity_file(main_path.string() + "/capacity", std::ifstream::in);
+    if (!capacity_file.good()) {
+        return -1.0f;
+    }
+
+    // Worst Idea I've Ever HAD!!! HAHAHAHAHHAHAH
+    std::string value;
+    char c;
+    while (capacity_file.get(c)) {
+         value += c;
+    }
+
+    float battery_percent = std::stof(value) / 100.0f;
+    Log::log("Battery Percent: " + std::to_string(battery_percent));
+
+    return battery_percent;
 #endif
 }
 
