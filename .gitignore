@@ -148,3 +148,6 @@ perf.data*
 
 # Exported console distributions are build outputs.
 dist-*/
+
+__pycache__/
+*.py[cod]
