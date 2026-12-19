@@ -2,8 +2,8 @@
 #ifndef _XBOX_SYS_TYPES_H
 #define _XBOX_SYS_TYPES_H
 
-#include <stdint.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #ifndef _OFF_T_DEFINED
 #define _OFF_T_DEFINED

@@ -1,10 +1,10 @@
 #pragma once
 #include "menuManager.hpp"
 #include "settingsMenu.hpp"
-#include <replay.hpp>
-#include <timer.hpp>
 #include <cstdint>
+#include <replay.hpp>
 #include <string>
+#include <timer.hpp>
 
 class SE_EXPORT PauseMenu : public SettingsMenu {
   private:

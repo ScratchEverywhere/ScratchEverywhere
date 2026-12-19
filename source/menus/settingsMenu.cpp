@@ -7,8 +7,8 @@
 #include "projectSettings.hpp"
 #include "renderer.hpp"
 #include "theme.hpp"
-#include <audiostack.hpp>
 #include <algorithm>
+#include <audiostack.hpp>
 #include <filesystem.hpp>
 #include <log.hpp>
 #include <settings.hpp>
@@ -210,12 +210,12 @@ static void removeHeadless(std::vector<std::string> &list) {
     list.erase(std::remove(list.begin(), list.end(), "Headless"), list.end());
 }
 
-static long disposableCacheSize(bool *cancel=nullptr) {
-    const std::string cache=OS::getScratchFolderLocation()+"cache/";
-    const long total=FileSystem::getDirectorySize(cache,cancel);
-    if(cancel&&*cancel)return total;
-    const long saves=FileSystem::getDirectorySize(cache+"savestates/",cancel);
-    return std::max(0L,total-saves);
+static long disposableCacheSize(bool *cancel = nullptr) {
+    const std::string cache = OS::getScratchFolderLocation() + "cache/";
+    const long total = FileSystem::getDirectorySize(cache, cancel);
+    if (cancel && *cancel) return total;
+    const long saves = FileSystem::getDirectorySize(cache + "savestates/", cancel);
+    return std::max(0L, total - saves);
 }
 
 GlobalSettingsMenu::GlobalSettingsMenu() {
@@ -288,9 +288,7 @@ void GlobalSettingsMenu::changeProjectPath() {
 
 #else
 
-    Input::requestText(projectsPath, [this, projectsPath](const std::string &answer) {
-        applyProjectPath(answer.empty() ? projectsPath : answer);
-    }, projectsPath);
+    Input::requestText(projectsPath, [this, projectsPath](const std::string &answer) { applyProjectPath(answer.empty() ? projectsPath : answer); }, projectsPath);
 
 #endif
 }
@@ -396,16 +394,18 @@ void GlobalSettingsMenu::build(UI::Builder &b) {
 
                                               button(b, "ui.settings.cache", [&] {
                                                   stopCacheScan();
-                                                  const std::string cachePath=OS::getScratchFolderLocation()+"cache/";
-                                                  const auto entries=FileSystem::listDirectory(cachePath);
-                                                  bool failed=!entries.has_value();
-                                                  if(entries.has_value())for(const std::string&entry:entries.value()){
-                                                      if(entry=="savestates")continue;
-                                                      const std::string path=cachePath+entry;
-                                                      if(FileSystem::isDirectory(path)){if(!FileSystem::removeDirectory(path).has_value())failed=true;}
-                                                      else FileSystem::removeFile(path);
-                                                  }
-                                                  if (!FileSystem::createDirectory(cachePath).has_value()||failed) {
+                                                  const std::string cachePath = OS::getScratchFolderLocation() + "cache/";
+                                                  const auto entries = FileSystem::listDirectory(cachePath);
+                                                  bool failed = !entries.has_value();
+                                                  if (entries.has_value())
+                                                      for (const std::string &entry : entries.value()) {
+                                                          if (entry == "savestates") continue;
+                                                          const std::string path = cachePath + entry;
+                                                          if (FileSystem::isDirectory(path)) {
+                                                              if (!FileSystem::removeDirectory(path).has_value()) failed = true;
+                                                          } else FileSystem::removeFile(path);
+                                                      }
+                                                  if (!FileSystem::createDirectory(cachePath).has_value() || failed) {
                                                       Log::logCritical("Failed to clear cache.", false);
                                                       startCacheScan();
                                                   } else {
@@ -414,7 +414,7 @@ void GlobalSettingsMenu::build(UI::Builder &b) {
                                               });
                                           });
 
-                                button(b,"ui.settings.saveStateManager",[]{MenuManager::changeMenu(MenuId::SaveStateManagerMenu);},true);
+                                button(b, "ui.settings.saveStateManager", [] { MenuManager::changeMenu(MenuId::SaveStateManagerMenu); }, true);
 
                                 section(b, "ui.menu.project");
 
@@ -449,8 +449,7 @@ void GlobalSettingsMenu::build(UI::Builder &b) {
                                                 }
                                                 if (hasNonSpace) result = newUsername;
                                             }
-                                            json["Username"] = result;
-                                        }, username);
+                                            json["Username"] = result; }, username);
                                     });
                                 }
 #ifdef ENABLE_DECTALK

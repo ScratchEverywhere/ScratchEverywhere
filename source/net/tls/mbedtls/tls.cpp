@@ -1,8 +1,8 @@
+#include <cstdio>
 #include <mbedtls/ctr_drbg.h>
 #include <mbedtls/entropy.h>
 #include <mbedtls/ssl.h>
 #include <mbedtls/version.h>
-#include <cstdio>
 #include <net/tls.hpp>
 #include <timer.hpp>
 #if defined(__XBOX360__)

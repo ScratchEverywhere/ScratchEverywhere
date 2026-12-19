@@ -40,4 +40,4 @@ inline void composite(uint8_t *base, int width, int height, const uint8_t *text,
         }
     }
 }
-}
+} // namespace Sb2BitmapLayers

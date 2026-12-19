@@ -12,9 +12,9 @@
 #include <limits>
 #include <math.h>
 #include <memory>
-#include <se_json.hpp>
 #include <os.hpp>
 #include <random>
+#include <se_json.hpp>
 #include <stdexcept>
 #include <string>
 #include <string_view>

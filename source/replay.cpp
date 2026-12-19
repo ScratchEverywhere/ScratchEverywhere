@@ -11,10 +11,10 @@
 #include <filesystem.hpp>
 #include <fstream>
 #include <input.hpp>
-#include <overlay.hpp>
 #include <log.hpp>
 #include <map>
 #include <os.hpp>
+#include <overlay.hpp>
 #include <renderer.hpp>
 #include <se_json.hpp>
 #include <set>

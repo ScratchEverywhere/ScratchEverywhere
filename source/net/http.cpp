@@ -27,9 +27,9 @@ bool parseSize(const std::string &text, unsigned base, size_t &size) {
     if (text.empty()) return false;
     size = 0;
     for (unsigned char c : text) {
-        unsigned digit = c >= '0' && c <= '9' ? c - '0' :
-                         c >= 'a' && c <= 'f' ? c - 'a' + 10 :
-                         c >= 'A' && c <= 'F' ? c - 'A' + 10 : base;
+        unsigned digit = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10
+                                                      : c >= 'A' && c <= 'F'   ? c - 'A' + 10
+                                                                               : base;
         if (digit >= base || size > (std::numeric_limits<size_t>::max() - digit) / base) return false;
         size = size * base + digit;
     }

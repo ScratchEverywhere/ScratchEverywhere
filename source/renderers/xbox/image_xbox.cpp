@@ -1,11 +1,11 @@
-#include <extension_assets.hpp>
-#include <sb2_bitmap_layers.hpp>
 #include "image_xbox.hpp"
 #include "nonstd/expected.hpp"
 #include "renderer_xbox.hpp"
 #include "swizzle.h"
 #include "xgu.h"
+#include <extension_assets.hpp>
 #include <pixel_snap.hpp>
+#include <sb2_bitmap_layers.hpp>
 
 #include <algorithm>
 #include <cctype>
@@ -3097,7 +3097,7 @@ static std::string getLegacyXboxTextureCachePath(const std::string &assetName) {
     if (base.empty()) return "";
     if (base.length() > 36) base.resize(36);
     return OS::getScratchFolderLocation() + "cache\\" + getProjectCacheKey() +
-        "_xbox_v5_" + (OS::isEnhancedPlatform() ? "128m" : "64m") + "\\" + base + ".xbt";
+           "_xbox_v5_" + (OS::isEnhancedPlatform() ? "128m" : "64m") + "\\" + base + ".xbt";
 }
 
 std::string Image_Xbox::getTextureCacheDir() {

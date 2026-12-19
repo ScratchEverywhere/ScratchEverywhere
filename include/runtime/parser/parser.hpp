@@ -1,7 +1,7 @@
 #pragma once
 #include <cstdint>
-#include <se_json.hpp>
 #include <se_export.hpp>
+#include <se_json.hpp>
 #include <types.hpp>
 #include <unordered_map>
 

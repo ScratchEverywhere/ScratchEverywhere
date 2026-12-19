@@ -125,7 +125,8 @@ SCRATCH_BYTECODE_BLOCK(procedures, call) {
         compiler.chunk().constants.push_back(Value());
         compiler.emit(BytecodeOp::PushConstValue, idx);
     }
-    for (size_t i = declaredArgs; i < block->procedure().argumentIDs.size(); i++) compiler.emit(BytecodeOp::PopValue);
+    for (size_t i = declaredArgs; i < block->procedure().argumentIDs.size(); i++)
+        compiler.emit(BytecodeOp::PopValue);
 
     BytecodeIndex argCount = static_cast<BytecodeIndex>(declaredArgs);
     const BytecodeIndex callPc = compiler.emit(compiler.inStatementContext() ? BytecodeOp::CallProcedure : BytecodeOp::CallProcedureValue, procSlot, argCount);
