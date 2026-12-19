@@ -744,6 +744,18 @@
 	define("URLSearchParams", URLSearchParams);
 
 	const screenSize = () => JSON.parse(host.screen());
+	const windowSize = () =>
+		typeof host.window === "function"
+			? JSON.parse(host.window())
+			: screenSize();
+	define("devicePixelRatio", 1);
+	for (const [name, key] of [["innerWidth", "width"], ["innerHeight", "height"]]) {
+		Object.defineProperty(g, name, {
+			get: () => windowSize()[key],
+			configurable: true,
+			enumerable: true,
+		});
+	}
 	define("screen", {
 		get width() {
 			return screenSize().width;
@@ -780,8 +792,20 @@
 		},
 	});
 
+	const openExternalURL = (url) => {
+		if (typeof host.openUrl !== "function") {
+			throw new Error("Navigation is not supported.");
+		}
+		return !!host.openUrl(String(url));
+	};
 	const location = {
-		href: "se://project/",
+		_href: "se://project/",
+		get href() {
+			return this._href;
+		},
+		set href(value) {
+			openExternalURL(value);
+		},
 		protocol: "se:",
 		host: "project",
 		hostname: "project",
@@ -790,18 +814,28 @@
 		pathname: "/",
 		search: "",
 		hash: "",
-		assign() {
-			throw new Error("Navigation is not supported.");
+		assign(url) {
+			openExternalURL(url);
 		},
-		replace() {
-			throw new Error("Navigation is not supported.");
+		replace(url) {
+			openExternalURL(url);
 		},
 		reload() {},
 		toString() {
 			return this.href;
 		},
 	};
-	define("location", location);
+	Object.defineProperty(g, "location", {
+		get: () => location,
+		set: (value) => openExternalURL(value),
+		configurable: true,
+		enumerable: false,
+	});
+	define("open", (url) => {
+		if (url === undefined || url === null || url === "") return null;
+		openExternalURL(url);
+		return null;
+	});
 
 	define("alert", (message) => {
 		console.warn("alert(): " + message);

@@ -71,8 +71,24 @@ void ProjectSettingsMenu::info(UI::Builder &b, const std::string &text) {
         .text = text,
         .fontId = 1,
         .scale = 0.8,
-        .color = {255, 255, 255, 255},
+        .color = UI::Theme::palette.text,
     });
+}
+
+bool ProjectSettingsMenu::unpackByDefault() const {
+    const bool isSb3 = projectPath.size() >= 4 && projectPath.compare(projectPath.size() - 4, 4, ".sb3") == 0;
+#if defined(__PC__) || defined(__SWITCH__) || defined(__WIIU__) || defined(__PS4__) // TODO: maybe add more platforms?
+    return editingDefaults || isSb3;
+#elif defined(__PLAYDATE__)
+    return isSb3;
+#else
+    return false;
+#endif
+}
+
+void ProjectSettingsMenu::play(const std::string &projectPath) {
+    ProjectSettingsMenu settings(projectPath);
+    settings.launch(settings.fallbackBool("unpack", settings.unpackByDefault()));
 }
 
 void ProjectSettingsMenu::launch(bool unpackDefault) {
@@ -98,15 +114,16 @@ void ProjectSettingsMenu::callback(UI::Builder &b) {
 
 void ProjectSettingsMenu::build(UI::Builder &b) {
 
-#if defined(__NDS__) || defined(__3DS__) || defined(__PSP__)
+#if defined(__NDS__) || defined(__3DS__) || defined(__PSP__) || defined(__PLAYDATE__)
     constexpr bool collisionHard = false;
 #else
     constexpr bool collisionHard = true;
 #endif
-#if defined(__PC__) || defined(__SWITCH__) || defined(__WIIU__) || defined(__PS4__) // TODO: maybe add more platforms?
-    const bool unpackHard = editingDefaults || (projectPath.size() >= 4 && projectPath.compare(projectPath.size() - 4, 4, ".sb3") == 0);
+    const bool unpackHard = unpackByDefault();
+#ifdef __PLAYDATE__
+    constexpr bool svgHard = false;
 #else
-    const bool unpackHard = false;
+    const bool svgHard = unpackHard;
 #endif
 #if defined(__NDS__) || defined(GAMECUBE) || defined(__PSP__) || defined(__XBOX__)
     const bool ramHard = false;
@@ -116,9 +133,9 @@ void ProjectSettingsMenu::build(UI::Builder &b) {
     const bool ramHard = true;
 #endif
 
-#if defined(__NDS__) || defined(GAMECUBE) || defined(__PSP__)
+#if defined(__NDS__) || defined(GAMECUBE)
     const std::string runtimeHard = "interpreter";
-#elif defined(SE_JIT)
+#elif defined(SE_JIT) && !defined(__PLAYDATE__) && !defined(__PSP__) // bytecode is faster on PD fsr, and JIT crashes on PSP
     const std::string runtimeHard = "jit";
 #else
     const std::string runtimeHard = "bytecode";
@@ -127,22 +144,22 @@ void ProjectSettingsMenu::build(UI::Builder &b) {
     const bool collisionDefault = fallbackBool("accurateCollision", collisionHard);
     const bool unpackDefault = fallbackBool("unpack", unpackHard);
     const bool ramDefault = fallbackBool("sb3InRam", ramHard);
-    const bool svgDefault = fallbackBool("highQualitySvgs", unpackHard);
+    const bool svgDefault = fallbackBool("highQualitySvgs", svgHard);
     const bool penDefault = fallbackBool("accuratePen", true);
     const bool warpDefault = fallbackBool("warpTimer", true);
-    const bool fpsDefault = fallbackBool("debugVars", false);
+    const bool overlayDefault = fallbackBool("debugVars", false);
     const std::string runtimeDefault = fallbackString("runtime", runtimeHard);
 
     b.element({
                   .w = UI::Size::grow(),
                   .h = UI::Size::grow(),
                   .childGap = 15,
-                  .padding = {5, 5, 15, 0},
+                  .padding = {5, 5, 15, 5},
                   .hAlign = UI::Align::Center,
                   .vAlign = UI::Align::Center,
               },
               [&] {
-                  b.text({.translation = editingDefaults ? "ui.settings.projectDefaults" : "ui.menu.project", .scale = 1.15, .color = {255, 255, 255, 255}, .hAlign = UI::Align::Center});
+                  b.text({.translation = editingDefaults ? "ui.settings.projectDefaults" : "ui.menu.project", .scale = 1.15, .color = UI::Theme::palette.text, .hAlign = UI::Align::Center});
                   button(b, "ui.action.back", [this] { goBack(); });
 
                   b.element({.flags = UI::Flag::ScrollY,
@@ -172,7 +189,7 @@ void ProjectSettingsMenu::build(UI::Builder &b) {
                                               [&] {
                                                   b.text({
                                                       .translation = "ui.menu.play",
-                                                      .color = {255, 255, 255, 255},
+                                                      .color = UI::Theme::palette.text,
                                                       .hAlign = UI::Align::Center,
                                                   });
                                               });
@@ -229,7 +246,13 @@ void ProjectSettingsMenu::build(UI::Builder &b) {
                                 toggle(b, "mouseMode", "ui.settings.mouseMode", fallbackBool("mouseMode", true));
 #endif
 
-                                toggle(b, "debugVars", "ui.settings.fps", fpsDefault);
+#ifdef __PLAYDATE__
+                                dropdown(b, "crankMode", "ui.settings.crank", {"none", "horizontal", "vertical", "both"}, fallbackString("crankMode", "none"), "ui.settings.crank.");
+                                dropdown(b, "ditherMode", "ui.settings.dither", {"bayer", "bayer4", "diffusion", "threshold"}, fallbackString("ditherMode", "bayer"), "ui.settings.dither.");
+                                dropdown(b, "ditherLevel", "ui.settings.ditherLevel", {"darkest", "darker", "normal", "lighter", "lightest"}, fallbackString("ditherLevel", "normal"), "ui.settings.ditherLevel.");
+#endif
+
+                                toggle(b, "debugVars", "ui.settings.debugOverlay", overlayDefault);
 #if defined(__3DS__) || defined(__NDS__)
                                 toggle(b, "bottomScreen", "ui.settings.bottom", fallbackBool("bottomScreen", false));
 #endif
@@ -237,6 +260,9 @@ void ProjectSettingsMenu::build(UI::Builder &b) {
                                 toggle(b, "unpack", hasUnpackedCopy ? "ui.settings.useUnpacked" : "ui.settings.unpack", unpackDefault);
 
                                 dropdown(b, "runtime", "ui.settings.runtime", getRuntimeBackends(), runtimeDefault);
+#ifdef SE_SLJIT_SOFT_F64
+                                toggle(b, "accurateFloats", "ui.settings.accurateFloats", false);
+#endif
 
                                 toggle(b, "highQualitySvgs", "ui.settings.svg", svgDefault);
 

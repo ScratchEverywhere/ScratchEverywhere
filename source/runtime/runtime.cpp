@@ -1,6 +1,5 @@
 #include "runtime.hpp"
 #include "audiostack.hpp"
-#include "replay.hpp"
 #include "blockExecutor.hpp"
 #include "bytecode_executor.hpp"
 #include "bytecode_jit.hpp"
@@ -8,6 +7,7 @@
 #include "discord.hpp"
 #include "math.hpp"
 #include "menuManager.hpp"
+#include "replay.hpp"
 #include "settings.hpp"
 #include "translation.hpp"
 #include "types.hpp"
@@ -63,7 +63,7 @@ std::vector<std::unique_ptr<extensions::Extension>> Scratch::extensions;
 
 #if defined(ENABLE_DECTALK) && defined(ENABLE_AUDIO)
 #define DT_EXTERN
-#ifdef DECTALK_USE_SHARPVOX
+#ifdef DECTALK_USE_KONTALK
 #include <DTCompat.h>
 #else
 #include <epsonapi.h>
@@ -92,6 +92,7 @@ int Scratch::cloneCount;
 int Scratch::maxClones = 300;
 int Scratch::FPS = 30;
 bool Scratch::turbo = false;
+bool Scratch::interpolation = false;
 bool Scratch::hqpen = false;
 bool Scratch::fencing = true;
 bool Scratch::miscellaneousLimits = true;
@@ -111,8 +112,6 @@ bool Scratch::useJit = false;
 std::string Scratch::runtimeOverride;
 bool Scratch::bytecodeCacheTooNew = false;
 bool Scratch::highQualitySvgs = true;
-
-Timer Scratch::fpsTimer(false);
 
 double Scratch::counter = 0;
 
@@ -168,7 +167,14 @@ void registerMemoryReporters() {
     });
     MemoryMonitor::registerReporter(Category::Audio, [] { return Mixer::memoryBytes(); });
     MemoryMonitor::registerReporter(Category::Fonts, [] { return FontManager::memoryBytes() + (gpuIsInProcess() ? FontManager::gpuBytes() : 0); });
-    MemoryMonitor::registerReporter(Category::Project, [] { return Scratch::projectMemoryBytes(); });
+    MemoryMonitor::registerReporter(Category::Project, [] { return Scratch::projectMemoryBytes() + (Scratch::sb3InRam ? Unzip::zipBuffer.capacity() : size_t(0)); });
+#ifdef VITA
+    OS::setTexturePoolUsage([]() -> size_t {
+        size_t bytes = FontManager::gpuBytes();
+        forEachImage([&](const Image &image) { bytes += image.gpuBytes(); });
+        return bytes;
+    });
+#endif
     MemoryMonitor::registerSecondaryReporter(Category::Images, [] {
         size_t bytes = 0;
         forEachImage([&](const Image &image) { bytes += image.gpuBytes(); });
@@ -178,6 +184,7 @@ void registerMemoryReporters() {
     MemoryMonitor::registerSecondaryReporter(Category::Audio, [] { return globalSoundDevice ? globalSoundDevice->secondaryMemoryBytes() : size_t(0); });
 #ifdef SE_JIT
     MemoryMonitor::registerReporter(Category::Code, [] { return BytecodeJit::codeBytes(); });
+    MemoryMonitor::registerReporter(Category::BytecodeData, [] { return BytecodeJit::analysisBytes(); });
 #endif
 }
 } // namespace
@@ -216,24 +223,24 @@ bool Scratch::initializeRuntime() {
     return true;
 }
 
-#ifdef __EMSCRIPTEN__
+#ifdef SE_FRAME_STEPPED
 bool Scratch::projectStepping = false;
-static ScriptThread *wasmMonitorThread = nullptr;
+static ScriptThread *steppedMonitorThread = nullptr;
 
 static bool stepProjectOnce() {
-    std::pair<bool, bool> code = Scratch::stepScratchProject(*wasmMonitorThread);
+    std::pair<bool, bool> code = Scratch::stepScratchProject(*steppedMonitorThread);
     if (code.first) return false;
 
     Scratch::projectStepping = false;
-    delete wasmMonitorThread;
-    wasmMonitorThread = nullptr;
+    delete steppedMonitorThread;
+    steppedMonitorThread = nullptr;
     Scratch::cleanupScratchProject();
     return code.second;
 }
 #endif
 
 bool Scratch::startScratchProject() {
-#ifdef __EMSCRIPTEN__
+#ifdef SE_FRAME_STEPPED
     if (projectStepping) return stepProjectOnce();
 #endif
 
@@ -253,7 +260,7 @@ bool Scratch::startScratchProject() {
     };
 
     if (hasNativeExtensions) {
-        PopupMenu *popupMenu = popup(PopupType::AcceptOrCancel, TranslationManager::getTranslation("ui.popup.extensions"));
+        PopupMenu *popupMenu = popup(PopupType::AcceptOrCancel, TranslationManager::getProjectTranslation("ui.popup.extensions"));
 
         while (Render::appShouldRun() && popupMenu->accepted == -1) {
             renderMenu();
@@ -279,14 +286,13 @@ bool Scratch::startScratchProject() {
 
 #endif
 
-#ifdef __EMSCRIPTEN__
+#ifdef SE_FRAME_STEPPED
 #ifdef ENABLE_JS_EXTENSIONS
     jsext::emit("PROJECT_LOADED");
 #endif
     initializeScratchProject();
     Discord::setPlaying(Unzip::filePath);
-    wasmMonitorThread = new ScriptThread;
-    toggleDebugVars(debugVars);
+    steppedMonitorThread = new ScriptThread;
     projectStepping = true;
     return stepProjectOnce();
 #else
@@ -297,7 +303,6 @@ bool Scratch::startScratchProject() {
     initializeScratchProject();
     Discord::setPlaying(Unzip::filePath);
     ScriptThread monitorDisplayThread;
-    toggleDebugVars(debugVars);
     while (true) {
         code = stepScratchProject(monitorDisplayThread);
         if (!code.first) {
@@ -313,6 +318,7 @@ bool Scratch::startScratchProject() {
 
 void Scratch::cleanupScratchProject() {
     Replay::end();
+    Render::setWindowTitle("Scratch Everywhere!");
 #ifdef SE_JIT
     BytecodeJit::shutdownBackground();
 #endif
@@ -406,6 +412,7 @@ void Scratch::cleanupScratchProject() {
     counter = 0;
     hasNativeExtensions = false;
     turbo = false;
+    interpolation = false;
     hqpen = false;
     fencing = true;
     miscellaneousLimits = true;

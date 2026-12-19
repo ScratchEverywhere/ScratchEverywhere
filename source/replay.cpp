@@ -11,6 +11,7 @@
 #include <filesystem.hpp>
 #include <fstream>
 #include <input.hpp>
+#include <overlay.hpp>
 #include <log.hpp>
 #include <map>
 #include <os.hpp>
@@ -334,8 +335,8 @@ void emitResult(const std::string &hash, int frames, const std::string &bound, d
     for (const auto &c : checkpoints)
         checks += (checks.empty() ? "" : ",") + c;
     if (!bound.empty()) checks += (checks.empty() ? "" : ",") + bound;
-    std::printf("[PROJECT] %s | %s | %s | %s | %d/%d | %d | %s | %s\n", replayId.c_str(), num(scriptMs).c_str(), num(drawMsTotal).c_str(), num(frameMs).c_str(), frames, totalFrames, drifted, hash.c_str(), checks.c_str());
-    std::printf("[PROJECT] DONE\n");
+    printf("[PROJECT] %s | %s | %s | %s | %d/%d | %d | %s | %s\n", replayId.c_str(), num(scriptMs).c_str(), num(drawMsTotal).c_str(), num(frameMs).c_str(), frames, totalFrames, drifted, hash.c_str(), checks.c_str());
+    printf("[PROJECT] DONE\n");
     std::fflush(stdout);
 }
 
@@ -343,7 +344,7 @@ void fail(const std::string &message) {
     Lock lock;
     if (finished) return;
     finished = true;
-    std::printf("[PROJECT] %s | error | %s\n[PROJECT] DONE\n", replayId.c_str(), message.c_str());
+    printf("[PROJECT] %s | error | %s\n[PROJECT] DONE\n", replayId.c_str(), message.c_str());
     std::fflush(stdout);
 }
 
@@ -1156,6 +1157,7 @@ std::pair<bool, bool> stepFrame(ScriptThread &monitorThread) {
         inFrame = true;
     }
     Timer frameTimer(true, true);
+    if (interactive) Overlay::beginFrame();
 
     while (nextEvent < events.size() && events[nextEvent].frame <= f)
         applyEvent(events[nextEvent++].data);
@@ -1182,6 +1184,10 @@ std::pair<bool, bool> stepFrame(ScriptThread &monitorThread) {
     BytecodeExecutor::fastPassesLeft = -1;
     clockWindow = false;
     BlockExecutor::cleanupSprites();
+    if (interactive) {
+        Overlay::endScripts();
+        Overlay::setPasses(ran);
+    }
     if (ran != wanted) drifted++;
 
     {
@@ -1236,7 +1242,9 @@ std::pair<bool, bool> stepFrame(ScriptThread &monitorThread) {
     const bool everyFrame = realTime && SPEEDS[speedIndex] > 0 && SPEEDS[speedIndex] <= 2;
     if (interactive && (stepping || everyFrame || renderTimer.getTimeMsDouble() >= 100.0)) {
         renderTimer.start();
+        Overlay::beginRender();
         renderFrame(monitorThread);
+        Overlay::endRender();
     }
 
     if (stepsRemaining > 0 && --stepsRemaining == 0) {

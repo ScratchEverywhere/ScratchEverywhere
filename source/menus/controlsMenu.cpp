@@ -5,24 +5,28 @@
 #include <log.hpp>
 #include <unzip.hpp>
 
-ControlsMenu::ControlsMenu(const std::string &projectPath, sejson::Mut &json) : json(json) {
+ControlsMenu::ControlsMenu(const std::string &projectPath, sejson::Mut &json) : json(json), projectPath(projectPath) {
     MenuManager::canChangeTabs = false;
-    ProjectFormat format;
-    Unzip::filePath = OS::getScratchFolderLocation() + projectPath;
-    if (!Unzip::load()) {
-        Log::logCritical("Failed to load project for ControlsMenu.", false);
-        return;
-    }
-
-    Unzip::filePath = "";
-
-    controls = Scratch::getUsedControls();
-
-    Scratch::cleanupScratchProject();
-    Input::applyControls();
+    loadControls();
 }
 
 ControlsMenu::~ControlsMenu() {
+}
+
+void ControlsMenu::loadControls() {
+    Unzip::filePath = OS::getScratchFolderLocation() + projectPath;
+    Unzip::projectOpened = 0;
+    Unzip::threadFinished = false;
+    Unzip::openScratchProject(nullptr);
+
+    if (Unzip::projectOpened == 1) {
+        controls = Scratch::getUsedControls();
+        Scratch::cleanupScratchProject();
+    } else {
+        Log::logCritical("Failed to load project for ControlsMenu.", false);
+    }
+    Unzip::filePath = "";
+    Input::applyControls();
 }
 
 void ControlsMenu::build(UI::Builder &b) {
@@ -35,7 +39,7 @@ void ControlsMenu::build(UI::Builder &b) {
                   .vAlign = UI::Align::Center,
               },
               [&] {
-                  b.text({.translation = "ui.menu.controls", .scale = 1.15, .color = {255, 255, 255, 255}, .hAlign = UI::Align::Center});
+                  b.text({.translation = "ui.menu.controls", .scale = 1.15, .color = UI::Theme::palette.text, .hAlign = UI::Align::Center});
 
                   if (controls.empty()) buildNoControls(b);
                   else buildControls(b);
@@ -43,7 +47,7 @@ void ControlsMenu::build(UI::Builder &b) {
 }
 
 void ControlsMenu::buildNoControls(UI::Builder &b) {
-    b.text({.translation = "ui.controls.none", .color = {255, 255, 255, 255}});
+    b.text({.translation = "ui.controls.none", .color = UI::Theme::palette.text});
     button(b, "ui.action.back", [&] {
         MenuManager::changeMenu(MenuId::ProjectSettingsMenu);
         MenuManager::canChangeTabs = true;
@@ -78,14 +82,13 @@ void ControlsMenu::callback(UI::Builder &b) {
 }
 
 void ControlsMenu::buildControls(UI::Builder &b) {
-    b.element({
-                  .flags = UI::Flag::ScrollY,
-                  .w = UI::Size::grow(),
-                  .h = UI::Size::grow(),
-                  .childDirection = UI::ChildDir::UpDown,
-                  .childGap = 20,
-                  .hAlign = UI::Align::Start,
-                  .id = 0xF024},
+    b.element({.flags = UI::Flag::ScrollY,
+               .w = UI::Size::grow(),
+               .h = UI::Size::grow(),
+               .childDirection = UI::ChildDir::UpDown,
+               .childGap = 20,
+               .hAlign = UI::Align::Start,
+               .id = 0xF024},
               [&] {
                   for (const std::string &control : controls) {
                       std::string controllerControl;

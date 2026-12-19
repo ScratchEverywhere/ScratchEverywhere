@@ -30,10 +30,11 @@ void ReplaysMenu::callback(UI::Builder &b) {
 }
 
 void ReplaysMenu::rename(size_t index) {
-    const std::string name = Input::openSoftwareKeyboard(TranslationManager::getTranslation("ui.replays.enterName").c_str());
-    if (name.empty() || index >= recordings.size()) return;
-    if (Replay::renameRecording(recordings[index].path, name).empty()) return;
-    refresh();
+    Input::requestText(TranslationManager::getTranslation("ui.replays.enterName"), [this, index](const std::string &name) {
+        if (name.empty() || index >= recordings.size()) return;
+        if (Replay::renameRecording(recordings[index].path, name).empty()) return;
+        refresh();
+    });
 }
 
 void ReplaysMenu::play(const Replay::Recording &recording) {
@@ -59,7 +60,7 @@ void ReplaysMenu::buildEntry(UI::Builder &b, size_t index) {
                   .childGap = 10,
                   .padding = UI::Padding::all(8),
                   .vAlign = UI::Align::Center,
-                  .color = {0, 0, 0, 70},
+                  .color = UI::Theme::palette.scrimLight,
               },
               [&] {
                   b.element({
@@ -69,8 +70,8 @@ void ReplaysMenu::buildEntry(UI::Builder &b, size_t index) {
                                 .childGap = 2,
                             },
                             [&] {
-                                b.text({.text = recording.name, .color = {255, 255, 255, 255}});
-                                b.text({.text = describe(recording), .fontId = 1, .scale = 0.8, .color = {220, 220, 220, 255}});
+                                b.text({.text = recording.name, .color = UI::Theme::palette.text});
+                                b.text({.text = describe(recording), .fontId = 1, .scale = 0.8, .color = UI::Theme::palette.textMuted});
                             });
                   if (recording.valid) button(b, "ui.replays.play", [this, index] { play(recordings[index]); });
                   button(b, "ui.replays.rename", [this, index] { rename(index); });
@@ -96,7 +97,7 @@ void ReplaysMenu::build(UI::Builder &b) {
                   .vAlign = UI::Align::Center,
               },
               [&] {
-                  b.text({.translation = "ui.replays.title", .scale = 1.15, .color = {255, 255, 255, 255}, .hAlign = UI::Align::Center});
+                  b.text({.translation = "ui.replays.title", .scale = 1.15, .color = UI::Theme::palette.text, .hAlign = UI::Align::Center});
                   button(b, "ui.action.back", [this] { goBack(); });
 
                   b.element({.flags = UI::Flag::ScrollY,
@@ -112,12 +113,12 @@ void ReplaysMenu::build(UI::Builder &b) {
                                     latest["ReplayRealTime"] = value;
                                     SettingsManager::saveConfigSettings(latest);
                                 });
-                                b.text({.translation = isToggled("ReplayRealTime", true) ? "ui.replays.realTimeOn" : "ui.replays.realTimeOff", .fontId = 1, .scale = 0.8, .color = {220, 220, 220, 255}});
+                                b.text({.translation = isToggled("ReplayRealTime", true) ? "ui.replays.realTimeOn" : "ui.replays.realTimeOff", .fontId = 1, .scale = 0.8, .color = UI::Theme::palette.textMuted});
 
                                 section(b, "ui.replays.saved");
                                 if (recordings.empty()) {
-                                    b.text({.translation = "ui.replays.none", .fontId = 1, .scale = 0.9, .color = {255, 255, 255, 255}});
-                                    b.text({.translation = "ui.replays.howTo", .fontId = 1, .scale = 0.8, .color = {220, 220, 220, 255}});
+                                    b.text({.translation = "ui.replays.none", .fontId = 1, .scale = 0.9, .color = UI::Theme::palette.text});
+                                    b.text({.translation = "ui.replays.howTo", .fontId = 1, .scale = 0.8, .color = UI::Theme::palette.textMuted});
                                 }
                                 for (size_t i = 0; i < recordings.size(); i++)
                                     buildEntry(b, i);

@@ -21,6 +21,9 @@
 #include <unordered_set>
 #include <unzip.hpp>
 #include <variant>
+#ifdef __PLAYDATE__
+#include <renderers/playdate/dither.hpp>
+#endif
 
 #ifdef SE_BYTECODE_STATS
 #include "bytecode_analysis.hpp"
@@ -677,6 +680,7 @@ void Parser::loadAdvancedProjectSettingsSb3(const sejson::Value &json) {
         }
 
         Scratch::turbo = config.value("turbo", false);
+        Scratch::interpolation = config.value("interpolation", false);
         Scratch::hqpen = config.value("hq", false);
         Scratch::projectWidth = config.value("width", 480);
         Scratch::projectHeight = config.value("height", 360);
@@ -712,6 +716,14 @@ void Parser::loadAdvancedProjectSettingsSb3(const sejson::Value &json) {
         Render::renderMode = Render::TOP_SCREEN_ONLY;
     }
 
+#ifdef __PLAYDATE__
+    {
+        const auto ditherMode = Unzip::getSetting("ditherMode");
+        const auto ditherLevel = Unzip::getSetting("ditherLevel");
+        PlaydateGfx::setProjectDither(PlaydateGfx::parseDither(ditherMode.is_string() ? ditherMode.get<std::string>() : "", ditherLevel.is_string() ? ditherLevel.get<std::string>() : ""));
+    }
+#endif
+
     auto accuratePen = Unzip::getSetting("accuratePen");
     if (!accuratePen.is_null()) {
         Scratch::accuratePen = accuratePen.get<bool>();
@@ -722,14 +734,14 @@ void Parser::loadAdvancedProjectSettingsSb3(const sejson::Value &json) {
 
     auto accurateCollision = Unzip::getSetting("accurateCollision");
     if (accurateCollision.is_null()) {
-        if (Render::currentRenderer == Renderers::GL2D) {
+        if (Render::currentRenderer == Renderers::GL2D || Render::currentRenderer == Renderers::Playdate) {
             Scratch::accurateCollision = false;
         } else Scratch::accurateCollision = true;
     } else Scratch::accurateCollision = accurateCollision.get<bool>();
 
     auto highQualitySvgs = Unzip::getSetting("highQualitySvgs");
     if (highQualitySvgs.is_null()) {
-        Scratch::highQualitySvgs = true;
+        Scratch::highQualitySvgs = Render::currentRenderer != Renderers::Playdate;
     } else Scratch::highQualitySvgs = highQualitySvgs.get<bool>();
 
     auto debugVars = Unzip::getSetting("debugVars");

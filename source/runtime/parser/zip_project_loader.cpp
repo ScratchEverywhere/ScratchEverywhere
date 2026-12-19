@@ -406,6 +406,12 @@ bool ZipProjectLoader::load(std::istream *file) {
         return false;
     }
 
+#ifdef SE_SLJIT_SOFT_F64
+    {
+        const auto accurateFloats = Unzip::getSetting("accurateFloats");
+        BytecodeJit::setAccurateFloats(accurateFloats.is_boolean() && accurateFloats.get<bool>());
+    }
+#endif
     const auto runtimeSetting = Unzip::getSetting("runtime");
     const auto useBytecodeSetting = Unzip::getSetting("useBytecode");
     Scratch::useJit = false;
@@ -414,11 +420,11 @@ bool ZipProjectLoader::load(std::istream *file) {
         Scratch::useBytecode = runtime != "interpreter";
         Scratch::useJit = runtime == "jit";
     } else if (useBytecodeSetting.is_null()) {
-#if defined(__NDS__) || defined(GAMECUBE) || defined(__PSP__)
+#if defined(__NDS__) || defined(GAMECUBE)
         Scratch::useBytecode = false;
 #else
         Scratch::useBytecode = true;
-#ifdef SE_JIT
+#if defined(SE_JIT) && !defined(__PLAYDATE__) && !defined(__PSP__)
         Scratch::useJit = true;
 #endif
 #endif

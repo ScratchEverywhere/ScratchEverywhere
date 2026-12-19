@@ -112,6 +112,25 @@ std::string OS::getUsername() {
     return "Player";
 }
 
+namespace {
+size_t texturePoolCapacity = 0;
+size_t (*texturePoolUsed)() = nullptr;
+} // namespace
+
+void OS::captureTexturePool() {
+    SceKernelFreeMemorySizeInfo info;
+    info.size = sizeof(info);
+    if (sceKernelGetFreeMemorySize(&info) < 0 || info.size_cdram <= 0) return;
+    const size_t align = 256 * 1024;
+    size_t pool = (static_cast<size_t>(info.size_cdram) + align - 1) & ~(align - 1);
+    if (pool > static_cast<size_t>(info.size_cdram)) pool = ((static_cast<size_t>(info.size_cdram) - align) + align - 1) & ~(align - 1);
+    texturePoolCapacity = pool;
+}
+
+void OS::setTexturePoolUsage(size_t (*usedBytes)()) {
+    texturePoolUsed = usedBytes;
+}
+
 extern unsigned int _newlib_heap_size_user __attribute__((weak));
 bool OS::getMemoryStats(MemoryStats &out) {
     const size_t heapSize = (&_newlib_heap_size_user != nullptr) ? _newlib_heap_size_user : 128 * 1024 * 1024;
@@ -123,7 +142,12 @@ bool OS::getMemoryStats(MemoryStats &out) {
 
     SceKernelFreeMemorySizeInfo info;
     info.size = sizeof(info);
-    if (sceKernelGetFreeMemorySize(&info) >= 0 && info.size_cdram >= 0) {
+    if (texturePoolCapacity && texturePoolUsed) {
+        const size_t used = std::min(texturePoolUsed(), texturePoolCapacity);
+        s.secondaryTotal = texturePoolCapacity;
+        s.secondaryName = "texture pool";
+        s.secondaryAvailable = texturePoolCapacity - used;
+    } else if (sceKernelGetFreeMemorySize(&info) >= 0 && info.size_cdram >= 0) {
         static size_t cdramBaseline = 0;
         cdramBaseline = std::max(cdramBaseline, static_cast<size_t>(info.size_cdram));
         s.secondaryTotal = cdramBaseline;

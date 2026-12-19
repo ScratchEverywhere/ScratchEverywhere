@@ -6,6 +6,7 @@
 #endif
 #include "bytecode_executor.hpp"
 #include "collision.hpp"
+#include "interpolation.hpp"
 #include "runtime.hpp"
 #include <algorithm>
 #include <cmath>
@@ -183,6 +184,12 @@ void Scratch::setFramerate(int fps) {
     if (fps == 0) fps = Render::currentRenderer == Renderers::SDL2 ? 255 : 60;
     FPS = fps;
     Render::updateVsync();
+    Interpolation::refresh();
+}
+
+void Scratch::setInterpolation(bool enabled) {
+    interpolation = enabled;
+    Interpolation::refresh();
 }
 
 void Scratch::setHighQualityPen(bool enabled) {

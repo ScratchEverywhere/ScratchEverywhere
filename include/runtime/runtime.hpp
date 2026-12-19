@@ -13,6 +13,10 @@
 #include <extensions/meta.hpp>
 #endif
 
+#if defined(__EMSCRIPTEN__) || defined(__PLAYDATE__)
+#define SE_FRAME_STEPPED
+#endif
+
 enum class ProjectType {
     UNZIPPED,
     EMBEDDED,
@@ -53,10 +57,10 @@ class SE_EXPORT Scratch {
      */
     static std::pair<bool, bool> stepScratchProject(ScriptThread &monitorDisplayThread);
     static bool startScratchProject();
-#ifdef __EMSCRIPTEN__
+#ifdef SE_FRAME_STEPPED
     /**
-     * True while a project is running on WASM. Browsers cannot block in a loop,
-     * so startScratchProject() runs a single step per call and must be called
+     * True while a project is running on a frame-stepped platform (see SE_FRAME_STEPPED).
+     * startScratchProject() then runs a single step per call and must be called
      * again on the next frame until this becomes false.
      */
     static bool projectStepping;
@@ -97,6 +101,7 @@ class SE_EXPORT Scratch {
 
     static void setStageSize(int width, int height);
     static void setFramerate(int fps);
+    static void setInterpolation(bool enabled);
     static void setHighQualityPen(bool enabled);
 
     static Sprite *createClone(Sprite *original);
@@ -116,9 +121,6 @@ class SE_EXPORT Scratch {
     static bool releaseProjectArchive();
     static size_t projectMemoryBytes();
 
-    static void createDebugMonitor(const std::string &name, int x, int y);
-    static void toggleDebugVars(const bool enabled);
-
     static bool hasNativeExtensions;
 
     static double tempo;
@@ -130,6 +132,7 @@ class SE_EXPORT Scratch {
     static int cloneCount;
     static int maxClones;
     static bool turbo;
+    static bool interpolation;
     static bool fencing;
     static bool hqpen;
     static bool accuratePen;
@@ -140,7 +143,7 @@ class SE_EXPORT Scratch {
     static bool warpTimer;
     static bool highQualitySvgs;
 
-#if defined(__NDS__) || defined(GAMECUBE) || defined(__PSP__)
+#if defined(__NDS__) || defined(GAMECUBE) || defined(__PSP__) || defined(__PLAYDATE__)
     constexpr static bool bitmapHalfQuality = true;
 #else
     constexpr static bool bitmapHalfQuality = false;
@@ -158,8 +161,6 @@ class SE_EXPORT Scratch {
     static bool nextProject;
     static Value dataNextProject;
     static std::string newBroadcast;
-
-    static Timer fpsTimer;
 
 #ifdef ENABLE_MENU
     static PauseMenu *pauseMenu;

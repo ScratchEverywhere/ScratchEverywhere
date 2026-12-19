@@ -13,6 +13,9 @@
 #include <runtime.hpp>
 #include <sb2_bitmap_layers.hpp>
 #include <unzip.hpp>
+#ifdef __PLAYDATE__
+#include <renderers/playdate/dither.hpp>
+#endif
 
 namespace {
 
@@ -418,6 +421,7 @@ void loadAdvancedProjectSettingsSb2() {
     Scratch::FPS = 30;
     Render::updateVsync();
     Scratch::turbo = false;
+    Scratch::interpolation = false;
     Scratch::hqpen = false;
     Scratch::projectWidth = 480;
     Scratch::projectHeight = 360;
@@ -438,6 +442,14 @@ void loadAdvancedProjectSettingsSb2() {
     const auto mouseMode = Unzip::getSetting("mouseMode");
     GamepadConfig::setMouseModeEnabled(mouseMode.is_null() || !mouseMode.is_boolean() || mouseMode.get<bool>());
 
+#ifdef __PLAYDATE__
+    {
+        const auto ditherMode = Unzip::getSetting("ditherMode");
+        const auto ditherLevel = Unzip::getSetting("ditherLevel");
+        PlaydateGfx::setProjectDither(PlaydateGfx::parseDither(ditherMode.is_string() ? ditherMode.get<std::string>() : "", ditherLevel.is_string() ? ditherLevel.get<std::string>() : ""));
+    }
+#endif
+
     auto accuratePen = Unzip::getSetting("accuratePen");
     if (!accuratePen.is_null()) {
         Scratch::accuratePen = accuratePen.get<bool>();
@@ -448,14 +460,14 @@ void loadAdvancedProjectSettingsSb2() {
 
     auto accurateCollision = Unzip::getSetting("accurateCollision");
     if (accurateCollision.is_null()) {
-        if (Render::currentRenderer == Renderers::GL2D) {
+        if (Render::currentRenderer == Renderers::GL2D || Render::currentRenderer == Renderers::Playdate) {
             Scratch::accurateCollision = false;
         } else Scratch::accurateCollision = true;
     } else Scratch::accurateCollision = accurateCollision.get<bool>();
 
     auto highQualitySvgs = Unzip::getSetting("highQualitySvgs");
     if (highQualitySvgs.is_null()) {
-        Scratch::highQualitySvgs = true;
+        Scratch::highQualitySvgs = Render::currentRenderer != Renderers::Playdate;
     } else Scratch::highQualitySvgs = highQualitySvgs.get<bool>();
 
     auto debugVars = Unzip::getSetting("debugVars");

@@ -68,6 +68,10 @@ std::array<int, 2> InputDevice_GLFW::getTouchPosition() {
     return pos;
 }
 
+bool InputDevice_GLFW::supportsSampling() const {
+    return true;
+}
+
 void InputDevice_GLFW::getInput() {
     Input::inputButtons.clear();
     Input::inputKeys.clear();
@@ -204,7 +208,8 @@ void InputDevice_GLFW::getInput() {
         }
     }
 
-    GamepadConfig::updateFromButtons();
+    if (Input::sampling) GamepadConfig::sampleFromButtons();
+    else GamepadConfig::updateFromButtons();
 
     if (!Input::inputKeys.empty()) {
         Input::inputKeys.push_back("any");

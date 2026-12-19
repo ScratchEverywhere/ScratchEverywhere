@@ -490,6 +490,28 @@ int WindowWin32::getHeight() const {
     return this->height;
 }
 
+int WindowWin32::getScreenWidth() const {
+    MONITORINFO info{};
+    info.cbSize = sizeof(info);
+    const HMONITOR monitor = MonitorFromWindow(this->hWnd, MONITOR_DEFAULTTONEAREST);
+    if (monitor && GetMonitorInfo(monitor, &info))
+        return info.rcMonitor.right - info.rcMonitor.left;
+    return GetSystemMetrics(SM_CXSCREEN);
+}
+
+int WindowWin32::getScreenHeight() const {
+    MONITORINFO info{};
+    info.cbSize = sizeof(info);
+    const HMONITOR monitor = MonitorFromWindow(this->hWnd, MONITOR_DEFAULTTONEAREST);
+    if (monitor && GetMonitorInfo(monitor, &info))
+        return info.rcMonitor.bottom - info.rcMonitor.top;
+    return GetSystemMetrics(SM_CYSCREEN);
+}
+
+void WindowWin32::setTitle(const std::string &title) {
+    if (this->hWnd) SetWindowTextA(this->hWnd, title.c_str());
+}
+
 float WindowWin32::getPixelDensity() const {
     return 1.0;
 }
@@ -500,3 +522,11 @@ void *WindowWin32::getHandle() {
 
 void WindowWin32::setVsync(bool enable) {}
 bool WindowWin32::getVsync() const { return false; }
+
+bool WindowWin32::canOpenURL() const {
+    return genericCanOpenURL();
+}
+
+bool WindowWin32::openURL(const std::string &url) {
+    return genericOpenURL(url);
+}

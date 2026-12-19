@@ -14,6 +14,10 @@ struct UnpackTask {
     size_t totalFiles = 0;
     bool cancel = false;
     bool aborted = false;
+#ifdef __PLAYDATE__
+    bool started = false;
+    size_t nextFile = 0;
+#endif
 };
 
 class SE_EXPORT UnpackMenu : public Menu {
@@ -23,6 +27,10 @@ class SE_EXPORT UnpackMenu : public Menu {
     UnpackTask task;
     SE_Thread thread;
     bool threadStarted = false;
+#ifdef __PLAYDATE__
+    int framesShown = 0;
+    void step();
+#endif
 
   public:
     UnpackMenu(const std::string &projectPath);

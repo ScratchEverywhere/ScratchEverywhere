@@ -1,8 +1,8 @@
 #include "runtime.hpp"
 #include "unzip.hpp"
-#include <extension_assets.hpp>
 #include <algorithm>
 #include <cmath>
+#include <extension_assets.hpp>
 #include <image.hpp>
 #include <image_geometry.hpp>
 #include <log.hpp>
@@ -10,6 +10,7 @@
 #include <renderer.hpp>
 #include <replay.hpp>
 #include <set>
+#include <string_view>
 #include <unordered_set>
 #include <vector>
 
@@ -189,18 +190,19 @@ void Scratch::loadCurrentCostumeImage(Sprite *sprite) {
 }
 
 void Scratch::flushCostumeImages() {
-    std::unordered_set<std::string> activeCostumes;
-    activeCostumes.reserve(sprites.size() + 1);
-    activeCostumes.insert("SE__Missingno");
+    static std::vector<std::string_view> activeCostumes;
+    activeCostumes.clear();
+    activeCostumes.reserve(sprites.size());
     for (Sprite *sprite : sprites) {
         if (sprite->currentCostume >= 0 && (size_t)sprite->currentCostume < sprite->costumes.size()) {
-            activeCostumes.insert(sprite->costumes[sprite->currentCostume].fullName);
+            activeCostumes.push_back(sprite->costumes[sprite->currentCostume].fullName);
         }
     }
+    std::sort(activeCostumes.begin(), activeCostumes.end());
 
     std::vector<std::string> toDelete;
     for (auto &[id, img] : costumeImages) {
-        if (id == "SE__Missingno" || activeCostumes.count(id)) continue;
+        if (id == "SE__Missingno" || std::binary_search(activeCostumes.begin(), activeCostumes.end(), std::string_view(id))) continue;
         img->freeTimer--;
         if (img->freeTimer <= 0) toDelete.push_back(id);
     }

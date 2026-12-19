@@ -16,12 +16,14 @@ class SE_EXPORT ProjectSettingsMenu : public SettingsMenu {
     void saveDefaults();
     void goBack();
     void launch(bool unpackDefault);
+    bool unpackByDefault() const;
     bool fallbackBool(const std::string &key, bool builtIn);
     std::string fallbackString(const std::string &key, const std::string &builtIn);
 
   public:
     ProjectSettingsMenu(const std::string &projectPath);
     ProjectSettingsMenu();
+    static void play(const std::string &projectPath);
     ~ProjectSettingsMenu() override;
     void info(UI::Builder &b, const std::string &text);
     void build(UI::Builder &b) override;

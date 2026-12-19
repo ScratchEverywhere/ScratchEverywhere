@@ -37,6 +37,7 @@ body:
               - Original Xbox
               - Xbox 360
               - Ubuntu Touch
+              - Playdate
       validations:
           required: false
     - type: textarea

@@ -232,6 +232,22 @@ int WindowSDL1::getHeight() const {
     return height;
 }
 
+int WindowSDL1::getScreenWidth() const {
+    if (const SDL_VideoInfo *info = SDL_GetVideoInfo())
+        if (info->current_w > 0) return info->current_w;
+    return getWidth();
+}
+
+int WindowSDL1::getScreenHeight() const {
+    if (const SDL_VideoInfo *info = SDL_GetVideoInfo())
+        if (info->current_h > 0) return info->current_h;
+    return getHeight();
+}
+
+void WindowSDL1::setTitle(const std::string &title) {
+    SDL_WM_SetCaption(title.c_str(), nullptr);
+}
+
 float WindowSDL1::getPixelDensity() const {
     return 1.0f;
 }
@@ -242,3 +258,11 @@ void *WindowSDL1::getHandle() {
 
 void WindowSDL1::setVsync(bool enable) {}
 bool WindowSDL1::getVsync() const { return false; }
+
+bool WindowSDL1::canOpenURL() const {
+    return genericCanOpenURL();
+}
+
+bool WindowSDL1::openURL(const std::string &url) {
+    return genericOpenURL(url);
+}

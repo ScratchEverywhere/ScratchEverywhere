@@ -1,4 +1,5 @@
 #include "pauseMenu.hpp"
+#include "ingameMenu.hpp"
 #include "menuManager.hpp"
 #include "translation.hpp"
 #include <algorithm>
@@ -50,12 +51,13 @@ void PauseMenu::pauseToggle(UI::Builder &b, const std::string &name, bool &value
                       .id = static_cast<uint16_t>(0x8000 | (std::hash<std::string>{}(name) & 0x7FFF)),
                   });
                   b.text({.translation = name,
-                          .color = {255, 255, 255, 255},
+                          .color = UI::Theme::palette.text,
                           .hAlign = UI::Align::Start});
               });
 }
 
 void PauseMenu::callback(UI::Builder &b) {
+    IngameMenu::measureOverlay(b);
     if (showingSaveStates && MenuManager::backPressed()) {
         if(confirmDeleteSlot!=0)confirmDeleteSlot=0;
         else showingSaveStates=false;
@@ -87,7 +89,7 @@ void PauseMenu::replayControls(UI::Builder &b, const Replay::Status &status) {
     b.text({.text = TranslationManager::getTranslation("ui.pause.frame") + " " + std::to_string(status.frame) + " / " + std::to_string(status.totalFrames) + "  (" + clockText(status.seconds) + " / " + clockText(status.totalSeconds) + ")",
             .fontId = 1,
             .scale = 0.8,
-            .color = {255, 255, 255, 255},
+            .color = UI::Theme::palette.text,
             .hAlign = UI::Align::Center});
     button(
         b, "ui.pause.step", [&] {
@@ -120,7 +122,7 @@ void PauseMenu::replayControls(UI::Builder &b, const Replay::Status &status) {
                        Replay::changeSpeed(direction);
                        b.dirty = true;
                    }},
-                  [&] { b.text({.text = label, .color = {255, 255, 255, 255}, .hAlign = UI::Align::Center}); });
+                  [&] { b.text({.text = label, .color = UI::Theme::palette.text, .hAlign = UI::Align::Center}); });
     };
     b.element({
                   .w = UI::Size::grow(),
@@ -133,7 +135,7 @@ void PauseMenu::replayControls(UI::Builder &b, const Replay::Status &status) {
               [&] {
                   stepper("-", -1);
                   b.element({.w = UI::Size::grow(), .h = UI::Size::fit(), .hAlign = UI::Align::Center}, [&] {
-                      b.text({.text = TranslationManager::getTranslation("ui.pause.speed") + ": " + speed, .fontId = 1, .color = {255, 255, 255, 255}, .hAlign = UI::Align::Center});
+                      b.text({.text = TranslationManager::getTranslation("ui.pause.speed") + ": " + speed, .fontId = 1, .color = UI::Theme::palette.text, .hAlign = UI::Align::Center});
                   });
                   stepper("+", 1);
               });
@@ -194,7 +196,7 @@ void PauseMenu::build(UI::Builder &b) {
                   .w = UI::Size::grow(),
                   .h = UI::Size::grow(),
                   .childDirection = UI::ChildDir::LeftRight,
-                  .color = {0, 0, 0, 110},
+                  .color = UI::Theme::palette.scrim,
               },
               [&] {
                   b.element({.flags = UI::Flag::ScrollY, .w = UI::Size::fixed(SIDEBAR_WIDTH), .h = UI::Size::grow(), .id = SIDEBAR_SCROLL_ID}, [&] {
@@ -205,15 +207,15 @@ void PauseMenu::build(UI::Builder &b) {
                                     .childGap = 15,
                                     .padding = {10, 10, 15, 0},
                                     .hAlign = UI::Align::Center,
-                                    .color = {118, 75, 114, 240},
+                                    .color = UI::Theme::palette.pagePanel,
                                 },
                                 [&] {
                                     if(showingSaveStates) {
-                                        b.text({.translation = confirmDeleteSlot==0?"ui.pause.saveStatesTitle":"ui.pause.deleteSaveStateConfirmTitle", .scale = 1.15, .color = {255, 255, 255, 255}, .hAlign = UI::Align::Center});
+                                        b.text({.translation = confirmDeleteSlot==0?"ui.pause.saveStatesTitle":"ui.pause.deleteSaveStateConfirmTitle", .scale = 1.15, .color = UI::Theme::palette.text, .hAlign = UI::Align::Center});
                                     } else {
-                                        b.text({.translation = "ui.menu.paused", .scale = 1.15, .color = {255, 255, 255, 255}, .hAlign = UI::Align::Center});
-                                        if (recording) b.text({.translation = "ui.pause.recording", .fontId = 1, .scale = 0.8, .color = {255, 150, 150, 255}, .hAlign = UI::Align::Center});
-                                        if (replay) b.text({.translation = "ui.pause.replaying", .fontId = 1, .scale = 0.8, .color = {170, 235, 180, 255}, .hAlign = UI::Align::Center});
+                                        b.text({.translation = "ui.menu.paused", .scale = 1.15, .color = UI::Theme::palette.text, .hAlign = UI::Align::Center});
+                                        if (recording) b.text({.translation = "ui.pause.recording", .fontId = 1, .scale = 0.8, .color = UI::Theme::palette.textRecording, .hAlign = UI::Align::Center});
+                                        if (replay) b.text({.translation = "ui.pause.replaying", .fontId = 1, .scale = 0.8, .color = UI::Theme::palette.textReplaying, .hAlign = UI::Align::Center});
                                     }
 
                                     b.element({
@@ -227,7 +229,6 @@ void PauseMenu::build(UI::Builder &b) {
                                               [&] {
                                                   if(showingSaveStates) {
                                                       if(confirmDeleteSlot!=0) {
-                                                          b.text({.translation="ui.pause.deleteSaveStateConfirmMessage",.fontId=1,.scale=0.9,.color={255,255,255,255},.hAlign=UI::Align::Center});
                                                           button(b,"ui.action.cancel",[this]{confirmDeleteSlot=0;},true);
                                                           button(b,"ui.pause.deleteSaveState",[this]{deleteSaveState(confirmDeleteSlot);},true);
                                                       } else {
@@ -275,6 +276,9 @@ void PauseMenu::build(UI::Builder &b) {
                                                   }
                                               });
                                 });
+                  });
+                  b.element({.w = UI::Size::grow(), .h = UI::Size::grow(), .childDirection = UI::ChildDir::UpDown}, [&] {
+                      IngameMenu::overlay(b);
                   });
               });
 }

@@ -1,3 +1,4 @@
+#ifndef __PLAYDATE__
 #include "nonstd/expected.hpp"
 #include <extension_assets.hpp>
 #define DR_MP3_IMPLEMENTATION
@@ -546,7 +547,7 @@ static volatile float playbackSpeed = 1.0f;
 #endif
 
 namespace {
-#if defined(__NDS__) || defined(__3DS__) || defined(__PSP__) || defined(GAMECUBE)
+#if defined(__NDS__) || defined(__3DS__) || defined(__PSP__) || defined(GAMECUBE) || defined(__PLAYDATE__)
 constexpr size_t MAX_MIXER_STREAMS = 32;
 constexpr int MIX_CHUNK_FRAMES = 512;
 #else
@@ -567,7 +568,7 @@ struct MixerStreamSnapshot {
 std::array<MixerStreamSnapshot, MAX_MIXER_STREAMS> mixerSnapshot{};
 std::array<float, MIX_CHUNK_FRAMES * 2> mixerBuffer{};
 SoundStream *retiredStreams = nullptr; // intrusive queue, protected by Mixer::mutex
-#if defined(ENABLE_AUDIO) && !defined(__NDS__)
+#if defined(ENABLE_AUDIO) && !defined(__NDS__) && !defined(__PLAYDATE__)
 std::mutex mixerCallbackMutex; // serializes use of the shared, allocation-free callback workspace
 #endif
 } // namespace
@@ -754,7 +755,7 @@ void Mixer::requestSound(short *output, int frames) {
 // The workspace and each stream resampler are shared across callbacks. Serialize only
 // audio callbacks, not runtime controls, so they cannot race without holding Mixer::mutex
 // during potentially slow decoding/resampling.
-#ifndef __NDS__
+#if !defined(__NDS__) && !defined(__PLAYDATE__)
     std::lock_guard<std::mutex> callbackLock(mixerCallbackMutex);
 #endif
 
@@ -927,7 +928,18 @@ size_t Mixer::memoryBytes() {
 #endif
 }
 
+static std::unordered_set<std::string> failedSoundLoads;
+
+bool Mixer::hasLoadFailed(const std::string &name) {
+    return failedSoundLoads.count(name) != 0;
+}
+
+void Mixer::rememberLoadFailure(const std::string &name) {
+    failedSoundLoads.insert(name);
+}
+
 void Mixer::cleanupAudio() {
+    failedSoundLoads.clear();
 #ifdef ENABLE_AUDIO
     SoundStream::clearFileCache();
     std::vector<SoundStream *> pendingStreams;
@@ -1204,3 +1216,4 @@ bool Mixer::isInstrumentPlaying(int channel) {
 #endif
     return 0;
 }
+#endif

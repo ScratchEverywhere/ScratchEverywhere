@@ -450,6 +450,15 @@ struct SE_EXPORT BlockChain {
 
 class SE_EXPORT Image;
 
+struct SE_EXPORT SpriteInterpolationState {
+    int costume = 0;
+    double x = 0;
+    double y = 0;
+    double rotation = 0;
+    double size = 100;
+    float ghost = 0;
+};
+
 class SE_EXPORT Sprite {
   public:
     std::string name;
@@ -467,6 +476,8 @@ class SE_EXPORT Sprite {
     double size;
     int layer;
     RenderInfo renderInfo;
+
+    std::unique_ptr<SpriteInterpolationState> interpolation;
 
     /** Music **/
     int instrument = 1;

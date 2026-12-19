@@ -11,6 +11,7 @@
 #include <settings.hpp>
 #include <string>
 #include <textInputMenu.hpp>
+#include <timer.hpp>
 
 InputDevice *globalInputDevice = nullptr;
 
@@ -56,6 +57,8 @@ int Input::mouseScrollDelta = 0;
 float Input::mouseScrollPrecise = 0.0f;
 
 std::string Input::inputText = "";
+bool Input::textAccepted = true;
+static std::function<void(const std::string &)> pendingText;
 std::vector<TextEvent> Input::textEvents;
 bool Input::textEventsNative = false;
 bool Input::textEditorActive = false;
@@ -167,9 +170,111 @@ void Input::applyShiftedKeys() {
     }
 }
 
+void Input::requestText(const std::string &hintText, std::function<void(const std::string &)> done, const std::string &initialText) {
+#ifdef __PLAYDATE__
+    if (pendingText) return;
+    inputText = initialText;
+    pendingText = std::move(done);
+    startTextInput(hintText);
+    if (!isTextInputActive()) {
+        auto callback = std::move(pendingText);
+        pendingText = nullptr;
+        inputText.clear();
+        callback("");
+    }
+#else
+    (void)initialText;
+    done(openSoftwareKeyboard(hintText.c_str()));
+#endif
+}
+
+void Input::pollText() {
+    if (!pendingText || isTextInputActive()) return;
+    auto callback = std::move(pendingText);
+    pendingText = nullptr;
+    const std::string text = textAccepted ? inputText : std::string();
+    inputText.clear();
+    callback(text);
+}
+
 void Input::getInput() {
     if (globalInputDevice) globalInputDevice->getInput();
+    pollText();
     Input::applyShiftedKeys();
+}
+
+bool Input::sampling = false;
+
+namespace {
+std::vector<std::string> latchedKeys;
+struct {
+    bool pressed = false;
+    int x = 0;
+    int y = 0;
+    decltype(Input::Mouse::mouseButton) button = Input::Mouse::LEFT;
+} latchedMouse;
+Timer sampleClock(true, true);
+} // namespace
+
+void Input::sample() {
+    if (!globalInputDevice || !globalInputDevice->supportsSampling()) return;
+    if (!sampleClock.hasElapsed(4)) return;
+    sampleClock.start();
+
+    const std::vector<std::string> keys = inputKeys;
+    const std::vector<std::string> buttons = inputButtons;
+    const Mouse mouse = mousePointer;
+    const auto left = leftJoystick;
+    const auto right = rightJoystick;
+
+    sampling = true;
+    globalInputDevice->getInput();
+    sampling = false;
+
+    inputKeys = keys;
+    inputButtons = buttons;
+    mousePointer = mouse;
+    leftJoystick = left;
+    rightJoystick = right;
+}
+
+void Input::latchKeys() {
+    for (const std::string &key : inputKeys) {
+        if (key == "any") continue;
+        if (std::find(latchedKeys.begin(), latchedKeys.end(), key) == latchedKeys.end()) latchedKeys.push_back(key);
+    }
+}
+
+void Input::applyLatchedKeys() {
+    if (latchedKeys.empty()) return;
+    for (const std::string &key : latchedKeys) {
+        if (std::find(inputKeys.begin(), inputKeys.end(), key) == inputKeys.end()) inputKeys.push_back(key);
+    }
+    if (std::find(inputKeys.begin(), inputKeys.end(), "any") == inputKeys.end()) inputKeys.push_back("any");
+    latchedKeys.clear();
+}
+
+void Input::latchMouse() {
+    if (!mousePointer.isPressed || latchedMouse.pressed) return;
+    latchedMouse.pressed = true;
+    latchedMouse.x = mousePointer.x;
+    latchedMouse.y = mousePointer.y;
+    latchedMouse.button = mousePointer.mouseButton;
+}
+
+void Input::applyLatchedMouse() {
+    if (latchedMouse.pressed && !mousePointer.isPressed) {
+        mousePointer.isPressed = true;
+        mousePointer.x = latchedMouse.x;
+        mousePointer.y = latchedMouse.y;
+        mousePointer.mouseButton = latchedMouse.button;
+    }
+    latchedMouse.pressed = false;
+}
+
+void Input::clearLatched() {
+    latchedKeys.clear();
+    latchedMouse.pressed = false;
 }
 
 void Input::startTextInput(const std::string &hintText, bool numberKeyboard) {

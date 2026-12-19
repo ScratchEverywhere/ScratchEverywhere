@@ -28,6 +28,9 @@ class SE_EXPORT Image_SDL2 : public Image {
         Uint32 format = 0;
         int w = 0, h = 0;
         if (SDL_QueryTexture(texture, &format, nullptr, &w, &h) != 0) return 0;
+#ifdef VITA
+        w = (w + 7) & ~7; // gxm texture rows are padded to 8 pixels
+#endif
         return static_cast<size_t>(w) * h * SDL_BYTESPERPIXEL(format);
     }
 

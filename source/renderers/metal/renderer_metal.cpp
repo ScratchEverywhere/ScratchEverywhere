@@ -2,6 +2,7 @@
 #include <Metal/Metal.hpp>
 #include <QuartzCore/QuartzCore.hpp>
 
+#include "interpolation.hpp"
 #include "menuManager.hpp"
 #include "metal_shaders.hpp"
 #include "renderer_metal.hpp"
@@ -573,8 +574,9 @@ bool Renderer_Metal::appShouldRun() {
 #endif
     if (throttle) {
         using namespace std::chrono;
+        const double wakeMs = Interpolation::msUntilWake();
         const auto due = lastPresentTime + microseconds(1000000 / Scratch::FPS);
-        const double remaining = duration<double>(due - steady_clock::now()).count();
+        const double remaining = wakeMs >= 0.0 ? wakeMs / 1000.0 : duration<double>(due - steady_clock::now()).count();
         if (remaining > 0.002 && remaining < 1.0) cocoaWindow->waitForEvents(remaining - 0.001);
     }
 

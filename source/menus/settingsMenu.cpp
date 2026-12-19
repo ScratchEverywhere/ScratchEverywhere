@@ -7,6 +7,7 @@
 #include "projectSettings.hpp"
 #include "renderer.hpp"
 #include "theme.hpp"
+#include <audiostack.hpp>
 #include <algorithm>
 #include <filesystem.hpp>
 #include <log.hpp>
@@ -58,7 +59,7 @@ void SettingsMenu::toggle(UI::Builder &b, const std::string &jsonKey, const std:
                       .id = static_cast<uint16_t>(0x8000 | (std::hash<std::string>{}(jsonKey) & 0x7FFF)),
                   });
                   b.text({.translation = name,
-                          .color = {255, 255, 255, 255},
+                          .color = UI::Theme::palette.text,
                           .hAlign = UI::Align::Start});
               });
 }
@@ -85,7 +86,7 @@ void SettingsMenu::flagToggle(UI::Builder &b, const std::string &id, const std::
                       .id = static_cast<uint16_t>(0x8000 | (std::hash<std::string>{}(id) & 0x7FFF)),
                   });
                   b.text({.translation = name,
-                          .color = {255, 255, 255, 255},
+                          .color = UI::Theme::palette.text,
                           .hAlign = UI::Align::Start});
               });
 }
@@ -108,13 +109,13 @@ void SettingsMenu::button(UI::Builder &b, const std::string &name, std::function
                }},
               [&] {
                   b.text({.translation = name,
-                          .color = {255, 255, 255, 255},
+                          .color = UI::Theme::palette.text,
                           .hAlign = fullWidth ? UI::Align::Start : UI::Align::Center});
               });
 }
 
 // not really a dropdown beacuse LAAAAAZZZYYY
-void SettingsMenu::dropdown(UI::Builder &b, const std::string &jsonKey, const std::string &name, const std::vector<std::string> &options, const std::string &fallback) {
+void SettingsMenu::dropdown(UI::Builder &b, const std::string &jsonKey, const std::string &name, const std::vector<std::string> &options, const std::string &fallback, const std::string &translationPrefix) {
     if (options.size() < 2) return;
 
     std::string current = fallback;
@@ -141,7 +142,7 @@ void SettingsMenu::dropdown(UI::Builder &b, const std::string &jsonKey, const st
                }},
               [&] {
                   b.text({.translation = name,
-                          .color = {255, 255, 255, 255}});
+                          .color = UI::Theme::palette.text});
                   b.element({
                                 .w = UI::Size::fit(),
                                 .h = UI::Size::fit(),
@@ -150,9 +151,9 @@ void SettingsMenu::dropdown(UI::Builder &b, const std::string &jsonKey, const st
                             },
                             [&] {
                                 b.text({
-                                    .text = current,
+                                    .text = translationPrefix.empty() ? current : TranslationManager::getTranslation(translationPrefix + current),
                                     .fontId = 1,
-                                    .color = {255, 255, 255, 255},
+                                    .color = UI::Theme::palette.text,
                                     .hAlign = UI::Align::Center,
                                 });
                             });
@@ -160,7 +161,7 @@ void SettingsMenu::dropdown(UI::Builder &b, const std::string &jsonKey, const st
                       .text = std::to_string(index + 1) + " / " + std::to_string(options.size()),
                       .fontId = 1,
                       .scale = 0.95,
-                      .color = {255, 255, 255, 255},
+                      .color = UI::Theme::palette.text,
 
                   });
               });
@@ -174,11 +175,11 @@ void SettingsMenu::section(UI::Builder &b, const std::string &name) {
                   .childGap = 5,
               },
               [&] {
-                  b.text({.translation = name, .scale = 1.15, .color = {255, 255, 255, 255}});
+                  b.text({.translation = name, .scale = 1.15, .color = UI::Theme::palette.text});
                   b.element({
                       .w = UI::Size::grow(),
                       .h = UI::Size::fixed(2),
-                      .color = {255, 255, 255, 255},
+                      .color = UI::Theme::palette.text,
                   });
               });
 }
@@ -283,17 +284,19 @@ void GlobalSettingsMenu::changeProjectPath() {
 
 #endif
 
+    applyProjectPath(newPath.empty() ? projectsPath : newPath);
+
 #else
 
-    const std::string newPath = Input::openSoftwareKeyboard(projectsPath.c_str());
+    Input::requestText(projectsPath, [this, projectsPath](const std::string &answer) {
+        applyProjectPath(answer.empty() ? projectsPath : answer);
+    }, projectsPath);
 
 #endif
+}
 
-    if (newPath.length() > 0) {
-        projectsPath = newPath;
-    }
-
-    json["ProjectsPath"] = projectsPath;
+void GlobalSettingsMenu::applyProjectPath(const std::string &path) {
+    json["ProjectsPath"] = path;
 
     // uhhh what do these do? are these even needed in new UI? err
     OS::customProjectsPath = nullptr;
@@ -321,10 +324,10 @@ void GlobalSettingsMenu::build(UI::Builder &b) {
                   .w = UI::Size::grow(),
                   .h = UI::Size::grow(),
                   .childGap = 15,
-                  .padding = {5, 5, 15, 0},
+                  .padding = {5, 5, 15, 5},
               },
               [&] {
-                  b.text({.translation = "ui.menu.settings", .scale = 1.15, .color = {255, 255, 255, 255}, .hAlign = UI::Align::Center});
+                  b.text({.translation = "ui.menu.settings", .scale = 1.15, .color = UI::Theme::palette.text, .hAlign = UI::Align::Center});
 
                   b.element({.flags = UI::Flag::ScrollY,
                              .w = UI::Size::grow(),
@@ -349,13 +352,19 @@ void GlobalSettingsMenu::build(UI::Builder &b) {
                                     return;
                                 });
 
-#if !defined(__3DS__) && !defined(__NDS__) && !defined(VITA) && !defined(__PSP__)
+#if !defined(__3DS__) && !defined(__NDS__) && !defined(VITA) && !defined(__PSP__) && !defined(__PLAYDATE__)
                                 button(b, "ui.settings.safeArea", [&] {
                                     MenuManager::canChangeTabs = false;
                                     MenuManager::changeMenu(MenuId::SafeAreaMenu);
                                     return;
                                 });
 #endif
+
+                                toggle(b, "EnableAudio", "ui.settings.audio", true, [](bool enabled) {
+                                    Mixer::setAudioEnabled(enabled);
+                                    if (enabled) MenuManager::initMenuMusic();
+                                    else MenuManager::deinitMenuMusic();
+                                });
 
                                 toggle(b, "MenuMusic", "ui.settings.music", true, [](bool enabled) {
                                     if (enabled) MenuManager::initMenuMusic();
@@ -382,7 +391,7 @@ void GlobalSettingsMenu::build(UI::Builder &b) {
                                                   .text = {"Cache size: " + cacheSize},
                                                   .fontId = 1,
                                                   .scale = 0.75,
-                                                  .color = {255, 255, 255, 255},
+                                                  .color = UI::Theme::palette.text,
                                               });
 
                                               button(b, "ui.settings.cache", [&] {
@@ -409,6 +418,11 @@ void GlobalSettingsMenu::build(UI::Builder &b) {
 
                                 section(b, "ui.menu.project");
 
+                                button(b, "ui.settings.overlay", [&] {
+                                    MenuManager::changeMenu(MenuId::OverlayMenu);
+                                    return;
+                                });
+
                                 button(b, "ui.settings.projectDefaults", [&] {
                                     MenuManager::unloadMenu(MenuId::ProjectSettingsMenu);
                                     MenuManager::loadedMenus[MenuId::ProjectSettingsMenu] = std::make_unique<ProjectSettingsMenu>();
@@ -418,28 +432,30 @@ void GlobalSettingsMenu::build(UI::Builder &b) {
 
                                 toggle(b, "EnableUsername", "ui.settings.username", false);
                                 if (isToggled("EnableUsername")) {
-                                    button(b, "ui.settings.name", [&] {
-                                        std::string username = json.contains("Username") && json["Username"].is_string() ? json["Username"].get<std::string>() : "";
-                                        std::string newUsername = Input::openSoftwareKeyboard(username.c_str());
-                                        // You could also use regex here, Idk what would be more sensible
-                                        // std::regex_match(s, std::regex("(?=.*[A-Za-z0-9_])[A-Za-z0-9_ ]+"))
-                                        if (newUsername.length() <= 9) {
-                                            bool hasNonSpace = false;
-                                            for (char c : newUsername) {
-                                                if (std::isalnum(static_cast<unsigned char>(c)) || c == '_') {
-                                                    hasNonSpace = true;
-                                                } else if (!std::isspace(static_cast<unsigned char>(c))) {
-                                                    break;
+                                    button(b, "ui.settings.name", [this] {
+                                        const std::string username = json.contains("Username") && json["Username"].is_string() ? json["Username"].get<std::string>() : "";
+                                        Input::requestText(username, [this, username](const std::string &newUsername) {
+                                            std::string result = username;
+                                            // You could also use regex here, Idk what would be more sensible
+                                            // std::regex_match(s, std::regex("(?=.*[A-Za-z0-9_])[A-Za-z0-9_ ]+"))
+                                            if (newUsername.length() <= 9) {
+                                                bool hasNonSpace = false;
+                                                for (char c : newUsername) {
+                                                    if (std::isalnum(static_cast<unsigned char>(c)) || c == '_') {
+                                                        hasNonSpace = true;
+                                                    } else if (!std::isspace(static_cast<unsigned char>(c))) {
+                                                        break;
+                                                    }
                                                 }
+                                                if (hasNonSpace) result = newUsername;
                                             }
-                                            if (hasNonSpace) username = newUsername;
-                                        }
-                                        json["Username"] = username;
+                                            json["Username"] = result;
+                                        }, username);
                                     });
                                 }
 #ifdef ENABLE_DECTALK
-#ifdef DECTALK_USE_SHARPVOX
-                                toggle(b, "UseDectalk", "ui.settings.sharpvox", false);
+#ifdef DECTALK_USE_KONTALK
+                                toggle(b, "UseDectalk", "ui.settings.kontalk", false);
 #else
                                 toggle(b, "UseDectalk", "ui.settings.dectalk", false);
 #endif

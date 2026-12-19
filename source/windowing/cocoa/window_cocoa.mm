@@ -789,3 +789,16 @@ bool WindowCocoa::getVsync() const {
     }
     return vsyncEnabled;
 }
+
+bool WindowCocoa::canOpenURL() const {
+    return true;
+}
+
+bool WindowCocoa::openURL(const std::string &url) {
+    if (url.empty()) return false;
+    @autoreleasepool {
+        NSURL *nsURL = [NSURL URLWithString:toNSString(url)];
+        if (!nsURL) return false;
+        return [[NSWorkspace sharedWorkspace] openURL:nsURL] == YES;
+    }
+}

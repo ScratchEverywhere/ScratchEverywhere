@@ -2,6 +2,7 @@
 #include <platforms/xbox/backend_names.hpp>
 #endif
 #include "input.hpp"
+#include "interpolation.hpp"
 #include "renderer.hpp"
 #include "settings.hpp"
 #include <algorithm>
@@ -44,6 +45,9 @@
 #endif
 #ifdef RENDERER_GL2D
 #include "renderer_gl2d.hpp"
+#endif
+#ifdef RENDERER_PLAYDATE
+#include "renderer_playdate.hpp"
 #endif
 #ifdef RENDERER_D3D9
 #include "renderer_d3d9.hpp"
@@ -143,6 +147,9 @@ const std::vector<std::string> Render::getAvailableRenderers() {
 #endif
 #ifdef RENDERER_GL2D
     add(Renderers::GL2D);
+#endif
+#ifdef RENDERER_PLAYDATE
+    add(Renderers::Playdate);
 #endif
 #ifdef RENDERER_XBOX360
     add(Renderers::Xbox360);
@@ -302,6 +309,15 @@ bool Render::init() {
             continue;
 #endif
         }
+        case Renderers::Playdate: {
+#ifdef RENDERER_PLAYDATE
+            Render::currentRenderer = Renderers::Playdate;
+            globalRenderer = new Renderer_Playdate;
+            break;
+#else
+            continue;
+#endif
+        }
         case Renderers::GDI: {
 #ifdef RENDERER_GDI
             Render::currentRenderer = Renderers::GDI;
@@ -407,6 +423,23 @@ int Render::getHeight() {
     if (globalRenderer)
         return globalRenderer->getHeight();
     return 0;
+}
+
+int Render::getScreenWidth() {
+    if (globalRenderer && globalRenderer->window)
+        return globalRenderer->window->getScreenWidth();
+    return getWidth();
+}
+
+int Render::getScreenHeight() {
+    if (globalRenderer && globalRenderer->window)
+        return globalRenderer->window->getScreenHeight();
+    return getHeight();
+}
+
+void Render::setWindowTitle(const std::string &title) {
+    if (globalRenderer && globalRenderer->window)
+        globalRenderer->window->setTitle(title);
 }
 
 float Render::getPixelDensity() {
@@ -621,8 +654,9 @@ void Render::calculateRenderPosition(Sprite *sprite, const bool isSVG) {
         info.oldX = xPos;
         info.oldY = yPos;
 
-        float spriteX = Scratch::hqpen ? xPos : std::round(xPos);
-        float spriteY = Scratch::hqpen ? yPos : std::round(yPos);
+        const bool subpixel = Scratch::hqpen || Interpolation::enabled();
+        float spriteX = subpixel ? xPos : std::round(xPos);
+        float spriteY = subpixel ? yPos : std::round(yPos);
 
         const float rotCenterX = costume.rotationCenterX * 2.0f;
         const float rotCenterY = costume.rotationCenterY * 2.0f;
@@ -673,7 +707,7 @@ void Render::setRenderScale() {
     renderScale = std::min(static_cast<float>(screenWidth) / Scratch::projectWidth,
                            static_cast<float>(screenHeight) / Scratch::projectHeight);
     if (renderMode == BOTH_SCREENS) renderScale = 1.0f;
-    if (renderMode == BOTH_SCREENS || Scratch::hqpen) PixelSnap::setGrid(1.0f, 0.0f, 0.0f);
+    if (renderMode == BOTH_SCREENS || Scratch::hqpen || Interpolation::enabled()) PixelSnap::setGrid(1.0f, 0.0f, 0.0f);
     else PixelSnap::setGrid(renderScale, screenWidth * 0.5f, screenHeight * 0.5f);
     forceUpdateSpritePosition();
 }

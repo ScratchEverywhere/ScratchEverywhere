@@ -466,37 +466,6 @@ void appendSection(std::string&payload,uint32_t id,const std::string&body) {
     payload += w.bytes();payload += body;
 }
 
-Result parseHeaderAndPayload(const std::string&bytes,StagedSnapshot&staged,Metadata&metadata,bool validateProject) {
-    if(bytes.size()<kHeaderSize+8) return Result::Corrupt;
-    if(std::memcmp(bytes.data(),kMagic,8)!=0) return Result::Corrupt;
-    Reader r(bytes.substr(0,kHeaderSize));
-    if(!r.u16(metadata.formatMajor)||!r.u16(metadata.formatMinor)||!r.u16(metadata.saveVersion)||!r.u16(metadata.formatMinor)) return Result::Corrupt;
-    const uint8_t*p=reinterpret_cast<const uint8_t*>(bytes.data());
-    uint16_t major=swap16(*reinterpret_cast<const uint16_t*>(p+8));uint16_t minor=swap16(*reinterpret_cast<const uint16_t*>(p+10));uint16_t header=swap16(*reinterpret_cast<const uint16_t*>(p+12));
-    uint32_t flags=swap32(*reinterpret_cast<const uint32_t*>(p+16));uint32_t savev=swap32(*reinterpret_cast<const uint32_t*>(p+20));uint64_t ts=swap64(*reinterpret_cast<const uint64_t*>(p+24));uint64_t payloadSize=swap64(*reinterpret_cast<const uint64_t*>(p+32));uint32_t payloadCrc=swap32(*reinterpret_cast<const uint32_t*>(p+40));uint64_t fingerprint=swap64(*reinterpret_cast<const uint64_t*>(p+44));
-    if(major!=kFormatMajor||minor>kFormatMinor||savev!=kSaveVersion) return Result::UnsupportedVersion;
-    if(header!=kHeaderSize||payloadSize>kMaxPayload||kHeaderSize+payloadSize+8>bytes.size()) return Result::Corrupt;
-    std::string payload=bytes.substr(kHeaderSize,static_cast<size_t>(payloadSize));
-    if(crc32(payload)!=payloadCrc) return Result::Corrupt;
-    if(std::memcmp(bytes.data()+kHeaderSize+payloadSize,kFooter,8)!=0) return Result::Corrupt;
-    uint32_t footerCrc=swap32(*reinterpret_cast<const uint32_t*>(bytes.data()+kHeaderSize+payloadSize+8));
-    if(footerCrc!=crc32(payload)) return Result::Corrupt;
-    metadata.formatMajor=major;metadata.formatMinor=minor;metadata.saveVersion=static_cast<uint16_t>(savev);metadata.flags=flags;metadata.timestamp=ts;metadata.projectFingerprint=fingerprint;
-    if(validateProject&&fingerprint!=currentProjectFingerprint()) return Result::ProjectMismatch;
-
-    Reader pr(payload);
-    uint32_t sections=0;if(!pr.u32(sections)||sections>16) return Result::Corrupt;
-    bool seenMetadata=false,seenSprites=false,seenBC=false,seenLegacy=false,seenRuntime=false;
-    for(uint32_t i=0;i<sections;i++){
-        uint32_t id,size,crc,reserved;if(!pr.u32(id)||!pr.u32(size)||!pr.u32(crc)||!pr.u32(reserved)||size>kMaxPayload||pr.ok==false)return Result::Corrupt;
-        if(payload.size()-pr.finished()*0<size){} 
-        size_t remaining=payload.size()-static_cast<size_t>(pr.pos);
-        (void)remaining;
-        break;
-    }
-    return Result::Ok;
-}
-
 } // anonymous namespace
 
 uint64_t projectFingerprint(){return currentProjectFingerprint();}
