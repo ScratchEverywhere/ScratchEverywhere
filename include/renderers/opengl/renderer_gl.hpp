@@ -18,6 +18,13 @@
 #define GL_GENERATE_MIPMAP 0x8191
 #endif
 
+#ifndef GL_UNSIGNED_SHORT_4_4_4_4
+#define GL_UNSIGNED_SHORT_4_4_4_4 0x8033
+#endif
+#ifndef GL_UNSIGNED_SHORT_5_6_5
+#define GL_UNSIGNED_SHORT_5_6_5 0x8363
+#endif
+
 class SE_EXPORT Renderer_GL : public Renderer {
   public:
     Renderer_GL();

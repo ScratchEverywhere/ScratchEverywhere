@@ -249,13 +249,28 @@ void applyRasterDefaults() {
 }
 
 uint32_t componentMap(GX2SurfaceFormat format) {
-    if (format == GX2_SURFACE_FORMAT_UNORM_R8)
+    switch (format) {
+    case GX2_SURFACE_FORMAT_UNORM_R8:
         return GX2_COMP_MAP(GX2_SQ_SEL_R, GX2_SQ_SEL_0, GX2_SQ_SEL_0, GX2_SQ_SEL_1);
-    return GX2_COMP_MAP(GX2_SQ_SEL_R, GX2_SQ_SEL_G, GX2_SQ_SEL_B, GX2_SQ_SEL_A);
+    case GX2_SURFACE_FORMAT_UNORM_R4_G4_B4_A4:
+        return GX2_COMP_MAP(GX2_SQ_SEL_A, GX2_SQ_SEL_B, GX2_SQ_SEL_G, GX2_SQ_SEL_R);
+    case GX2_SURFACE_FORMAT_UNORM_R5_G6_B5:
+        return GX2_COMP_MAP(GX2_SQ_SEL_B, GX2_SQ_SEL_G, GX2_SQ_SEL_R, GX2_SQ_SEL_1);
+    default:
+        return GX2_COMP_MAP(GX2_SQ_SEL_R, GX2_SQ_SEL_G, GX2_SQ_SEL_B, GX2_SQ_SEL_A);
+    }
 }
 
 uint32_t bytesPerPixel(GX2SurfaceFormat format) {
-    return format == GX2_SURFACE_FORMAT_UNORM_R8 ? 1 : 4;
+    switch (format) {
+    case GX2_SURFACE_FORMAT_UNORM_R8:
+        return 1;
+    case GX2_SURFACE_FORMAT_UNORM_R4_G4_B4_A4:
+    case GX2_SURFACE_FORMAT_UNORM_R5_G6_B5:
+        return 2;
+    default:
+        return 4;
+    }
 }
 
 void initSurface(GX2Surface &surface, int width, int height, GX2SurfaceFormat format, GX2SurfaceUse use, GX2TileMode tileMode) {

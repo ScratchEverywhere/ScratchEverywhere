@@ -8,7 +8,6 @@
 #include "renderer.hpp"
 #include "theme.hpp"
 #include <audiostack.hpp>
-#include <algorithm>
 #include <filesystem.hpp>
 #include <log.hpp>
 #include <settings.hpp>
@@ -241,7 +240,7 @@ void GlobalSettingsMenu::startCacheScan() {
     cacheSize = "...";
     cacheCancel = false;
     cacheState = 1;
-    if (thread.create(cacheScanThread, this, 0x15000, 0, 1, "CacheSize")) {
+    if (thread.create(cacheScanThread, this, 0x15000, 0, -1, "CacheSize")) {
         threadStarted = true;
     } else {
         cacheState = 0;
@@ -280,9 +279,7 @@ void GlobalSettingsMenu::changeProjectPath() {
 
 #else
 
-    Input::requestText(projectsPath, [this, projectsPath](const std::string &answer) {
-        applyProjectPath(answer.empty() ? projectsPath : answer);
-    }, projectsPath);
+    Input::requestText(projectsPath, [this, projectsPath](const std::string &answer) { applyProjectPath(answer.empty() ? projectsPath : answer); }, projectsPath);
 
 #endif
 }
@@ -432,8 +429,7 @@ void GlobalSettingsMenu::build(UI::Builder &b) {
                                                 }
                                                 if (hasNonSpace) result = newUsername;
                                             }
-                                            json["Username"] = result;
-                                        }, username);
+                                            json["Username"] = result; }, username);
                                     });
                                 }
 #ifdef ENABLE_DECTALK
