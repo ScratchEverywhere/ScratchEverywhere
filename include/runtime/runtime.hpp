@@ -143,6 +143,7 @@ class SE_EXPORT Scratch {
     static bool forceRedraw;
     static bool warpTimer;
     static bool highQualitySvgs;
+    static bool imageCache;
     static bool bitmapHalfQuality;
     static bool debugVars;
     static bool sb3InRam;

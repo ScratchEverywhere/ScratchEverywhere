@@ -158,6 +158,7 @@ void ProjectSettingsMenu::build(UI::Builder &b) {
     const bool overlayDefault = fallbackBool("debugVars", false);
     const std::string runtimeDefault = fallbackString("runtime", runtimeHard);
     const std::string textureQualDefault = fallbackString("textureQuality", textureQualHard);
+    const bool cacheDefault = fallbackBool("imageCache", true);
 
     b.element({
                   .w = UI::Size::grow(),
@@ -274,6 +275,8 @@ void ProjectSettingsMenu::build(UI::Builder &b) {
 #endif
 
                                 dropdown(b, "textureQuality", "ui.settings.textureQuality", {"Low", "Medium", "High"}, textureQualDefault);
+
+                                toggle(b, "imageCache", "ui.settings.imageCache", cacheDefault);
 
                                 toggle(b, "highQualitySvgs", "ui.settings.svg", svgDefault);
 

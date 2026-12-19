@@ -1465,14 +1465,14 @@ bool Image::loadFromCache(const std::string &filePath, bool fromScratchProject, 
 }
 
 nonstd::expected<void, std::string> Image::initCached(std::string filePath, bool fromScratchProject, bool bitmapHalfQuality, float scale) {
-    if (loadFromCache(filePath, fromScratchProject, nullptr, false, bitmapHalfQuality, scale)) return {};
+    if (Scratch::imageCache && loadFromCache(filePath, fromScratchProject, nullptr, false, bitmapHalfQuality, scale)) return {};
     auto result = init(filePath, fromScratchProject, bitmapHalfQuality, scale);
     if (result.has_value() && !nativeCache) addToCache();
     return result;
 }
 
 nonstd::expected<void, std::string> Image::initCached(std::string filePath, ZipArchive *zip, bool bitmapHalfQuality, float scale) {
-    if (loadFromCache(filePath, true, zip, true, bitmapHalfQuality, scale)) return {};
+    if (Scratch::imageCache && loadFromCache(filePath, true, zip, true, bitmapHalfQuality, scale)) return {};
     auto result = init(filePath, zip, bitmapHalfQuality, scale);
     if (result.has_value() && !nativeCache) addToCache();
     return result;

@@ -757,9 +757,14 @@ void Parser::loadAdvancedProjectSettingsSb3(const sejson::Value &json) {
         }
     }
 
+    auto imageCache = Unzip::getSetting("imageCache");
+    if (imageCache.is_null()) {
+        Scratch::imageCache = true;
+    } else Scratch::imageCache = imageCache.get<bool>();
+
     auto highQualitySvgs = Unzip::getSetting("highQualitySvgs");
     if (highQualitySvgs.is_null()) {
-        Scratch::highQualitySvgs = Render::currentRenderer != Renderers::Playdate;
+        Scratch::highQualitySvgs = Render::currentRenderer != Renderers::Playdate && Render::currentRenderer != Renderers::GL2D;
     } else Scratch::highQualitySvgs = highQualitySvgs.get<bool>();
 
     auto debugVars = Unzip::getSetting("debugVars");

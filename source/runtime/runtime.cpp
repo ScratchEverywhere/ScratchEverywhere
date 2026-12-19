@@ -105,6 +105,7 @@ bool Scratch::debugVars = false;
 bool Scratch::sb3InRam = true;
 bool Scratch::warpTimer = true;
 bool Scratch::bitmapHalfQuality = true;
+bool Scratch::imageCache = false;
 #if defined(__NDS__) || defined(GAMECUBE) || defined(__PSP__)
 bool Scratch::useBytecode = false;
 #else
@@ -420,6 +421,7 @@ void Scratch::cleanupScratchProject() {
     miscellaneousLimits = true;
     shouldStop = false;
     forceRedraw = false;
+    imageCache = false;
     useCustomUsername = false;
 #if defined(__NDS__) || defined(__PSP__) || defined(GAMECUBE) || defined(__XBOX__)
     sb3InRam = false;
