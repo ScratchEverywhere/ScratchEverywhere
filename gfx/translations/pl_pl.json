@@ -215,5 +215,6 @@
   "ui.memory.pool.cdram": "",
   "ui.settings.onScreenControls": "",
   "ui.popup.jsRemote": "Ten projekt chcę aby pobrać i uruchomić {count} rozszerzeń JavaScript od: {hosts}. Tylko zezwalaj jeśli zaufasz powyższe adresy.",
-  "ui.popup.jsNetwork": "Roszerzenia JavaScript w tym projekcie (zaczynające się na \"{name}\") chcą użyć internetu. One mogą wysyłać i odbierać dane przez internet."
+  "ui.popup.jsNetwork": "Roszerzenia JavaScript w tym projekcie (zaczynające się na \"{name}\") chcą użyć internetu. One mogą wysyłać i odbierać dane przez internet.",
+  "ui.settings.kontalk": "Użyj KonTalk do tekstu na mowę"
 }
