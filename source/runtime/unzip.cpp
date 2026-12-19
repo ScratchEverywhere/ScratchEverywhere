@@ -451,7 +451,7 @@ std::vector<std::string> Unzip::getProjectFiles(const std::string &directory) {
 }
 
 bool Unzip::isReservedFolderName(const std::string &name) {
-    return name == "cache" || name == "extensions" || name == "assets" || name == "project";
+    return name == "cache" || name == "savestates" || name == "extensions" || name == "assets" || name == "project";
 }
 
 std::string Unzip::sanitizeGroupName(const std::string &name) {

@@ -5,6 +5,8 @@
 SCRATCH_BLOCK(procedures, call) {
     BlockState *state = thread->getState(block);
 
+    if (state->completedSteps == -2 && state->myBlockThread == nullptr) state->completedSteps = 0;
+
     if (state->completedSteps == -2) {
     executeBlock:
         BlockResult result = BlockExecutor::runThread(*state->myBlockThread, *sprite);

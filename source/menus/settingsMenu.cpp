@@ -209,6 +209,14 @@ static void removeHeadless(std::vector<std::string> &list) {
     list.erase(std::remove(list.begin(), list.end(), "Headless"), list.end());
 }
 
+static long disposableCacheSize(bool *cancel=nullptr) {
+    const std::string cache=OS::getScratchFolderLocation()+"cache/";
+    const long total=FileSystem::getDirectorySize(cache,cancel);
+    if(cancel&&*cancel)return total;
+    const long saves=FileSystem::getDirectorySize(cache+"savestates/",cancel);
+    return std::max(0L,total-saves);
+}
+
 GlobalSettingsMenu::GlobalSettingsMenu() {
     json = SettingsManager::getConfigSettings();
     loadedJson = json.clone();
@@ -228,7 +236,7 @@ GlobalSettingsMenu::~GlobalSettingsMenu() {
 
 void GlobalSettingsMenu::cacheScanThread(void *arg) {
     auto *self = static_cast<GlobalSettingsMenu *>(arg);
-    self->cacheBytes = FileSystem::getDirectorySize(OS::getScratchFolderLocation() + "cache/", &self->cacheCancel);
+    self->cacheBytes = disposableCacheSize(&self->cacheCancel);
     self->mutex.lock();
     self->cacheState = 2;
     self->mutex.unlock();
@@ -244,7 +252,7 @@ void GlobalSettingsMenu::startCacheScan() {
         threadStarted = true;
     } else {
         cacheState = 0;
-        cacheSize = FileSystem::formatFilesize(FileSystem::getDirectorySize(OS::getScratchFolderLocation() + "cache/"));
+        cacheSize = FileSystem::formatFilesize(disposableCacheSize());
     }
 }
 
@@ -379,16 +387,25 @@ void GlobalSettingsMenu::build(UI::Builder &b) {
 
                                               button(b, "ui.settings.cache", [&] {
                                                   stopCacheScan();
-                                                  const auto rderr = FileSystem::removeDirectory(OS::getScratchFolderLocation() + "cache/");
-                                                  const auto cderr = FileSystem::createDirectory(OS::getScratchFolderLocation() + "cache/");
-                                                  if (!rderr.has_value() || !cderr.has_value()) {
+                                                  const std::string cachePath=OS::getScratchFolderLocation()+"cache/";
+                                                  const auto entries=FileSystem::listDirectory(cachePath);
+                                                  bool failed=!entries.has_value();
+                                                  if(entries.has_value())for(const std::string&entry:entries.value()){
+                                                      if(entry=="savestates")continue;
+                                                      const std::string path=cachePath+entry;
+                                                      if(FileSystem::isDirectory(path)){if(!FileSystem::removeDirectory(path).has_value())failed=true;}
+                                                      else FileSystem::removeFile(path);
+                                                  }
+                                                  if (!FileSystem::createDirectory(cachePath).has_value()||failed) {
                                                       Log::logCritical("Failed to clear cache.", false);
                                                       startCacheScan();
                                                   } else {
-                                                      cacheSize = FileSystem::formatFilesize(0);
+                                                      startCacheScan();
                                                   }
                                               });
                                           });
+
+                                button(b,"ui.settings.saveStateManager",[]{MenuManager::changeMenu(MenuId::SaveStateManagerMenu);},true);
 
                                 section(b, "ui.menu.project");
 

@@ -23,6 +23,8 @@ class SE_EXPORT BytecodeExecutor {
 
     static void stopAllThreads();
 
+    static void rebuildThreadIndex();
+
     static void runThreads();
 
     static void runThread(BytecodeThread &thread);

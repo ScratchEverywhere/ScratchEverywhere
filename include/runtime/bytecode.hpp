@@ -448,6 +448,8 @@ struct SE_EXPORT BytecodeThread {
 uint64_t fastRandomBelow(uint64_t bound);
 void fastRandomSeed(uint64_t seed);
 void fastRandomSeedSfc32(uint32_t seed);
+void fastRandomSaveState(uint64_t &state0, uint64_t &state1, uint32_t &a, uint32_t &b, uint32_t &c, uint32_t &d, bool &sfcActive);
+void fastRandomRestoreState(uint64_t state0, uint64_t state1, uint32_t a, uint32_t b, uint32_t c, uint32_t d, bool sfcActive);
 Variable *sensingOfVariable(const std::string &object, const std::string &value, Sprite *&target);
 Value sensingOfVariableValue(const Variable &variable);
 

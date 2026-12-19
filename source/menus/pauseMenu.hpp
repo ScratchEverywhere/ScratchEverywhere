@@ -3,6 +3,8 @@
 #include "settingsMenu.hpp"
 #include <replay.hpp>
 #include <timer.hpp>
+#include <cstdint>
+#include <string>
 
 class SE_EXPORT PauseMenu : public SettingsMenu {
   private:
@@ -14,8 +16,14 @@ class SE_EXPORT PauseMenu : public SettingsMenu {
     bool slideStarted = false;
     bool slideDone = false;
     bool stepped = false;
+    bool showingSaveStates = false;
+    uint32_t confirmDeleteSlot = 0;
+    std::string saveStateStatus;
     void replayControls(UI::Builder &b, const Replay::Status &status);
     void pauseToggle(UI::Builder &b, const std::string &name, bool &value);
+    void loadSaveState(uint32_t slot);
+    void renameSaveState(uint32_t slot);
+    void deleteSaveState(uint32_t slot);
 
   public:
     bool shouldUnpause = false;
