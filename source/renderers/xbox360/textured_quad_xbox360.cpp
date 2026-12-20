@@ -95,7 +95,7 @@ nonstd::expected<std::unique_ptr<TexturedQuadXbox360>, std::string> TexturedQuad
 nonstd::expected<void, std::string> TexturedQuadXbox360::init(const ImageData &image, bool linear) {
     texWidth_ = image.width;
     texHeight_ = image.height;
-    if (!image.pixels || image.width <= 0 || image.height <= 0 || image.width > XSDK_TEXTURE_MAX_SIZE || image.height > XSDK_TEXTURE_MAX_SIZE || image.format != IMAGE_FORMAT_RGBA32 || int64_t(image.pitch) < int64_t(image.width) * 4)
+    if (!image.pixels || image.width <= 0 || image.height <= 0 || image.width > XSDK_TEXTURE_MAX_SIZE || image.height > XSDK_TEXTURE_MAX_SIZE || image.format != ImageFormat::RGBA8 || int64_t(image.pitch) < int64_t(image.width) * 4)
         return nonstd::make_unexpected(std::string("Invalid RGBA32 texture data/dimensions/pitch"));
     // On failure the destructor (run when create() drops the object) releases partial state.
     auto fail = [](std::string message) {

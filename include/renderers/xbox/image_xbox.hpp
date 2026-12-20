@@ -1,13 +1,13 @@
 #pragma once
-#include <se_export.hpp>
 #include "nonstd/expected.hpp"
-#include <image.hpp>
 #include "renderer_xbox.hpp"
+#include <image.hpp>
+#include <se_export.hpp>
 #include <string>
 #include <vector>
 
-#include <cmath>
 #include <algorithm>
+#include <cmath>
 
 class SE_EXPORT Image_Xbox : public Image {
   public:
@@ -22,20 +22,38 @@ class SE_EXPORT Image_Xbox : public Image {
     };
     static EffectCacheStats getEffectCacheStats();
 
-
   private:
     std::vector<Tile> tiles;
+
+    // One uploaded texture (or tile) as it goes into the texture cache: encoded `data`, or for 32-bit textures a
+    // pointer into imgData.pixels.
+    struct EncodedTile {
+        int x = 0, y = 0, w = 0, h = 0;
+        uint32_t codec = 0;
+        std::vector<uint8_t> data;
+        const uint8_t *rgba = nullptr;
+        int rgbaPitch = 0;
+    };
 
     nonstd::expected<void, std::string> setInitialTexture();
     nonstd::expected<void, std::string> buildTiles();
     void destroyTiles();
+    void storeInCache(bool tiled, const std::vector<EncodedTile> &encoded);
+    // Uploads the cached payload in imgData.pixels. On failure, `corrupt` says whether the file is broken (and
+    // should be deleted) or just can't be used right now (e.g. not enough memory for its format).
+    nonstd::expected<void, std::string> uploadCachedPayload(bool &corrupt);
+    std::string cacheVariant() const override;
+
     void renderTiled(ImageRenderParams &params, bool gpuHue = false);
     void renderMosaic(ImageRenderParams &params, NV2ATexture *activeTex);
     void renderPixelate(ImageRenderParams &params, NV2ATexture *activeTex);
     void renderDeformedMesh(ImageRenderParams &params, NV2ATexture *activeTex,
                             bool hasWhirl, bool hasFisheye, bool hasMosaic);
 
-	struct EffectHSVA { uint16_t h; uint8_t s, v, a; };
+    struct EffectHSVA {
+        uint16_t h;
+        uint8_t s, v, a;
+    };
 
     // Looks effects (color/fisheye/whirl/pixelate/mosaic) are evaluated on the CPU into cached textures.
     struct EffectCacheSlot {
@@ -46,7 +64,7 @@ class SE_EXPORT Image_Xbox : public Image {
         float pixelate = 0.0f;
         float mosaic = 0.0f;
         uint32_t lastUsedFrame = 0;
-		int effW = 0, effH = 0;
+        int effW = 0, effH = 0;
 
         bool matches(const ImageRenderParams &p) const {
             return std::abs(color - p.colorEffect) < 0.001f &&
@@ -54,8 +72,8 @@ class SE_EXPORT Image_Xbox : public Image {
         }
     };
 
-	std::vector<EffectHSVA> hsvCache;
-	int hsvW = 0, hsvH = 0;
+    std::vector<EffectHSVA> hsvCache;
+    int hsvW = 0, hsvH = 0;
 
     EffectCacheSlot effectSlots[2];
     std::vector<uint8_t> effectSource;
@@ -80,17 +98,14 @@ class SE_EXPORT Image_Xbox : public Image {
     std::string cachedAssetPath;
 
     static void precacheProjectTextures();
-    static std::string getTextureCacheDir();
-    static std::string getTextureCachePath(const std::string &assetName);
-    bool loadFromCache(const std::string &cachePath);
 
     nonstd::expected<void, std::string> refreshTexture() override;
 
     // Keep these members in every translation unit: SE_NV2A_PROFILE is
     // source-specific, while image.cpp also allocates Image_Xbox objects.
     // Guard diagnostic code, not object layout, to avoid undersized allocations.
-	bool fxTraceInitialized = false;
-	bool fxTraceWasActive = false;
-	const NV2ATexture *fxTraceLastActiveTex = nullptr;
-	NV2AScaleMode fxTraceLastScaleMode = NV2AScaleMode::PixelArt;
+    bool fxTraceInitialized = false;
+    bool fxTraceWasActive = false;
+    const NV2ATexture *fxTraceLastActiveTex = nullptr;
+    NV2AScaleMode fxTraceLastScaleMode = NV2AScaleMode::PixelArt;
 };

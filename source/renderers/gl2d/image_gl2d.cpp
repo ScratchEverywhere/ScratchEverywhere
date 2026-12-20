@@ -6,10 +6,29 @@
 #include <unzip.hpp>
 
 nonstd::expected<void, std::string> Image_GL2D::setInitialTexture(bool fromScratchProject) {
-    RGBAToPAL8();
-
+    (void)fromScratchProject;
     const int pow2Width = Math::next_pow2(imgData.width);
     const int pow2Height = Math::next_pow2(imgData.height);
+    const size_t paletteBytes = 256 * sizeof(u16);
+    const size_t indexBytes = static_cast<size_t>(pow2Width) * pow2Height;
+
+    if (cachedNative && cachePayloadBytes != paletteBytes + indexBytes) {
+        if (!dropCachedTexture()) return nonstd::make_unexpected("Bad cached texture, and the image failed to decode");
+    }
+
+    const u16 *palette;
+    const u8 *indices;
+    if (cachedNative) {
+        palette = static_cast<const u16 *>(imgData.pixels);
+        indices = static_cast<const u8 *>(imgData.pixels) + paletteBytes;
+    } else {
+        RGBAToPAL8();
+        palette = reinterpret_cast<const u16 *>(paletteData);
+        indices = reinterpret_cast<const u8 *>(textureData);
+
+        CacheWriter cache(*this, pow2Width, pow2Height, paletteBytes + indexBytes);
+        if (cache.write(palette, paletteBytes) && cache.write(indices, indexBytes)) cache.finish();
+    }
 
     int texID = glLoadTileSet(
         &texture,
@@ -22,14 +41,19 @@ nonstd::expected<void, std::string> Image_GL2D::setInitialTexture(bool fromScrat
         pow2Height,
         TEXGEN_TEXCOORD | GL_TEXTURE_COLOR0_TRANSPARENT,
         256,
-        (const u16 *)paletteData,
-        (const u8 *)textureData);
+        palette,
+        indices);
 
     delete[] paletteData;
     paletteData = nullptr;
 
     delete[] textureData;
     textureData = nullptr;
+
+    if (cachedNative) {
+        freePixels();
+        cachedNative = false;
+    }
 
     if (texID < 0) {
         return nonstd::make_unexpected("Failed to upload tex. " +
@@ -53,7 +77,8 @@ nonstd::expected<void, std::string> Image_GL2D::refreshTexture() {
 
 Image_GL2D::Image_GL2D(std::string filePath, bool fromScratchProject, bool bitmapHalfQuality, float scale) {
     maxTextureSize = {1024, 1024};
-    auto initResult = init(filePath, fromScratchProject, bitmapHalfQuality, scale);
+    nativeCache = true;
+    auto initResult = initCached(filePath, fromScratchProject, bitmapHalfQuality, scale);
 
     if (!initResult.has_value()) {
         error = initResult.error();
@@ -66,7 +91,8 @@ Image_GL2D::Image_GL2D(std::string filePath, bool fromScratchProject, bool bitma
 
 Image_GL2D::Image_GL2D(std::string filePath, ZipArchive *zip, bool bitmapHalfQuality, float scale) {
     maxTextureSize = {1024, 1024};
-    auto initResult = init(filePath, zip, bitmapHalfQuality, scale);
+    nativeCache = true;
+    auto initResult = initCached(filePath, zip, bitmapHalfQuality, scale);
 
     if (!initResult.has_value()) {
         error = initResult.error();
@@ -132,7 +158,7 @@ ImageData Image_GL2D::getPixels(ImageSubrect rect) {
     ImageData data;
 
     if (textureID < 0 || paletteData == nullptr) {
-        data.format = IMAGE_FORMAT_NONE;
+        data.format = ImageFormat::None;
         return data;
     }
 
@@ -145,13 +171,13 @@ ImageData Image_GL2D::getPixels(ImageSubrect rect) {
     int targetHeight = yEnd - yStart;
 
     if (targetWidth <= 0 || targetHeight <= 0) {
-        data.format = IMAGE_FORMAT_NONE;
+        data.format = ImageFormat::None;
         return data;
     }
 
     data.width = targetWidth;
     data.height = targetHeight;
-    data.format = IMAGE_FORMAT_RGBA32;
+    data.format = ImageFormat::RGBA8;
     data.pitch = targetWidth * 4;
     data.pixels = (uint8_t *)malloc(targetWidth * targetHeight * 4);
 
@@ -217,7 +243,7 @@ void Image_GL2D::RGBAToPAL8() {
     const int texW = Math::next_pow2(imgData.width);
     const int texH = Math::next_pow2(imgData.height);
     const int totalPixels = texW * texH;
-    imgData.format = IMAGE_FORMAT_PAL8;
+    imgData.format = ImageFormat::PAL8;
     imgData.pitch = imgData.width;
 
     textureData = new unsigned char[totalPixels];

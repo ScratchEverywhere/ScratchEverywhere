@@ -202,34 +202,72 @@ void *Image_D3D9::getNativeTexture() {
 }
 
 void Image_D3D9::setInitialTexture() {
-    D3DLOCKED_RECT locked;
-    BYTE *b;
-    int i;
-
-    if (this->imgData.width == 0 || this->imgData.height == 0) {
+    if (this->imgData.width <= 0 || this->imgData.height <= 0 || !this->imgData.pixels) {
         return;
     }
 
-    IDirect3DDevice9_CreateTexture(pDev, this->imgData.width, this->imgData.height, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &this->pTex, nullptr);
-
-    IDirect3DTexture9_LockRect(this->pTex, 0, &locked, nullptr, 0);
-    b = (BYTE *)locked.pBits;
-
-    for (i = 0; i < this->imgData.width * this->imgData.height * 4; i += 4) {
-        unsigned char *src = &((unsigned char *)this->imgData.pixels)[i];
-
-        b[i + 0] = src[2];
-        b[i + 1] = src[1];
-        b[i + 2] = src[0];
-        b[i + 3] = src[3];
+    D3DFORMAT d3dFormat = D3DFMT_A8R8G8B8;
+    if (this->imgData.format == ImageFormat::RGBA4) {
+        d3dFormat = D3DFMT_A4R4G4B4;
+    } else if (this->imgData.format == ImageFormat::RGB565) {
+        d3dFormat = D3DFMT_R5G6B5;
     }
-    IDirect3DTexture9_UnlockRect(this->pTex, 0);
 
+    const HRESULT hr = IDirect3DDevice9_CreateTexture(
+        pDev, this->imgData.width, this->imgData.height, 1, 0,
+        d3dFormat, D3DPOOL_MANAGED, &this->pTex, nullptr);
+    if (FAILED(hr) || !this->pTex) {
+        this->pTex = nullptr;
+        error = "Failed to create D3D9 texture";
+        return;
+    }
+
+    D3DLOCKED_RECT locked;
+    if (FAILED(IDirect3DTexture9_LockRect(this->pTex, 0, &locked, nullptr, 0))) {
+        IDirect3DTexture9_Release(this->pTex);
+        this->pTex = nullptr;
+        error = "Failed to lock D3D9 texture";
+        return;
+    }
+
+    const uint8_t *srcBase = static_cast<const uint8_t *>(this->imgData.pixels);
+    uint8_t *dstBase = static_cast<uint8_t *>(locked.pBits);
+    const size_t defaultSrcPitch = static_cast<size_t>(this->imgData.width) *
+                                   (this->imgData.format == ImageFormat::RGBA8 ? 4 : 2);
+    const size_t srcPitch = this->imgData.pitch > 0 ? static_cast<size_t>(this->imgData.pitch) : defaultSrcPitch;
+
+    for (int y = 0; y < this->imgData.height; y++) {
+        const uint8_t *srcRow = srcBase + static_cast<size_t>(y) * srcPitch;
+        uint8_t *dstRow = dstBase + static_cast<size_t>(y) * static_cast<size_t>(locked.Pitch);
+
+        if (this->imgData.format == ImageFormat::RGBA4) {
+            const uint16_t *src16 = reinterpret_cast<const uint16_t *>(srcRow);
+            uint16_t *dst16 = reinterpret_cast<uint16_t *>(dstRow);
+            for (int x = 0; x < this->imgData.width; x++) {
+                const uint16_t px = src16[x];
+                dst16[x] = static_cast<uint16_t>(((px & 0x000F) << 12) | (px >> 4));
+            }
+        } else if (this->imgData.format == ImageFormat::RGB565) {
+            std::memcpy(dstRow, srcRow, static_cast<size_t>(this->imgData.width) * sizeof(uint16_t));
+        } else {
+            for (int x = 0; x < this->imgData.width; x++) {
+                dstRow[x * 4 + 0] = srcRow[x * 4 + 2];
+                dstRow[x * 4 + 1] = srcRow[x * 4 + 1];
+                dstRow[x * 4 + 2] = srcRow[x * 4 + 0];
+                dstRow[x * 4 + 3] = srcRow[x * 4 + 3];
+            }
+        }
+    }
+
+    IDirect3DTexture9_UnlockRect(this->pTex, 0);
     discardColorData();
 }
 
 nonstd::expected<void, std::string> Image_D3D9::refreshTexture() {
-    if (this->pTex != nullptr) IDirect3DDevice9_Release(this->pTex);
+    if (this->pTex != nullptr) {
+        IDirect3DTexture9_Release(this->pTex);
+        this->pTex = nullptr;
+    }
     this->setInitialTexture();
 
     return {};
@@ -240,7 +278,7 @@ Image_D3D9::Image_D3D9(std::string filePath, ZipArchive *zip, bool bitmapHalfQua
 
     this->pTex = nullptr;
 
-    const auto initResult = this->init(filePath, zip, bitmapHalfQuality, scale);
+    const auto initResult = this->initCached(filePath, zip, bitmapHalfQuality, scale);
     if (!initResult.has_value()) {
         error = initResult.error();
         return;
@@ -254,7 +292,7 @@ Image_D3D9::Image_D3D9(std::string filePath, bool fromScratchProject, bool bitma
 
     this->pTex = nullptr;
 
-    const auto initResult = this->init(filePath, fromScratchProject, bitmapHalfQuality, scale);
+    const auto initResult = this->initCached(filePath, fromScratchProject, bitmapHalfQuality, scale);
     if (!initResult.has_value()) {
         error = initResult.error();
         return;
