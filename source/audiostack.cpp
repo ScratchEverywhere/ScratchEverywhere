@@ -547,7 +547,7 @@ static volatile float playbackSpeed = 1.0f;
 #endif
 
 namespace {
-#if defined(__NDS__) || defined(__3DS__) || defined(__PSP__) || defined(GAMECUBE) || defined(__PLAYDATE__)
+#if defined(__NDS__) || defined(__PSP__) || defined(GAMECUBE) || defined(__PLAYDATE__)
 constexpr size_t MAX_MIXER_STREAMS = 32;
 constexpr int MIX_CHUNK_FRAMES = 512;
 #else

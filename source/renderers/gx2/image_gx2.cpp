@@ -202,8 +202,19 @@ void *Image_GX2::getNativeTexture() {
     return &texture;
 }
 
+static GX2SurfaceFormat toGX2Format(ImageFormat format) {
+    switch (format) {
+    case ImageFormat::RGBA4:
+        return GX2_SURFACE_FORMAT_UNORM_R4_G4_B4_A4;
+    case ImageFormat::RGB565:
+        return GX2_SURFACE_FORMAT_UNORM_R5_G6_B5;
+    default:
+        return GX2_SURFACE_FORMAT_UNORM_R8_G8_B8_A8;
+    }
+}
+
 void Image_GX2::setInitialTexture() {
-    if (!GX2Gfx::createTexture(texture, imgData.width, imgData.height, GX2_SURFACE_FORMAT_UNORM_R8_G8_B8_A8,
+    if (!GX2Gfx::createTexture(texture, imgData.width, imgData.height, toGX2Format(imgData.format),
                                imgData.pixels, imgData.pitch)) {
         error = "Failed to create GX2 texture";
         return;
@@ -212,7 +223,7 @@ void Image_GX2::setInitialTexture() {
 }
 
 nonstd::expected<void, std::string> Image_GX2::refreshTexture() {
-    if (!GX2Gfx::replaceTexture(texture, imgData.width, imgData.height, GX2_SURFACE_FORMAT_UNORM_R8_G8_B8_A8,
+    if (!GX2Gfx::replaceTexture(texture, imgData.width, imgData.height, toGX2Format(imgData.format),
                                 imgData.pixels, imgData.pitch)) {
         return nonstd::make_unexpected(std::string("Failed to refresh GX2 texture"));
     }
@@ -223,7 +234,7 @@ nonstd::expected<void, std::string> Image_GX2::refreshTexture() {
 Image_GX2::Image_GX2(std::string filePath, bool fromScratchProject, bool bitmapHalfQuality, float scale) {
     maxTextureSize = {kMaxTextureSize, kMaxTextureSize};
 
-    const auto result = init(filePath, fromScratchProject, bitmapHalfQuality, scale);
+    const auto result = initCached(filePath, fromScratchProject, bitmapHalfQuality, scale);
     if (!result.has_value()) {
         error = result.error();
         return;
@@ -234,7 +245,7 @@ Image_GX2::Image_GX2(std::string filePath, bool fromScratchProject, bool bitmapH
 Image_GX2::Image_GX2(std::string filePath, ZipArchive *zip, bool bitmapHalfQuality, float scale) {
     maxTextureSize = {kMaxTextureSize, kMaxTextureSize};
 
-    const auto result = init(filePath, zip, bitmapHalfQuality, scale);
+    const auto result = initCached(filePath, zip, bitmapHalfQuality, scale);
     if (!result.has_value()) {
         error = result.error();
         return;

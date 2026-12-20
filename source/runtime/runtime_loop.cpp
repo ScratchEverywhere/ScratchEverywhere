@@ -29,8 +29,8 @@
 #include <touch_controls.hpp>
 #include <utility>
 
-#ifdef ENABLE_MENU
 #include <ingameMenu.hpp>
+#ifdef ENABLE_MENU
 #include <pauseMenu.hpp>
 #endif
 #ifdef __XBOX360__
