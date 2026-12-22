@@ -1,0 +1,91 @@
+--- a/include/sol/compatibility/lua_version.hpp
++++ b/include/sol/compatibility/lua_version.hpp
+@@ -29,31 +29,31 @@
+ // clang-format off
+ 
+ #if SOL_IS_ON(SOL_USING_CXX_LUA)
+-	#if __has_include(<lua/lua.h>)
+-		#include <lua/lua.h>
+-		#include <lua/lauxlib.h>
+-		#include <lua/lualib.h>
+-	#else
++	#if __has_include(<lua.h>)
+ 		#include <lua.h>
+ 		#include <lauxlib.h>
+ 		#include <lualib.h>
++	#elif __has_include(<lua/lua.h>)
++		#include <lua/lua.h>
++		#include <lua/lauxlib.h>
++		#include <lua/lualib.h>
+ 	#endif
+ #elif SOL_IS_ON(SOL_USE_LUA_HPP)
+-	#if __has_include(<lua/lua.hpp>)
+-		#include <lua/lua.hpp>
+-	#else
++	#if __has_include(<lua.hpp>)
+ 		#include <lua.hpp>
++	#elif __has_include(<lua/lua.hpp>)
++		#include <lua/lua.hpp>
+ 	#endif
+ #else
+ 	extern "C" {
+-		#if __has_include(<lua/lua.h>)
+-			#include <lua/lua.h>
+-			#include <lua/lauxlib.h>
+-			#include <lua/lualib.h>
+-		#else
++		#if __has_include(<lua.h>)
+ 			#include <lua.h>
+ 			#include <lauxlib.h>
+ 			#include <lualib.h>
++		#elif __has_include(<lua/lua.h>)
++			#include <lua/lua.h>
++			#include <lua/lauxlib.h>
++			#include <lua/lualib.h>
+ 		#endif
+ 	}
+ #endif // C++ Mangling for Lua vs. Not
+--- a/include/sol/compatibility/compat-5.3.h
++++ b/include/sol/compatibility/compat-5.3.h
+@@ -7,14 +7,14 @@
+ #if defined(__cplusplus) && !defined(COMPAT53_LUA_CPP)
+ extern "C" {
+ #endif
+-#if __has_include(<lua/lua.h>)
+-  #include <lua/lua.h>
+-  #include <lua/lauxlib.h>
+-  #include <lua/lualib.h>
+-#else
++#if __has_include(<lua.h>)
+   #include <lua.h>
+   #include <lauxlib.h>
+   #include <lualib.h>
++#elif __has_include(<lua/lua.h>)
++  #include <lua/lua.h>
++  #include <lua/lauxlib.h>
++  #include <lua/lualib.h>
+ #endif
+ #if defined(__cplusplus) && !defined(COMPAT53_LUA_CPP)
+ }
+--- a/include/sol/compatibility/compat-5.4.h
++++ b/include/sol/compatibility/compat-5.4.h
+@@ -4,14 +4,14 @@
+ #if defined(__cplusplus) && !defined(COMPAT53_LUA_CPP)
+ extern "C" {
+ #endif
+-#if __has_include(<lua/lua.h>)
+-  #include <lua/lua.h>
+-  #include <lua/lauxlib.h>
+-  #include <lua/lualib.h>
+-#else
++#if __has_include(<lua.h>)
+   #include <lua.h>
+   #include <lauxlib.h>
+   #include <lualib.h>
++#elif __has_include(<lua/lua.h>)
++  #include <lua/lua.h>
++  #include <lua/lauxlib.h>
++  #include <lua/lualib.h>
+ #endif
+ #if defined(__cplusplus) && !defined(COMPAT53_LUA_CPP)
+ }
