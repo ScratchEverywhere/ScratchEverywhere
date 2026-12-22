@@ -8,10 +8,10 @@
 #include <psp2/net/http.h>
 #include <psp2/net/net.h>
 #include <psp2/net/netctl.h>
+#include <psp2/power.h>
 #include <psp2/sysmodule.h>
 #include <psp2/system_param.h>
 #include <psp2/touch.h>
-#include <psp2/power.h> 
 
 namespace OS {
 bool toExit = false;

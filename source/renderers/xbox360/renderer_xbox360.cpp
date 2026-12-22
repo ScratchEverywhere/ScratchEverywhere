@@ -597,7 +597,10 @@ void Renderer_Xbox360::drawRoundedBox(int w, int h, int x, int y, const CornerRa
     if (bl + br > w) scale = std::min(scale, w / (bl + br));
     if (tl + bl > h) scale = std::min(scale, h / (tl + bl));
     if (tr + br > h) scale = std::min(scale, h / (tr + br));
-    tl *= scale; tr *= scale; br *= scale; bl *= scale;
+    tl *= scale;
+    tr *= scale;
+    br *= scale;
+    bl *= scale;
     const auto inset = [](float radius, int row) {
         const float dy = radius - row - 0.5f;
         return dy > 0 ? int(std::ceil(radius - std::sqrt(std::max(0.0f, radius * radius - dy * dy)))) : 0;

@@ -103,9 +103,9 @@ void TextObjectSDL2::render(int xPos, int yPos) {
     }
 
     if (!verts.empty()) {
-    #if SDL_HAS_GEOMETRY
+#if SDL_HAS_GEOMETRY
         SDL_RenderGeometry(renderer, tex, verts.data(), (int)verts.size(), indices.data(), (int)indices.size());
-    #else
+#else
         SDL_SetTextureColorMod(tex, col.r, col.g, col.b);
         SDL_SetTextureAlphaMod(tex, col.a);
 
@@ -132,6 +132,6 @@ void TextObjectSDL2::render(int xPos, int yPos) {
                 SDL_RenderCopy(renderer, tex, &src, &dst);
             }
         }
-    #endif
+#endif
     }
 }

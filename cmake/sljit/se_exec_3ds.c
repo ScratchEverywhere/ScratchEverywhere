@@ -19,7 +19,7 @@ static int ensure(void) {
         return 0;
     }
 
-    if (R_FAILED( svcInvalidateProcessDataCache(process, (u32)memory, SE_3DS_JIT_SIZE) ) ) {
+    if (R_FAILED(svcInvalidateProcessDataCache(process, (u32)memory, SE_3DS_JIT_SIZE))) {
         free(memory);
         svcCloseHandle(process);
         return 0;

@@ -2,8 +2,8 @@
 #ifndef _XBOX_FCNTL_H
 #define _XBOX_FCNTL_H
 
-#include <sys/stat.h>
 #include <stdarg.h>
+#include <sys/stat.h>
 
 #ifndef O_RDONLY
 #define O_RDONLY 00

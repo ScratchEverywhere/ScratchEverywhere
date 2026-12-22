@@ -6,7 +6,7 @@
 #define LWIP_TIMEVAL_PRIVATE 0
 #endif
 
-#include <sys/time.h>
 #include <lwip/sockets.h>
+#include <sys/time.h>
 
 #endif /* _XBOX_SYS_SOCKET_H */

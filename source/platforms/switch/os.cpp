@@ -132,7 +132,6 @@ float OS::getDeviceBatteryLevel() {
     return static_cast<float>(battery_percent) / 100.0f;
 }
 
-
 bool OS::getMemoryStats(MemoryStats &out) {
     u64 total = 0, used = 0;
     if (R_FAILED(svcGetInfo(&total, InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0))) return false;

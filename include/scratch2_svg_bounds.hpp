@@ -1,6 +1,6 @@
 #pragma once
-#include <lunasvg.h>
 #include <cmath>
+#include <lunasvg.h>
 #include <ryu/d2s.h>
 #include <string>
 #include <utility>

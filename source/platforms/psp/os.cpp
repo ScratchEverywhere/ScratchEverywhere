@@ -7,9 +7,9 @@
 #include <pspnet_apctl.h>
 #include <pspnet_inet.h>
 #include <pspnet_resolver.h>
+#include <psppower.h>
 #include <pspsysmem.h>
 #include <psputility.h>
-#include <psppower.h>
 #include <string>
 #include <unistd.h>
 

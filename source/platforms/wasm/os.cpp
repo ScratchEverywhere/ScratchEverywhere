@@ -67,7 +67,7 @@ float OS::getDeviceBatteryLevel() {
     if (emscripten_get_battery_status(&batteryState) != EMSCRIPTEN_RESULT_SUCCESS) {
         return -1.0f;
     }
-    
+
     return static_cast<float>(batteryState.level);
 }
 

@@ -280,7 +280,8 @@ BytecodeJitLir::Word LIR_FUNC jitCompareValues(Context *ctx, const CompareDescri
             }
         }
         const Value *pa = seenA != nullptr ? seenA : entryValue(ctx, compare->a, compare->aPosition);
-        const Value *pb = pa == nullptr ? nullptr : seenB != nullptr ? seenB : entryValue(ctx, compare->b, compare->bPosition);
+        const Value *pb = pa == nullptr ? nullptr : seenB != nullptr ? seenB
+                                                                     : entryValue(ctx, compare->b, compare->bPosition);
         if (pb != nullptr) {
             if (pa->isString() && pb->isString() && compare->memoValid && compare->memoA.stringId() == pa->stringId() && compare->memoB.stringId() == pb->stringId()) return compare->memoResult;
             return *pa == *pb;

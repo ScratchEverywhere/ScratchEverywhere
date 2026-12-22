@@ -18,9 +18,9 @@
 #include <sys/types.h>
 #include <unistd.h>
 #if defined(__HAIKU__)
+#include <apps/powerstatus/ACPIDriverInterface.h>
 #include <haiku.h>
 #include <kits/user/User.h>
-#include <apps/powerstatus/ACPIDriverInterface.h>
 #endif
 #endif
 #include <__getbasepath/internal.h>
@@ -32,8 +32,8 @@
 #include <cstdio>
 #endif
 #if defined(__linux__) || defined(__FreeBSD__) || defined(__NetBSD__) || defined(__OpenBSD__) || defined(__DragonFly__) || (defined(__sun) && defined(__SVR4))
-#include <sstream>
 #include <fstream>
+#include <sstream>
 #endif
 
 namespace OS {
@@ -314,7 +314,7 @@ float OS::getDeviceBatteryLevel() {
     std::string value;
     char c;
     while (capacity_file.get(c)) {
-         value += c;
+        value += c;
     }
 
     float battery_percent = std::stof(value) / 100.0f;
