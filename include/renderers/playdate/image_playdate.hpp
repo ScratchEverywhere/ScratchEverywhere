@@ -22,6 +22,7 @@ class SE_EXPORT Image_Playdate : public Image {
     size_t gpuBytes() const override;
 
     nonstd::expected<void, std::string> refreshTexture() override;
+    std::string cacheVariant() const override;
 
   private:
     struct VariantKey {
@@ -44,12 +45,7 @@ class SE_EXPORT Image_Playdate : public Image {
     Variant *variantFor(const VariantKey &key, LCDBitmap *source, float rotationDegrees, float xScale, float yScale);
     void clearVariants();
 
-    bool loadFromCache(const std::string &name, bool fromProject, ZipArchive *zip, bool halfQuality, float scale);
-    void saveToCache(const std::string &name, float scale);
-    std::string cachePath(const std::string &name, bool halfQuality, float scale) const;
     PlaydateGfx::DitherSettings dither;
-    bool cacheable = false;
-    bool cacheHalfQuality = false;
 
     LCDBitmap *bitmap = nullptr;
     LCDBitmap *flippedBitmap = nullptr;

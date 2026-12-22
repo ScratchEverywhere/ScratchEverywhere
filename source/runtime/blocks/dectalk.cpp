@@ -15,7 +15,7 @@
 
 #if defined(ENABLE_DECTALK) && defined(ENABLE_AUDIO)
 #define DT_EXTERN
-#ifdef DECTALK_USE_SHARPVOX
+#ifdef DECTALK_USE_KONTALK
 #include <DTCompat.h>
 #else
 #include <epsonapi.h>

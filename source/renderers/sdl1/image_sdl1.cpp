@@ -165,12 +165,45 @@ void *Image_SDL1::getNativeTexture() {
 }
 
 nonstd::expected<void, std::string> Image_SDL1::setInitialTexture() {
-    texture = SDL_CreateRGBSurfaceFrom(imgData.pixels, imgData.width, imgData.height, 32, imgData.pitch, RMASK, GMASK, BMASK, AMASK);
+    int depth = 32;
+    Uint32 rMask = RMASK;
+    Uint32 gMask = GMASK;
+    Uint32 bMask = BMASK;
+    Uint32 aMask = AMASK;
+
+    switch (imgData.format) {
+    case ImageFormat::RGBA8:
+        depth = 32;
+        rMask = RMASK;
+        gMask = GMASK;
+        bMask = BMASK;
+        aMask = AMASK;
+        break;
+    case ImageFormat::RGBA4:
+        depth = 16;
+        rMask = 0xF000;
+        gMask = 0x0F00;
+        bMask = 0x00F0;
+        aMask = 0x000F;
+        break;
+    case ImageFormat::RGB565:
+        depth = 16;
+        rMask = 0xF800;
+        gMask = 0x07E0;
+        bMask = 0x001F;
+        aMask = 0x0000;
+        break;
+    default:
+        return nonstd::make_unexpected("Unsupported image format for SDL1");
+    }
+
+    texture = SDL_CreateRGBSurfaceFrom(imgData.pixels, imgData.width, imgData.height, depth, imgData.pitch, rMask, gMask, bMask, aMask);
 
     if (!texture) {
         return nonstd::make_unexpected(std::string("Texture creation failed: ") + SDL_GetError());
     }
-    SDL_SetAlpha(texture, SDL_SRCALPHA, 255);
+
+    SDL_SetAlpha(texture, aMask != 0 ? SDL_SRCALPHA : 0, 255);
     return {};
 }
 

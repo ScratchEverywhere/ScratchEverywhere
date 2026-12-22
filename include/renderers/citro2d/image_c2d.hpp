@@ -13,7 +13,8 @@ class SE_EXPORT Image_C2D : public Image {
     const uint32_t rgbaToAgbr(uint32_t px);
 
     void swizzleTileRows(uint32_t *dst, uint32_t texW, uint32_t texH, uint32_t firstTileRow, uint32_t tileRows);
-    bool uploadToVram(C3D_Tex *tex);
+    void fillTileRows(void *dst, const C3D_Tex *tex, size_t bpp, uint32_t firstTileRow, uint32_t tileRows);
+    bool uploadToVram(C3D_Tex *tex, CacheWriter &cache);
     bool inVram = false;
     void renderSubrect(C2D_Image img, uint16_t srcX, uint16_t srcY, uint16_t srcW, uint16_t srcH, float destX, float destY, float destW, float destH, C2D_ImageTint *tint);
 

@@ -1,21 +1,25 @@
 #include <cstdio>
 #include <log.hpp>
+#include <malloc.h>
 #include <os.hpp>
 #include <pspkernel.h>
 #include <pspnet.h>
 #include <pspnet_apctl.h>
 #include <pspnet_inet.h>
 #include <pspnet_resolver.h>
+#include <pspsysmem.h>
 #include <psputility.h>
 #include <psppower.h>
 #include <string>
-// #include <pspkernel.h>
-// #include <pspuser.h>
+#include <unistd.h>
 
 #if defined(ENABLE_DOWNLOAD) || defined(ENABLE_CLOUDVARS)
 PSP_HEAP_THRESHOLD_SIZE_KB(1024);
 PSP_HEAP_SIZE_KB(-2048);
 #endif
+
+extern "C" SceUID __psp_heap_blockid;
+static size_t heapCapacity = 0;
 
 namespace OS {
 bool toExit = false;
@@ -27,24 +31,31 @@ std::string *customProjectsPath = nullptr;
 static bool netModulesLoaded = false;
 #endif
 
-bool OS::init() {
-#if defined(ENABLE_DOWNLOAD) || defined(ENABLE_CLOUDVARS)
-    if (sceUtilityLoadNetModule(PSP_NET_MODULE_COMMON) >= 0) {
-        if (sceUtilityLoadNetModule(PSP_NET_MODULE_INET) >= 0) netModulesLoaded = true;
-        else sceUtilityUnloadNetModule(PSP_NET_MODULE_COMMON);
+static size_t measureHeapCapacity() {
+    if (__psp_heap_blockid <= 0) return 0;
+    char *bottom = static_cast<char *>(sceKernelGetBlockHeadAddr(__psp_heap_blockid));
+    char *current = static_cast<char *>(sbrk(0));
+    if (!bottom || current == reinterpret_cast<char *>(-1)) return 0;
+
+    size_t fits = 0, fails = 64u * 1024 * 1024;
+    while (fails - fits > 4096) {
+        const size_t step = fits + (fails - fits) / 2;
+        if (sbrk(static_cast<ptrdiff_t>(step)) != reinterpret_cast<void *>(-1)) {
+            sbrk(-static_cast<ptrdiff_t>(step));
+            fits = step;
+        } else {
+            fails = step;
+        }
     }
-#endif
+    return static_cast<size_t>(current - bottom) + fits;
+}
+
+bool OS::init() {
+    heapCapacity = measureHeapCapacity();
     return true;
 }
 
 void OS::deinit() {
-#if defined(ENABLE_DOWNLOAD) || defined(ENABLE_CLOUDVARS)
-    if (netModulesLoaded) {
-        sceUtilityUnloadNetModule(PSP_NET_MODULE_INET);
-        sceUtilityUnloadNetModule(PSP_NET_MODULE_COMMON);
-        netModulesLoaded = false;
-    }
-#endif
 }
 
 std::string OS::getPlatform() {
@@ -107,6 +118,11 @@ bool OS::initWifi() {
 #if defined(ENABLE_DOWNLOAD) || defined(ENABLE_CLOUDVARS)
     if (networkUp) return true;
 
+    if (sceUtilityLoadNetModule(PSP_NET_MODULE_COMMON) >= 0) {
+        if (sceUtilityLoadNetModule(PSP_NET_MODULE_INET) >= 0) netModulesLoaded = true;
+        else sceUtilityUnloadNetModule(PSP_NET_MODULE_COMMON);
+    }
+
     int ret;
     if (!netModulesLoaded) return netFail("load net modules in OS::init", 0);
 
@@ -163,6 +179,13 @@ void OS::deInitWifi() {
     sceNetApctlDisconnect();
     deInitNetStack();
     networkUp = false;
+#if defined(ENABLE_DOWNLOAD) || defined(ENABLE_CLOUDVARS)
+    if (netModulesLoaded) {
+        sceUtilityUnloadNetModule(PSP_NET_MODULE_INET);
+        sceUtilityUnloadNetModule(PSP_NET_MODULE_COMMON);
+        netModulesLoaded = false;
+    }
+#endif
 }
 
 std::string OS::getUsername() {
@@ -179,8 +202,15 @@ float OS::getDeviceBatteryLevel() {
     return static_cast<float>(battery_level) / 100.0f;
 }
 
-
-// TODO: not implemented yet.
-bool OS::getMemoryStats(MemoryStats &) {
-    return false;
+bool OS::getMemoryStats(MemoryStats &out) {
+    if (heapCapacity == 0) return false;
+    const struct mallinfo mi = mallinfo();
+    MemoryStats s;
+    s.totalBytes = heapCapacity;
+    s.processBytes = static_cast<size_t>(mi.uordblks);
+    s.availableBytes = heapCapacity > s.processBytes ? heapCapacity - s.processBytes : 0;
+    s.heapInUse = static_cast<size_t>(mi.uordblks);
+    s.heapReserved = static_cast<size_t>(mi.arena);
+    out = s;
+    return true;
 }

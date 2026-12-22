@@ -70,7 +70,7 @@ void drawSprite(Canvas &canvas, Sprite *sprite) {
         data = image->getPixels();
     }
     const PixelsGuard guard{image, data, ownsBuffers, restored};
-    if (!data.pixels || data.format != IMAGE_FORMAT_RGBA32 || data.width <= 0 || data.height <= 0) return;
+    if (!data.pixels || data.format != ImageFormat::RGBA8 || data.width <= 0 || data.height <= 0) return;
 
     const float imageW = image->getExactWidth(), imageH = image->getExactHeight();
     if (imageW <= 0.0f || imageH <= 0.0f) return;
