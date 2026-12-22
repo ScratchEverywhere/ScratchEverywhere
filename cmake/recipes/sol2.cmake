@@ -29,7 +29,6 @@ function(_recipe_sol2_source)
 		DOWNLOAD_ONLY
 		REPO https://github.com/ThePhD/sol2.git
 		REF develop # Fixes sol::optional error
-		PATCHES "${CMAKE_CURRENT_SOURCE_DIR}/cmake/patches/sol2-include-fix.patch"
 	)
 
 	add_subdirectory("${CL_SOURCE_DIR}" "${CL_SOURCE_DIR}-build")
