@@ -99,7 +99,7 @@ static void flushPenBatch() {
     buildOrtho(proj, 0.0f, (float)penWidth, (float)penHeight, 0.0f);
 
     glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
 
     glUseProgram(solidProgram);
     glUniformMatrix4fv(glGetUniformLocation(solidProgram, "u_projection"), 1, GL_FALSE, proj);
@@ -262,11 +262,14 @@ void main() {
 
     uv = centered + kCenter;
 
+    vec2 uvDx = dFdx(uv);
+    vec2 uvDy = dFdy(uv);
+
     if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
         discard;
     }
 
-    vec4 color = texture(u_tex, uv);
+    vec4 color = textureGrad(u_tex, uv, uvDx, uvDy);
     if (color.a < 0.001) discard;
 
     if (abs(u_color) > 0.001) {
@@ -448,8 +451,8 @@ static void appendSolidCapsuleTris(std::vector<float> &out, float x1, float y1, 
         const float ux = dx / length * radius, uy = dy / length * radius;
         const float ax = x1 - ux - uy, ay = y1 - uy + ux, bx = x1 - ux + uy, by = y1 - uy - ux;
         const float cx = x2 + ux + uy, cy = y2 + uy - ux, ex = x2 + ux - uy, ey = y2 + uy + ux;
-        out.insert(out.end(), {ax, ay, r, g, b, a, bx, by, r, g, b, a, ex, ey, r, g, b, a,
-                               ax, ay, r, g, b, a, ex, ey, r, g, b, a, cx, cy, r, g, b, a});
+        out.insert(out.end(), {ax, ay, r, g, b, a, bx, by, r, g, b, a, cx, cy, r, g, b, a,
+                               ax, ay, r, g, b, a, cx, cy, r, g, b, a, ex, ey, r, g, b, a});
         return;
     }
 
@@ -629,7 +632,7 @@ static void penBegin() {
     glBindFramebuffer(GL_FRAMEBUFFER, penMSFBO);
     glViewport(0, 0, penWidth, penHeight);
     glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     penFBOBound = true;
 }
 
@@ -889,6 +892,34 @@ bool Renderer_GLCore::samplePenColor(float x, float y, uint8_t &r, uint8_t &g, u
     return a != 0;
 }
 
+static bool clipSegmentToRect(double &x1, double &y1, double &x2, double &y2,
+                              double minX, double minY, double maxX, double maxY) {
+    const double dx = x2 - x1, dy = y2 - y1;
+    double t0 = 0.0, t1 = 1.0;
+    const double p[4] = {-dx, dx, -dy, dy};
+    const double q[4] = {x1 - minX, maxX - x1, y1 - minY, maxY - y1};
+    for (int i = 0; i < 4; ++i) {
+        if (p[i] == 0.0) {
+            if (q[i] < 0.0) return false;
+            continue;
+        }
+        const double t = q[i] / p[i];
+        if (p[i] < 0.0) {
+            if (t > t1) return false;
+            t0 = std::max(t0, t);
+        } else {
+            if (t < t0) return false;
+            t1 = std::min(t1, t);
+        }
+    }
+    const double nx1 = x1 + t0 * dx, ny1 = y1 + t0 * dy;
+    x2 = x1 + t1 * dx;
+    y2 = y1 + t1 * dy;
+    x1 = nx1;
+    y1 = ny1;
+    return true;
+}
+
 void Renderer_GLCore::penMoveFast(double x1, double y1, double x2, double y2, Sprite *sprite) {
     penMoveAccurate(x1, y1, x2, y2, sprite);
 }
@@ -902,15 +933,17 @@ void Renderer_GLCore::penMoveAccurate(double x1, double y1, double x2, double y2
     if (penFBO == 0) return;
 
     const double scale = penHeight / static_cast<double>(Scratch::projectHeight);
-    float px1 = (float)((x1 + penOffset) * scale + penWidth / 2.0);
-    float py1 = (float)(-(y1 + penOffset) * scale + penHeight / 2.0);
-    float px2 = (float)((x2 + penOffset) * scale + penWidth / 2.0);
-    float py2 = (float)(-(y2 + penOffset) * scale + penHeight / 2.0);
-    float radius = (float)((sprite->penData.size / 2.0) * scale);
+    double dx1 = (x1 + penOffset) * scale + penWidth / 2.0;
+    double dy1 = -(y1 + penOffset) * scale + penHeight / 2.0;
+    double dx2 = (x2 + penOffset) * scale + penWidth / 2.0;
+    double dy2 = -(y2 + penOffset) * scale + penHeight / 2.0;
+    const double dRadius = (sprite->penData.size / 2.0) * scale;
+    const float radius = (float)dRadius;
 
-    if (!rectOverlapsPenCanvas(std::min(px1, px2) - radius, std::min(py1, py2) - radius,
-                               std::max(px1, px2) + radius, std::max(py1, py2) + radius))
+    const double margin = dRadius + 1.0;
+    if (!clipSegmentToRect(dx1, dy1, dx2, dy2, -margin, -margin, penWidth + margin, penHeight + margin))
         return;
+    const float px1 = (float)dx1, py1 = (float)dy1, px2 = (float)dx2, py2 = (float)dy2;
 
     const ColorRGBA rgbColor = CSBT2RGBA(sprite->penData.color);
     float alpha = (100.0f - (float)sprite->penData.color.transparency) / 100.0f;
