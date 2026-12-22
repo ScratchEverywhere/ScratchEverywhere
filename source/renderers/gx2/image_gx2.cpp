@@ -3,6 +3,7 @@
 
 #include <cmath>
 #include <cstring>
+#include <vector>
 
 static constexpr unsigned kMaxTextureSize = 8192;
 
@@ -102,6 +103,7 @@ void Image_GX2::render(ImageRenderParams &params) {
     sprite.mosaic = params.mosaicEffect;
     sprite.texWidth = static_cast<float>(getWidth());
     sprite.texHeight = static_cast<float>(getHeight());
+    sprite.premult = premultiplied ? 1.0f : 0.0f;
 
     const GX2Gfx::SpriteProgram &program = GX2Gfx::spriteProgram();
     GX2Gfx::bindProgram(program);
@@ -156,6 +158,7 @@ void Image_GX2::renderNineslice(double xPos, double yPos,
     GX2Gfx::SpriteParams sprite;
     sprite.texWidth = imgW;
     sprite.texHeight = imgH;
+    sprite.premult = premultiplied ? 1.0f : 0.0f;
 
     const GX2Gfx::SpriteProgram &program = GX2Gfx::spriteProgram();
     GX2Gfx::bindProgram(program);
@@ -213,9 +216,37 @@ static GX2SurfaceFormat toGX2Format(ImageFormat format) {
     }
 }
 
+const void *Image_GX2::uploadPixels(std::vector<uint8_t> &storage, int &pitch) {
+    premultiplied = false;
+    pitch = imgData.pitch;
+    if (imgData.format != ImageFormat::RGBA8 || !imgData.pixels || isOpaque) return imgData.pixels;
+
+    const size_t w = static_cast<size_t>(imgData.width), h = static_cast<size_t>(imgData.height);
+    const size_t srcPitch = imgData.pitch > 0 ? static_cast<size_t>(imgData.pitch) : w * 4;
+    storage.resize(w * h * 4);
+    const uint8_t *src = static_cast<const uint8_t *>(imgData.pixels);
+    for (size_t y = 0; y < h; ++y) {
+        for (size_t x = 0; x < w; ++x) {
+            const uint8_t *s = src + y * srcPitch + x * 4;
+            uint8_t *d = &storage[(y * w + x) * 4];
+            const uint32_t a = s[3];
+            d[0] = static_cast<uint8_t>((s[0] * a + 127) / 255);
+            d[1] = static_cast<uint8_t>((s[1] * a + 127) / 255);
+            d[2] = static_cast<uint8_t>((s[2] * a + 127) / 255);
+            d[3] = static_cast<uint8_t>(a);
+        }
+    }
+    premultiplied = true;
+    pitch = static_cast<int>(w * 4);
+    return storage.data();
+}
+
 void Image_GX2::setInitialTexture() {
+    std::vector<uint8_t> storage;
+    int pitch = imgData.pitch;
+    const void *pixels = uploadPixels(storage, pitch);
     if (!GX2Gfx::createTexture(texture, imgData.width, imgData.height, toGX2Format(imgData.format),
-                               imgData.pixels, imgData.pitch)) {
+                               pixels, pitch)) {
         error = "Failed to create GX2 texture";
         return;
     }
@@ -223,8 +254,11 @@ void Image_GX2::setInitialTexture() {
 }
 
 nonstd::expected<void, std::string> Image_GX2::refreshTexture() {
+    std::vector<uint8_t> storage;
+    int pitch = imgData.pitch;
+    const void *pixels = uploadPixels(storage, pitch);
     if (!GX2Gfx::replaceTexture(texture, imgData.width, imgData.height, toGX2Format(imgData.format),
-                                imgData.pixels, imgData.pitch)) {
+                                pixels, pitch)) {
         return nonstd::make_unexpected(std::string("Failed to refresh GX2 texture"));
     }
     discardColorData();

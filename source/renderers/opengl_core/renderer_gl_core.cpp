@@ -40,6 +40,7 @@ const SpriteUniforms &getSpriteUniforms() {
         cache.pixelate = glGetUniformLocation(spriteProgram, "u_pixelate");
         cache.mosaic = glGetUniformLocation(spriteProgram, "u_mosaic");
         cache.texSize = glGetUniformLocation(spriteProgram, "u_tex_size");
+        cache.premult = glGetUniformLocation(spriteProgram, "u_premult");
         glUniform1i(cache.tex, 0); // the program is bound by the caller
         cachedProgram = spriteProgram;
     }
@@ -201,6 +202,7 @@ uniform float u_fisheye;
 uniform float u_whirl;
 uniform float u_pixelate;
 uniform float u_mosaic;
+uniform float u_premult;
 uniform vec2  u_tex_size;
 
 const float epsilon = 1e-3;
@@ -271,6 +273,7 @@ void main() {
 
     vec4 color = textureGrad(u_tex, uv, uvDx, uvDy);
     if (color.a < 0.001) discard;
+    if (u_premult > 0.5) color.rgb = clamp(color.rgb / color.a, 0.0, 1.0);
 
     if (abs(u_color) > 0.001) {
         vec3 hsv = rgb2hsv(color.rgb);
@@ -1146,6 +1149,7 @@ void Renderer_GLCore::renderPenLayer() {
     glUniform1f(su.pixelate, 0.0f);
     glUniform1f(su.mosaic, 0.0f);
     glUniform2f(su.texSize, (float)penWidth, (float)penHeight);
+    glUniform1f(su.premult, 0.0f);
 
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, penTexture);

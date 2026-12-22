@@ -3,8 +3,10 @@
 
 #include "image_metal.hpp"
 #include "renderer_metal.hpp"
+#include <algorithm>
 #include <cmath>
 #include <pixel_snap.hpp>
+#include <vector>
 
 static constexpr unsigned int maxMetalTextureSize = 16384;
 
@@ -54,12 +56,60 @@ bool Image_Metal::setInitialTexture() {
 
     NS::AutoreleasePool *pool = NS::AutoreleasePool::alloc()->init();
 
-    MTL::TextureDescriptor *descriptor = MTL::TextureDescriptor::texture2DDescriptor(MTL::PixelFormatRGBA8Unorm, imgData.width, imgData.height, false);
+    const bool mipmapped = isSVGImage && imgData.pixels && imgData.format == ImageFormat::RGBA8;
+    premultiplied = imgData.pixels && imgData.format == ImageFormat::RGBA8 && !isOpaque;
+
+    MTL::TextureDescriptor *descriptor = MTL::TextureDescriptor::texture2DDescriptor(MTL::PixelFormatRGBA8Unorm, imgData.width, imgData.height, mipmapped);
     descriptor->setUsage(MTL::TextureUsageShaderRead);
     texture = renderer->getDevice()->newTexture(descriptor);
 
     if (texture && imgData.pixels) {
-        texture->replaceRegion(MTL::Region::Make2D(0, 0, imgData.width, imgData.height), 0, imgData.pixels, imgData.pitch);
+        if (!premultiplied && !mipmapped) {
+            texture->replaceRegion(MTL::Region::Make2D(0, 0, imgData.width, imgData.height), 0, imgData.pixels, imgData.pitch);
+        } else {
+            size_t w = static_cast<size_t>(imgData.width), h = static_cast<size_t>(imgData.height);
+            const uint8_t *src = static_cast<const uint8_t *>(imgData.pixels);
+            const size_t srcPitch = imgData.pitch > 0 ? static_cast<size_t>(imgData.pitch) : w * 4;
+            std::vector<uint8_t> level(w * h * 4);
+            for (size_t y = 0; y < h; ++y) {
+                for (size_t x = 0; x < w; ++x) {
+                    const uint8_t *s = src + y * srcPitch + x * 4;
+                    uint8_t *d = &level[(y * w + x) * 4];
+                    const uint32_t a = s[3];
+                    if (premultiplied) {
+                        d[0] = static_cast<uint8_t>((s[0] * a + 127) / 255);
+                        d[1] = static_cast<uint8_t>((s[1] * a + 127) / 255);
+                        d[2] = static_cast<uint8_t>((s[2] * a + 127) / 255);
+                    } else {
+                        d[0] = s[0];
+                        d[1] = s[1];
+                        d[2] = s[2];
+                    }
+                    d[3] = static_cast<uint8_t>(a);
+                }
+            }
+            texture->replaceRegion(MTL::Region::Make2D(0, 0, w, h), 0, level.data(), w * 4);
+            const NS::UInteger levels = texture->mipmapLevelCount();
+            for (NS::UInteger lvl = 1; lvl < levels; ++lvl) {
+                const size_t nw = std::max<size_t>(1, w / 2), nh = std::max<size_t>(1, h / 2);
+                std::vector<uint8_t> next(nw * nh * 4);
+                for (size_t y = 0; y < nh; ++y) {
+                    for (size_t x = 0; x < nw; ++x) {
+                        const size_t x0 = std::min(w - 1, x * 2), x1 = std::min(w - 1, x * 2 + 1);
+                        const size_t y0 = std::min(h - 1, y * 2), y1 = std::min(h - 1, y * 2 + 1);
+                        for (int c = 0; c < 4; ++c) {
+                            const uint32_t sum = level[(y0 * w + x0) * 4 + c] + level[(y0 * w + x1) * 4 + c] +
+                                                 level[(y1 * w + x0) * 4 + c] + level[(y1 * w + x1) * 4 + c];
+                            next[(y * nw + x) * 4 + c] = static_cast<uint8_t>((sum + 2) / 4);
+                        }
+                    }
+                }
+                w = nw;
+                h = nh;
+                level.swap(next);
+                texture->replaceRegion(MTL::Region::Make2D(0, 0, w, h), lvl, level.data(), w * 4);
+            }
+        }
     }
 
     pool->release();
@@ -161,6 +211,7 @@ void Image_Metal::render(ImageRenderParams &params) {
     shaderParams.whirl = params.whirlEffect;
     shaderParams.pixelate = params.pixelateEffect;
     shaderParams.mosaic = params.mosaicEffect;
+    shaderParams.premult = premultiplied ? 1.0f : 0.0f;
     shaderParams.texWidth = static_cast<float>(getWidth());
     shaderParams.texHeight = static_cast<float>(getHeight());
 
@@ -187,6 +238,7 @@ void Image_Metal::renderNineslice(double xPos, double yPos, double width, double
     const float h = static_cast<float>(height);
 
     SpriteParams shaderParams;
+    shaderParams.premult = premultiplied ? 1.0f : 0.0f;
     shaderParams.texWidth = imgW;
     shaderParams.texHeight = imgH;
 

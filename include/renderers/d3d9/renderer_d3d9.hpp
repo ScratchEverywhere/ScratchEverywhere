@@ -25,6 +25,7 @@ typedef struct notexvertex {
 extern IDirect3D9 *pD3D;
 extern IDirect3DDevice9 *pDev;
 extern ID3DXConstantTable *pPixelShaderConstantTable;
+IDirect3DPixelShader9 *getSpritePixelShader();
 
 class SE_EXPORT Renderer_D3D9 : public Renderer {
   public:
