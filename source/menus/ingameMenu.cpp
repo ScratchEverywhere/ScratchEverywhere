@@ -466,21 +466,35 @@ void IngameMenu::overlayModule(UI::Builder &b, Overlay::Module module) {
         const Overlay::Memory &memory = Overlay::memory();
         if (!memory.valid) return;
         constexpr uint16_t barWidth = 140;
+
+        const auto drawBar = [&](const MemoryMonitor::Breakdown &breakdown) {
+            if (breakdown.total == 0) return;
+            b.element({.w = UI::Size::fixed(barWidth), .h = UI::Size::fixed(6), .childDirection = UI::ChildDir::LeftRight, .childGap = 1}, [&] {
+                for (size_t i = 0; i < breakdown.count; i++) {
+                    const MemoryMonitor::Segment &segment = breakdown.segments[i];
+                    if (segment.bytes == 0) continue;
+                    const size_t weight = std::clamp<size_t>(segment.bytes * 1000 / breakdown.total, 1, 1000);
+                    const MemoryMonitor::Rgb rgb = MemoryMonitor::categoryColor(segment.category);
+                    const UI::Color color{rgb.r, rgb.g, rgb.b, 255};
+                    b.element({.w = UI::Size::make(UI::SizeMode::Grow, static_cast<uint16_t>(weight)), .h = UI::Size::grow(), .color = color});
+                }
+            });
+        };
+
         overlayPanel(b, [&] {
             std::string text = TranslationManager::getTranslation("ui.overlay.memory") + " " + MemoryMonitor::formatBytes(memory.processBytes);
             if (memory.availableBytes > 0) text += " (" + MemoryMonitor::formatBytes(memory.availableBytes) + " " + TranslationManager::getTranslation("ui.overlay.memory.free") + ")";
             overlayText(b, text);
-            if (Overlay::options().memoryBar && memory.breakdown.total > 0) {
-                b.element({.w = UI::Size::fixed(barWidth), .h = UI::Size::fixed(6), .childDirection = UI::ChildDir::LeftRight, .childGap = 1}, [&] {
-                    for (size_t i = 0; i < memory.breakdown.count; i++) {
-                        const MemoryMonitor::Segment &segment = memory.breakdown.segments[i];
-                        if (segment.bytes == 0) continue;
-                        const size_t weight = std::clamp<size_t>(segment.bytes * 1000 / memory.breakdown.total, 1, 1000);
-                        const MemoryMonitor::Rgb rgb = MemoryMonitor::categoryColor(segment.category);
-                        const UI::Color color{rgb.r, rgb.g, rgb.b, 255};
-                        b.element({.w = UI::Size::make(UI::SizeMode::Grow, static_cast<uint16_t>(weight)), .h = UI::Size::grow(), .color = color});
-                    }
-                });
+            if (Overlay::options().memoryBar) drawBar(memory.breakdown);
+
+            const OS::MemoryStats &stats = MemoryMonitor::lastStats();
+            if (stats.secondaryTotal > 0) {
+                const size_t free = std::min(stats.secondaryAvailable, stats.secondaryTotal);
+                const size_t used = stats.secondaryTotal - free;
+                const std::string name = stats.secondaryName ? stats.secondaryName : "Secondary";
+                overlayText(b, name + " " + MemoryMonitor::formatBytes(used) + " (" + MemoryMonitor::formatBytes(free) + " " +
+                                   TranslationManager::getTranslation("ui.overlay.memory.free") + ")");
+                if (Overlay::options().memoryBar) drawBar(MemoryMonitor::breakdownSecondary(stats));
             }
         });
         break;

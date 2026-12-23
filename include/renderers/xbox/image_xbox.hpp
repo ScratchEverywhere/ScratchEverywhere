@@ -25,9 +25,25 @@ class SE_EXPORT Image_Xbox : public Image {
   private:
     std::vector<Tile> tiles;
 
+    // One uploaded texture (or tile) as it goes into the texture cache: encoded `data`, or for 32-bit textures a
+    // pointer into imgData.pixels.
+    struct EncodedTile {
+        int x = 0, y = 0, w = 0, h = 0;
+        uint32_t codec = 0;
+        std::vector<uint8_t> data;
+        const uint8_t *rgba = nullptr;
+        int rgbaPitch = 0;
+    };
+
     nonstd::expected<void, std::string> setInitialTexture();
     nonstd::expected<void, std::string> buildTiles();
     void destroyTiles();
+    void storeInCache(bool tiled, const std::vector<EncodedTile> &encoded);
+    // Uploads the cached payload in imgData.pixels. On failure, `corrupt` says whether the file is broken (and
+    // should be deleted) or just can't be used right now (e.g. not enough memory for its format).
+    nonstd::expected<void, std::string> uploadCachedPayload(bool &corrupt);
+    std::string cacheVariant() const override;
+
     void renderTiled(ImageRenderParams &params, bool gpuHue = false);
     void renderMosaic(ImageRenderParams &params, NV2ATexture *activeTex);
     void renderPixelate(ImageRenderParams &params, NV2ATexture *activeTex);
@@ -82,9 +98,6 @@ class SE_EXPORT Image_Xbox : public Image {
     std::string cachedAssetPath;
 
     static void precacheProjectTextures();
-    static std::string getTextureCacheDir();
-    static std::string getTextureCachePath(const std::string &assetName);
-    bool loadFromCache(const std::string &cachePath);
 
     nonstd::expected<void, std::string> refreshTexture() override;
 

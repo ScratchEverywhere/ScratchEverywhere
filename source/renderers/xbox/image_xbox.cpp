@@ -44,11 +44,9 @@
 #include <xboxkrnl/xboxkrnl.h>
 #endif
 
-constexpr uint32_t XBT_VERSION = 7;
 static constexpr int TILE_SIZE = 256;
 static constexpr int TILE_THRESHOLD = 512;
 static inline int getMaxTextureDim() { return OS::isEnhancedPlatform() ? 1024 : 512; }
-static constexpr int CACHE_MIN_ALPHA_PIXELS = 256 * 256;
 
 static void logHeapStatus(const std::string &label) {
 #if defined(SE_NV2A_PROFILE) && defined(__XBOX__)
@@ -67,26 +65,14 @@ static void logHeapStatus(const std::string &label) {
 #endif
 }
 
-static bool isSvgAssetPath(const std::string &path) {
-    if (path.size() < 4) return false;
-    const size_t n = path.size();
-    return path[n - 4] == '.' &&
-           std::tolower(static_cast<unsigned char>(path[n - 3])) == 's' &&
-           std::tolower(static_cast<unsigned char>(path[n - 2])) == 'v' &&
-           std::tolower(static_cast<unsigned char>(path[n - 1])) == 'g';
-}
-
 #pragma pack(push, 1)
-struct XBTHeader {
-    char magic[4];     // "XBT1"
-    uint32_t version;  // XBT_VERSION
-    uint32_t width;    // original full width
-    uint32_t height;   // original full height
-    uint32_t isTiled;  // 1 if tiled, 0 if single texture
-    uint32_t numTiles; // number of tiles
-    uint32_t flags;    // bit0: image has alpha
-    uint32_t maskSize; // bytes of 1-bit alpha mask following header
-    float scale;       // logical scale multiplier
+// Native texture cache payload (after Image's .set header):
+//   XboxCacheInfo, then the 1-bit alpha mask (maskBytes, none for opaque images), then numTiles times
+//   XBTTileHeader + that tile's texture data (DXT blocks or raw 16/32-bit texels).
+struct XboxCacheInfo {
+    uint32_t isTiled;   // 1: `tiles`, 0: one `texture`
+    uint32_t numTiles;  // 1 when not tiled
+    uint32_t maskBytes; // ((width + 7) / 8) * height, or 0
 };
 
 struct XBTTileHeader {
@@ -411,6 +397,10 @@ nonstd::expected<void, std::string> Image_Xbox::buildTiles() {
     const bool prefer32Bit = OS::isEnhancedPlatform() && freeMem > 20u * 1024u * 1024u;
     const bool prefer16Bit = (isSVGImage || imgData.scale <= 1.0f) && freeMem > 8u * 1024u * 1024u;
 
+    // Encoded tiles are only kept (for the cache file) when one will be written.
+    const bool keepEncoded = willWriteCache();
+    std::vector<EncodedTile> encoded;
+
     for (int ty = 0; ty < imgData.height; ty += tileSize) {
         for (int tx = 0; tx < imgData.width; tx += tileSize) {
             Tile tile;
@@ -434,39 +424,62 @@ nonstd::expected<void, std::string> Image_Xbox::buildTiles() {
 
             const uint32_t codec16 = isOpaqueTile ? CODEC_RGB565 : (isBinaryAlpha ? CODEC_ARGB1555 : CODEC_ARGB4444);
             const uint32_t codecDXT = (isOpaqueTile || isBinaryAlpha) ? CODEC_DXT1 : CODEC_DXT5;
+            const uint8_t *tilePixels = src + static_cast<size_t>(ty) * imgData.pitch + tx * 4;
+            EncodedTile enc;
+            enc.x = tile.x;
+            enc.y = tile.y;
+            enc.w = tile.w;
+            enc.h = tile.h;
+
+            auto upload32 = [&]() {
+                NV2ATexture *t = createRawTexture(nv2aRenderer, tile.w, tile.h, CODEC_RGBA32, tilePixels, this, imgData.pitch);
+                if (t) {
+                    enc.codec = CODEC_RGBA32;
+                    enc.rgba = tilePixels;
+                    enc.rgbaPitch = imgData.pitch;
+                }
+                return t;
+            };
             auto upload16 = [&]() {
-                const auto packed = encodeRegionCache(src, imgData.pitch, imgData.width, imgData.height,
-                                                      tx, ty, tile.w, tile.h, codec16, isOpaqueTile, false);
+                auto packed = encodeRegionCache(src, imgData.pitch, imgData.width, imgData.height,
+                                                tx, ty, tile.w, tile.h, codec16, isOpaqueTile, false);
                 if (packed.empty()) return static_cast<NV2ATexture *>(nullptr);
-                return createRawTexture(nv2aRenderer, tile.w, tile.h, codec16, packed.data(), this);
+                NV2ATexture *t = createRawTexture(nv2aRenderer, tile.w, tile.h, codec16, packed.data(), this);
+                if (t) {
+                    enc.codec = codec16;
+                    if (keepEncoded) enc.data = std::move(packed);
+                }
+                return t;
             };
             auto uploadDXT = [&]() {
-                const auto packed = encodeRegionDXT(src, imgData.pitch, imgData.width, imgData.height,
-                                                    tx, ty, tile.w, tile.h, codecDXT, isOpaqueTile,
-                                                    imgData.scale <= 1.0f || isSVGImage);
-                return packed.empty() ? static_cast<NV2ATexture *>(nullptr)
-                                      : createDXTTexture(nv2aRenderer, tile.w, tile.h, codecDXT, packed.data(), this);
+                auto packed = encodeRegionDXT(src, imgData.pitch, imgData.width, imgData.height,
+                                              tx, ty, tile.w, tile.h, codecDXT, isOpaqueTile,
+                                              imgData.scale <= 1.0f || isSVGImage);
+                if (packed.empty()) return static_cast<NV2ATexture *>(nullptr);
+                NV2ATexture *t = createDXTTexture(nv2aRenderer, tile.w, tile.h, codecDXT, packed.data(), this);
+                if (t) {
+                    enc.codec = codecDXT;
+                    if (keepEncoded) enc.data = std::move(packed);
+                }
+                return t;
             };
 
-            if (prefer32Bit) {
-                const uint8_t *tilePixels = src + static_cast<size_t>(ty) * imgData.pitch + tx * 4;
-                tile.texture = createRawTexture(nv2aRenderer, tile.w, tile.h, CODEC_RGBA32, tilePixels, this, imgData.pitch);
-            }
+            if (prefer32Bit) tile.texture = upload32();
             if (!tile.texture && prefer16Bit) tile.texture = upload16();
             if (!tile.texture) tile.texture = uploadDXT();
             if (!tile.texture && !prefer16Bit) tile.texture = upload16();
-            if (!tile.texture && !prefer32Bit) {
-                const uint8_t *tilePixels = src + static_cast<size_t>(ty) * imgData.pitch + tx * 4;
-                tile.texture = createRawTexture(nv2aRenderer, tile.w, tile.h, CODEC_RGBA32, tilePixels, this, imgData.pitch);
-            }
+            if (!tile.texture && !prefer32Bit) tile.texture = upload32();
 
             if (!tile.texture) {
                 destroyTiles();
                 return nonstd::make_unexpected("Failed to allocate texture tile");
             }
             tiles.push_back(tile);
+            if (keepEncoded) encoded.push_back(std::move(enc));
         }
     }
+
+    if (keepEncoded) storeInCache(true, encoded);
     return {};
 }
 
@@ -2980,6 +2993,15 @@ nonstd::expected<void, std::string> Image_Xbox::setInitialTexture() {
         nv2aRenderer = static_cast<Renderer_Xbox *>(Render::getGlobalRenderer());
     }
     if (!nv2aRenderer) return nonstd::make_unexpected("No NV2A renderer");
+
+    if (cachedNative) {
+        bool corrupt = true;
+        const auto loaded = uploadCachedPayload(corrupt);
+        if (loaded.has_value()) return {};
+        NV2A_LOG("Texture cache not used for " + cachedAssetPath + ": " + loaded.error());
+        if (!dropCachedTexture(corrupt)) return nonstd::make_unexpected("Unusable cached texture, and the image failed to decode");
+    }
+
     if (!imgData.pixels || imgData.width <= 0 || imgData.height <= 0)
         return nonstd::make_unexpected("Missing NV2A source pixels");
 
@@ -3025,38 +3047,55 @@ nonstd::expected<void, std::string> Image_Xbox::setInitialTexture() {
     const uint32_t codec16 = isOpaqueImg ? CODEC_RGB565 : (isBinaryAlpha ? CODEC_ARGB1555 : CODEC_ARGB4444);
     const uint32_t codecDXT = (isOpaqueImg || isBinaryAlpha) ? CODEC_DXT1 : CODEC_DXT5;
 
+    // Whatever ends up uploaded is also what goes in the cache file.
+    std::vector<EncodedTile> encoded(1);
+    EncodedTile &enc = encoded[0];
+    enc.w = imgData.width;
+    enc.h = imgData.height;
+    auto uploaded = [&](uint32_t codec, std::vector<uint8_t> data) -> nonstd::expected<void, std::string> {
+        enc.codec = codec;
+        if (codec == CODEC_RGBA32) {
+            enc.rgba = src;
+            enc.rgbaPitch = imgData.pitch;
+        } else {
+            enc.data = std::move(data);
+        }
+        storeInCache(false, encoded);
+        return {};
+    };
+
     if (prefer32Bit) {
         texture = createRawTexture(nv2aRenderer, imgData.width, imgData.height,
                                    CODEC_RGBA32, src, this, imgData.pitch);
-        if (texture) return {};
+        if (texture) return uploaded(CODEC_RGBA32, {});
     }
 
     if (prefer16Bit) {
-        const auto packed = encodeRegionCache(src, imgData.pitch, imgData.width, imgData.height,
-                                              0, 0, imgData.width, imgData.height, codec16, isOpaqueImg, false);
+        auto packed = encodeRegionCache(src, imgData.pitch, imgData.width, imgData.height,
+                                        0, 0, imgData.width, imgData.height, codec16, isOpaqueImg, false);
         texture = packed.empty() ? nullptr : createRawTexture(nv2aRenderer, imgData.width, imgData.height, codec16, packed.data(), this);
-        if (texture) return {};
+        if (texture) return uploaded(codec16, std::move(packed));
     }
 
     // DXT is the compact path for textures that are being downscaled at render time or when
     // the contiguous heap is tight. Spend more encoder effort on SVGs and 1:1 textures.
-    const auto dxtData = encodeRegionDXT(src, imgData.pitch, imgData.width, imgData.height,
-                                         0, 0, imgData.width, imgData.height, codecDXT,
-                                         isOpaqueImg, imgData.scale <= 1.0f || isSVGImage);
+    auto dxtData = encodeRegionDXT(src, imgData.pitch, imgData.width, imgData.height,
+                                   0, 0, imgData.width, imgData.height, codecDXT,
+                                   isOpaqueImg, imgData.scale <= 1.0f || isSVGImage);
     texture = dxtData.empty() ? nullptr : createDXTTexture(nv2aRenderer, imgData.width, imgData.height, codecDXT, dxtData.data(), this);
-    if (texture) return {};
+    if (texture) return uploaded(codecDXT, std::move(dxtData));
 
     if (!prefer16Bit) {
-        const auto packed = encodeRegionCache(src, imgData.pitch, imgData.width, imgData.height,
-                                              0, 0, imgData.width, imgData.height, codec16, isOpaqueImg, false);
+        auto packed = encodeRegionCache(src, imgData.pitch, imgData.width, imgData.height,
+                                        0, 0, imgData.width, imgData.height, codec16, isOpaqueImg, false);
         texture = packed.empty() ? nullptr : createRawTexture(nv2aRenderer, imgData.width, imgData.height, codec16, packed.data(), this);
-        if (texture) return {};
+        if (texture) return uploaded(codec16, std::move(packed));
     }
 
     if (!prefer32Bit) {
         texture = createRawTexture(nv2aRenderer, imgData.width, imgData.height,
                                    CODEC_RGBA32, src, this, imgData.pitch);
-        if (texture) return {};
+        if (texture) return uploaded(CODEC_RGBA32, {});
     }
 
     if (imgData.width > TILE_SIZE || imgData.height > TILE_SIZE) {
@@ -3066,170 +3105,127 @@ nonstd::expected<void, std::string> Image_Xbox::setInitialTexture() {
     return nonstd::make_unexpected("Failed to create NV2A texture");
 }
 
-static std::string getProjectCacheKey() {
-    std::string key = Unzip::filePath;
-    if (key.empty()) {
-        key = "embedded";
-    } else {
-        size_t lastSlash = key.find_last_of("/\\");
-        if (lastSlash != std::string::npos) key = key.substr(lastSlash + 1);
-        size_t dot = key.find_last_of('.');
-        if (dot != std::string::npos) key = key.substr(0, dot);
-    }
-    std::string clean;
-    for (char c : key) {
-        if (isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '-') clean += c;
-    }
-    if (clean.empty()) clean = "project";
-    if (clean.length() > 24) clean = clean.substr(0, 24);
-    return clean;
+// The RAM model decides the maximum texture size and which formats get picked, so 64MB and 128MB consoles keep
+// separate cache files.
+static const char *xboxCacheVariant() {
+    return OS::isEnhancedPlatform() ? "_x128" : "_x64";
 }
 
-// Read compatible caches produced by the removed SDL3-based Xbox renderer.
-// Keep this naming-only helper independent of that backend.
-static std::string getLegacyXboxTextureCachePath(const std::string &assetName) {
-    if (assetName.empty() || Sb2BitmapLayers::split(assetName)) return "";
-    std::string base = assetName;
-    const auto slash = base.find_last_of("/\\");
-    if (slash != std::string::npos) base = base.substr(slash + 1);
-    const auto dot = base.find_last_of('.');
-    if (dot != std::string::npos) base = base.substr(0, dot);
-    if (base.empty()) return "";
-    if (base.length() > 36) base.resize(36);
-    return OS::getScratchFolderLocation() + "cache\\" + getProjectCacheKey() +
-           "_xbox_v5_" + (OS::isEnhancedPlatform() ? "128m" : "64m") + "\\" + base + ".xbt";
+std::string Image_Xbox::cacheVariant() const {
+    return xboxCacheVariant();
 }
 
-std::string Image_Xbox::getTextureCacheDir() {
-    static std::string cachedDir, cachedProjectPath;
-    if (cachedDir.empty() || cachedProjectPath != Unzip::filePath) {
-        cachedProjectPath = Unzip::filePath;
-        std::string ramMode = OS::isEnhancedPlatform() ? "128m" : "64m";
-        cachedDir = OS::getScratchFolderLocation() + "cache\\" + getProjectCacheKey() +
-                    "_nv2a_v" + std::to_string(XBT_VERSION) + "_" + ramMode + "\\";
-    }
-    return cachedDir;
-}
+void Image_Xbox::storeInCache(bool tiled, const std::vector<EncodedTile> &encoded) {
+    if (!willWriteCache() || encoded.empty() || !imgData.pixels) return;
 
-std::string Image_Xbox::getTextureCachePath(const std::string &assetName) {
-    if (assetName.empty()) return "";
-    std::string base = assetName;
-    size_t lastSlash = base.find_last_of("/\\");
-    if (lastSlash != std::string::npos) base = base.substr(lastSlash + 1);
-    size_t lastDot = base.find_last_of('.');
-    if (lastDot != std::string::npos) base = base.substr(0, lastDot);
-    if (base.empty()) return "";
-    if (base.length() > 36) base = base.substr(0, 36);
-    return getTextureCacheDir() + base + ".xbt";
-}
-
-bool Image_Xbox::loadFromCache(const std::string &cachePath) {
-    FILE *f = fopen(cachePath.c_str(), "rb");
-    if (!f) return false;
-
-    XBTHeader header{};
-    const bool headerRead = fread(&header, sizeof(header), 1, f) == 1;
-    const bool supportedVersion = header.version == XBT_VERSION || header.version == 6 || header.version == 5;
-    const bool validMagic = memcmp(header.magic, "XBTN", 4) == 0 ||
-                            memcmp(header.magic, "XBTX", 4) == 0 ||
-                            memcmp(header.magic, "XBT1", 4) == 0;
-    const bool dimensionsValid = header.width > 0 && header.height > 0 &&
-                                 header.width <= static_cast<uint32_t>(getMaxTextureDim()) &&
-                                 header.height <= static_cast<uint32_t>(getMaxTextureDim());
-    const uint64_t maskPitch = (static_cast<uint64_t>(header.width) + 7) / 8;
-    const uint64_t expectedMaskSize = maskPitch * header.height;
-    const uint64_t expectedTileCount = header.isTiled
-                                           ? ((static_cast<uint64_t>(header.width) + TILE_SIZE - 1) / TILE_SIZE) *
-                                                 ((static_cast<uint64_t>(header.height) + TILE_SIZE - 1) / TILE_SIZE)
-                                           : 1;
-    const bool validHeader = headerRead && validMagic && supportedVersion && dimensionsValid &&
-                             header.isTiled <= 1 && header.numTiles > 0 &&
-                             header.numTiles == expectedTileCount &&
-                             (header.maskSize == 0 || header.maskSize == expectedMaskSize) &&
-                             std::isfinite(header.scale) && header.scale >= 0.0f;
-    if (!validHeader) {
-        fclose(f);
-        remove(cachePath.c_str());
-        return false;
+    const size_t maskPitch = (static_cast<size_t>(imgData.width) + 7) / 8;
+    const size_t maskBytes = isOpaque ? 0 : maskPitch * imgData.height;
+    size_t total = sizeof(XboxCacheInfo) + maskBytes;
+    for (const EncodedTile &enc : encoded) {
+        const size_t bytes = expectedCacheDataSize(enc.w, enc.h, enc.codec);
+        if (bytes == 0 || (!enc.rgba && enc.data.size() != bytes)) return;
+        total += sizeof(XBTTileHeader) + bytes;
     }
 
-    if (!nv2aRenderer && Render::getGlobalRenderer()) {
-        nv2aRenderer = static_cast<Renderer_Xbox *>(Render::getGlobalRenderer());
-    }
-    if (!nv2aRenderer) {
-        fclose(f);
-        return false;
-    }
+    CacheWriter cache(*this, imgData.width, imgData.height, total);
+    if (!cache.ok()) return;
 
-    std::vector<uint8_t> loadedAlphaMask;
-    if (header.maskSize != 0) {
-        loadedAlphaMask.resize(header.maskSize);
-        if (fread(loadedAlphaMask.data(), 1, header.maskSize, f) != header.maskSize) {
-            fclose(f);
-            remove(cachePath.c_str());
-            return false;
+    const XboxCacheInfo info{tiled ? 1u : 0u, static_cast<uint32_t>(encoded.size()), static_cast<uint32_t>(maskBytes)};
+    if (!cache.write(&info, sizeof(info))) return;
+
+    if (maskBytes) {
+        std::vector<uint8_t> maskRow(maskPitch);
+        for (int y = 0; y < imgData.height; y++) {
+            const uint8_t *row = static_cast<const uint8_t *>(imgData.pixels) + static_cast<size_t>(y) * imgData.pitch;
+            std::fill(maskRow.begin(), maskRow.end(), 0);
+            for (int x = 0; x < imgData.width; x++)
+                if (row[x * 4 + 3] != 0) maskRow[x >> 3] |= static_cast<uint8_t>(1u << (x & 7));
+            if (!cache.write(maskRow.data(), maskPitch)) return;
         }
     }
+
+    for (const EncodedTile &enc : encoded) {
+        XBTTileHeader th{enc.x, enc.y, enc.w, enc.h, static_cast<uint32_t>(expectedCacheDataSize(enc.w, enc.h, enc.codec)), enc.codec};
+        if (!cache.write(&th, sizeof(th))) return;
+        if (enc.rgba) {
+            for (int y = 0; y < enc.h; y++)
+                if (!cache.write(enc.rgba + static_cast<size_t>(y) * enc.rgbaPitch, static_cast<size_t>(enc.w) * 4)) return;
+        } else if (!cache.write(enc.data.data(), enc.data.size())) {
+            return;
+        }
+    }
+    cache.finish();
+}
+
+nonstd::expected<void, std::string> Image_Xbox::uploadCachedPayload(bool &corrupt) {
+    corrupt = true;
+    const uint8_t *p = static_cast<const uint8_t *>(imgData.pixels);
+    size_t left = cachePayloadBytes;
+    auto take = [&](void *dst, size_t bytes) {
+        if (bytes > left) return false;
+        if (bytes) std::memcpy(dst, p, bytes);
+        p += bytes;
+        left -= bytes;
+        return true;
+    };
+
+    XboxCacheInfo info{};
+    if (!p || !take(&info, sizeof(info))) return nonstd::make_unexpected("truncated");
+
+    const int width = imgData.width;
+    const int height = imgData.height;
+    if (width > getMaxTextureDim() || height > getMaxTextureDim()) return nonstd::make_unexpected("too large for this console");
+
+    const size_t maskPitch = (static_cast<size_t>(width) + 7) / 8;
+    const size_t expectedMask = isOpaque ? 0 : maskPitch * height;
+    const uint32_t expectedTiles = info.isTiled ? static_cast<uint32_t>(((width + TILE_SIZE - 1) / TILE_SIZE) * ((height + TILE_SIZE - 1) / TILE_SIZE)) : 1;
+    if (info.isTiled > 1 || info.numTiles != expectedTiles || info.maskBytes != expectedMask) return nonstd::make_unexpected("bad layout");
+
+    std::vector<uint8_t> mask(info.maskBytes);
+    if (!take(mask.data(), info.maskBytes)) return nonstd::make_unexpected("truncated mask");
+
+    // Raw formats are higher quality but can fragment the 64MB contiguous heap. If the current memory budget no
+    // longer permits one, decode normally so the runtime can pick DXT (the file is kept for later).
+    const size_t imagePixels = static_cast<size_t>(width) * height;
+    const size_t freeMem = getAvailablePhysicalMemory();
+    const bool allowRGBA32 = imagePixels <= 128u * 128u || (OS::isEnhancedPlatform() && freeMem > 20u * 1024u * 1024u);
+    const bool allowRaw16 = imagePixels <= 128u * 128u || freeMem > 8u * 1024u * 1024u;
 
     NV2ATexture *loadedTexture = nullptr;
     std::vector<Tile> loadedTiles;
-    if (header.isTiled) loadedTiles.reserve(header.numTiles);
-    auto destroyLoaded = [&]() {
+    auto fail = [&](bool isCorrupt, const char *why) -> nonstd::expected<void, std::string> {
         if (loadedTexture) nv2aRenderer->destroyTexture(loadedTexture);
-        for (auto &tile : loadedTiles)
+        for (Tile &tile : loadedTiles)
             nv2aRenderer->destroyTexture(tile.texture);
-        loadedTiles.clear();
-    };
-    auto fail = [&](bool corrupt) {
-        destroyLoaded();
-        fclose(f);
-        if (corrupt) remove(cachePath.c_str());
-        return false;
+        corrupt = isCorrupt;
+        return nonstd::make_unexpected(why);
     };
 
-    const int columns = header.isTiled ? static_cast<int>((header.width + TILE_SIZE - 1) / TILE_SIZE) : 1;
-    const size_t imagePixels = static_cast<size_t>(header.width) * header.height;
-    const size_t freeMem = getAvailablePhysicalMemory();
-    const bool allowRGBA32 = imagePixels <= 128u * 128u ||
-                             (OS::isEnhancedPlatform() && freeMem > 20u * 1024u * 1024u);
-    const bool allowRaw16 = imagePixels <= 128u * 128u || freeMem > 8u * 1024u * 1024u;
-
-    for (uint32_t i = 0; i < header.numTiles; ++i) {
+    const int columns = info.isTiled ? (width + TILE_SIZE - 1) / TILE_SIZE : 1;
+    for (uint32_t i = 0; i < info.numTiles; ++i) {
         XBTTileHeader th{};
-        if (fread(&th, sizeof(th), 1, f) != 1) return fail(true);
+        if (!take(&th, sizeof(th))) return fail(true, "truncated tile");
 
-        const int expectedX = header.isTiled ? static_cast<int>(i % columns) * TILE_SIZE : 0;
-        const int expectedY = header.isTiled ? static_cast<int>(i / columns) * TILE_SIZE : 0;
-        const int expectedW = std::min<int>(header.isTiled ? TILE_SIZE : header.width, static_cast<int>(header.width) - expectedX);
-        const int expectedH = std::min<int>(header.isTiled ? TILE_SIZE : header.height, static_cast<int>(header.height) - expectedY);
-        const bool codecValid = isDXTCodec(th.codec) || (header.version == XBT_VERSION && isRawCodec(th.codec));
-        // Validate untrusted cache dimensions against the expected tile layout before using
-        // them in any power-of-two or size calculation.
-        if (!codecValid || th.x != expectedX || th.y != expectedY ||
-            th.w != expectedW || th.h != expectedH) {
-            return fail(true);
-        }
+        const int expectedX = info.isTiled ? static_cast<int>(i % columns) * TILE_SIZE : 0;
+        const int expectedY = info.isTiled ? static_cast<int>(i / columns) * TILE_SIZE : 0;
+        const int expectedW = std::min(info.isTiled ? TILE_SIZE : width, width - expectedX);
+        const int expectedH = std::min(info.isTiled ? TILE_SIZE : height, height - expectedY);
+        if (!(isDXTCodec(th.codec) || isRawCodec(th.codec)) || th.x != expectedX || th.y != expectedY ||
+            th.w != expectedW || th.h != expectedH) return fail(true, "bad tile");
         const size_t expectedSize = expectedCacheDataSize(expectedW, expectedH, th.codec);
-        if (expectedSize == 0 || expectedSize > 4u * 1024u * 1024u || th.dataSize != expectedSize) {
-            return fail(true);
-        }
+        if (expectedSize == 0 || th.dataSize != expectedSize || th.dataSize > left) return fail(true, "bad tile size");
 
-        // Raw formats are higher quality but can fragment the 64MB contiguous heap. If the
-        // current memory budget no longer permits one, let normal runtime selection choose DXT.
         if ((th.codec == CODEC_RGBA32 && !allowRGBA32) ||
-            (isRawCodec(th.codec) && th.codec != CODEC_RGBA32 && !allowRaw16)) {
-            return fail(false);
-        }
-
-        std::vector<uint8_t> data(th.dataSize);
-        if (fread(data.data(), 1, th.dataSize, f) != th.dataSize) return fail(true);
+            (isRawCodec(th.codec) && th.codec != CODEC_RGBA32 && !allowRaw16)) return fail(false, "not enough memory for its format");
 
         NV2ATexture *t = isDXTCodec(th.codec)
-                             ? createDXTTexture(nv2aRenderer, th.w, th.h, th.codec, data.data(), this)
-                             : createRawTexture(nv2aRenderer, th.w, th.h, th.codec, data.data(), this);
-        if (!t) return fail(false);
+                             ? createDXTTexture(nv2aRenderer, th.w, th.h, th.codec, p, this)
+                             : createRawTexture(nv2aRenderer, th.w, th.h, th.codec, p, this);
+        p += th.dataSize;
+        left -= th.dataSize;
+        if (!t) return fail(false, "texture allocation failed");
 
-        if (!header.isTiled) {
+        if (!info.isTiled) {
             loadedTexture = t;
         } else {
             Tile tile;
@@ -3241,26 +3237,16 @@ bool Image_Xbox::loadFromCache(const std::string &cachePath) {
             loadedTiles.push_back(tile);
         }
     }
+    if (left != 0) return fail(true, "trailing data");
 
-    // Commit only after the whole cache has been validated and allocated. A corrupt/truncated
-    // cache must never null out or leak the still-usable source pixels during refreshTexture().
-    fclose(f);
-    if (texture) nv2aRenderer->destroyTexture(texture);
-    destroyTiles();
-    if (imgData.pixels) {
-        free(imgData.pixels);
-        imgData.pixels = nullptr;
-    }
-    imgData.width = static_cast<int>(header.width);
-    imgData.height = static_cast<int>(header.height);
-    imgData.scale = header.scale > 0.0f ? header.scale : 1.0f;
-    imgData.pitch = imgData.width * 4;
-    isOpaque = !(header.flags & 1);
-    alphaMask = std::move(loadedAlphaMask);
-    alphaMaskPitch = alphaMask.empty() ? 0 : static_cast<int>((header.width + 7) / 8);
+    freePixels(); // the payload
+    cachedNative = false;
+    imgData.pitch = width * 4;
+    alphaMaskPitch = mask.empty() ? 0 : static_cast<int>(maskPitch);
+    alphaMask = std::move(mask);
     texture = loadedTexture;
     tiles = std::move(loadedTiles);
-    return true;
+    return {};
 }
 
 static void *extractProjectAsset(const std::string &assetName, size_t &outSize) {
@@ -3306,279 +3292,37 @@ static void freeProjectAsset(void *ptr) {
     free(ptr);
 }
 
-static bool writeCompressedTextureCache(const std::string &cachePath, int width, int height,
-                                        const uint8_t *src, int pitch, bool isOpaque, uint32_t codec, float logicalScale) {
-    const std::string tempPath = cachePath + ".tmp";
-    FILE *f = fopen(tempPath.c_str(), "wb");
-    if (!f) return false;
-    auto fail = [&]() {
-        fclose(f);
-        remove(tempPath.c_str());
-        return false;
-    };
-
-    const bool isTiled = (width > TILE_THRESHOLD || height > TILE_THRESHOLD);
-    const int stepX = isTiled ? TILE_SIZE : width;
-    const int stepY = isTiled ? TILE_SIZE : height;
-
-    uint32_t numTiles = 0;
-    for (int ty = 0; ty < height; ty += stepY)
-        for (int tx = 0; tx < width; tx += stepX)
-            numTiles++;
-
-    XBTHeader header;
-    memcpy(header.magic, "XBTN", 4);
-    header.version = XBT_VERSION;
-    header.width = width;
-    header.height = height;
-    header.isTiled = isTiled ? 1 : 0;
-    header.numTiles = numTiles;
-    header.flags = isOpaque ? 0 : 1;
-    header.scale = logicalScale;
-
-    std::vector<uint8_t> alphaMask;
-    if (!isOpaque) {
-        const int maskPitch = (width + 7) / 8;
-        alphaMask.assign(static_cast<size_t>(maskPitch) * height, 0);
-        for (int y = 0; y < height; y++) {
-            const uint8_t *row = src + static_cast<size_t>(y) * pitch;
-            uint8_t *maskRow = alphaMask.data() + static_cast<size_t>(y) * maskPitch;
-            for (int x = 0; x < width; x++) {
-                if (row[x * 4 + 3] != 0) maskRow[x >> 3] |= static_cast<uint8_t>(1u << (x & 7));
-            }
-        }
-    }
-    header.maskSize = static_cast<uint32_t>(alphaMask.size());
-
-    if (fwrite(&header, sizeof(header), 1, f) != 1) return fail();
-    if (!alphaMask.empty() && fwrite(alphaMask.data(), 1, alphaMask.size(), f) != alphaMask.size()) return fail();
-
-    for (int ty = 0; ty < height; ty += stepY) {
-        for (int tx = 0; tx < width; tx += stepX) {
-            const int tw = std::min(stepX, width - tx);
-            const int th = std::min(stepY, height - ty);
-            const auto data = encodeRegionCache(src, pitch, width, height, tx, ty, tw, th, codec, isOpaque, true);
-            if (data.empty()) return fail();
-
-            XBTTileHeader tileHeader;
-            tileHeader.x = tx;
-            tileHeader.y = ty;
-            tileHeader.w = tw;
-            tileHeader.h = th;
-            tileHeader.dataSize = static_cast<uint32_t>(data.size());
-            tileHeader.codec = codec;
-            if (fwrite(&tileHeader, sizeof(tileHeader), 1, f) != 1 ||
-                fwrite(data.data(), 1, data.size(), f) != data.size()) return fail();
-        }
-    }
-
-    fclose(f);
-    remove(cachePath.c_str());
-    return rename(tempPath.c_str(), cachePath.c_str()) == 0;
-}
-
-// Describes how a cache was built. Stored in .complete: a cache built under different settings is rebuilt.
-static std::string textureCacheSignature() {
-    return "nv2a_xbt=" + std::to_string(XBT_VERSION) +
-           " ram=" + (OS::isEnhancedPlatform() ? "128" : "64") +
-           " tile=" + std::to_string(TILE_SIZE) + "/" + std::to_string(TILE_THRESHOLD) +
-           " maxdim=" + std::to_string(getMaxTextureDim());
-}
-
-static std::string readTextFile(const std::string &path) {
-    FILE *f = fopen(path.c_str(), "rb");
-    if (!f) return "";
-    char buf[256];
-    const size_t n = fread(buf, 1, sizeof(buf) - 1, f);
-    fclose(f);
-    std::string text(buf, n);
-    while (!text.empty() && (text.back() == '\n' || text.back() == '\r' || text.back() == ' '))
-        text.pop_back();
-    return text;
-}
-
-static bool writeTextFile(const std::string &path, const std::string &text) {
-    FILE *f = fopen(path.c_str(), "wb");
-    if (!f) return false;
-    const bool ok = fwrite(text.data(), 1, text.size(), f) == text.size();
-    fclose(f);
-    return ok;
-}
-
-static void clearTextureCacheDir(const std::string &dir) {
-    auto files = FileSystem::listDirectory(dir);
-    if (!files.has_value()) return;
-    for (const std::string &name : files.value()) {
-        if (name == "." || name == "..") continue;
-        remove((dir + name).c_str());
-    }
-}
-
 void Image_Xbox::precacheProjectTextures() {
-    std::string cacheDir = getTextureCacheDir();
-    FileSystem::createDirectory(OS::getScratchFolderLocation() + "cache\\");
-    FileSystem::createDirectory(cacheDir);
-
-    const std::string completeFile = cacheDir + ".complete";
-    const std::string signature = textureCacheSignature();
-    if (FileSystem::fileExists(completeFile)) {
-        const std::string builtFor = readTextFile(completeFile);
-        if (builtFor == signature) return;
-
-        NV2A_LOG("Texture cache was built for different settings; rebuilding. Built: [" + builtFor +
-                 "] Current: [" + signature + "]");
-        clearTextureCacheDir(cacheDir);
-    }
-
+    // Builds every bitmap costume once so its cache file exists before the project starts. Images that are already
+    // cached are skipped without being read. SVGs are left out: their size depends on the sprite when it loads.
+    const std::string variant = xboxCacheVariant();
     bool cachingStateSet = false;
-    auto ensureCachingState = [&]() {
+
+    auto precacheCostume = [&](const Costume &costume) {
+        if (costume.isSVG || costume.fullName.empty()) return;
+        const bool halfQuality = Scratch::bitmapHalfQuality && costume.bitmapResolution == 2; // as loadCurrentCostumeImage()
+        const std::string key = Image::textureCacheKey(costume.fullName, true, halfQuality, 1.0f, variant);
+        if (key.empty() || Image::hasTextureCacheFile(key)) return;
+
         if (!cachingStateSet) {
             Unzip::setLoadingState(TranslationManager::getTranslation("ui.loading.caching"));
             cachingStateSet = true;
         }
-    };
-
-    bool allSucceeded = true;
-
-    auto precacheCostume = [&](const Costume &costume, bool isStage) {
-        if (costume.isSVG) return;
-        const std::string &name = costume.fullName;
-        if (name.empty()) return;
-
-        std::string cachePath = getTextureCachePath(name);
-        if (!cachePath.empty() && FileSystem::fileExists(cachePath)) {
-            FILE *vf = fopen(cachePath.c_str(), "rb");
-            if (vf) {
-                XBTHeader vhdr;
-                bool ok = (fread(&vhdr, sizeof(vhdr), 1, vf) == 1 &&
-                           (memcmp(vhdr.magic, "XBTN", 4) == 0 ||
-                            memcmp(vhdr.magic, "XBTX", 4) == 0 ||
-                            memcmp(vhdr.magic, "XBT1", 4) == 0) &&
-                           (vhdr.version == XBT_VERSION || vhdr.version == 5) &&
-                           vhdr.numTiles > 0);
-                fclose(vf);
-                if (ok) return;
-                remove(cachePath.c_str());
-            }
-        }
-        std::string altCachePath = getLegacyXboxTextureCachePath(name);
-        if (!altCachePath.empty() && FileSystem::fileExists(altCachePath)) {
-            FILE *vf = fopen(altCachePath.c_str(), "rb");
-            if (vf) {
-                XBTHeader vhdr;
-                bool ok = (fread(&vhdr, sizeof(vhdr), 1, vf) == 1 &&
-                           (memcmp(vhdr.magic, "XBTN", 4) == 0 ||
-                            memcmp(vhdr.magic, "XBTX", 4) == 0 ||
-                            memcmp(vhdr.magic, "XBT1", 4) == 0) &&
-                           (vhdr.version == XBT_VERSION || vhdr.version == 5) &&
-                           vhdr.numTiles > 0);
-                fclose(vf);
-                if (ok) return;
-            }
-        }
-
-        size_t fileSize = 0;
-        void *fileData = extractProjectAsset(name, fileSize);
-        if (!fileData || fileSize == 0) {
-            allSucceeded = false;
-            return;
-        }
-
-        int rawW = 0, rawH = 0, channels = 0;
-        unsigned char *pixels = stbi_load_from_memory(static_cast<const unsigned char *>(fileData), fileSize, &rawW, &rawH, &channels, 4);
-        freeProjectAsset(fileData);
-        if (!pixels || rawW <= 0 || rawH <= 0) {
-            if (pixels) stbi_image_free(pixels);
-            allSucceeded = false;
-            return;
-        }
-
-        int curW = rawW, curH = rawH;
-        unsigned char *curPixels = pixels;
-        float logicalScale = 1.0f;
-
-        if (curW * curH <= 128 * 128) {
-            if (curPixels == pixels) stbi_image_free(curPixels);
-            else free(curPixels);
-            return;
-        }
-
-        ensureCachingState();
-
-        // Downscale Retina (resolution == 2) assets on 64MB consoles if large (> 256x256)
-        if (!OS::isEnhancedPlatform() && costume.bitmapResolution == 2) {
-            if (curW * curH > 256 * 256) {
-                int dw, dh;
-                unsigned char *downscaled = Image::resizeRaster(curPixels, curW, curH, dw, dh);
-                if (downscaled) {
-                    logicalScale /= 2.0f;
-                    if (curPixels == pixels) stbi_image_free(curPixels);
-                    else free(curPixels);
-                    curPixels = downscaled;
-                    curW = dw;
-                    curH = dh;
-                }
-            }
-        }
-
-        const int maxDim = getMaxTextureDim();
-        while (curW > maxDim || curH > maxDim) {
-            int dw, dh;
-            unsigned char *downscaled = Image::resizeRaster(curPixels, curW, curH, dw, dh);
-            if (!downscaled) break;
-            logicalScale *= static_cast<float>(dw) / static_cast<float>(curW);
-            if (curPixels == pixels) stbi_image_free(curPixels);
-            else free(curPixels);
-            curPixels = downscaled;
-            curW = dw;
-            curH = dh;
-        }
-
-        bool isOpaque = true, isBinary = true;
-        const int pitch = curW * 4;
-        for (int y = 0; y < curH && isBinary; y++) {
-            const uint8_t *row = curPixels + y * pitch;
-            for (int x = 0; x < curW; x++) {
-                if (row[x * 4 + 3] != 255) {
-                    isOpaque = false;
-                    if (row[x * 4 + 3] != 0) {
-                        isBinary = false;
-                        break;
-                    }
-                }
-            }
-        }
-
-        const size_t freeMem = getAvailablePhysicalMemory();
-        uint32_t codec;
-        if (OS::isEnhancedPlatform() && freeMem > 20u * 1024u * 1024u) {
-            // Keep 32-bit color/alpha on the 128MB model while the contiguous heap has headroom.
-            codec = CODEC_RGBA32;
-        } else if (logicalScale <= 1.0f && freeMem > 8u * 1024u * 1024u) {
-            codec = isOpaque ? CODEC_RGB565 : (isBinary ? CODEC_ARGB1555 : CODEC_ARGB4444);
-        } else {
-            codec = isBinary ? CODEC_DXT1 : CODEC_DXT5;
-        }
-        if (!writeCompressedTextureCache(cachePath, curW, curH, curPixels, pitch, isOpaque, codec, logicalScale)) {
-            allSucceeded = false;
-        }
-
-        if (curPixels == pixels) stbi_image_free(curPixels);
-        else free(curPixels);
+        // Creating the image writes its cache file; it's released again right away.
+        const auto image = Scratch::projectType == ProjectType::UNZIPPED
+                               ? createImageFromFile(costume.fullName, true, halfQuality, 1.0f)
+                               : createImageFromZip(costume.fullName, Unzip::zipArchive ? Unzip::zipArchive.get() : nullptr, halfQuality, 1.0f);
+        if (!image.has_value()) NV2A_LOG("Precaching " + costume.fullName + " failed: " + image.error());
     };
 
     if (Scratch::stageSprite) {
         for (const auto &costume : Scratch::stageSprite->costumes)
-            precacheCostume(costume, true);
+            precacheCostume(costume);
     }
     for (auto *sprite : Scratch::sprites) {
         if (sprite == Scratch::stageSprite) continue;
         for (const auto &costume : sprite->costumes)
-            precacheCostume(costume, false);
-    }
-
-    if (allSucceeded) {
-        writeTextFile(completeFile, signature);
+            precacheCostume(costume);
     }
 }
 
@@ -3586,47 +3330,29 @@ nonstd::expected<void, std::string> Image_Xbox::refreshTexture() {
     releaseEffects();
     destroyTiles();
 
+    if (!nv2aRenderer && Render::getGlobalRenderer()) {
+        nv2aRenderer = static_cast<Renderer_Xbox *>(Render::getGlobalRenderer());
+    }
+    if (!nv2aRenderer) return nonstd::make_unexpected("No NV2A renderer");
     if (texture) {
-        if (!nv2aRenderer && Render::getGlobalRenderer()) {
-            nv2aRenderer = static_cast<Renderer_Xbox *>(Render::getGlobalRenderer());
-        }
-        if (!nv2aRenderer) {
-            return nonstd::make_unexpected("No NV2A renderer");
-        }
         nv2aRenderer->destroyTexture(texture);
         texture = nullptr;
     }
 
-    if (!cachedAssetPath.empty() && !isSVGImage && !isSvgAssetPath(cachedAssetPath)) {
-        std::string cachePath = getTextureCachePath(cachedAssetPath);
-        if (!cachePath.empty() && FileSystem::fileExists(cachePath)) {
-            if (loadFromCache(cachePath)) return {};
-        }
-        std::string altCachePath = getLegacyXboxTextureCachePath(cachedAssetPath);
-        if (!altCachePath.empty() && FileSystem::fileExists(altCachePath)) {
-            if (loadFromCache(altCachePath)) return {};
-        }
-    }
+    // An image from the cache has no CPU pixels left: decode the asset again.
+    if (!imgData.pixels && !reloadSourcePixels()) return nonstd::make_unexpected("Failed to reload " + cachedAssetPath);
+    alphaMask.clear(); // describes the old pixels; getAlphaAt() reads the new ones
+    alphaMaskPitch = 0;
     return setInitialTexture();
 }
 
 Image_Xbox::Image_Xbox(std::string filePath, ZipArchive *zip, bool bitmapHalfQuality, float scale) {
     nv2aRenderer = static_cast<Renderer_Xbox *>(Render::getGlobalRenderer());
     maxTextureSize = {1024, 1024};
+    nativeCache = true; // caches the encoded DXT/raw textures and the alpha mask
     cachedAssetPath = filePath;
 
-    if (!isSvgAssetPath(filePath)) {
-        std::string cachePath = getTextureCachePath(filePath);
-        if (!cachePath.empty() && FileSystem::fileExists(cachePath)) {
-            if (loadFromCache(cachePath)) return;
-        }
-        std::string altCachePath = getLegacyXboxTextureCachePath(filePath);
-        if (!altCachePath.empty() && FileSystem::fileExists(altCachePath)) {
-            if (loadFromCache(altCachePath)) return;
-        }
-    }
-
-    const auto initResult = init(filePath, zip, bitmapHalfQuality, scale);
+    const auto initResult = initCached(filePath, zip, bitmapHalfQuality, scale);
     if (!initResult.has_value()) {
         error = initResult.error();
         return;
@@ -3638,22 +3364,10 @@ Image_Xbox::Image_Xbox(std::string filePath, ZipArchive *zip, bool bitmapHalfQua
 Image_Xbox::Image_Xbox(std::string filePath, bool fromScratchProject, bool bitmapHalfQuality, float scale) {
     nv2aRenderer = static_cast<Renderer_Xbox *>(Render::getGlobalRenderer());
     maxTextureSize = {1024, 1024};
+    nativeCache = true; // caches the encoded DXT/raw textures and the alpha mask
+    if (fromScratchProject) cachedAssetPath = filePath;
 
-    if (fromScratchProject) {
-        cachedAssetPath = filePath;
-        if (!isSvgAssetPath(filePath)) {
-            std::string cachePath = getTextureCachePath(filePath);
-            if (!cachePath.empty() && FileSystem::fileExists(cachePath)) {
-                if (loadFromCache(cachePath)) return;
-            }
-            std::string altCachePath = getLegacyXboxTextureCachePath(filePath);
-            if (!altCachePath.empty() && FileSystem::fileExists(altCachePath)) {
-                if (loadFromCache(altCachePath)) return;
-            }
-        }
-    }
-
-    const auto initResult = init(filePath, fromScratchProject, bitmapHalfQuality, scale);
+    const auto initResult = initCached(filePath, fromScratchProject, bitmapHalfQuality, scale);
     if (!initResult.has_value()) {
         error = initResult.error();
         return;

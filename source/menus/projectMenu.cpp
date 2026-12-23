@@ -352,7 +352,7 @@ void ProjectMenu::pump() {
     hasResult = false;
     mutex.unlock();
 
-    if (!thread.create(workerMain, this, 0x20000, 0, 0, "ProjectScan")) {
+    if (!thread.create(workerMain, this, 0x20000, 0, -1, "ProjectScan")) {
         threadsUnavailable = true;
         queued = std::move(activeRequest);
 #ifndef __PLAYDATE__

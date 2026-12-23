@@ -21,7 +21,7 @@
 
 struct SpriteUniforms {
     GLint projection = -1, model = -1, tex = -1, opacity = -1, brightness = -1;
-    GLint color = -1, fisheye = -1, whirl = -1, pixelate = -1, mosaic = -1, texSize = -1;
+    GLint color = -1, fisheye = -1, whirl = -1, pixelate = -1, mosaic = -1, texSize = -1, premult = -1;
 };
 
 const SpriteUniforms &getSpriteUniforms();

@@ -481,7 +481,7 @@ void WindowSDL2::setVsync(bool enable) {
 #ifdef RENDERER_SDL2
 #if SDL_VERSION_ATLEAST(2, 0, 18)
         SDL_Renderer *renderer = reinterpret_cast<Renderer_SDL2 *>(Render::getGlobalRenderer())->Sdlrenderer;
-        if (!SDL_RenderSetVSync(renderer, enable)) {
+        if (SDL_RenderSetVSync(renderer, enable) < 0) {
             Log::logError("[SDL2] Failed to set VSync: " + std::string(SDL_GetError()));
         } else this->vsync = enable;
 #endif

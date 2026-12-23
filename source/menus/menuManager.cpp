@@ -158,7 +158,7 @@ void MenuManager::initMenuMusic() {
     menuMusicFailed = false;
     useDefaultMusic();
 
-#ifdef SE_SEASONAL_MUSIC
+#if defined(SE_SEASONAL_MUSIC) && defined(ENABLE_MENU)
     if (Seasonal::isChristmas()) {
         const std::string file = seasonalMusicFile();
         if (FileSystem::fileExists(file)) {
@@ -250,6 +250,8 @@ bool MenuManager::initMainMenu() {
     initMenuMusic();
     Input::endTextInput();
 
+#ifdef ENABLE_MENU
+
 #if !defined(__3DS__) && !defined(__NDS__) && !defined(VITA) && !defined(__PSP__)
     sejson::Mut config = SettingsManager::getConfigSettings();
     if (config.contains("SafeArea") && config["SafeArea"].is_number_float()) {
@@ -274,6 +276,7 @@ bool MenuManager::initMainMenu() {
     }
 
     Render::getGlobalRenderer()->window->setVsync(true);
+#endif
 
     return true;
 }

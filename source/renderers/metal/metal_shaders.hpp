@@ -48,7 +48,7 @@ struct SpriteParams {
     float whirl;
     float pixelate;
     float mosaic;
-    float padding;
+    float premult;
     float2 texSize;
 };
 
@@ -131,14 +131,18 @@ fragment float4 sprite_fragment(SpriteOut in [[stage_in]],
 
     uv = centered + kCenter;
 
+    const float2 uvDx = dfdx(uv);
+    const float2 uvDy = dfdy(uv);
+
     if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
         discard_fragment();
     }
 
-    float4 color = tex.sample(smp, uv);
+    float4 color = tex.sample(smp, uv, gradient2d(uvDx, uvDy));
     if (color.a < 0.001) {
         discard_fragment();
     }
+    if (u.premult > 0.5) color.rgb = clamp(color.rgb / color.a, 0.0, 1.0);
 
     if (abs(u.color) > 0.001) {
         float3 hsv = rgb2hsv(color.rgb);

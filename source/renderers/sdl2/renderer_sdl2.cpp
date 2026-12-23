@@ -616,7 +616,21 @@ void Renderer_SDL2::endFrame(bool shouldFlush) {
     hasFrameBegan = false;
 }
 
+namespace {
+struct SolidBlendScope {
+    SDL_Renderer *renderer;
+    bool active;
+    SolidBlendScope(SDL_Renderer *r, uint8_t alpha) : renderer(r), active(alpha < 255) {
+        if (active) SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    }
+    ~SolidBlendScope() {
+        if (active) SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
+    }
+};
+} // namespace
+
 void Renderer_SDL2::drawBox(int w, int h, int x, int y, uint8_t colorR, uint8_t colorG, uint8_t colorB, uint8_t colorA) {
+    SolidBlendScope blend(Sdlrenderer, colorA);
     SDL_SetRenderDrawColor(Sdlrenderer, colorR, colorG, colorB, colorA);
     SDL_Rect rect = {x - (w / 2), y - (h / 2), w, h};
     SDL_RenderFillRect(Sdlrenderer, &rect);
@@ -624,6 +638,7 @@ void Renderer_SDL2::drawBox(int w, int h, int x, int y, uint8_t colorR, uint8_t 
 
 void Renderer_SDL2::drawRotatedBox(int w, int h, int x, int y, float angleDeg, uint8_t colorR, uint8_t colorG, uint8_t colorB, uint8_t colorA) {
     if (w <= 0 || h <= 0) return;
+    SolidBlendScope blend(Sdlrenderer, colorA);
     const float rad = angleDeg * 3.14159265358979f / 180.0f;
     const float c = std::cos(rad), s = std::sin(rad);
     const float hw = w / 2.0f, hh = h / 2.0f;
@@ -651,6 +666,7 @@ void Renderer_SDL2::drawRoundedBox(int w, int h, int x, int y, const CornerRadii
     const auto outline = Render::roundedBoxOutline(w, h, x, y, radii);
     if (outline.size() < 3) return;
 
+    SolidBlendScope blend(Sdlrenderer, colorA);
     const SDL_Color col = {colorR, colorG, colorB, colorA};
     std::vector<SDL_Vertex> verts;
     verts.reserve((outline.size() - 2) * 3);

@@ -82,7 +82,7 @@ class TextObjectXbox360 final : public TextObjectBase {
         data.width = width;
         data.height = height;
         data.pitch = width * 4;
-        data.format = IMAGE_FORMAT_RGBA32;
+        data.format = ImageFormat::RGBA8;
         data.pixels = rgba.data();
         auto replacement = TexturedQuadXbox360::create(data, true);
         if (!replacement) {

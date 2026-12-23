@@ -3,6 +3,7 @@
 
 #include <cmath>
 #include <cstring>
+#include <vector>
 
 static constexpr unsigned kMaxTextureSize = 8192;
 
@@ -102,6 +103,7 @@ void Image_GX2::render(ImageRenderParams &params) {
     sprite.mosaic = params.mosaicEffect;
     sprite.texWidth = static_cast<float>(getWidth());
     sprite.texHeight = static_cast<float>(getHeight());
+    sprite.premult = premultiplied ? 1.0f : 0.0f;
 
     const GX2Gfx::SpriteProgram &program = GX2Gfx::spriteProgram();
     GX2Gfx::bindProgram(program);
@@ -156,6 +158,7 @@ void Image_GX2::renderNineslice(double xPos, double yPos,
     GX2Gfx::SpriteParams sprite;
     sprite.texWidth = imgW;
     sprite.texHeight = imgH;
+    sprite.premult = premultiplied ? 1.0f : 0.0f;
 
     const GX2Gfx::SpriteProgram &program = GX2Gfx::spriteProgram();
     GX2Gfx::bindProgram(program);
@@ -202,9 +205,48 @@ void *Image_GX2::getNativeTexture() {
     return &texture;
 }
 
+static GX2SurfaceFormat toGX2Format(ImageFormat format) {
+    switch (format) {
+    case ImageFormat::RGBA4:
+        return GX2_SURFACE_FORMAT_UNORM_R4_G4_B4_A4;
+    case ImageFormat::RGB565:
+        return GX2_SURFACE_FORMAT_UNORM_R5_G6_B5;
+    default:
+        return GX2_SURFACE_FORMAT_UNORM_R8_G8_B8_A8;
+    }
+}
+
+const void *Image_GX2::uploadPixels(std::vector<uint8_t> &storage, int &pitch) {
+    premultiplied = false;
+    pitch = imgData.pitch;
+    if (imgData.format != ImageFormat::RGBA8 || !imgData.pixels || isOpaque) return imgData.pixels;
+
+    const size_t w = static_cast<size_t>(imgData.width), h = static_cast<size_t>(imgData.height);
+    const size_t srcPitch = imgData.pitch > 0 ? static_cast<size_t>(imgData.pitch) : w * 4;
+    storage.resize(w * h * 4);
+    const uint8_t *src = static_cast<const uint8_t *>(imgData.pixels);
+    for (size_t y = 0; y < h; ++y) {
+        for (size_t x = 0; x < w; ++x) {
+            const uint8_t *s = src + y * srcPitch + x * 4;
+            uint8_t *d = &storage[(y * w + x) * 4];
+            const uint32_t a = s[3];
+            d[0] = static_cast<uint8_t>((s[0] * a + 127) / 255);
+            d[1] = static_cast<uint8_t>((s[1] * a + 127) / 255);
+            d[2] = static_cast<uint8_t>((s[2] * a + 127) / 255);
+            d[3] = static_cast<uint8_t>(a);
+        }
+    }
+    premultiplied = true;
+    pitch = static_cast<int>(w * 4);
+    return storage.data();
+}
+
 void Image_GX2::setInitialTexture() {
-    if (!GX2Gfx::createTexture(texture, imgData.width, imgData.height, GX2_SURFACE_FORMAT_UNORM_R8_G8_B8_A8,
-                               imgData.pixels, imgData.pitch)) {
+    std::vector<uint8_t> storage;
+    int pitch = imgData.pitch;
+    const void *pixels = uploadPixels(storage, pitch);
+    if (!GX2Gfx::createTexture(texture, imgData.width, imgData.height, toGX2Format(imgData.format),
+                               pixels, pitch)) {
         error = "Failed to create GX2 texture";
         return;
     }
@@ -212,8 +254,11 @@ void Image_GX2::setInitialTexture() {
 }
 
 nonstd::expected<void, std::string> Image_GX2::refreshTexture() {
-    if (!GX2Gfx::replaceTexture(texture, imgData.width, imgData.height, GX2_SURFACE_FORMAT_UNORM_R8_G8_B8_A8,
-                                imgData.pixels, imgData.pitch)) {
+    std::vector<uint8_t> storage;
+    int pitch = imgData.pitch;
+    const void *pixels = uploadPixels(storage, pitch);
+    if (!GX2Gfx::replaceTexture(texture, imgData.width, imgData.height, toGX2Format(imgData.format),
+                                pixels, pitch)) {
         return nonstd::make_unexpected(std::string("Failed to refresh GX2 texture"));
     }
     discardColorData();
@@ -223,7 +268,7 @@ nonstd::expected<void, std::string> Image_GX2::refreshTexture() {
 Image_GX2::Image_GX2(std::string filePath, bool fromScratchProject, bool bitmapHalfQuality, float scale) {
     maxTextureSize = {kMaxTextureSize, kMaxTextureSize};
 
-    const auto result = init(filePath, fromScratchProject, bitmapHalfQuality, scale);
+    const auto result = initCached(filePath, fromScratchProject, bitmapHalfQuality, scale);
     if (!result.has_value()) {
         error = result.error();
         return;
@@ -234,7 +279,7 @@ Image_GX2::Image_GX2(std::string filePath, bool fromScratchProject, bool bitmapH
 Image_GX2::Image_GX2(std::string filePath, ZipArchive *zip, bool bitmapHalfQuality, float scale) {
     maxTextureSize = {kMaxTextureSize, kMaxTextureSize};
 
-    const auto result = init(filePath, zip, bitmapHalfQuality, scale);
+    const auto result = initCached(filePath, zip, bitmapHalfQuality, scale);
     if (!result.has_value()) {
         error = result.error();
         return;

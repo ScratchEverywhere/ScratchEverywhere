@@ -116,7 +116,7 @@ static MTL::RenderPipelineState *makePipeline(MTL::Device *device, const char *s
         color->setRgbBlendOperation(MTL::BlendOperationAdd);
         color->setAlphaBlendOperation(MTL::BlendOperationAdd);
         color->setSourceRGBBlendFactor(source);
-        color->setSourceAlphaBlendFactor(source);
+        color->setSourceAlphaBlendFactor(MTL::BlendFactorOne);
         color->setDestinationRGBBlendFactor(MTL::BlendFactorOneMinusSourceAlpha);
         color->setDestinationAlphaBlendFactor(MTL::BlendFactorOneMinusSourceAlpha);
     }
@@ -140,6 +140,7 @@ static MTL::SamplerState *makeSampler(MTL::Device *device, bool linear) {
     const MTL::SamplerMinMagFilter filter = linear ? MTL::SamplerMinMagFilterLinear : MTL::SamplerMinMagFilterNearest;
     descriptor->setMinFilter(filter);
     descriptor->setMagFilter(filter);
+    descriptor->setMipFilter(linear ? MTL::SamplerMipFilterLinear : MTL::SamplerMipFilterNotMipmapped);
     descriptor->setSAddressMode(MTL::SamplerAddressModeClampToEdge);
     descriptor->setTAddressMode(MTL::SamplerAddressModeClampToEdge);
     MTL::SamplerState *sampler = device->newSamplerState(descriptor);

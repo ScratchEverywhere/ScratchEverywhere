@@ -1040,6 +1040,7 @@ sejson::Mut Unzip::getSetting(const std::string &settingName) {
 
 sejson::Mut Unzip::getProjectFileSetting(const std::string &settingName) {
     std::string folderPath = filePath + ".json";
+    std::string embeddedFilePath = "project.sb3.json";
     std::string content;
 
     if (UnpackedInSD) {
@@ -1057,26 +1058,31 @@ sejson::Mut Unzip::getProjectFileSetting(const std::string &settingName) {
             return sejson::Mut();
         }
         content.assign((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-    } else if (Scratch::projectType != ProjectType::UNEMBEDDED) {
+    }
+#ifndef ENABLE_MENU
+    else {
 #ifdef USE_BUNDLE
         auto project = Bundle::project();
-        auto entry = project.find(folderPath);
+        auto entry = project.find(embeddedFilePath);
         if (!entry) {
-            Log::logWarning("Project settings file not found: romfs:/" + folderPath);
+            Log::logWarning("Project settings file not found: romfs:/" + embeddedFilePath);
             return sejson::Mut();
         }
 
         content = project.load_text(*entry);
 #else
-        std::ifstream file(OS::getRomFSLocation() + "project.sb3.json");
+        std::ifstream file(OS::getRomFSLocation() + embeddedFilePath);
         if (!file.is_open()) {
-            Log::logWarning("Project settings file not found in RomFS.");
+            Log::logWarning("Project settings file not found in RomFS: " + OS::getRomFSLocation() + embeddedFilePath);
             return sejson::Mut();
         }
         content.assign((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
         file.close();
 #endif
-    } else {
+    }
+#else
+    else {
+        Log::log(folderPath);
         std::ifstream file(folderPath);
         if (!file.is_open()) {
             Log::logWarning("Project settings file not found: " + folderPath);
@@ -1085,6 +1091,7 @@ sejson::Mut Unzip::getProjectFileSetting(const std::string &settingName) {
         content.assign((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
         file.close();
     }
+#endif
 
     const sejson::Doc doc = sejson::Doc::parse(content);
 

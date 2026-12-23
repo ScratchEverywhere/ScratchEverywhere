@@ -132,6 +132,7 @@ struct SpriteParams {
     float mosaic = 0.0f;
     float texWidth = 1.0f;
     float texHeight = 1.0f;
+    float premult = 0.0f;
 };
 void setSpriteUniforms(const float model[16], const float projection[16], const SpriteParams &params);
 

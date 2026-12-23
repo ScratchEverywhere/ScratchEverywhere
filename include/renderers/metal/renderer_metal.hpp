@@ -50,7 +50,7 @@ struct SpriteParams {
     float whirl = 0.0f;
     float pixelate = 0.0f;
     float mosaic = 0.0f;
-    float padding = 0.0f;
+    float premult = 0.0f;
     float texWidth = 0.0f;
     float texHeight = 0.0f;
 };
