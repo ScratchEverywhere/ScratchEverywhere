@@ -216,5 +216,7 @@
   "ui.replays.rename": "Переименовать",
   "ui.popup.jsNetwork": "В этом проекте есть JavaScript расширения (начиная с \"{name}\"), которые запрашивают разрешение на использование интернет-функций. Они смогут получать и отправлять интернет-данные.",
   "ui.popup.jsRemote": "{project} хочет скачать и использовать следующее кол-во JavaScript расширений из {hosts}: {count}. Разрешайте это, только если доверяете этим адресам.",
-  "ui.settings.kontalk": "Использ. KonTalk для TTS"
+  "ui.settings.kontalk": "Использ. KonTalk для TTS",
+  "ui.settings.textureQuality": "Качество картинок",
+  "ui.settings.imageCache": "Кешировать картинки в хранилище"
 }
