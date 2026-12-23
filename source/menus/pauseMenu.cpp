@@ -248,40 +248,138 @@ void PauseMenu::build(UI::Builder &b) {
                                                       } else {
                                                           button(b, "ui.pause.backToPause", [this] { showingSaveStates = false; }, true);
                                                           button(b, "ui.pause.saveCurrentState", [this] {
-                                                              const uint32_t target=RuntimeSaveState::nextAvailableSlot();
-                                                              if(target==0){saveStateStatus=TranslationManager::getTranslation("ui.pause.saveStateSlotsFull");return;}
-                                                              const RuntimeSaveState::Result result=RuntimeSaveState::save(RuntimeSaveState::slotPath(target));
-                                                              saveStateStatus=result==RuntimeSaveState::Result::Ok?"":saveStateResultText(result); }, true);
+                                                              const uint32_t target = RuntimeSaveState::nextAvailableSlot();
+                                                              if (target == 0) {
+                                                                  saveStateStatus = TranslationManager::getTranslation("ui.pause.saveStateSlotsFull");
+                                                                  return;
+                                                              }
+
+                                                              const RuntimeSaveState::Result result =
+                                                                  RuntimeSaveState::save(RuntimeSaveState::slotPath(target));
+                                                              saveStateStatus = result == RuntimeSaveState::Result::Ok
+                                                                                    ? ""
+                                                                                    : saveStateResultText(result);
+                                                          }, true);
                                                           const auto slots = RuntimeSaveState::listSlots();
-                                                          if (slots.empty()) b.text({.translation = "ui.pause.noSaveStates", .fontId = 1, .scale = 0.8, .color = {210, 210, 210, 255}, .hAlign = UI::Align::Start});
+                                                          if (slots.empty()) {
+                                                              b.text({.translation = "ui.pause.noSaveStates",
+                                                                      .fontId = 1,
+                                                                      .scale = 0.8,
+                                                                      .color = {210, 210, 210, 255},
+                                                                      .hAlign = UI::Align::Start});
+                                                          }
+
                                                           for (const RuntimeSaveState::Metadata &slot : slots) {
-                                                              b.element({.w = UI::Size::grow(), .h = UI::Size::fit(), .childDirection = UI::ChildDir::UpDown, .childGap = 4, .padding = UI::Padding::all(5), .color = {0, 0, 0, 60}}, [&] {
-                                                                  b.element({.flags = UI::Flag::Focusable, .w = UI::Size::grow(), .h = UI::Size::fit(), .childDirection = UI::ChildDir::LeftRight, .childGap = 7, .padding = UI::Padding::all(4), .vAlign = UI::Align::Center, .style = UI::StyleId::Button, .onClick = [this, slot] {if(slot.contentMatches)loadSaveState(slot.slot);else saveStateStatus=TranslationManager::getTranslation(slot.contentHashKnown?"ui.pause.saveStateVersionMismatch":"ui.pause.saveStateUnverified"); }}, [&] {
-                                                                      if (FileSystem::fileExists(slot.thumbnailPath)) b.element({.w = UI::Size::fixed(88), .h = UI::Size::fixed(50)}, [&] { b.image({.imagePath = externalImagePath(slot.thumbnailPath), .fitSize = 88, .fitBox = true}); });
-                                                                      b.element({.w = UI::Size::grow(), .h = UI::Size::fit(), .childDirection = UI::ChildDir::UpDown, .childGap = 2}, [&] {
-                                                                          b.text({.text = slot.displayName.empty() ? TranslationManager::getTranslation("ui.pause.slot") + " " + std::to_string(slot.slot) : slot.displayName, .color = {255, 255, 255, 255}});
-                                                                          b.text({.text = saveSlotTimestamp(slot.timestamp), .fontId = 1, .scale = 0.7, .color = {220, 220, 220, 255}});
-                                                                          if (!slot.contentMatches) b.text({.translation = slot.contentHashKnown ? "ui.pause.saveStateVersionMismatch" : "ui.pause.saveStateUnverified", .fontId = 1, .scale = 0.65, .color = {255, 190, 130, 255}});
+                                                              b.element({.w = UI::Size::grow(),
+                                                                          .h = UI::Size::fit(),
+                                                                          .childDirection = UI::ChildDir::UpDown,
+                                                                          .childGap = 4,
+                                                                          .padding = UI::Padding::all(5),
+                                                                          .color = {0, 0, 0, 60}},
+                                                                         [&] {
+                                                                  b.element({.flags = UI::Flag::Focusable,
+                                                                             .w = UI::Size::grow(),
+                                                                             .h = UI::Size::fit(),
+                                                                             .childDirection = UI::ChildDir::LeftRight,
+                                                                             .childGap = 7,
+                                                                             .padding = UI::Padding::all(4),
+                                                                             .vAlign = UI::Align::Center,
+                                                                             .style = UI::StyleId::Button,
+                                                                             .onClick = [this, slot] {
+                                                                                 if (slot.contentMatches) {
+                                                                                     loadSaveState(slot.slot);
+                                                                                 } else {
+                                                                                     saveStateStatus = TranslationManager::getTranslation(
+                                                                                         slot.contentHashKnown
+                                                                                             ? "ui.pause.saveStateVersionMismatch"
+                                                                                             : "ui.pause.saveStateUnverified");
+                                                                                 }
+                                                                             }},
+                                                                            [&] {
+                                                                      if (FileSystem::fileExists(slot.thumbnailPath)) {
+                                                                          b.element({.w = UI::Size::fixed(88),
+                                                                                     .h = UI::Size::fixed(50)},
+                                                                                    [&] {
+                                                                              b.image({.imagePath = externalImagePath(slot.thumbnailPath),
+                                                                                       .fitSize = 88,
+                                                                                       .fitBox = true});
+                                                                          });
+                                                                      }
+                                                                      b.element({.w = UI::Size::grow(),
+                                                                                 .h = UI::Size::fit(),
+                                                                                 .childDirection = UI::ChildDir::UpDown,
+                                                                                 .childGap = 2},
+                                                                                [&] {
+                                                                          const std::string title = slot.displayName.empty()
+                                                                                                        ? TranslationManager::getTranslation("ui.pause.slot") +
+                                                                                                              " " + std::to_string(slot.slot)
+                                                                                                        : slot.displayName;
+                                                                          b.text({.text = title,
+                                                                                  .color = {255, 255, 255, 255}});
+                                                                          b.text({.text = saveSlotTimestamp(slot.timestamp),
+                                                                                  .fontId = 1,
+                                                                                  .scale = 0.7,
+                                                                                  .color = {220, 220, 220, 255}});
+                                                                          if (!slot.contentMatches) {
+                                                                              b.text({.translation = slot.contentHashKnown
+                                                                                                         ? "ui.pause.saveStateVersionMismatch"
+                                                                                                         : "ui.pause.saveStateUnverified",
+                                                                                      .fontId = 1,
+                                                                                      .scale = 0.65,
+                                                                                      .color = {255, 190, 130, 255}});
+                                                                          }
                                                                       });
                                                                   });
-                                                                  b.element({.w = UI::Size::grow(), .h = UI::Size::fit(), .childDirection = UI::ChildDir::LeftRight, .childGap = 6}, [&] {
-                                                                      button(b, "ui.pause.renameSaveState", [this, slot] { renameSaveState(slot.slot); }, true);
-                                                                      button(b, "ui.pause.deleteSaveState", [this, slot] { deleteSaveState(slot.slot); }, true);
+                                                                  b.element({.w = UI::Size::grow(),
+                                                                             .h = UI::Size::fit(),
+                                                                             .childDirection = UI::ChildDir::LeftRight,
+                                                                             .childGap = 6},
+                                                                            [&] {
+                                                                      button(b,
+                                                                             "ui.pause.renameSaveState",
+                                                                             [this, slot] { renameSaveState(slot.slot); },
+                                                                             true);
+                                                                      button(b,
+                                                                             "ui.pause.deleteSaveState",
+                                                                             [this, slot] { deleteSaveState(slot.slot); },
+                                                                             true);
                                                                   });
                                                               });
                                                           }
-                                                          if (!saveStateStatus.empty()) b.text({.text = saveStateStatus, .fontId = 1, .scale = 0.75, .color = {255, 220, 150, 255}, .hAlign = UI::Align::Start});
+                                                          if (!saveStateStatus.empty()) {
+                                                              b.text({.text = saveStateStatus,
+                                                                      .fontId = 1,
+                                                                      .scale = 0.75,
+                                                                      .color = {255, 220, 150, 255},
+                                                                      .hAlign = UI::Align::Start});
+                                                          }
                                                       }
                                                   } else {
                                                       button(b, "ui.pause.unpause", [this] { shouldUnpause = true; }, true);
                                                       if (replay) replayControls(b, status);
                                                       if (!replay) {
-                                                          button(b, "ui.pause.flag", [this] {Replay::recordControl("greenFlag");Scratch::greenFlagClicked();shouldUnpause=true; }, true);
-                                                          button(b, "ui.pause.stop", [this] {Replay::recordControl("stop");Scratch::stopClicked();shouldUnpause=true; }, true);
+                                                          button(b, "ui.pause.flag", [this] {
+                                                              Replay::recordControl("greenFlag");
+                                                              Scratch::greenFlagClicked();
+                                                              shouldUnpause = true;
+                                                          }, true);
+                                                          button(b, "ui.pause.stop", [this] {
+                                                              Replay::recordControl("stop");
+                                                              Scratch::stopClicked();
+                                                              shouldUnpause = true;
+                                                          }, true);
                                                           pauseToggle(b, "ui.pause.turbo", Scratch::turbo);
-                                                          if (!recording) button(b, "ui.pause.saveStates", [this] {showingSaveStates=true;confirmDeleteSlot=0; }, true);
+                                                          if (!recording) {
+                                                              button(b, "ui.pause.saveStates", [this] {
+                                                                  showingSaveStates = true;
+                                                                  confirmDeleteSlot = 0;
+                                                              }, true);
+                                                          }
                                                       }
-                                                      button(b, replay ? "ui.pause.exitReplay" : "ui.pause.exit", [this] {Scratch::shouldStop=true;shouldUnpause=true; }, true);
+                                                      button(b, replay ? "ui.pause.exitReplay" : "ui.pause.exit", [this] {
+                                                          Scratch::shouldStop = true;
+                                                          shouldUnpause = true;
+                                                      }, true);
                                                   }
                                               });
                                 });
