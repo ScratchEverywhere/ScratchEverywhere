@@ -1,51 +1,87 @@
-name: Original Xbox XODK Build
+name: Original Xbox Nightly Build
+
 on:
-  push:
-    branches: [main, refactor/xodk-migrate]
+  pull_request:
     paths:
       - CMakeLists.txt
-      - cmake/**
-      - source/**
+      - cmake/*
+      - cmake/recipes/**
+      - cmake/jit/**
+      - cmake/tls/**
+      - cmake/mbedtls/**
+      - cmake/modules/**
+      - cmake/cpack/**
+      - cmake/patches/mbedtls.patch
+      - cmake/patches/plutovg.patch
+      - cmake/patches/sljit.patch
+      - cmake/sljit/sljitConfigPre.h
+      - cmake/sljit/se_exec_arena.h
       - include/**
-      - gfx/**
-      - romfs/**
       - external-include/**
-      - docker/Dockerfile.xbox
-      - docker/Dockerfile.xbox.dockerignore
+      - source/*
+      - source/runtime/**
+      - source/menus/**
+      - source/net/**
+      - source/ui/**
+      - gfx/icon.png
+      - gfx/logo_se.png
+      - gfx/menu/**
+      - gfx/ingame/**
+      - gfx/translations/**
+      - gfx/js/**
+      - romfs/**
       - .dockerignore
+      - cmake/platforms/xbox.cmake
+      - cmake/xbox-toolchain.cmake
+      - cmake/patches/*xbox*.patch
+      - cmake/patches/stb-truetype-allocation.patch
+      - source/platforms/xbox/**
+      - cmake/renderers/xbox.cmake
+      - source/renderers/xbox/**
+      - cmake/windowing/xbox.cmake
+      - source/windowing/xbox/**
+      - cmake/windowing/sdl3.cmake
+      - source/windowing/sdl3/**
+      - cmake/audio/xbox.cmake
+      - source/audio/xbox/**
+      - cmake/audio/sdl3.cmake
+      - source/audio/sdl3/**
+      - cmake/sljit/se_exec_xbox.c
+      - cmake/patches/quickjs-xbox.patch
+      - scripts/xbox/**
+      - cmake/xbox_variable_watch_config.hpp.in
+      - docker/Dockerfile.xbox
       - .github/workflows/nightly-xbox.yml
-  pull_request:
   workflow_call:
   workflow_dispatch:
-  release:
-    types: [published]
-permissions:
-  contents: read
+
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('pr-{0}-xbox', github.event.pull_request.number) || format('run-{0}-xbox', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  production:
+  nightly:
     if: ${{ !startsWith(github.head_ref, 'weblate-') }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
-      - name: Build production distribution
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+      - name: Create `romfs` directory
+        run: mkdir romfs
+      - name: Build and Export
+        uses: docker/build-push-action@v5
         with:
           context: .
           file: docker/Dockerfile.xbox
           target: exporter
-          cache-from: type=gha,scope=xbox-xodk0.1.3-llvm21.1.8-timeout-v1
-          cache-to: type=gha,mode=max,scope=xbox-xodk0.1.3-llvm21.1.8-timeout-v1
-          outputs: type=local,dest=dist-xbox
-          build-args: |
-            SE_BUILD_COMMIT=${{ github.sha }}
-            SE_BUILD_CHANNEL=${{ github.event_name == 'release' && 'release' || 'nightly' }}
-            JOBS=2
-      - name: Verify distribution
-        run: cd dist-xbox && sha256sum -c SHA256SUMS.txt
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+          outputs: type=local,dest=.
+      - name: Upload Artifact
         if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v7
         with:
-          name: scratch-xbox-production-${{ github.sha }}
-          path: dist-xbox/
-          if-no-files-found: error
+          name: Scratch Everywhere! Original Xbox Nightly
+          path: |
+            scratch-xbox.iso
+            default.xbe
