@@ -121,13 +121,7 @@ std::shared_ptr<CollisionMask> collision::generateCollisionMask(Sprite *sprite, 
 
         for (int y = 0; y < (int)mask->height; y++) {
             for (int x = 0; x < (int)mask->width; x++) {
-                const uint32_t px = pixels[(y * scaleFactor) * imgData.width + (x * scaleFactor)];
-#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
-                const uint8_t alpha = px & 0xFF;
-#else
-                const uint8_t alpha = (px >> 24) & 0xFF;
-#endif
-                if (alpha > 0) {
+                if (imgFind->second->getAlphaAt(x * scaleFactor, y * scaleFactor) > 0) {
                     const float dx = x - centerX;
                     const float dy = y - centerY;
                     const float distSq = dx * dx + dy * dy;
