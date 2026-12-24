@@ -18,7 +18,7 @@ function(_recipe_plutovg_source)
     endif()
 
     if(XODK)
-        list(APPEND PLUTOVG_PATCHES "${CMAKE_CURRENT_SOURCE_DIR}/cmake/patches/plutovg-xodk.patch")
+        list(APPEND PLUTOVG_PATCHES "${CMAKE_CURRENT_SOURCE_DIR}/cmake/patches/plutovg-xbox.patch")
     endif()
 
     cl_import_source(

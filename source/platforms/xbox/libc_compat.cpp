@@ -3,7 +3,7 @@
 #include <chrono>
 #include <cstring>
 #include <filesystem>
-#include <platforms/xodk/libc_compat.h>
+#include <platforms/xbox/libc_compat.h>
 extern "C" int utime(const char *path, const struct utimbuf *times) {
     std::error_code error;
     auto stamp = times ? std::chrono::system_clock::from_time_t(times->modtime) : std::chrono::system_clock::now();

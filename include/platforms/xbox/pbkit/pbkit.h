@@ -1,5 +1,5 @@
 #pragma once
-#include <platforms/xodk/compat.hpp>
+#include <platforms/xbox/compat.hpp>
 namespace se_gpu = xodk::graphics::gpu;
 struct s_CtxDma {
     uint32_t ChannelID, Inst, Class, isGr;

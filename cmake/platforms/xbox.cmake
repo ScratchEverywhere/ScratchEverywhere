@@ -14,8 +14,8 @@ set(SE_ALLOW_BUNDLE ON)
 set(SE_ALLOW_CLOUDVARS ON)
 set(SE_ALLOW_DOWNLOAD ON)
 set(SE_ALLOW_SOUND_CACHE OFF)
-set(SE_TLS_BACKEND_VALID_OPTIONS "xodk")
-set(SE_TLS_BACKEND_PRIORITY "xodk")
+set(SE_TLS_BACKEND_VALID_OPTIONS "xbox")
+set(SE_TLS_BACKEND_PRIORITY "xbox")
 
 set(SE_HAS_TOUCH OFF)
 set(SE_HAS_MOUSE OFF)
@@ -31,7 +31,7 @@ set(SE_PLATFORM "xbox")
 add_compile_definitions("__XBOX__" "SE_NO_OPENGL" "STBI_NO_SIMD")
 set(HAVE_WINSOCK2_H "" CACHE INTERNAL "Use XODK POSIX sockets" FORCE)
 set(HAVE_ARPA_INET_H 1 CACHE INTERNAL "XODK POSIX byte order" FORCE)
-include_directories(BEFORE "${CMAKE_CURRENT_SOURCE_DIR}/include/platforms/xodk")
+include_directories(BEFORE "${CMAKE_CURRENT_SOURCE_DIR}/include/platforms/xbox")
 
 # Various Xbox-specific configuration settings
 option(SE_XBOX_LOG_TO_DISK "Append Xbox log messages to E:/ScratchEverywhere/debug.txt" OFF)
@@ -47,7 +47,7 @@ se_configure_udp_trace(XBOX
     OUT_ENABLED _XBOX_UDP_TRACE_ENABLED
     SOURCES
         "${CMAKE_CURRENT_SOURCE_DIR}/source/log.cpp"
-        "${CMAKE_CURRENT_SOURCE_DIR}/source/platforms/xodk/os.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/source/platforms/xbox/os.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/source/runtime/udp_trace.cpp"
 )
 set(SE_XBOX_TRACE_WATCH_VARIABLES "" CACHE STRING "Optional comma-separated stage variables or sprite fields for live diagnostic samples")
@@ -147,7 +147,7 @@ macro(package_platform)
     set_target_properties(scratch-everywhere PROPERTIES SUFFIX ".exe")
     foreach(_dep dtc miniz)
         if(TARGET ${_dep})
-            target_compile_options(${_dep} PRIVATE -include "${CMAKE_CURRENT_SOURCE_DIR}/include/platforms/xodk/libc_compat.h")
+            target_compile_options(${_dep} PRIVATE -include "${CMAKE_CURRENT_SOURCE_DIR}/include/platforms/xbox/libc_compat.h")
         endif()
     endforeach()
     find_package(Python3 COMPONENTS Interpreter REQUIRED)

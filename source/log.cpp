@@ -23,7 +23,7 @@
 #ifdef __XBOX__
 #include <direct.h>
 #if defined(XODK)
-#include <platforms/xodk/compat.hpp>
+#include <platforms/xbox/compat.hpp>
 #else
 #include <hal/debug.h>
 #include <stdio.h>

@@ -8,7 +8,7 @@
 
 #ifdef __XBOX__
 #if defined(XODK)
-#include <platforms/xodk/compat.hpp>
+#include <platforms/xbox/compat.hpp>
 #else
 #include <hal/video.h>
 #include <usbh_lib.h>

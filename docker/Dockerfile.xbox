@@ -27,12 +27,12 @@ for input in 'source kooscode/xodk 2df93fdfee59cebdd8bd8b043d60eb8066aee16b' 'mb
     test "$(git -C "$1" rev-parse HEAD)" = "$3"
 done
 SH
-COPY cmake/patches/xodk-tls-timeout.patch /tmp/xodk-tls-timeout.patch
+COPY cmake/patches/xbox-tls-timeout.patch /tmp/xbox-tls-timeout.patch
 RUN <<'SH'
 set -eu
 printf '%s\n' 'bb41edd31ab2c2e144caa86a454687a100f515c211941f72109e26244b3f8fda  production/lib/libxodk.a' | sha256sum -c -
-git -C source apply --check /tmp/xodk-tls-timeout.patch
-git -C source apply /tmp/xodk-tls-timeout.patch
+git -C source apply --check /tmp/xbox-tls-timeout.patch
+git -C source apply /tmp/xbox-tls-timeout.patch
 cp source/src/network/tls/tls.hpp production/include/xodk/network/tls.hpp
 mkdir -p production/timeout-extension
 cp source/src/network/tls/connection.cpp production/timeout-extension/connection.cpp
@@ -54,7 +54,7 @@ ARG SE_BUILD_CHANNEL=nightly
 WORKDIR /app
 COPY . .
 RUN test -n "$SE_BUILD_COMMIT" && \
-    cmake -S . -B build-xbox -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/xodk-toolchain.cmake \
+    cmake -S . -B build-xbox -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/xbox-toolchain.cmake \
       -DCMAKE_BUILD_TYPE=Release -DCATALOG_CACHE_DIR=/app/build-xbox/.cache/catalog \
       -DSE_BUILD_COMMIT="$SE_BUILD_COMMIT" -DSE_BUILD_CHANNEL="$SE_BUILD_CHANNEL" \
       -DSE_RENDERER=xbox -DSE_WINDOWING=xbox -DSE_AUDIO_ENGINE=xbox \

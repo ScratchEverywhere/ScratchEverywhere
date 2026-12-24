@@ -24,7 +24,7 @@
 #endif
 #include <algorithm>
 #if defined(XODK)
-#include <platforms/xodk/compat.hpp>
+#include <platforms/xbox/compat.hpp>
 #else
 #include <windows.h>
 #endif
