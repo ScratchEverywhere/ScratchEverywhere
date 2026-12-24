@@ -1,5 +1,34 @@
 --- a/cutils.h
 +++ b/cutils.h
+@@ -56,16 +56,16 @@
+ #include <malloc.h>
+ #elif defined(__FreeBSD__)
+ #include <malloc_np.h>
+-#elif defined(_WIN32)
++#elif defined(_WIN32) && !defined(__XBOX__)
+ #include <winsock2.h>
+ #include <windows.h>
+ #include <process.h> // _beginthread
+ #endif
+-#if !defined(_WIN32) && !defined(EMSCRIPTEN) && !defined(__wasi__) && !defined(__DJGPP)
++#if !defined(_WIN32) && !defined(__XBOX__) && !defined(EMSCRIPTEN) && !defined(__wasi__) && !defined(__DJGPP)
+ #include <errno.h>
+ #include <pthread.h>
+ #endif
+-#if !defined(_WIN32)
++#if (!defined(_WIN32) || defined(__XBOX__))
+ #include <limits.h>
+ #include <unistd.h>
+ #endif
+@@ -129,7 +129,7 @@
+ 
+ #if defined(PATH_MAX)
+ # define JS__PATH_MAX PATH_MAX
+-#elif defined(_WIN32)
++#elif defined(_WIN32) && !defined(__XBOX__)
+ # define JS__PATH_MAX 32767
+ #else
+ # define JS__PATH_MAX 8192
 @@ -625,7 +625,7 @@
  {
  #if defined(__APPLE__)
@@ -18,6 +47,33 @@
  
  #define JS_HAVE_THREADS 0
  
+@@ -646,7 +646,7 @@
+ 
+ #define JS_HAVE_THREADS 1
+ 
+-#if defined(_WIN32)
++#if defined(_WIN32) && !defined(__XBOX__)
+ #define JS_ONCE_INIT INIT_ONCE_STATIC_INIT
+ typedef INIT_ONCE js_once_t;
+ typedef CRITICAL_SECTION js_mutex_t;
+@@ -1563,7 +1563,7 @@
+ 
+ /*---- Portable time functions ----*/
+ 
+-#ifdef _WIN32
++#if defined(_WIN32) && !defined(__XBOX__)
+  // From: https://stackoverflow.com/a/26085827
+ static int gettimeofday_msvc(struct timeval *tp)
+ {
+@@ -1625,7 +1625,7 @@
+ 
+ static inline int64_t js__gettimeofday_us(void) {
+     struct timeval tv;
+-#ifdef _WIN32
++#if defined(_WIN32) && !defined(__XBOX__)
+     gettimeofday_msvc(&tv);
+ #else
+     gettimeofday(&tv, NULL);
 @@ -1633,7 +1633,7 @@
      return ((int64_t)tv.tv_sec * 1000000) + tv.tv_usec;
  }
@@ -27,9 +83,23 @@
  static inline int js_exepath(char *buffer, size_t *size_ptr) {
      int utf8_len, utf16_buffer_len, utf16_len;
      WCHAR* utf16_buffer;
+@@ -1739,7 +1739,7 @@
+ /*--- Cross-platform threading APIs. ----*/
+ 
+ #if JS_HAVE_THREADS
+-#if defined(_WIN32)
++#if defined(_WIN32) && !defined(__XBOX__)
+ typedef void (*js__once_cb)(void);
+ 
+ typedef struct {
 --- a/quickjs.c
 +++ b/quickjs.c
-@@ -36,7 +36,7 @@
+@@ -32,11 +32,11 @@
+ #include <assert.h>
+ #if !defined(_MSC_VER)
+ #include <sys/time.h>
+-#if defined(_WIN32)
++#if defined(_WIN32) && !defined(__XBOX__)
  #include <timezoneapi.h>
  #endif
  #endif
@@ -38,15 +108,21 @@
  #include <intrin.h>
  #endif
  #include <time.h>
-@@ -49198,7 +49198,10 @@
+@@ -60,7 +60,7 @@
+ #define MALLOC_OVERHEAD  8
+ #endif
+ 
+-#if defined(__NEWLIB__)
++#if defined(__NEWLIB__) || defined(__XBOX__)
+ #define NO_TM_GMTOFF
+ #endif
+ 
+@@ -49198,7 +49198,7 @@
  /* OS dependent. d = argv[0] is in ms from 1970. Return the difference
     between UTC time and local time 'd' in minutes */
  static int getTimezoneOffset(int64_t time) {
 -#if defined(_WIN32)
-+#if defined(__XBOX__)
-+    (void)time; /* no time zone support */
-+    return 0;
-+#elif defined(_WIN32)
++#if defined(_WIN32) && !defined(__XBOX__)
      DWORD r;
      TIME_ZONE_INFORMATION t;
      r = GetTimeZoneInformation(&t);
