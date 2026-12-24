@@ -5,6 +5,8 @@ set(SE_WINDOWING_VALID_OPTIONS "xbox")
 set(SE_AUDIO_ENGINE_VALID_OPTIONS "xbox")
 set(SE_AUDIO_ENGINE_DEFAULT "xbox")
 set(SE_ZIP_BACKEND_VALID_OPTIONS "miniz")
+set(SE_DEPS_VALID_OPTIONS "fallback" "system")
+set(SE_ALLOW_JS_EXTENSIONS ON)
 set(SE_LUA_BACKEND_VALID_OPTIONS "fallback" "lua51")
 
 set(SE_DECTALK_DEFAULT ON)
@@ -27,7 +29,7 @@ set(SE_HAS_THREADS ON)
 set(SE_PLATFORM_DEFINITIONS "__XBOX__" "SE_NO_OPENGL" "STBI_NO_SIMD")
 set(SE_PLATFORM "xbox")
 
-# Misc new XODK flags
+# SDK headers and POSIX socket probes
 add_compile_definitions("__XBOX__" "SE_NO_OPENGL" "STBI_NO_SIMD")
 set(HAVE_WINSOCK2_H "" CACHE INTERNAL "Use XODK POSIX sockets" FORCE)
 set(HAVE_ARPA_INET_H 1 CACHE INTERNAL "XODK POSIX byte order" FORCE)
@@ -41,6 +43,7 @@ option(SE_NV2A_PROFILE "Enable NV2A profiling" OFF)
 option(SE_XBOX_NV2A_HARDWARE_COLOR_ADJUSTMENTS "NV2A color effects" ON)
 option(SE_XBOX_NV2A_HYBRID_HUE "Experimental hybrid hue" OFF)
 option(SE_XBOX_FORCE_480P "Force base video mode" OFF)
+option(SE_XBOX_ALLOW_EXPANDED_RAM "Allow expanded consoles to use their additional RAM" ON)
 option(SE_XBOX_TRACE_GAME_STATE "Log stage variables when opening the runtime pause menu" OFF)
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/udp_trace_config.cmake")
 se_configure_udp_trace(XBOX
@@ -97,8 +100,6 @@ endif()
 if(SE_XBOX_TRACE_RENDERER)
     set_property(SOURCE
         "${CMAKE_CURRENT_SOURCE_DIR}/source/renderers/xbox/renderer_xbox.cpp"
-        "${CMAKE_CURRENT_SOURCE_DIR}/source/renderers/xbox/renderer_xbox.cpp"
-        "${CMAKE_CURRENT_SOURCE_DIR}/source/renderers/xbox/image_xbox.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/source/renderers/xbox/image_xbox.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/source/windowing/sdl3/window_sdl3.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/source/windowing/xbox/window_xbox.cpp"
@@ -143,6 +144,37 @@ if(SE_NV2A_PROFILE)
     )
 endif()
 
+# Match the Xbox CPU and retain the platform's existing optimization policy.
+add_compile_options(-march=pentium3 -mtune=pentium3 -O1 -fomit-frame-pointer
+    -msse -mfpmath=sse -fno-math-errno -falign-functions=16)
+
+# These will run with -O3 optimizations.
+file(GLOB_RECURSE SE_MAX_OPTIMIZE_SOURCES CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/source/runtime/*.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/source/renderers/*.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/source/audio/*.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/source/audio.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/source/audiostack.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/source/windowing/*.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/source/platforms/*.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/source/menus/*.cpp")
+
+# These will receive -O2 optimizations.
+file(GLOB_RECURSE SE_OPTIMIZE_SOURCES CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/source/runtime/zip/*.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/source/runtime/unzip.cpp")
+
+# These will receive -O1 optimizations.
+file(GLOB_RECURSE SE_BASIC_OPTIMIZE_SOURCES CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/source/*.cpp")
+
+# More specific optimization groups take precedence over the root source list.
+list(REMOVE_ITEM SE_MAX_OPTIMIZE_SOURCES ${SE_OPTIMIZE_SOURCES})
+list(REMOVE_ITEM SE_BASIC_OPTIMIZE_SOURCES ${SE_MAX_OPTIMIZE_SOURCES} ${SE_OPTIMIZE_SOURCES})
+set_source_files_properties(${SE_MAX_OPTIMIZE_SOURCES} PROPERTIES COMPILE_OPTIONS "-O3")
+set_source_files_properties(${SE_OPTIMIZE_SOURCES} PROPERTIES COMPILE_OPTIONS "-O2")
+set_source_files_properties(${SE_BASIC_OPTIMIZE_SOURCES} PROPERTIES COMPILE_OPTIONS "-O1")
+
 # These allocation boundaries preserve existing content when an upload runs out of memory.
 set_property(SOURCE
     "${CMAKE_CURRENT_SOURCE_DIR}/source/font_atlas.cpp"
@@ -152,21 +184,44 @@ set_property(SOURCE
 
 macro(package_platform)
     set_target_properties(scratch-everywhere PROPERTIES SUFFIX ".exe")
-    foreach(_dep dtc miniz)
-        if(TARGET ${_dep})
-            target_compile_options(${_dep} PRIVATE -include "${CMAKE_CURRENT_SOURCE_DIR}/include/platforms/xbox/libc_compat.h")
+    foreach(dependency dtc miniz)
+        if(TARGET ${dependency})
+            target_compile_options(${dependency} PRIVATE
+                -include "${CMAKE_CURRENT_SOURCE_DIR}/include/platforms/xbox/libc_compat.h")
         endif()
     endforeach()
     find_package(Python3 COMPONENTS Interpreter REQUIRED)
-    find_program(SE_XODK_OBJCOPY objcopy REQUIRED)
+    find_program(XBOX_SYMBOL_OBJCOPY NAMES objcopy REQUIRED)
+    set(xbox_memory_flag)
+    if(SE_XBOX_ALLOW_EXPANDED_RAM)
+        set(xbox_memory_flag "-LIMIT64MB:no")
+    endif()
+    find_program(XBOX_OBJCOPY NAMES llvm-objcopy HINTS "${XBOX_LLVM_BIN}" REQUIRED)
     add_custom_command(TARGET scratch-everywhere POST_BUILD
-        COMMAND "${Python3_EXECUTABLE}" -I "${XODK_ROOT}/bin/check_kernel_imports.py" "${XODK_LLVM}/bin/llvm-readobj" "$<TARGET_FILE:scratch-everywhere>"
-        COMMAND "${Python3_EXECUTABLE}" -I "${XODK_ROOT}/bin/compact_unwind_tables.py" "$<TARGET_FILE:scratch-everywhere>"
-        COMMAND "${SE_XODK_OBJCOPY}" -O elf32-i386 "$<TARGET_FILE:scratch-everywhere>" "${CMAKE_CURRENT_BINARY_DIR}/scratch-xbox-symbols.elf"
-        COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/xbox"
-        COMMAND "${XODK_LLVM}/bin/llvm-objcopy" --strip-debug "$<TARGET_FILE:scratch-everywhere>" "${CMAKE_CURRENT_BINARY_DIR}/stripped.exe"
-        COMMAND "${XODK_ROOT}/bin/cxbe" "-OUT:${CMAKE_CURRENT_BINARY_DIR}/xbox/default.xbe" "-TITLE:Scratch Everywhere" "-TITLEID:SE-053" "${CMAKE_CURRENT_BINARY_DIR}/stripped.exe"
-        COMMAND "${CMAKE_COMMAND}" -E copy "${XODK_ROOT}/share/certificates/mozilla_ca_bundle.pem" "${CMAKE_CURRENT_BINARY_DIR}/xbox/ca_bundle.pem"
-        COMMAND "${XODK_ROOT}/bin/extract-xiso" -c "${CMAKE_CURRENT_BINARY_DIR}/xbox" "${CMAKE_CURRENT_BINARY_DIR}/scratch-xbox.iso"
-        VERBATIM)
+        COMMAND "${Python3_EXECUTABLE}" -I "${XODK_ROOT}/bin/check_kernel_imports.py"
+            "${XBOX_LLVM_BIN}/llvm-readobj" "$<TARGET_FILE:scratch-everywhere>"
+        COMMAND "${Python3_EXECUTABLE}" -I "${XODK_ROOT}/bin/compact_unwind_tables.py"
+            "$<TARGET_FILE:scratch-everywhere>"
+        COMMAND "${XBOX_SYMBOL_OBJCOPY}" --remove-leading-char -O elf32-i386
+            "$<TARGET_FILE:scratch-everywhere>" "${CMAKE_CURRENT_BINARY_DIR}/scratch-xbox-symbols.elf"
+        COMMAND "${XBOX_OBJCOPY}" --strip-debug "$<TARGET_FILE:scratch-everywhere>"
+            "${CMAKE_CURRENT_BINARY_DIR}/stripped.exe"
+        COMMAND "${XODK_ROOT}/bin/cxbe" "-OUT:${CMAKE_CURRENT_BINARY_DIR}/default.xbe"
+            "-TITLE:${SE_APP_NAME}" "-TITLEID:SE-053" ${xbox_memory_flag}
+            "${CMAKE_CURRENT_BINARY_DIR}/stripped.exe"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/iso_root"
+        COMMAND "${CMAKE_COMMAND}" -E copy "${CMAKE_CURRENT_BINARY_DIR}/default.xbe"
+            "${CMAKE_CURRENT_BINARY_DIR}/iso_root/default.xbe"
+        COMMAND "${CMAKE_COMMAND}" -E copy "${XODK_ROOT}/share/certificates/mozilla_ca_bundle.pem"
+            "${CMAKE_CURRENT_BINARY_DIR}/iso_root/ca_bundle.pem"
+        COMMAND "${CMAKE_COMMAND}" -E copy_directory "${XODK_ROOT}/LICENSES"
+            "${CMAKE_CURRENT_BINARY_DIR}/iso_root/licenses/xodk"
+        COMMAND "${CMAKE_COMMAND}" -E copy "${XODK_ROOT}/LICENSE" "${XODK_ROOT}/THIRD_PARTY.md"
+            "${CMAKE_CURRENT_BINARY_DIR}/iso_root/licenses/xodk"
+        COMMAND "${CMAKE_COMMAND}" -E copy "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE"
+            "${CMAKE_CURRENT_BINARY_DIR}/iso_root/LICENSE"
+        COMMAND "${XODK_ROOT}/bin/extract-xiso" -c "${CMAKE_CURRENT_BINARY_DIR}/iso_root"
+            "${CMAKE_CURRENT_BINARY_DIR}/scratch-xbox.iso"
+        VERBATIM
+    )
 endmacro()
