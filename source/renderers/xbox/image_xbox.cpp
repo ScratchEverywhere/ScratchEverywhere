@@ -1137,6 +1137,20 @@ Image_Xbox::EffectCacheStats Image_Xbox::getEffectCacheStats() {
     return {s_effectCacheBytes, s_effectPeakBytes, s_effectCache.size(), s_effectCreated, s_effectEvicted};
 }
 
+size_t Image_Xbox::gpuBytes() const {
+    size_t bytes = texture ? texture->allocationSize : 0;
+    for (const auto &tile : tiles) {
+        if (tile.texture) bytes += tile.texture->allocationSize;
+    }
+    for (const auto &slot : effectSlots) {
+        if (slot.texture) bytes += slot.texture->allocationSize;
+    }
+    for (const auto &entry : s_effectCache) {
+        if (entry.first.owner == this && entry.second.tex) bytes += entry.second.tex->allocationSize;
+    }
+    return bytes;
+}
+
 static size_t effectCacheBudget() {
     if (s_effectBudgetOverride) return s_effectBudgetOverride;
     return OS::isEnhancedPlatform() ? (12u * 1024u * 1024u) : (4u * 1024u * 1024u);

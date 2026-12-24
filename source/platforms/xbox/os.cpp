@@ -1,6 +1,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <os.hpp>
+#include <log.hpp>
 #include <xodk.hpp>
 extern "C" const unsigned long xodk_main_thread_stack_size = 512 * 1024;
 namespace OS {
@@ -15,6 +16,7 @@ bool init() {
 void deinit() {
     delete customProjectsPath;
     customProjectsPath = nullptr;
+    Log::closeNetworkTrace();
     xodk::network::Shutdown();
 }
 std::string getFilesystemRootPrefix() { return "D:\\"; }
@@ -22,9 +24,19 @@ std::string getRomFSLocation() { return ""; }
 std::string getConfigFolderLocation() { return "E:\\ScratchEverywhere\\"; }
 std::string getScratchFolderLocation() { return getConfigFolderLocation(); }
 std::string getPlatform() { return "Xbox"; }
+bool getMemoryStats(MemoryStats &out) {
+    out = {};
+    out.totalBytes = xodk::runtime::memory::GetTotalMemoryBytes();
+    out.availableBytes = xodk::runtime::memory::GetAvailableMemoryBytes();
+    return out.totalBytes != 0;
+}
 bool isEnhancedPlatform() { return xodk::runtime::memory::GetTotalMemoryBytes() > 64u * 1024u * 1024u; }
 bool isOnline() { return xodk::network::IsStarted() && xodk::network::GetAddresses().address != xodk::network::ANY_ADDRESS; }
-bool initWifi() { return xodk::network::Initialize(nullptr) == xodk::network::InitializeResult::SUCCESS; }
+bool initWifi() {
+    if (xodk::network::Initialize(nullptr) != xodk::network::InitializeResult::SUCCESS) return false;
+    Log::initNetworkTrace();
+    return true;
+}
 void deInitWifi() {} // The title owns the shared network; individual requests do not.
 std::string getUsername() { return "Player"; }
 } // namespace OS

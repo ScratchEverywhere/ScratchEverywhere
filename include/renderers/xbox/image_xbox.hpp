@@ -93,7 +93,7 @@ class SE_EXPORT Image_Xbox : public Image {
     void renderNineslice(double xPos, double yPos, double width, double height, double padding, bool centered = false) override;
 
     void *getNativeTexture() override;
-    size_t gpuBytes() const override { return texture ? static_cast<size_t>(texture->allocationSize) : 0; }
+    size_t gpuBytes() const override;
 
     std::string cachedAssetPath;
 

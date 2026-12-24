@@ -143,6 +143,13 @@ if(SE_NV2A_PROFILE)
     )
 endif()
 
+# These allocation boundaries preserve existing content when an upload runs out of memory.
+set_property(SOURCE
+    "${CMAKE_CURRENT_SOURCE_DIR}/source/font_atlas.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/source/renderers/xbox/text_xbox.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/source/renderers/xbox/renderer_xbox.cpp"
+    APPEND PROPERTY COMPILE_OPTIONS -fexceptions)
+
 macro(package_platform)
     set_target_properties(scratch-everywhere PROPERTIES SUFFIX ".exe")
     foreach(_dep dtc miniz)

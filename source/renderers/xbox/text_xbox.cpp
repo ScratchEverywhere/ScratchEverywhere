@@ -17,7 +17,6 @@ TextObjectXbox::TextObjectXbox(std::string txt, double posX, double posY, std::s
 TextObjectXbox::~TextObjectXbox() = default;
 
 void TextObjectXbox::uploadAtlas(FontGeneration &gen) {
-    gen.gpuBitsPerPixel = 32;
     if (!renderer && Render::getGlobalRenderer()) {
         renderer = static_cast<Renderer_Xbox *>(Render::getGlobalRenderer());
     }
@@ -58,6 +57,7 @@ void TextObjectXbox::uploadAtlas(FontGeneration &gen) {
                 if (oldTex) renderer->destroyTexture(oldTex);
                 gen.destroyBackendHandle.swap(destroy);
                 gen.backendHandle = tex;
+                gen.gpuBitsPerPixel = tex->bytesPerPixel * 8;
                 gen.dirty = false;
                 reportedFailure = false;
                 return;
