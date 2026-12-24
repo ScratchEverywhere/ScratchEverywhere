@@ -116,11 +116,11 @@ void Scratch::gotoXY(Sprite *sprite, double x, double y) {
     sprite->xPosition = x;
     sprite->yPosition = y;
 
-    if (sprite->penData.down && (oldX != sprite->xPosition || oldY != sprite->yPosition)) {
+    if (sprite->penData.down) {
         if (accuratePen) Render::penMoveAccurate(oldX, oldY, sprite->xPosition, sprite->yPosition, sprite);
         else Render::penMoveFast(oldX, oldY, sprite->xPosition, sprite->yPosition, sprite);
     }
-    if (sprite->visible) Scratch::forceRedraw = true;
+    if (sprite->visible || sprite->penData.down) Scratch::forceRedraw = true;
 }
 
 void Scratch::fenceSpriteWithinBounds(Sprite *sprite, double &x, double &y) {
@@ -224,14 +224,9 @@ void Scratch::setSize(Sprite *sprite, double requestedPercent) {
         const Costume &costume = sprite->costumes[sprite->currentCostume];
         const double exactWidth = sprite->spriteWidthExact;
         const double exactHeight = sprite->spriteHeightExact;
-#ifdef __XBOX__
         const bool isHalved = Scratch::bitmapHalfQuality && !costume.isSVG && costume.bitmapResolution == 2;
         const double sprWidth = isHalved ? exactWidth : exactWidth / costume.bitmapResolution;
         const double sprHeight = isHalved ? exactHeight : exactHeight / costume.bitmapResolution;
-#else
-        const double sprWidth = exactWidth / costume.bitmapResolution;
-        const double sprHeight = exactHeight / costume.bitmapResolution;
-#endif
         minScale = std::min(1.0, std::max(5.0 / sprWidth, 5.0 / sprHeight));
         maxScale = std::min((1.5 * Scratch::projectWidth) / sprWidth, (1.5 * Scratch::projectHeight) / sprHeight);
     }
@@ -288,6 +283,7 @@ Sprite *Scratch::createClone(Sprite *original) {
     spriteToClone->broadcasts = original->broadcasts;
     spriteToClone->renderInfo.forceUpdate = true;
     spriteToClone->hats = original->hats;
+    spriteToClone->edgeHatValues = original->edgeHatValues;
     spriteToClone->currentCostumeImage = original->currentCostumeImage;
 
     Sprite *trueOriginal = original->isClone ? original->cloneOriginal : original;

@@ -30,6 +30,9 @@ struct SE_EXPORT CollisionMask {
     mutable uint64_t checkedGeneration = 0;
     mutable const Image *checkedImage = nullptr;
 
+    mutable std::vector<std::pair<float, float>> outline;
+    mutable float outlineStep = 0;
+
     bool getPixel(int x, int y) const {
         if (Render::currentRenderer == Renderers::Citro2D || Render::currentRenderer == Renderers::GL2D) {
             if (x < 0 || x >= (int)width || y < 0 || y >= (int)height) return false;
@@ -68,6 +71,7 @@ struct SE_EXPORT AABB {
 
 SE_EXPORT AABB getSpriteBounds(Sprite *sprite);
 SE_EXPORT AABB getFenceBounds(Sprite *sprite);
+SE_EXPORT AABB getDrawnBounds(Sprite *sprite);
 
 SE_EXPORT bool pointInSpriteFast(Sprite *sprite, float x, float y);
 SE_EXPORT bool spriteInSpriteFast(Sprite *a, Sprite *b);

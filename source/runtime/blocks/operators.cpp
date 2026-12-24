@@ -93,7 +93,7 @@ SCRATCH_BLOCK_DOUBLE(operator, random) {
         *outValue = from + u * (to - from);
 #else
     if (fromValue.isScratchInt() && toValue.isScratchInt())
-        *outValue = from + (rand() % static_cast<int>(to + 1 - from));
+        *outValue = from + std::floor(rand() / (RAND_MAX + 1.0) * (to + 1.0 - from));
     else
         *outValue = from + rand() * (to - from) / (RAND_MAX + 1.0);
 #endif
@@ -276,20 +276,14 @@ SCRATCH_BLOCK_DOUBLE(operator, mathop) {
         *outValue = sqrt(value);
         break;
     case Math::fnv1a_hash("sin", 3):
-        *outValue = std::round(std::sin(Math::degreesToRadians(value)) * 1e10) / 1e10;
+        *outValue = Math::roundTrig(std::sin(Math::degreesToRadians(value)));
         break;
     case Math::fnv1a_hash("cos", 3):
-        *outValue = std::round(std::cos(Math::degreesToRadians(value)) * 1e10) / 1e10;
+        *outValue = Math::roundTrig(std::cos(Math::degreesToRadians(value)));
         break;
-    case Math::fnv1a_hash("tan", 3): {
-        double modAngle = std::fmod(value, 360.0);
-        if (modAngle < -180.0) modAngle += 360.0;
-        if (modAngle > 180.0) modAngle -= 360.0;
-        if (modAngle == 90.0 || modAngle == -270.0) *outValue = std::numeric_limits<double>::infinity();
-        else if (modAngle == -90.0 || modAngle == 270.0) *outValue = -std::numeric_limits<double>::infinity();
-        else *outValue = std::round(std::tan(Math::degreesToRadians(modAngle)) * 1e10) / 1e10;
+    case Math::fnv1a_hash("tan", 3):
+        *outValue = Math::scratchTan(value);
         break;
-    }
     case Math::fnv1a_hash("asin", 4):
         *outValue = Math::radiansToDegrees(asin(value));
         break;
@@ -320,18 +314,10 @@ SCRATCH_BLOCK_DOUBLE(operator, mathop) {
     else if (operation == "floor") *outValue = floor(value);
     else if (operation == "ceiling") *outValue = ceil(value);
     else if (operation == "sqrt") *outValue = (sqrt(value));
-    else if (operation == "sin") *outValue = std::round(std::sin(Math::degreesToRadians(value)) * 1e10) / 1e10;
-    else if (operation == "cos") *outValue = std::round(std::cos(Math::degreesToRadians(value)) * 1e10) / 1e10;
-    else if (operation == "tan") {
-        double modAngle = std::fmod(value, 360.0);
-
-        if (modAngle < -180.0) modAngle += 360.0;
-        if (modAngle > 180.0) modAngle -= 360.0;
-
-        if (modAngle == 90.0 || modAngle == -270.0) *outValue = std::numeric_limits<double>::infinity();
-        else if (modAngle == -90.0 || modAngle == 270.0) *outValue = -std::numeric_limits<double>::infinity();
-        else *outValue = std::round(std::tan(Math::degreesToRadians(modAngle)) * 1e10) / 1e10;
-    } else if (operation == "asin") *outValue = Math::radiansToDegrees(asin(value));
+    else if (operation == "sin") *outValue = Math::roundTrig(std::sin(Math::degreesToRadians(value)));
+    else if (operation == "cos") *outValue = Math::roundTrig(std::cos(Math::degreesToRadians(value)));
+    else if (operation == "tan") *outValue = Math::scratchTan(value);
+    else if (operation == "asin") *outValue = Math::radiansToDegrees(asin(value));
     else if (operation == "acos") *outValue = Math::radiansToDegrees(acos(value));
     else if (operation == "atan") *outValue = Math::radiansToDegrees(atan(value));
     else if (operation == "ln") *outValue = log(value);

@@ -293,7 +293,7 @@ static void ifOnEdgeBounce(Sprite *sprite) {
     const double halfWidth = Scratch::projectWidth / 2.0;
     const double halfHeight = Scratch::projectHeight / 2.0;
 
-    const collision::AABB bounds = collision::getFenceBounds(sprite);
+    collision::AABB bounds = collision::getDrawnBounds(sprite);
 
     const double distLeft = std::max(0.0, halfWidth + bounds.left);
     const double distTop = std::max(0.0, halfHeight - bounds.top);
@@ -336,6 +336,7 @@ static void ifOnEdgeBounce(Sprite *sprite) {
     }
 
     Scratch::setDirection(sprite, Math::radiansToDegrees(atan2(dy, dx)) + 90.0);
+    bounds = collision::getDrawnBounds(sprite);
 
     double dxCorrection = 0;
     double dyCorrection = 0;

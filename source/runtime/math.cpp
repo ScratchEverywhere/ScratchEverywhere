@@ -236,6 +236,8 @@ nonstd::expected<double, std::string> Math::parseNumber(std::string_view str) {
         return conversion;
     }
 
+    if (str.find_first_of("xX") != std::string_view::npos) return nonstd::make_unexpected("Invalid Argument");
+
     size_t e_pos = std::string_view::npos;
     for (size_t i = 0; i < str.size(); i++) {
         if (str[i] == 'e' || str[i] == 'E') {
@@ -668,6 +670,25 @@ double Math::jsRound(double value) {
     if (!std::isfinite(value)) return value;
     const double floored = std::floor(value);
     return (value - floored >= 0.5) ? floored + 1 : floored;
+}
+
+double Math::roundTrig(double value) {
+    if (value == 0.0) return 0.0;
+    const double magnitude = std::fabs(value);
+    const double scaled = magnitude * 1e10;
+    if (!(scaled < 4503599627370496.0)) return value;
+    const double error = std::fma(magnitude, 1e10, -scaled);
+    double digits = std::floor(scaled);
+    const double half = (scaled - digits) - 0.5;
+    if (half > 0.0 || (half == 0.0 && error >= 0.0)) digits += 1.0;
+    return std::copysign(digits / 1e10, value);
+}
+
+double Math::scratchTan(double degrees) {
+    const double angle = std::fmod(degrees, 360.0);
+    if (angle == 90.0 || angle == -270.0) return std::numeric_limits<double>::infinity();
+    if (angle == -90.0 || angle == 270.0) return -std::numeric_limits<double>::infinity();
+    return roundTrig(std::tan(degreesToRadians(angle)));
 }
 
 double Math::degreesToRadians(double degrees) {

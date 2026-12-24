@@ -482,6 +482,7 @@ class SE_EXPORT Sprite {
     bool isClone;
     bool toDelete;
     bool shouldDoSpriteClick = false;
+    std::unordered_map<const Block *, bool> edgeHatValues;
     int currentCostume;
     Image *currentCostumeImage = nullptr;
     double xPosition;

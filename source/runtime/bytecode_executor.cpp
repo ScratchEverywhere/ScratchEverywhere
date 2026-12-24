@@ -216,6 +216,12 @@ void fastRandomSeedSfc32(uint32_t seed) {
     sfc32Active = true;
 }
 
+double fastRandomIntBetween(double from, double to) {
+    const double span = to + 1.0 - from;
+    if (span == std::floor(span) && span < 9007199254740992.0) return from + static_cast<double>(fastRandomBelow(static_cast<uint64_t>(span)));
+    return from + std::floor(fastRandomDouble() * span);
+}
+
 double fastRandomDouble() {
     if (sfc32Active) return static_cast<double>(sfc32Next()) * (1.0 / 4294967296.0);
     return static_cast<double>(fastRandomNext() >> 11) * (1.0 / 9007199254740992.0);
@@ -832,17 +838,11 @@ double mathOpApply(BytecodeMathOp op, double value) {
     case BytecodeMathOp::Sqrt:
         return std::sqrt(value);
     case BytecodeMathOp::Sin:
-        return std::round(std::sin(Math::degreesToRadians(value)) * 1e10) / 1e10;
+        return Math::roundTrig(std::sin(Math::degreesToRadians(value)));
     case BytecodeMathOp::Cos:
-        return std::round(std::cos(Math::degreesToRadians(value)) * 1e10) / 1e10;
-    case BytecodeMathOp::Tan: {
-        double modAngle = std::fmod(value, 360.0);
-        if (modAngle < -180.0) modAngle += 360.0;
-        if (modAngle > 180.0) modAngle -= 360.0;
-        if (modAngle == 90.0 || modAngle == -270.0) return std::numeric_limits<double>::infinity();
-        if (modAngle == -90.0 || modAngle == 270.0) return -std::numeric_limits<double>::infinity();
-        return std::round(std::tan(Math::degreesToRadians(modAngle)) * 1e10) / 1e10;
-    }
+        return Math::roundTrig(std::cos(Math::degreesToRadians(value)));
+    case BytecodeMathOp::Tan:
+        return Math::scratchTan(value);
     case BytecodeMathOp::Asin:
         return Math::radiansToDegrees(std::asin(value));
     case BytecodeMathOp::Acos:
@@ -1645,15 +1645,16 @@ void BytecodeExecutor::runThread(BytecodeThread &thread) {
                     Value soundValue = std::move(thread.valueStack.back());
                     thread.valueStack.pop_back();
 
-                    if (Scratch::resolveSoundName(thread.sprite, soundValue, thread.soundName)) {
-                        Scratch::startSoundUntilDone(thread.sprite, thread.soundName);
+                    std::string soundName;
+                    if (Scratch::resolveSoundName(thread.sprite, soundValue, thread.soundName, soundName)) {
+                        thread.soundStart = Scratch::startSoundUntilDone(thread.sprite, thread.soundName, soundName);
                         thread.isWaitingForSound = true;
                         goto done;
                     }
                     thread.pc++;
                     SE_NEXT();
                 }
-                if (!thread.soundName.empty() && Mixer::isSoundPlaying(thread.soundName)) goto done;
+                if (!thread.soundName.empty() && Scratch::isSoundStillPlaying(thread.soundName, thread.soundStart)) goto done;
                 Mixer::setAutoClean(thread.soundName, true);
                 thread.soundName.clear();
                 thread.isWaitingForSound = false;
@@ -1759,7 +1760,7 @@ void BytecodeExecutor::runThread(BytecodeThread &thread) {
                     const double from = std::min(a, b);
                     const double to = std::max(a, b);
                     if (fromValue.isScratchInt() && toValue.isScratchInt())
-                        result = from + static_cast<double>(fastRandomBelow(static_cast<uint64_t>(to + 1 - from)));
+                        result = fastRandomIntBetween(from, to);
                     else
                         result = from + fastRandomDouble() * (to - from);
                 }
@@ -1779,7 +1780,7 @@ void BytecodeExecutor::runThread(BytecodeThread &thread) {
                 } else {
                     double from = std::min(a, b);
                     double to = std::max(a, b);
-                    result = from + static_cast<double>(fastRandomBelow(static_cast<uint64_t>(to + 1 - from)));
+                    result = fastRandomIntBetween(from, to);
                 }
                 thread.numberStack.push_back(result);
                 thread.pc++;

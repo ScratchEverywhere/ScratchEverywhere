@@ -42,8 +42,17 @@ uint64_t BlockExecutor::startHat(Sprite *sprite, Block *hat, bool shouldRestart)
     return 0;
 }
 
+namespace {
+std::string broadcastKey(const std::string &name) {
+    std::string key = Math::toLowerCaseJs(name);
+    for (size_t at = key.find("\xC3\x9F"); at != std::string::npos; at = key.find("\xC3\x9F", at + 2))
+        key.replace(at, 2, "ss");
+    return key;
+}
+} // namespace
+
 std::vector<uint64_t> BlockExecutor::startBroadcastHats(std::string broadcast) {
-    broadcast = Math::toLowerCaseJs(broadcast);
+    broadcast = broadcastKey(broadcast);
 
     static const std::string receivedOpcode = "event_whenbroadcastreceived";
     static const std::string optionField = "BROADCAST_OPTION";
@@ -63,7 +72,7 @@ std::vector<uint64_t> BlockExecutor::startBroadcastHats(std::string broadcast) {
             LoweredOption &option = loweredOptions[hat];
             if (option.lower.empty() || option.raw != raw) {
                 option.raw = raw;
-                option.lower = Math::toLowerCaseJs(raw);
+                option.lower = broadcastKey(raw);
             }
             if (option.lower == broadcast) startedThreads.push_back(startHat(spr, hat));
         }

@@ -903,7 +903,7 @@ double LIR_FUNC jitRandomValues(Context *ctx, const ValueCallDescriptor *call) {
     if (a == b) return a;
     const double from = std::min(a, b);
     const double to = std::max(a, b);
-    if (fromValue.isScratchInt() && toValue.isScratchInt()) return from + static_cast<double>(fastRandomBelow(static_cast<uint64_t>(to + 1 - from)));
+    if (fromValue.isScratchInt() && toValue.isScratchInt()) return fastRandomIntBetween(from, to);
     return from + fastRandomDouble() * (to - from);
 }
 
@@ -950,7 +950,7 @@ double LIR_FUNC jitRandomInt(double a, double b) {
     if (a == b) return a;
     const double from = std::min(a, b);
     const double to = std::max(a, b);
-    return from + static_cast<double>(fastRandomBelow(static_cast<uint64_t>(to + 1.0 - from)));
+    return fastRandomIntBetween(from, to);
 }
 
 BytecodeJitLir::Word LIR_FUNC jitYieldPass(Context *ctx) {

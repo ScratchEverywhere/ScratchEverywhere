@@ -1,4 +1,5 @@
 #include "blockExecutor.hpp"
+#include "bytecode_executor.hpp"
 #include "collision.hpp"
 #include <algorithm>
 #include <audio.hpp>
@@ -19,7 +20,7 @@
 namespace {
 struct HatPresence {
     bool known = false;
-    bool keyPressed = false, makeyKeyPressed = false, makeyCodePressed = false, greaterThan = false;
+    bool keyPressed = false, makeyKeyPressed = false, makeyCodePressed = false, edge = false;
 } hatPresence;
 
 void scanHatPresence() {
@@ -29,7 +30,7 @@ void scanHatPresence() {
         hatPresence.keyPressed = hatPresence.keyPressed || !sprite->hatsFor("event_whenkeypressed").empty();
         hatPresence.makeyKeyPressed = hatPresence.makeyKeyPressed || !sprite->hatsFor("makeymakey_whenMakeyKeyPressed").empty();
         hatPresence.makeyCodePressed = hatPresence.makeyCodePressed || !sprite->hatsFor("makeymakey_whenCodePressed").empty();
-        hatPresence.greaterThan = hatPresence.greaterThan || !sprite->hatsFor("event_whengreaterthan").empty();
+        hatPresence.edge = hatPresence.edge || !sprite->hatsFor("event_whengreaterthan").empty() || !sprite->hatsFor("event_whentouchingobject").empty();
     }
 }
 } // namespace
@@ -109,42 +110,64 @@ void BlockExecutor::executeKeyHats() {
 }
 
 namespace {
-std::unordered_map<Block *, bool> whenGreaterThanPrevState;
+bool hatRunning(Sprite *sprite, Block *hat) {
+    for (BytecodeThread *t : BytecodeExecutor::threads) {
+        if (t->sprite == sprite && t->hatBlock == hat && !t->finished) return true;
+    }
+    for (ScriptThread *t : BlockExecutor::threads) {
+        if (t->sprite == sprite && t->blockHat == hat && !t->finished) return true;
+    }
+    return false;
 }
+} // namespace
 
-void BlockExecutor::resetWhenGreaterThanHats() {
-    whenGreaterThanPrevState.clear();
+void BlockExecutor::resetEdgeHats() {
+    for (Sprite *sprite : Scratch::sprites)
+        sprite->edgeHatValues.clear();
     hatPresence.known = false;
 }
 
-void BlockExecutor::executeWhenGreaterThanHats() {
+void BlockExecutor::executeEdgeHats() {
     static ScriptThread conditionThread;
     static const std::string whenGreaterThan("event_whengreaterthan"); // storing this makes this skip an allocation every frame
+    static const std::string whenTouching("event_whentouchingobject");
     if (!hatPresence.known) scanHatPresence();
-    if (!hatPresence.greaterThan) return;
+    if (!hatPresence.edge) return;
+
+    const auto update = [](Sprite *sprite, Block *block, bool nowTrue) {
+        bool &wasTrue = sprite->edgeHatValues[block];
+        const bool fire = nowTrue && !wasTrue;
+        wasTrue = nowTrue;
+        if (fire) BlockExecutor::startHat(sprite, block);
+    };
 
     for (Sprite *currentSprite : Scratch::sprites) {
-        auto hatIt = currentSprite->hats.find(whenGreaterThan);
-        if (hatIt == currentSprite->hats.end()) continue;
+        for (Block *block : currentSprite->hatsFor(whenGreaterThan)) {
+            if (hatRunning(currentSprite, block)) continue;
 
-        for (Block *block : hatIt->second) {
             std::string menu = Scratch::getFieldValue(*block, "WHENGREATERTHANMENU");
             std::transform(menu.begin(), menu.end(), menu.begin(), ::tolower);
 
             double current = 0;
             if (menu == "timer") current = BlockExecutor::timerSeconds();
             else if (menu == "loudness") current = SoundPlayer::getLoudness();
+            else continue;
 
             double threshold = 0;
             Scratch::getInputValueAs(block, "VALUE", &conditionThread, currentSprite, threshold);
             Scratch::resetInput(block, "VALUE");
 
-            bool &wasTrue = whenGreaterThanPrevState[block];
-            const bool nowTrue = current > threshold;
-            if (nowTrue && !wasTrue) {
-                BlockExecutor::startThread(currentSprite, block, true);
-            }
-            wasTrue = nowTrue;
+            update(currentSprite, block, current > threshold);
+        }
+
+        for (Block *block : currentSprite->hatsFor(whenTouching)) {
+            if (hatRunning(currentSprite, block)) continue;
+
+            std::string target;
+            Scratch::getInputValueAs(block, "TOUCHINGOBJECTMENU", &conditionThread, currentSprite, target);
+            Scratch::resetInput(block, "TOUCHINGOBJECTMENU");
+
+            update(currentSprite, block, Scratch::isTouchingObject(currentSprite, target));
         }
     }
 }

@@ -451,6 +451,6 @@ bool Renderer_Metal::samplePenColor(float x, float y, uint8_t &r, uint8_t &g, ui
     r = pixel[0];
     g = pixel[1];
     b = pixel[2];
-    a = static_cast<uint8_t>(std::lround(std::sqrt(pixel[3] / 255.0) * 255.0));
+    a = pixel[3];
     return a != 0;
 }

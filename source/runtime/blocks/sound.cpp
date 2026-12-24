@@ -2,32 +2,65 @@
 #include "runtime.hpp"
 #include <audio.hpp>
 #include <audiostack.hpp>
+#include <cstdlib>
 #include <log.hpp>
 #include <math.hpp>
 #include <types.hpp>
+#include <unordered_map>
+#include <unordered_set>
 #include <unzip.hpp>
 #include <value.hpp>
 
-bool Scratch::resolveSoundName(Sprite *sprite, const Value &soundValue, std::string &outFullName) {
+bool Scratch::resolveSoundName(Sprite *sprite, const Value &soundValue, std::string &outFullName, std::string &outName) {
     if (soundValue.isStringTyped()) {
         for (const Sound &sound : sprite->sounds) {
             if (sound.name == soundValue.get<std::string>()) {
                 outFullName = sound.fullName;
+                outName = sound.name;
                 return true;
             }
         }
     }
 
-    if (soundValue.isNaN() || !soundValue.isNumeric() || sprite->sounds.empty()) return false;
-    double index = std::trunc(soundValue.get<double>());
+    if (sprite->sounds.empty()) return false;
+    const std::string text = soundValue.asString();
+    const char *begin = text.c_str();
+    char *end = nullptr;
+    const long long parsed = std::strtoll(begin, &end, 10);
+    if (end == begin) return false;
+    const double index = static_cast<double>(parsed);
     double soundIndex = index - (std::floor((index - 1) / sprite->sounds.size()) * sprite->sounds.size()) - 1;
     outFullName = sprite->sounds[soundIndex].fullName;
+    outName = sprite->sounds[soundIndex].name;
     return true;
 }
 
-void Scratch::startSoundUntilDone(Sprite *sprite, const std::string &fullName) {
+namespace {
+std::unordered_map<std::string, uint32_t> latestStarts;
+std::unordered_set<uint32_t> liveStarts;
+
+uint32_t recordSoundStart(const Sprite *sprite, const std::string &soundName) {
+    static uint32_t lastStart = 0;
+    uint32_t &latest = latestStarts[sprite->name + '\x1f' + soundName];
+    liveStarts.erase(latest);
+    latest = ++lastStart;
+    liveStarts.insert(latest);
+    return latest;
+}
+} // namespace
+
+bool Scratch::isSoundStillPlaying(const std::string &fullName, uint32_t start) {
 #ifdef ENABLE_AUDIO
-    if (!Mixer::audioEnabled || Mixer::hasLoadFailed(fullName)) return;
+    return liveStarts.count(start) != 0 && Mixer::isSoundPlaying(fullName);
+#else
+    return false;
+#endif
+}
+
+uint32_t Scratch::startSoundUntilDone(Sprite *sprite, const std::string &fullName, const std::string &soundName) {
+    const uint32_t start = recordSoundStart(sprite, soundName);
+#ifdef ENABLE_AUDIO
+    if (!Mixer::audioEnabled || Mixer::hasLoadFailed(fullName)) return start;
     SoundStream *strm;
     if (Scratch::projectType == ProjectType::UNZIPPED)
         strm = new SoundStream(fullName);
@@ -41,11 +74,12 @@ void Scratch::startSoundUntilDone(Sprite *sprite, const std::string &fullName) {
         Log::logError("[Sound] " + strm->error.value());
         Mixer::rememberLoadFailure(fullName);
         delete strm;
-        return;
+        return start;
     }
 
     Mixer::setSoundVolume(fullName, sprite->volume);
 #endif
+    return start;
 }
 
 SCRATCH_BLOCK(sound, playuntildone) {
@@ -55,19 +89,19 @@ SCRATCH_BLOCK(sound, playuntildone) {
         Value soundValue;
         if (!Scratch::getInputValue(block, "SOUND_MENU", thread, sprite, soundValue)) return BlockResult::REPEAT;
 
-        if (!Scratch::resolveSoundName(sprite, soundValue, state->name)) {
+        std::string soundName;
+        if (!Scratch::resolveSoundName(sprite, soundValue, state->name, soundName)) {
             thread->eraseState(block);
             return BlockResult::CONTINUE;
         }
 
-        Scratch::startSoundUntilDone(sprite, state->name);
+        state->completedSteps = Scratch::startSoundUntilDone(sprite, state->name, soundName);
         thread->waitingSoundName = state->name;
 
-        state->completedSteps = 1;
         return BlockResult::REPEAT;
     }
 
-    if (!state->name.empty() && Mixer::isSoundPlaying(state->name)) return BlockResult::REPEAT;
+    if (!state->name.empty() && Scratch::isSoundStillPlaying(state->name, state->completedSteps)) return BlockResult::REPEAT;
 
     Mixer::setAutoClean(state->name, true);
     thread->waitingSoundName.clear();
@@ -88,28 +122,9 @@ SCRATCH_BLOCK(sound, play) {
     Value soundValue;
     if (!Scratch::getInputValue(block, "SOUND_MENU", thread, sprite, soundValue)) return BlockResult::REPEAT;
 
-    // Find sound by name first
-    std::string soundFullName;
-    bool soundFound = false;
-
-    if (soundValue.isStringTyped()) {
-        for (const Sound &sound : sprite->sounds) {
-            if (sound.name == soundValue.get<std::string>()) {
-                soundFullName = sound.fullName;
-                soundFound = true;
-                break;
-            }
-        }
-    }
-
-    // If not found by name and input is a number, try index-based lookup
-    if (!soundFound) {
-        if (soundValue.isNaN() || !soundValue.isNumeric() || sprite->sounds.empty()) return BlockResult::CONTINUE;
-        double index = std::trunc(soundValue.get<double>());
-        double soundIndex = index - (std::floor((index - 1) / sprite->sounds.size()) * sprite->sounds.size()) - 1;
-        soundFullName = sprite->sounds[soundIndex].fullName;
-        soundFound = true;
-    }
+    std::string soundFullName, soundName;
+    const bool soundFound = Scratch::resolveSoundName(sprite, soundValue, soundFullName, soundName);
+    if (soundFound) recordSoundStart(sprite, soundName);
 
     if (soundFound && Mixer::audioEnabled && !Mixer::hasLoadFailed(soundFullName)) {
         SoundStream *strm;

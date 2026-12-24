@@ -612,6 +612,9 @@ target_compile_options(se-interface INTERFACE
   $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-fno-exceptions -fno-rtti>
   $<$<CXX_COMPILER_ID:MSVC>:/EHs-c- /GR->
 )
+target_compile_options(se-interface INTERFACE
+  $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-ffp-contract=off> # JavaScript doesn't use fused add/multiply and if we do it we can introduce parity issues at large numbers
+)
 target_compile_definitions(se-interface INTERFACE nsel_CONFIG_NO_EXCEPTIONS=1)
 
 if(SE_EXECUTABLE)

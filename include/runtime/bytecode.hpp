@@ -434,6 +434,7 @@ struct SE_EXPORT BytecodeThread {
     bool isWaitingForBroadcast = false;
     bool isWaitingForSound = false;
     std::string soundName;
+    uint32_t soundStart = 0;
 
     std::shared_ptr<Block> blockingBlock;
 
@@ -466,3 +467,4 @@ void bytecodeSetMonitorVisible(BytecodeThread &thread, bool list, BytecodeIndex 
 Value bytecodeListValue(BytecodeThread &thread, BytecodeIndex slot);
 double bytecodeCurrentDateTime(uint32_t which);
 double fastRandomDouble();
+double fastRandomIntBetween(double from, double to);
