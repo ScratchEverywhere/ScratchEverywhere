@@ -220,6 +220,13 @@ SCRATCH_BLOCK_DOUBLE(operator, mod) {
 SCRATCH_BLOCK_SIGNATURE(operator, mod, {"NUM1", BytecodeStackKind::Number}, {"NUM2", BytecodeStackKind::Number});
 SCRATCH_BLOCK_POSITIONAL_NN_N(operator, mod) {
     if (num2 == 0.0) return std::numeric_limits<double>::quiet_NaN();
+    if (num1 > 0 && num1 < 9007199254740992.0 && std::fabs(num2) < 9007199254740992.0) {
+        const int64_t whole1 = static_cast<int64_t>(num1), whole2 = static_cast<int64_t>(num2);
+        if (static_cast<double>(whole1) == num1 && static_cast<double>(whole2) == num2) {
+            const int64_t remainder = whole1 % whole2;
+            return static_cast<double>(remainder != 0 && whole2 < 0 ? remainder + whole2 : remainder);
+        }
+    }
     double res = std::fmod(num1, num2);
     if (res / num2 < 0) res += num2;
     return res;

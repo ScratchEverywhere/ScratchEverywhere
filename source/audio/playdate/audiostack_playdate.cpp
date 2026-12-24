@@ -461,6 +461,21 @@ void Mixer::setPlaybackSpeed(float speed) {
         if (entry.second) entry.second->applyConfig();
 }
 
+void Mixer::setPitch(const SharedVector<Sound> &sounds, float value) {
+    for (const Sound &sound : sounds)
+        setPitch(sound.fullName, value);
+}
+
+void Mixer::setPan(const SharedVector<Sound> &sounds, float value) {
+    for (const Sound &sound : sounds)
+        setPan(sound.fullName, value);
+}
+
+void Mixer::setSoundVolume(const SharedVector<Sound> &sounds, float value) {
+    for (const Sound &sound : sounds)
+        setSoundVolume(sound.fullName, value);
+}
+
 void Mixer::setPitch(std::string name, float pitch) {
     pitch = std::pow(2.0f, pitch / 120.0f);
     SoundConfig config;

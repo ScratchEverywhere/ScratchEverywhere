@@ -163,7 +163,7 @@ SCRATCH_BLOCK(control, stop) {
                 t->isWaitingForSound = false;
             }
         }
-        for (Sound sound : sprite->sounds)
+        for (const Sound &sound : sprite->sounds)
             Mixer::setAutoClean(sound.fullName, true);
     }
     return BlockResult::CONTINUE;

@@ -27,6 +27,9 @@ struct SE_EXPORT CollisionMask {
     const Image *cachedImagePtr = nullptr;
     unsigned int imgScaleFactor = 1;
 
+    mutable uint64_t checkedGeneration = 0;
+    mutable const Image *checkedImage = nullptr;
+
     bool getPixel(int x, int y) const {
         if (Render::currentRenderer == Renderers::Citro2D || Render::currentRenderer == Renderers::GL2D) {
             if (x < 0 || x >= (int)width || y < 0 || y >= (int)height) return false;

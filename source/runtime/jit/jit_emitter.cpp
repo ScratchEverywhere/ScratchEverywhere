@@ -89,6 +89,20 @@ bool Emitter::boxedNumberNonNan(BytecodeIndex pc) const {
     return def.op == BytecodeJitIR::Op::Convert && def.bc == BytecodeOp::ConvertNumberToValue && !def.args.empty() && valueNonNan(def.args[0]);
 }
 
+static bool onlyReadsVariable(BytecodeOp op) {
+    switch (op) {
+    case BytecodeOp::PushVarNumber:
+    case BytecodeOp::PushVarValue:
+    case BytecodeOp::PushVarString:
+    case BytecodeOp::PushVarBoolean:
+    case BytecodeOp::LetterOfVar:
+    case BytecodeOp::LengthOfVar:
+        return true;
+    default:
+        return false;
+    }
+}
+
 bool Emitter::emit() {
     const size_t count = chunk_.instructions.size();
     prepareHir();
@@ -107,6 +121,16 @@ bool Emitter::emit() {
             code_.promoted.push_back(static_cast<uint32_t>(variable));
         }
     }
+    std::vector<uint8_t> stored(code_.promoted.size(), 0);
+    for (BytecodeIndex pc = 0; pc < count; pc++) {
+        if (!plan_.supported[pc]) continue;
+        const BytecodeInstruction &instr = chunk_.instructions[pc];
+        const int64_t variable = plan_.promotedVariable(instr);
+        if (variable < 0 || static_cast<size_t>(variable) >= promotedIndex_.size() || onlyReadsVariable(instr.op)) continue;
+        stored[promotedIndex_[variable]] = 1;
+    }
+    for (uint32_t k = 0; k < stored.size(); k++)
+        if (stored[k]) code_.storedVariables.push_back(k);
     if (code_.promoted.size() > maxPromoted) return giveUp("too many variables kept in slots: " + std::to_string(code_.promoted.size()));
 
     code_.strictNaN.assign(code_.promoted.size(), 0);

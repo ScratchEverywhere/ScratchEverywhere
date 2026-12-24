@@ -139,7 +139,7 @@ SCRATCH_BLOCK_SIGNATURE(sound, play, {"SOUND_MENU", BytecodeStackKind::Value});
 SCRATCH_BLOCK_POSITIONAL_VOID(sound, stopallsounds) {
 #ifdef ENABLE_AUDIO
     for (auto &currentSprite : Scratch::sprites) {
-        for (Sound sound : currentSprite->sounds) {
+        for (const Sound &sound : currentSprite->sounds) {
             Mixer::setAutoClean(sound.fullName, true);
             Mixer::stopSound(sound.fullName);
         }
@@ -152,27 +152,21 @@ SCRATCH_BLOCK(sound, stopallsounds) {
 }
 SCRATCH_BLOCK_SIGNATURE(sound, stopallsounds);
 
-bool updateSoundEffect(Sprite *sprite, std::string effect, double amount, bool change) {
-    std::transform(effect.begin(), effect.end(), effect.begin(), ::tolower);
-
-    if (effect == "pitch") {
+static bool updateSoundEffect(Sprite *sprite, const std::string &effect, double amount, bool change) {
+    if (Math::caseInsensitiveEqual(effect, "pitch")) {
         sprite->pitch = std::clamp(static_cast<float>(change ? sprite->pitch + amount : amount), -360.0f, 360.0f);
-        for (Sound sound : sprite->sounds) {
-            Mixer::setPitch(sound.fullName, sprite->pitch);
-        }
+        Mixer::setPitch(sprite->sounds, sprite->pitch);
         return true;
     }
-    if (effect == "pan") {
+    if (Math::caseInsensitiveEqual(effect, "pan")) {
         sprite->pan = std::clamp(static_cast<float>(change ? sprite->pan + amount : amount), -100.0f, 100.0f);
-        for (Sound sound : sprite->sounds) {
-            Mixer::setPan(sound.fullName, sprite->pan);
-        }
+        Mixer::setPan(sprite->sounds, sprite->pan);
         return true;
     }
     return false;
 }
 
-SCRATCH_BLOCK(sound, changeeffectby) {
+static BlockResult soundEffectBlock(Block *block, ScriptThread *thread, Sprite *sprite, bool change) {
     BlockState *state = thread->getState(block);
     if (state->completedSteps != 0) {
         thread->eraseState(block);
@@ -184,49 +178,46 @@ SCRATCH_BLOCK(sound, changeeffectby) {
     if (!Scratch::getInputValueAs(block, "VALUE", thread, sprite, amount) ||
         !Scratch::getInputValueAs(block, "EFFECT", thread, sprite, effect)) return BlockResult::REPEAT;
 
-    if (!updateSoundEffect(sprite, effect, amount, true)) {
+    if (!updateSoundEffect(sprite, effect, amount, change)) {
         thread->eraseState(block);
         return BlockResult::CONTINUE;
     }
     state->completedSteps = 1;
     return BlockResult::REPEAT;
+}
+
+SCRATCH_BLOCK(sound, changeeffectby) {
+    return soundEffectBlock(block, thread, sprite, true);
 }
 SCRATCH_BLOCK_BLOCKING_SIGNATURE(sound, changeeffectby, {"VALUE", BytecodeStackKind::Number}, {"EFFECT", BytecodeStackKind::String});
+SCRATCH_BLOCK_POSITIONAL_NS_YIELD(sound, changeeffectby) {
+    return updateSoundEffect(sprite, str, num, true);
+}
 
 SCRATCH_BLOCK(sound, seteffectto) {
-    BlockState *state = thread->getState(block);
-    if (state->completedSteps != 0) {
-        thread->eraseState(block);
-        return BlockResult::CONTINUE;
-    }
-
-    double amount;
-    std::string effect;
-    if (!Scratch::getInputValueAs(block, "VALUE", thread, sprite, amount) ||
-        !Scratch::getInputValueAs(block, "EFFECT", thread, sprite, effect)) return BlockResult::REPEAT;
-
-    if (!updateSoundEffect(sprite, effect, amount, false)) {
-        thread->eraseState(block);
-        return BlockResult::CONTINUE;
-    }
-    state->completedSteps = 1;
-    return BlockResult::REPEAT;
+    return soundEffectBlock(block, thread, sprite, false);
 }
 SCRATCH_BLOCK_BLOCKING_SIGNATURE(sound, seteffectto, {"VALUE", BytecodeStackKind::Number}, {"EFFECT", BytecodeStackKind::String});
+SCRATCH_BLOCK_POSITIONAL_NS_YIELD(sound, seteffectto) {
+    return updateSoundEffect(sprite, str, num, false);
+}
 
 SCRATCH_BLOCK_POSITIONAL_VOID(sound, cleareffects) {
     sprite->pitch = 0.0f;
     sprite->pan = 0.0f;
-    for (Sound sound : sprite->sounds) {
-        Mixer::setPitch(sound.fullName, sprite->pitch);
-        Mixer::setPan(sound.fullName, sprite->pan);
-    }
+    Mixer::setPitch(sprite->sounds, sprite->pitch);
+    Mixer::setPan(sprite->sounds, sprite->pan);
 }
 SCRATCH_BLOCK(sound, cleareffects) {
     block_sound_cleareffects_pos_(sprite);
     return BlockResult::CONTINUE;
 }
 SCRATCH_BLOCK_SIGNATURE(sound, cleareffects);
+
+static void setVolume(Sprite *sprite, double volume) {
+    sprite->volume = std::clamp(volume, 0.0, 100.0);
+    Mixer::setSoundVolume(sprite->sounds, sprite->volume);
+}
 
 SCRATCH_BLOCK(sound, changevolumeby) {
     BlockState *state = thread->getState(block);
@@ -238,15 +229,15 @@ SCRATCH_BLOCK(sound, changevolumeby) {
     double volume;
     if (!Scratch::getInputValueAs(block, "VOLUME", thread, sprite, volume)) return BlockResult::REPEAT;
 
-    double inputValue = volume;
-    sprite->volume = std::clamp(sprite->volume + inputValue, 0.0, 100.0);
-    for (Sound sound : sprite->sounds) {
-        Mixer::setSoundVolume(sound.fullName, sprite->volume);
-    }
+    setVolume(sprite, sprite->volume + volume);
     state->completedSteps = 1;
     return BlockResult::REPEAT;
 }
 SCRATCH_BLOCK_BLOCKING_SIGNATURE(sound, changevolumeby, {"VOLUME", BytecodeStackKind::Number});
+SCRATCH_BLOCK_POSITIONAL_N_YIELD(sound, changevolumeby) {
+    setVolume(sprite, sprite->volume + num);
+    return true;
+}
 
 SCRATCH_BLOCK(sound, setvolumeto) {
     BlockState *state = thread->getState(block);
@@ -258,15 +249,15 @@ SCRATCH_BLOCK(sound, setvolumeto) {
     double volume;
     if (!Scratch::getInputValueAs(block, "VOLUME", thread, sprite, volume)) return BlockResult::REPEAT;
 
-    const double inputValue = std::clamp(volume, 0.0, 100.0);
-    for (Sound sound : sprite->sounds) {
-        Mixer::setSoundVolume(sound.fullName, inputValue);
-    }
-    sprite->volume = inputValue;
+    setVolume(sprite, volume);
     state->completedSteps = 1;
     return BlockResult::REPEAT;
 }
 SCRATCH_BLOCK_BLOCKING_SIGNATURE(sound, setvolumeto, {"VOLUME", BytecodeStackKind::Number});
+SCRATCH_BLOCK_POSITIONAL_N_YIELD(sound, setvolumeto) {
+    setVolume(sprite, num);
+    return true;
+}
 
 SCRATCH_BLOCK_POSITIONAL_SPRITE_N(sound, volume) {
     return sprite->volume;

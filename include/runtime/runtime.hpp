@@ -112,6 +112,8 @@ class SE_EXPORT Scratch {
     static void moveLayer(Sprite *s, int layers);
 
     static std::unordered_map<std::string, std::shared_ptr<Image>> costumeImages;
+    /** Raised whenever costumeImages gains, loses or replaces an image */
+    static uint64_t costumeImagesGeneration;
     static std::set<std::string> failedCostumeImages;
     static void loadCurrentCostumeImage(Sprite *sprite);
     static void flushCostumeImages();

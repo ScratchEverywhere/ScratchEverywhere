@@ -11,6 +11,7 @@
 #include <image.hpp>
 #include <input.hpp>
 #include <log.hpp>
+#include <penColorCache.hpp>
 #include <runtime.hpp>
 #include <string>
 #include <unordered_map>
@@ -149,13 +150,18 @@ int penWidth = 480;
 int penHeight = 360;
 
 IDirect3DSurface9 *pPenReadback = nullptr;
-int penReadbackWidth = 0;
-int penReadbackHeight = 0;
-std::vector<uint8_t> penColorPixels;
-int penColorX = 0;
-int penColorY = 0;
-int penColorW = 0;
-int penColorH = 0;
+D3DLOCKED_RECT penReadbackPixels = {0, nullptr};
+PenColorTiles penReadbackTiles;
+
+void releasePenReadback() {
+    if (pPenReadback != nullptr) {
+        if (penReadbackPixels.pBits != nullptr) IDirect3DSurface9_UnlockRect(pPenReadback);
+        IDirect3DSurface9_Release(pPenReadback);
+    }
+    pPenReadback = nullptr;
+    penReadbackPixels = {0, nullptr};
+    penReadbackTiles.invalidate();
+}
 
 ID3DXBuffer *compileShader(std::string source, ID3DXConstantTable **table, bool vert) {
     ID3DXBuffer *code;
@@ -181,8 +187,7 @@ void reset(int width, int height, WindowWin32 *win) {
 #ifdef USE_D3DXLINE
     if (pLine != nullptr) ID3DXLine_Release(pLine);
 #endif
-    if (pPenReadback != nullptr) IDirect3DSurface9_Release(pPenReadback);
-    pPenReadback = nullptr;
+    releasePenReadback();
     if (pPenLayerMSSurface != nullptr) IDirect3DSurface9_Release(pPenLayerMSSurface);
     if (pPenLayerSurface != nullptr) IDirect3DSurface9_Release(pPenLayerSurface);
     if (pPenLayer != nullptr) IDirect3DTexture9_Release(pPenLayer);
@@ -327,6 +332,8 @@ void penMove(double x1, double y1, double x2, double y2, Sprite *sprite, bool ac
     y1 /= scale;
     x2 /= scale;
     y2 /= scale;
+
+    penReadbackTiles.drew(std::min(x1, x2) - r, std::min(y1, y2) - r, std::max(x1, x2) + r, std::max(y1, y2) + r);
 
 #ifdef USE_D3DXLINE
     if (pLine != nullptr) {
@@ -626,12 +633,14 @@ void Renderer_D3D9::penStamp(Sprite *sprite) {
     params.pixelateEffect = sprite->pixelateEffect;
     params.mosaicEffect = sprite->mosaicEffect;
 
+    penReadbackTiles.invalidate();
     beginPen();
     image->render(params);
     endPen();
 }
 
 void Renderer_D3D9::penClear() {
+    penReadbackTiles.invalidate();
     beginPen();
     IDirect3DDevice9_Clear(pDev, 0, nullptr, D3DCLEAR_TARGET, 0, 1.0, 0);
     endPen();
@@ -643,10 +652,15 @@ static void penColorPixelOf(double x, double y, int &px, int &py) {
     py = static_cast<int>(std::floor((-y + penHeight * scale / 2) / scale));
 }
 
+size_t Renderer_D3D9::penColorBytes() const { return pPenReadback != nullptr ? static_cast<size_t>(penReadbackTiles.width()) * penReadbackTiles.height() * 4 : 0; }
+void Renderer_D3D9::releasePenColor() { releasePenReadback(); }
+
 void Renderer_D3D9::preparePenColorQuery(float minX, float minY, float maxX, float maxY) {
-    penColorPixels.clear();
-    penColorW = penColorH = 0;
     if (pPenLayerSurface == nullptr) return;
+    if (penReadbackTiles.width() != penWidth || penReadbackTiles.height() != penHeight) {
+        releasePenReadback();
+        penReadbackTiles.resize(penWidth, penHeight);
+    }
 
     int left, top, right, bottom;
     penColorPixelOf(minX, maxY, left, top);
@@ -656,49 +670,36 @@ void Renderer_D3D9::preparePenColorQuery(float minX, float minY, float maxX, flo
     const int x1 = std::clamp(right + 2, 0, penWidth);
     const int y1 = std::clamp(bottom + 2, 0, penHeight);
     if (x1 <= x0 || y1 <= y0) return;
+    PenColorTiles::Rect stale;
+    if (penReadbackPixels.pBits != nullptr && !penReadbackTiles.staleTiles(x0, y0, x1, y1, stale)) return;
 
-    if (pPenReadback != nullptr && (penReadbackWidth != penWidth || penReadbackHeight != penHeight)) {
-        IDirect3DSurface9_Release(pPenReadback);
+    if (pPenReadback == nullptr && FAILED(IDirect3DDevice9_CreateOffscreenPlainSurface(pDev, penWidth, penHeight, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &pPenReadback, nullptr))) {
         pPenReadback = nullptr;
+        return;
     }
-    if (pPenReadback == nullptr) {
-        if (FAILED(IDirect3DDevice9_CreateOffscreenPlainSurface(pDev, penWidth, penHeight, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &pPenReadback, nullptr))) {
-            pPenReadback = nullptr;
-            return;
-        }
-        penReadbackWidth = penWidth;
-        penReadbackHeight = penHeight;
+    if (penReadbackPixels.pBits != nullptr) {
+        IDirect3DSurface9_UnlockRect(pPenReadback);
+        penReadbackPixels = {0, nullptr};
     }
 
     if (pPenLayerMSSurface != nullptr) {
         IDirect3DDevice9_StretchRect(pDev, pPenLayerMSSurface, nullptr, pPenLayerSurface, nullptr, D3DTEXF_NONE);
     }
     if (FAILED(IDirect3DDevice9_GetRenderTargetData(pDev, pPenLayerSurface, pPenReadback))) return;
-
-    D3DLOCKED_RECT locked;
-    const RECT rect = {x0, y0, x1, y1};
-    if (FAILED(IDirect3DSurface9_LockRect(pPenReadback, &locked, &rect, D3DLOCK_READONLY))) return;
-
-    penColorX = x0;
-    penColorY = y0;
-    penColorW = x1 - x0;
-    penColorH = y1 - y0;
-    penColorPixels.resize(static_cast<size_t>(penColorW) * penColorH * 4);
-    for (int row = 0; row < penColorH; row++) {
-        std::memcpy(&penColorPixels[static_cast<size_t>(row) * penColorW * 4], static_cast<const uint8_t *>(locked.pBits) + static_cast<size_t>(row) * locked.Pitch, static_cast<size_t>(penColorW) * 4);
+    if (FAILED(IDirect3DSurface9_LockRect(pPenReadback, &penReadbackPixels, nullptr, D3DLOCK_READONLY))) {
+        penReadbackPixels = {0, nullptr};
+        return;
     }
-    IDirect3DSurface9_UnlockRect(pPenReadback);
+    penReadbackTiles.allRead();
 }
 
 bool Renderer_D3D9::samplePenColor(float x, float y, uint8_t &r, uint8_t &g, uint8_t &b, uint8_t &a) {
-    if (penColorPixels.empty()) return false;
+    if (penReadbackPixels.pBits == nullptr) return false;
     int px, py;
     penColorPixelOf(x, y, px, py);
-    px -= penColorX;
-    py -= penColorY;
-    if (px < 0 || py < 0 || px >= penColorW || py >= penColorH) return false;
+    if (px < 0 || py < 0 || px >= penReadbackTiles.width() || py >= penReadbackTiles.height()) return false;
 
-    const uint8_t *pixel = &penColorPixels[(static_cast<size_t>(py) * penColorW + px) * 4];
+    const uint8_t *pixel = static_cast<const uint8_t *>(penReadbackPixels.pBits) + static_cast<ptrdiff_t>(py) * penReadbackPixels.Pitch + static_cast<ptrdiff_t>(px) * 4;
     b = pixel[0];
     g = pixel[1];
     r = pixel[2];

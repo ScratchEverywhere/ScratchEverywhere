@@ -114,11 +114,14 @@ const Value *untouchedTextValue(Context *ctx, uint32_t k) {
     if (var == nullptr) return nullptr;
     const auto *text = std::get_if<std::shared_ptr<const std::string>>(&var->value);
     if (text == nullptr) return nullptr;
-    if (untouchedText[k] != *text) {
-        untouchedText[k] = *text;
-        untouchedValue[k] = Value(*text);
+    std::vector<Code::TextValue> &cache = ctx->code->textValues;
+    if (cache.size() <= k) cache.resize(ctx->code->promoted.size());
+    Code::TextValue &cached = cache[k];
+    if (cached.text != *text) {
+        cached.text = *text;
+        cached.value = Value(*text);
     }
-    return &untouchedValue[k];
+    return &cached.value;
 }
 
 Value materializeVariableSlow(Context *ctx, uint32_t k) {
@@ -271,7 +274,22 @@ BytecodeJitLir::Word LIR_FUNC jitEnter(Context *ctx, BytecodeJitLir::Word entryI
     std::memset(ctx->numericTagged, 0, code.promoted.size());
     for (uint32_t k : entry.loadVariables) {
         const Variable *var = variableAt(thread, code.promoted[k]);
-        const double number = rawVariableNumber(var);
+        if (var != nullptr && var->value.index() == 0) {
+            const Value &value = *std::get_if<Value>(&var->value);
+            if (value.isRealNumber()) {
+                const double plain = value.numberRaw();
+                if (plain == plain) {
+                    ctx->slots[code.slotVariables + k] = plain;
+                    ctx->numericTagged[k] = 1;
+                    ctx->dirty[k] = Dirty::ValueNumber;
+                    ctx->plainLoaded[k] = 1;
+                    ctx->loadedNumber[k] = plain;
+                    continue;
+                }
+            }
+        }
+        const Value *textValue = var != nullptr && var->value.index() == 2 ? untouchedTextValue(ctx, k) : nullptr;
+        const double number = textValue != nullptr ? textValue->numberRaw() : rawVariableNumber(var);
         if (number != number) {
             ctx->slots[code.slotVariables + k] = 0.0;
             if (var == nullptr || var->value.index() == 2) continue;
@@ -357,7 +375,7 @@ void commitVariables(Context *ctx, bool keepStrings) {
     BytecodeThread &thread = *ctx->thread;
     const Code &code = *ctx->code;
 
-    for (uint32_t k = 0; k < code.promoted.size(); k++) {
+    for (const uint32_t k : code.storedVariables) {
         const int64_t kind = ctx->dirty[k];
         if (kind == Dirty::Untouched) continue;
         const double value = ctx->slots[code.slotVariables + k];

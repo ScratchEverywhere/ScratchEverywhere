@@ -5,6 +5,7 @@
 #include <gx2/registers.h>
 #include <log.hpp>
 #include <menuManager.hpp>
+#include <penColorCache.hpp>
 #include <runtime.hpp>
 #include <window.hpp>
 
@@ -27,7 +28,7 @@ static bool penPassActive = false;
 static bool penDirty = false;
 
 static GX2Gfx::Readback penReadback;
-static bool penReadbackStale = true;
+static PenColorTiles penReadbackTiles;
 
 static std::vector<float> penBatchVerts;
 static constexpr size_t kPenBatchFlushThreshold = 60000 * 6; // ~60k vertices
@@ -257,7 +258,7 @@ static void destroyPenTarget() {
     GX2Gfx::destroyReadback(penReadback);
     penWidth = penHeight = 0;
     penDirty = false;
-    penReadbackStale = true;
+    penReadbackTiles.invalidate();
 }
 
 static void flushPenTarget(WindowSE *window) {
@@ -274,9 +275,9 @@ static void makePenReadable(WindowSE *window) {
     penDirty = false;
 }
 
-static void penBegin(WindowSE *window) {
+static void penBegin(WindowSE *window, float minX, float minY, float maxX, float maxY) {
     penDirty = true;
-    penReadbackStale = true;
+    penReadbackTiles.drew(minX, minY, maxX, maxY);
     if (penPassActive) return;
     (void)window;
     GX2Gfx::setRenderTarget(&penTarget.colorBuffer, penWidth, penHeight);
@@ -424,7 +425,7 @@ void Renderer_GX2::penClear() {
 
     penPassActive = false;
     penDirty = true;
-    penReadbackStale = true;
+    penReadbackTiles.invalidate();
 }
 
 void Renderer_GX2::cleanupPen() {
@@ -459,7 +460,7 @@ void Renderer_GX2::penMoveAccurate(double x1, double y1, double x2, double y2, S
     float alpha = (100.0f - static_cast<float>(sprite->penData.color.transparency)) / 100.0f;
     float r = rgbColor.r / 255.0f, g = rgbColor.g / 255.0f, b = rgbColor.b / 255.0f;
 
-    penBegin(window);
+    penBegin(window, std::min(px1, px2) - radius, std::min(py1, py2) - radius, std::max(px1, px2) + radius, std::max(py1, py2) + radius);
     appendSolidCapsuleTris(penBatchVerts, px1, py1, px2, py2, radius, r, g, b, alpha);
     if (penBatchVerts.size() >= kPenBatchFlushThreshold) flushPenBatch();
 }
@@ -479,7 +480,7 @@ void Renderer_GX2::penDotAccurate(Sprite *sprite) {
     float alpha = (100.0f - static_cast<float>(sprite->penData.color.transparency)) / 100.0f;
     float r = rgbColor.r / 255.0f, g = rgbColor.g / 255.0f, b = rgbColor.b / 255.0f;
 
-    penBegin(window);
+    penBegin(window, px - radius, py - radius, px + radius, py + radius);
     appendSolidCircleTris(penBatchVerts, px, py, radius, r, g, b, alpha);
     if (penBatchVerts.size() >= kPenBatchFlushThreshold) flushPenBatch();
 }
@@ -535,7 +536,7 @@ void Renderer_GX2::penStamp(Sprite *sprite) {
     params.brightness = sprite->brightnessEffect;
     params.blend = true;
 
-    penBegin(window);
+    penBegin(window, -INFINITY, -INFINITY, INFINITY, INFINITY);
     flushPenBatch();
     image->render(params);
 }
@@ -645,16 +646,32 @@ void Renderer_GX2::clearClip() {
 
 void Renderer_GX2::preparePenColorQuery(float minX, float minY, float maxX, float maxY) {
     if (!penTarget.valid) return;
-    if (penReadback.valid && !penReadbackStale) return;
+    penReadbackTiles.resize(penWidth, penHeight);
+
+    const double scale = penHeight / static_cast<double>(Scratch::projectHeight);
+    const int x0 = std::clamp(static_cast<int>(std::floor(minX * scale + penWidth / 2.0)) - 1, 0, penWidth);
+    const int x1 = std::clamp(static_cast<int>(std::ceil(maxX * scale + penWidth / 2.0)) + 2, 0, penWidth);
+    const int y0 = std::clamp(static_cast<int>(std::floor(-maxY * scale + penHeight / 2.0)) - 1, 0, penHeight);
+    const int y1 = std::clamp(static_cast<int>(std::ceil(-minY * scale + penHeight / 2.0)) + 2, 0, penHeight);
+    if (x1 <= x0 || y1 <= y0) return;
+    PenColorTiles::Rect stale;
+    if (penReadback.valid && !penReadbackTiles.staleTiles(x0, y0, x1, y1, stale)) return;
 
     makePenReadable(window);
     if (!penReadback.valid && !GX2Gfx::createReadback(penReadback, penWidth, penHeight)) return;
     GX2Gfx::readTarget(penTarget, penReadback);
-    penReadbackStale = false;
+    penReadbackTiles.allRead();
+}
+
+size_t Renderer_GX2::penColorBytes() const { return penReadback.valid ? penReadback.surface.imageSize : 0; }
+
+void Renderer_GX2::releasePenColor() {
+    GX2Gfx::destroyReadback(penReadback);
+    penReadbackTiles.invalidate();
 }
 
 bool Renderer_GX2::samplePenColor(float x, float y, uint8_t &r, uint8_t &g, uint8_t &b, uint8_t &a) {
-    if (!penTarget.valid || !penReadback.valid || penReadbackStale) return false;
+    if (!penTarget.valid || !penReadback.valid) return false;
     const double scale = penHeight / static_cast<double>(Scratch::projectHeight);
     const int px = static_cast<int>(std::floor(x * scale + penWidth / 2.0));
     const int py = static_cast<int>(std::floor(-y * scale + penHeight / 2.0));

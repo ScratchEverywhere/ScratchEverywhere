@@ -271,9 +271,10 @@ SCRATCH_BLOCK_STRING(sensing, answer) {
 SCRATCH_BLOCK_SIGNATURE(sensing, answer);
 
 SCRATCH_BLOCK_POSITIONAL_V_B(sensing, keypressed) {
-    const Value &keyOption = value;
+    if (Input::inputKeys.empty()) return false;
+    const std::string key = Input::convertToKey(value);
     for (const std::string &button : Input::inputKeys) {
-        if (Input::convertToKey(keyOption) == button) return true;
+        if (key == button) return true;
     }
     return false;
 }

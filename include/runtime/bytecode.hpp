@@ -223,6 +223,8 @@ struct SE_EXPORT BytecodeChunk {
     mutable std::shared_ptr<BytecodeJitCode> jit;
     mutable std::vector<std::shared_ptr<BytecodeJitCode>> jitRegions;
     mutable std::vector<int32_t> jitEntryAt;
+    mutable std::vector<int8_t> pollScore;
+    mutable std::vector<uint8_t> pureNatives;
 #endif
 
     BytecodeIndex internString(const std::string &s) {
@@ -252,6 +254,9 @@ using BytecodePositionalFnS_Void = void (*)(Sprite *, const std::string &);
 using BytecodePositionalFnSN_Void = void (*)(Sprite *, const std::string &, double);
 using BytecodePositionalFnC_Void = void (*)(Sprite *, Color);
 
+using BytecodePositionalFnN_Yield = bool (*)(Sprite *, double);
+using BytecodePositionalFnNS_Yield = bool (*)(Sprite *, double, const std::string &);
+
 using BytecodePositionalFnSpriteS_N = double (*)(Sprite *, const std::string &);
 using BytecodePositionalFnSpriteS_B = bool (*)(Sprite *, const std::string &);
 
@@ -280,6 +285,9 @@ struct SE_EXPORT BytecodePositionalFn {
     BytecodePositionalFnS_Void s_void = nullptr;
     BytecodePositionalFnSN_Void sn_void = nullptr;
     BytecodePositionalFnC_Void c_void = nullptr;
+
+    BytecodePositionalFnN_Yield n_yield = nullptr;
+    BytecodePositionalFnNS_Yield ns_yield = nullptr;
 
     BytecodePositionalFnSpriteS_N spriteS_n = nullptr;
     BytecodePositionalFnSpriteS_B spriteS_b = nullptr;

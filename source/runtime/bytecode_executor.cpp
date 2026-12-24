@@ -4,6 +4,7 @@
 #include <unordered_map>
 #ifdef SE_JIT
 #include "bytecode_jit.hpp"
+#include "bytecode_poll.hpp"
 #endif
 #include "blockExecutor.hpp"
 #include "math.hpp"
@@ -544,6 +545,28 @@ BlockResult callGenericNative(BytecodeThread &thread, BytecodeIndex opSlot, Valu
     return result;
 }
 
+bool tryPositionalYield(BytecodeThread &thread, BytecodeIndex opSlot, bool &waits) {
+    if (thread.link == nullptr || opSlot >= thread.link->positional.size()) return false;
+    const BytecodePositionalFn &fn = thread.link->positional[opSlot];
+    const BytecodeIndex start = thread.chunk->paramKindsStart[opSlot], count = thread.chunk->paramKindsCount[opSlot];
+    const auto &kinds = thread.chunk->paramKinds;
+    if (fn.n_yield && count == 1 && kinds[start] == BytecodeStackKind::Number) {
+        const double num = thread.numberStack.back();
+        thread.numberStack.pop_back();
+        waits = fn.n_yield(thread.sprite, std::isnan(num) ? 0.0 : num);
+        return true;
+    }
+    if (fn.ns_yield && count == 2 && kinds[start] == BytecodeStackKind::Number && kinds[start + 1] == BytecodeStackKind::String) {
+        const double num = thread.numberStack.back();
+        thread.numberStack.pop_back();
+        const std::string str = std::move(thread.stringStack.back());
+        thread.stringStack.pop_back();
+        waits = fn.ns_yield(thread.sprite, std::isnan(num) ? 0.0 : num, str);
+        return true;
+    }
+    return false;
+}
+
 bool tryPositionalVoid(BytecodeThread &thread, const BytecodePositionalFn &fn, BytecodeIndex start, BytecodeIndex count) {
     const auto &kinds = thread.chunk->paramKinds;
     if (fn.v_void && count == 1 && kinds[start] == BytecodeStackKind::Value) {
@@ -870,6 +893,8 @@ void BytecodeExecutor::runThread(BytecodeThread &thread) {
         if (!thread.chunk->jitTried) BytecodeJit::compile(*thread.chunk, *thread.link);
         if (thread.chunk->jit) jitEntries = thread.chunk->jitEntryAt.data();
     }
+
+    if (jitEntries != nullptr && !thread.jitSuppressOnce && !Scratch::shouldStop && BytecodePoll::runSlice(thread)) return;
 #endif
 #ifdef SE_BYTECODE_STATS
     const std::vector<BytecodeValueType> *facts = nullptr;
@@ -1200,6 +1225,12 @@ void BytecodeExecutor::runThread(BytecodeThread &thread) {
             SE_CASE(CallNativeBlocking)
             SE_CASE_ALIAS(CallNativeBlockingValue) {
                 const BytecodeIndex opSlot = instr.a;
+                bool waits = false;
+                if (thread.blockingBlock == nullptr && instr.op == BytecodeOp::CallNativeBlocking && tryPositionalYield(thread, opSlot, waits)) {
+                    thread.pc++;
+                    if (waits) goto done;
+                    SE_NEXT();
+                }
                 const BlockFunc *handler = (thread.link && opSlot < thread.link->opcodes.size()) ? thread.link->opcodes[opSlot] : nullptr;
 
                 if (thread.blockingBlock == nullptr) {

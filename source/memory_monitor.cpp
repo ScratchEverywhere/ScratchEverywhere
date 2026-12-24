@@ -194,6 +194,8 @@ void releaseReserve() {
     reserveBlock = nullptr;
 }
 
+Pressure pressure() { return lastPressure; }
+
 Pressure update(bool canReclaim) {
     static Timer clock;
     static Timer pollTimer;
@@ -338,8 +340,6 @@ Breakdown breakdown(const OS::MemoryStats &polled, bool includeFreeHeap) {
     size_t known = 0;
     for (size_t i = 0; i < static_cast<size_t>(Category::FreeHeap); i++) {
         if (!reporters[i]) continue;
-        const Category category = static_cast<Category>(i);
-        if (stats.secondaryTotal && category == Category::Graphics) continue;
         const size_t bytes = reporters[i]();
         if (bytes == 0) continue;
         out.segments[out.count++] = {static_cast<Category>(i), bytes};
