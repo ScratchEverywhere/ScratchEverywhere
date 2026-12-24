@@ -8,12 +8,12 @@
 #include <log.hpp>
 #include <new>
 
-#if defined(XODK) || defined(SE_FONT_ALLOCATION_TEST)
+#if defined(__XBOX__) || defined(SE_FONT_ALLOCATION_TEST)
 #define SE_FONT_RECOVER_OOM 1
 #ifndef STBTT_HAS_RECOVERABLE_ALLOCATION_FAILURE
 #error "Font allocation recovery requires the pinned, patched stb input"
 #endif
-#ifdef XODK
+#ifdef __XBOX__
 #include <xodk/debug/output.hpp>
 #endif
 struct FontAllocationState { bool failed = false; };
@@ -149,7 +149,7 @@ static FontPackResult packFont(FontGeneration &gen, const unsigned char *font,
 void FontAtlas::reportMemoryFailure() {
     if (memoryWarningReported) return;
     memoryWarningReported = true;
-#ifdef XODK
+#ifdef __XBOX__
     // The SDK debug sink does not require building a heap-backed std::string.
     xodk::debug::output::Print("<WARN> FontAtlas: out of memory; preserving cached glyphs and deferring new glyphs\n");
 #else

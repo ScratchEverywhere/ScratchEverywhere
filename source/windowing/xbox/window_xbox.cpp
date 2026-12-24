@@ -6,15 +6,7 @@
 #include <os.hpp>
 #include <renderer.hpp>
 
-#ifdef __XBOX__
-#if defined(XODK)
 #include <platforms/xbox/compat.hpp>
-#else
-#include <hal/video.h>
-#include <usbh_lib.h>
-#include <windows.h>
-#endif
-#endif
 
 WindowXbox::WindowXbox(int width, int height, const std::string &title) {
     (void)title;
@@ -25,7 +17,6 @@ WindowXbox::WindowXbox(int width, int height, const std::string &title) {
     this->height = vds.height > 0 ? vds.height : height;
     this->pixelDensity = 1.0f;
 
-#ifdef __XBOX__
     if (!XVideoSetMode(this->width, this->height, vds.bpp, REFRESH_DEFAULT)) {
         this->width = 640;
         this->height = 480;
@@ -37,7 +28,6 @@ WindowXbox::WindowXbox(int width, int height, const std::string &title) {
     VIDEO_MODE vm = XVideoGetMode();
     this->width = vm.width;
     this->height = vm.height;
-#endif
 
     Input::setGlobalInputDevice(new InputDevice_Xbox);
 
@@ -53,13 +43,7 @@ bool WindowXbox::shouldClose() {
 }
 
 void WindowXbox::pollEvents() {
-#ifdef __XBOX__
-#if defined(XODK)
     xodk::input::usb::PollHubs();
-#else
-    usbh_pooling_hubs();
-#endif
-#endif
 }
 
 void WindowXbox::swapBuffers() {

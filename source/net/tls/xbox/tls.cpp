@@ -1,5 +1,5 @@
-#include <net/tls.hpp>
 #include <ctime>
+#include <net/tls.hpp>
 #include <xodk/debug/output.hpp>
 #include <xodk/network/tls.hpp>
 namespace tls = xodk::network::tls;
@@ -67,6 +67,6 @@ int TlsStream::write(const void *p, size_t n, int ms) {
 }
 bool TlsStream::timedOut() const { return impl->timeout; }
 void TlsStream::close() {
-    if(impl->connection.IsOpen()) (void)tls::SetTimeout(impl->connection,std::chrono::milliseconds(1000));
+    if (impl->connection.IsOpen()) (void)tls::SetTimeout(impl->connection, std::chrono::milliseconds(1000));
     tls::Close(impl->connection);
 }

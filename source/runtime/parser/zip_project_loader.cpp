@@ -23,11 +23,8 @@
 #define NOMINMAX
 #endif
 #include <algorithm>
-#if defined(XODK)
+#include <cstdio>
 #include <platforms/xbox/compat.hpp>
-#else
-#include <windows.h>
-#endif
 #endif
 
 namespace {
@@ -36,30 +33,17 @@ namespace {
 // std::ifstream goes through the C stdio layer and its small buffer, which turns a 30+ MB read into
 // tens of thousands of tiny kernel reads. Large direct reads let the file system stream the data.
 bool readFileDirect(const std::string &path, char *dst, size_t size) {
-#if defined(XODK)
     FILE *handle = std::fopen(path.c_str(), "rb");
-    if(!handle)return false;
-    size_t done=0;
-    while(done<size) {
-        const size_t got=std::fread(dst+done,1,std::min<size_t>(1024*1024,size-done),handle);
-        if(!got)break;done+=got;
-    }
-    std::fclose(handle);return done==size;
-#else
-    HANDLE handle = CreateFileA(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (handle == INVALID_HANDLE_VALUE) return false;
-
+    if (!handle) return false;
     constexpr size_t CHUNK_SIZE = 1024 * 1024;
     size_t done = 0;
     while (done < size) {
-        const DWORD want = static_cast<DWORD>(std::min(CHUNK_SIZE, size - done));
-        DWORD got = 0;
-        if (!ReadFile(handle, dst + done, want, &got, nullptr) || got == 0) break;
+        const size_t got = std::fread(dst + done, 1, std::min(CHUNK_SIZE, size - done), handle);
+        if (!got) break;
         done += got;
     }
-    CloseHandle(handle);
+    std::fclose(handle);
     return done == size;
-#endif
 }
 #endif
 

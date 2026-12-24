@@ -1,1 +1,1 @@
-# Original Xbox input/windowing use the public XODK video and input APIs.
+# The Xbox windowing backend uses the SDK video and input interfaces.

@@ -39,14 +39,7 @@
 #define NV2A_LOG(...) ((void)0)
 #endif
 
-#ifdef __XBOX__
-#if defined(XODK)
 #include <platforms/xbox/compat.hpp>
-#else
-#include <windows.h>
-#include <xboxkrnl/xboxkrnl.h>
-#endif
-#endif
 
 static constexpr int TILE_SIZE = 256;
 static constexpr int TILE_THRESHOLD = 512;
@@ -99,14 +92,12 @@ enum : uint32_t {
 };
 
 static size_t getAvailablePhysicalMemory() {
-#ifdef __XBOX__
     MM_STATISTICS stats;
     memset(&stats, 0, sizeof(stats));
     stats.Length = sizeof(stats);
     if (NT_SUCCESS(MmQueryStatistics(&stats))) {
         return static_cast<size_t>(stats.AvailablePages) * 4096;
     }
-#endif
     return 64 * 1024 * 1024;
 }
 

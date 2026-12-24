@@ -3,9 +3,7 @@
 #include "xgu.h"
 #include "swizzle.h"
 #include <new>
-#ifdef XODK
 #include <xodk/debug/output.hpp>
-#endif
 #include <log.hpp>
 #include <os.hpp>
 #include <runtime.hpp>
@@ -29,9 +27,7 @@ void TextObjectXbox::uploadAtlas(FontGeneration &gen) {
     NV2ATexture *tex = nullptr;
 
     static bool reportedFailure = false;
-#ifdef XODK
     try {
-#endif
         // Keep cached text alive until a completely initialized replacement exists.
         // On 64 MiB consoles the original 16-bit format remains the default.
         const auto allocate = [&](uint32_t format) {
@@ -68,19 +64,13 @@ void TextObjectXbox::uploadAtlas(FontGeneration &gen) {
             }
             renderer->destroyTexture(tex);
         }
-#ifdef XODK
     } catch (const std::bad_alloc &) {
         if (tex) renderer->destroyTexture(tex);
     }
-#endif
     // Leave dirty set so this upload retries when memory becomes available.
     if (!reportedFailure) {
         reportedFailure = true;
-#ifdef XODK
         xodk::debug::output::Print("<WARN> Font atlas upload: out of memory; retaining cached text and retrying\n");
-#else
-        Log::logWarning("Font atlas upload failed; retaining cached text and retrying");
-#endif
     }
 }
 
@@ -118,7 +108,6 @@ void TextObjectXbox::render(int xPos, int yPos) {
     const float lineHeight = (gen.ascent - gen.descent + gen.lineGap) * glyphScale;
     const BlockRotation rot = blockRotation(drawX, drawY);
 
-#if defined(__XBOX__)
     size_t totalGlyphs = 0;
     for (const auto &glyphs : layoutLines)
         totalGlyphs += glyphs.size();
@@ -193,55 +182,4 @@ void TextObjectXbox::render(int xPos, int yPos) {
         renderer->setBlendMode(NV2ABlendMode::Blend);
         renderer->endDirectVertices(vertIndex);
     }
-#else
-    std::vector<NV2AVertex> verts;
-
-    for (size_t li = 0; li < layoutLines.size(); ++li) {
-        const auto &glyphs = layoutLines[li];
-        if (glyphs.empty()) continue;
-
-        float lineX = drawX;
-        float lineY = drawY + static_cast<float>(li) * lineHeight + gen.ascent * glyphScale;
-
-        for (const GlyphQuad &q : glyphs) {
-            float qx0 = lineX + q.x0 * glyphScale;
-            float qy0 = lineY + q.y0 * glyphScale;
-            float qx1 = lineX + q.x1 * glyphScale;
-            float qy1 = lineY + q.y1 * glyphScale;
-
-            // Normalized UV coordinates for the atlas
-            float u0 = q.s0 * tex->uScale;
-            float v0 = q.t0 * tex->vScale;
-            float u1 = q.s1 * tex->uScale;
-            float v1 = q.t1 * tex->vScale;
-
-            float ax = qx0, ay = qy0, bx = qx1, by = qy0, cx = qx1, cy = qy1, dx = qx0, dy = qy1;
-            rot.apply(ax, ay);
-            rot.apply(bx, by);
-            rot.apply(cx, cy);
-            rot.apply(dx, dy);
-
-            NV2AVertex v_tl = {{ax, ay}, {cr, cg, cb, ca}, {u0, v0}};
-            NV2AVertex v_tr = {{bx, by}, {cr, cg, cb, ca}, {u1, v0}};
-            NV2AVertex v_br = {{cx, cy}, {cr, cg, cb, ca}, {u1, v1}};
-            NV2AVertex v_bl = {{dx, dy}, {cr, cg, cb, ca}, {u0, v1}};
-
-            // Triangle 1: TL, TR, BR
-            verts.push_back(v_tl);
-            verts.push_back(v_tr);
-            verts.push_back(v_br);
-
-            // Triangle 2: TL, BR, BL
-            verts.push_back(v_tl);
-            verts.push_back(v_br);
-            verts.push_back(v_bl);
-        }
-    }
-
-    if (!verts.empty()) {
-        renderer->bindTexture(tex, true);
-        renderer->setBlendMode(NV2ABlendMode::Blend);
-        renderer->drawTriangles(verts.data(), verts.size());
-    }
-#endif
 }

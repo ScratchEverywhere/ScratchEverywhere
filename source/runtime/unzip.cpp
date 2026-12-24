@@ -36,7 +36,7 @@
 #include <renderers/xbox/image_xbox.hpp>
 #endif
 
-#if defined(_WIN32) && !defined(XODK)
+#if defined(_WIN32) && !defined(__XBOX__)
 #define NOMINMAX
 #include <windows.h>
 #else
@@ -248,27 +248,10 @@ void projectLoaderThread(void *data) {
 }
 
 void loadInitialImages() {
-#if defined(__XBOX__) && !defined(XODK)
-    Unzip::setLoadingState(TranslationManager::getTranslation("ui.loading.images"));
-    const std::string missingName = "SE__Missingno";
-    if (Scratch::costumeImages.find(missingName) == Scratch::costumeImages.end()) {
-        auto missingImg = createImageFromFile("gfx/ingame/missing.png", false, false, 1.0);
-        if (missingImg.has_value()) {
-            Scratch::costumeImages[missingName] = missingImg.value();
-        }
-    }
-    for (auto &currentSprite : Scratch::sprites) {
-        if (Scratch::costumeImages.size() >= (Scratch::sprites.size() + 2)) {
-            Scratch::freeUnusedCostumeImages();
-        }
-        Scratch::loadCurrentCostumeImage(currentSprite);
-    }
-#else
     Unzip::setLoadingState(TranslationManager::getTranslation("ui.loading.images"));
     for (auto &currentSprite : Scratch::sprites) {
         Scratch::loadCurrentCostumeImage(currentSprite);
     }
-#endif
 }
 
 #ifdef ENABLE_MENU
@@ -471,9 +454,6 @@ bool Unzip::load() {
             Render::beginFrame(1, 0, 0, 0);
             MenuManager::render();
             Render::endFrame();
-#if defined(__XBOX__) && !defined(XODK)
-            SE_Thread::sleep(10);
-#endif
         }
 
         MenuManager::toUnload = MenuId::LoadingMenu;

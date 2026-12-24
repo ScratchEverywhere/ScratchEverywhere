@@ -57,7 +57,7 @@ function(_recipe_SDL3_package)
 endfunction()
 
 function(_recipe_SDL3_source)
-    if(XODK)
+    if(XBOX)
         message(FATAL_ERROR "XODK supplies SDL interfaces in its runtime; a separate SDL3 port must not be linked")
     endif()
 

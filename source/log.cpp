@@ -22,18 +22,13 @@
 
 #ifdef __XBOX__
 #include <direct.h>
-#if defined(XODK)
 #include <platforms/xbox/compat.hpp>
-#else
-#include <hal/debug.h>
-#include <stdio.h>
-#include <windows.h>
 #ifdef SE_XBOX_TRACE_LOG_HOST
-#include <lwip/inet.h>
-#include <lwip/sockets.h>
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <sys/socket.h>
+#include <unistd.h>
 #include <runtime/udp_trace.hpp>
-#endif
-#include <xboxkrnl/xboxkrnl.h>
 #endif
 #endif
 
@@ -119,19 +114,19 @@ static unsigned trace_sequence = 0;
 
 void Log::initNetworkTrace() {
 #ifdef SE_XBOX_TRACE_LOG_HOST
-    // The first log predates nxNetInit. Only the networking owner enables UDP.
+    // The first log predates network initialization. Only the networking owner enables UDP.
     if (!log_cs_inited) return;
     EnterCriticalSection(&log_cs);
     if (trace_socket < 0) {
-        const int candidate = lwip_socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+        const int candidate = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
         if (candidate >= 0) {
-            if (lwip_fcntl(candidate, F_SETFL, O_NONBLOCK) == 0) {
+            if (fcntl(candidate, F_SETFL, O_NONBLOCK) == 0) {
                 trace_destination.sin_family = AF_INET;
                 trace_destination.sin_port = htons(SE_XBOX_TRACE_LOG_PORT);
                 trace_destination.sin_addr.s_addr = inet_addr(SE_XBOX_TRACE_LOG_HOST);
                 trace_socket = candidate;
             } else {
-                lwip_close(candidate);
+                close(candidate);
             }
         }
     }
@@ -143,7 +138,7 @@ void Log::closeNetworkTrace() {
 #ifdef SE_XBOX_TRACE_LOG_HOST
     if (!log_cs_inited) return;
     EnterCriticalSection(&log_cs);
-    if (trace_socket >= 0) lwip_close(trace_socket);
+    if (trace_socket >= 0) close(trace_socket);
     trace_socket = -1;
     LeaveCriticalSection(&log_cs);
 #endif
@@ -151,16 +146,6 @@ void Log::closeNetworkTrace() {
 
 void Log::pollNetworkTrace() {
 }
-static inline void com1_puts(const char *str) {
-    while (*str) {
-        if (*str == '\n') {
-            __asm__ __volatile__("outb %0, %1" : : "a"((uint8_t)'\r'), "Nd"((uint16_t)0x3F8));
-        }
-        __asm__ __volatile__("outb %0, %1" : : "a"((uint8_t)*str), "Nd"((uint16_t)0x3F8));
-        str++;
-    }
-}
-
 #ifndef SE_XBOX_LOG_TO_DISK
 #define SE_XBOX_LOG_TO_DISK 1
 #endif
@@ -172,17 +157,9 @@ static void xbox_append_log(const char *prefix, const std::string &msg) {
     }
     EnterCriticalSection(&log_cs);
     if (prefix && strlen(prefix) > 0) {
-        debugPrint("%s %s\n", prefix, msg.c_str());
-        DbgPrint("%s %s\n", prefix, msg.c_str());
-        com1_puts(prefix);
-        com1_puts(" ");
-        com1_puts(msg.c_str());
-        com1_puts("\n");
+        xodk::debug::output::Print("%s %s\n", prefix, msg.c_str());
     } else {
-        debugPrint("%s\n", msg.c_str());
-        DbgPrint("%s\n", msg.c_str());
-        com1_puts(msg.c_str());
-        com1_puts("\n");
+        xodk::debug::output::Print("%s\n", msg.c_str());
     }
 #if SE_XBOX_LOG_TO_DISK
     _mkdir("E:\\ScratchEverywhere");
@@ -204,7 +181,7 @@ static void xbox_append_log(const char *prefix, const std::string &msg) {
         size_t length = 0;
         if (se::telemetry::formatUdpTracePacket(
                 packet, sizeof(packet), trace_sequence++, GetTickCount(), prefix ? prefix : "", msg.c_str(), &length)) {
-            (void)lwip_sendto(trace_socket, packet, length, MSG_DONTWAIT,
+            (void)sendto(trace_socket, packet, length, MSG_DONTWAIT,
                               reinterpret_cast<const sockaddr *>(&trace_destination), sizeof(trace_destination));
         }
     }

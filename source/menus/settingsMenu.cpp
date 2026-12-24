@@ -6,18 +6,7 @@
 #include "os.hpp"
 #include "projectSettings.hpp"
 #include "renderer.hpp"
-#include "settings.hpp"
 #include "theme.hpp"
-#include "translation.hpp"
-#include "window.hpp"
-#if (defined(_WIN32) || defined(_WIN64) || defined(__APPLE__) || (defined(__linux__) && !defined(__ANDROID__) && !defined(WEBOS) && !defined(LIBRETRO)) || (defined(__FreeBSD__) && !defined(__PS4__)) || defined(__NetBSD__) || defined(__OpenBSD__) || defined(__DragonFly__) || (defined(__sun) && defined(__SVR4))) && !defined(__XBOX__)
-#ifndef SE_NO_LIBDLGMOD
-#include <libdlgmod/libdlgmod.h>
-#endif
-#if !defined(USE_LIBDLGMOD) && !defined(SE_NO_LIBDLGMOD)
-#define USE_LIBDLGMOD
-#endif
-#endif
 #include <audiostack.hpp>
 #include <filesystem.hpp>
 #include <log.hpp>
@@ -274,11 +263,11 @@ void GlobalSettingsMenu::changeProjectPath() {
     // FIXME: Translate this into every localization supported by SE!
     const char *folder_picker_dialog_titlebar_caption = "Select a custom path to load *.sb3 Scratch project files...";
 
-#if defined(_WIN32) || defined(_WIN64) || defined(__APPLE__) || (defined(__linux__) && !defined(__ANDROID__) && !defined(WEBOS) && !defined(LIBRETRO)) || defined(__FreeBSD__) || defined(__NetBSD__) || defined(__OpenBSD__) || defined(__DragonFly__) || (defined(__sun) && defined(__SVR4))
+#if (defined(_WIN32) || defined(_WIN64)) && !defined(__XBOX__) || defined(__APPLE__) || (defined(__linux__) && !defined(__ANDROID__) && !defined(WEBOS) && !defined(LIBRETRO)) || defined(__FreeBSD__) || defined(__NetBSD__) || defined(__OpenBSD__) || defined(__DragonFly__) || (defined(__sun) && defined(__SVR4))
 
     std::string newPathGui = get_directory_alt(folder_picker_dialog_titlebar_caption, "");
 
-#if (defined(_WIN32) || defined(_WIN64)) && !defined(XODK)
+#if (defined(_WIN32) || defined(_WIN64)) && !defined(__XBOX__)
     std::replace(newPathGui.begin(), newPathGui.end(), '\\', '/'); // Normalize path separators
 #endif
 
