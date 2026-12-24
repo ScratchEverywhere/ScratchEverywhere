@@ -1272,7 +1272,9 @@ ImageData Image::getPixels(ImageSubrect rect) {
         return out;
     }
 
-    const int bytesPerPixel = 4;
+    const int bytesPerPixel = imgData.format == ImageFormat::PAL8                                                        ? 1
+                              : (imgData.format == ImageFormat::RGBA4 || imgData.format == ImageFormat::RGB565) ? 2
+                                                                                                                  : 4;
     unsigned char *base =
         static_cast<unsigned char *>(imgData.pixels) +
         rect.y * imgData.pitch +
@@ -1281,7 +1283,7 @@ ImageData Image::getPixels(ImageSubrect rect) {
     out.width = rect.w;
     out.height = rect.h;
     out.scale = imgData.scale;
-    out.format = ImageFormat::RGBA8;
+    out.format = imgData.format;
     out.pitch = imgData.pitch;
     out.pixels = base;
 

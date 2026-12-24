@@ -8,6 +8,7 @@
 #include <renderer.hpp>
 #include <string>
 #include <unzip.hpp>
+#include <vector>
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -165,6 +166,7 @@ void Image_GLCore::render(ImageRenderParams &params) {
     glUniform1f(su.pixelate, pixelateEffect);
     glUniform1f(su.mosaic, mosaicEffect);
     glUniform2f(su.texSize, getWidth(), getHeight());
+    glUniform1f(su.premult, premultiplied ? 1.0f : 0.0f);
 
     if (params.subrect) {
         float verts[] = {
@@ -189,7 +191,7 @@ void Image_GLCore::render(ImageRenderParams &params) {
         glBindTexture(GL_TEXTURE_2D, textureID);
         if (params.blend) {
             glEnable(GL_BLEND);
-            glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+            glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
         } else {
             glDisable(GL_BLEND);
         }
@@ -200,7 +202,7 @@ void Image_GLCore::render(ImageRenderParams &params) {
         glBindTexture(GL_TEXTURE_2D, textureID);
         if (params.blend) {
             glEnable(GL_BLEND);
-            glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+            glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
         } else {
             glDisable(GL_BLEND);
         }
@@ -249,11 +251,12 @@ void Image_GLCore::renderNineslice(double xPos, double yPos,
     glUniform1f(su.pixelate, 0.0f);
     glUniform1f(su.mosaic, 0.0f);
     glUniform2f(su.texSize, imgW, imgH);
+    glUniform1f(su.premult, premultiplied ? 1.0f : 0.0f);
 
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, textureID);
     glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
 
     auto drawSlice = [&](float sx, float sy, float sw, float sh,
                          float dx, float dy, float dw, float dh) {
@@ -329,9 +332,26 @@ void Image_GLCore::setInitialTexture() {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 
     glPixelStorei(GL_UNPACK_ALIGNMENT, (type == GL_UNSIGNED_BYTE) ? 4 : 2);
+    const void *uploadPixels = imgData.pixels;
+    std::vector<uint8_t> premultPixels;
+    premultiplied = false;
+    if (imgData.format == ImageFormat::RGBA8 && imgData.pixels && !isOpaque) {
+        const size_t count = static_cast<size_t>(imgData.width) * imgData.height;
+        premultPixels.resize(count * 4);
+        const uint8_t *src = static_cast<const uint8_t *>(imgData.pixels);
+        for (size_t p = 0; p < count; ++p) {
+            const uint32_t a = src[p * 4 + 3];
+            premultPixels[p * 4 + 0] = static_cast<uint8_t>((src[p * 4 + 0] * a + 127) / 255);
+            premultPixels[p * 4 + 1] = static_cast<uint8_t>((src[p * 4 + 1] * a + 127) / 255);
+            premultPixels[p * 4 + 2] = static_cast<uint8_t>((src[p * 4 + 2] * a + 127) / 255);
+            premultPixels[p * 4 + 3] = static_cast<uint8_t>(a);
+        }
+        uploadPixels = premultPixels.data();
+        premultiplied = true;
+    }
     glTexImage2D(GL_TEXTURE_2D, 0, internalFormat,
                  imgData.width, imgData.height,
-                 0, format, type, imgData.pixels);
+                 0, format, type, uploadPixels);
     if (type != GL_UNSIGNED_BYTE) glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
 
     if (mipmapped) glGenerateMipmap(GL_TEXTURE_2D);

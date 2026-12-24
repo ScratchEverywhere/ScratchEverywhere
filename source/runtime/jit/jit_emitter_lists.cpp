@@ -16,7 +16,8 @@ void Emitter::emitListItemAddress(uint32_t slot, const Operand &index, std::vect
     lir::emitFOp1(c_, lir::CONV_SW_FROM_F64, lir::R2, 0, lir::FR0, 0);
     lir::emitOp2(c_, lir::SUB, lir::R2, 0, lir::R2, 0, lir::IMM, 1);
     slow.push_back(lir::emitCmp(c_, lir::GREATER_EQUAL, lir::R2, 0, lir::IMM, static_cast<lir::Word>(BYTECODE_MAX_LIST_ITEMS)));
-    lir::emitOp2(c_, lir::MUL, lir::R2, 0, lir::R2, 0, lir::IMM, layout.valueSize);
+    if (static_cast<lir::Word>(layout.valueSize) == (static_cast<lir::Word>(1) << layout.valueShift)) lir::emitOp2(c_, lir::SHL, lir::R2, 0, lir::R2, 0, lir::IMM, layout.valueShift);
+    else lir::emitOp2(c_, lir::MUL, lir::R2, 0, lir::R2, 0, lir::IMM, layout.valueSize);
     if (active_ != nullptr && active_->hoistList == static_cast<int64_t>(slot)) {
         lir::emitOp2(c_, lir::ADD, lir::R1, 0, lir::R2, 0, lir::S4, 0);
         slow.push_back(lir::emitCmp(c_, lir::GREATER_EQUAL, lir::R1, 0, lir::S5, 0));

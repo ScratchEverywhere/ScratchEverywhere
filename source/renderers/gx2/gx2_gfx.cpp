@@ -664,7 +664,7 @@ void setBlend(Blend mode) {
         GX2SetBlendControl(GX2_RENDER_TARGET_0,
                            GX2_BLEND_MODE_SRC_ALPHA, GX2_BLEND_MODE_INV_SRC_ALPHA, GX2_BLEND_COMBINE_MODE_ADD,
                            TRUE,
-                           GX2_BLEND_MODE_SRC_ALPHA, GX2_BLEND_MODE_INV_SRC_ALPHA, GX2_BLEND_COMBINE_MODE_ADD);
+                           GX2_BLEND_MODE_ONE, GX2_BLEND_MODE_INV_SRC_ALPHA, GX2_BLEND_COMBINE_MODE_ADD);
         GX2SetColorControl(GX2_LOGIC_OP_COPY, 0xFF, FALSE, TRUE);
         break;
     case Blend::Premultiplied:
@@ -708,7 +708,7 @@ void setSpriteUniforms(const float model[16], const float projection[16], const 
     setVertexUniform(p.uProjection, projection, 16);
     const float params0[4] = {params.opacity, params.brightness, params.color, params.fisheye};
     const float params1[4] = {params.whirl, params.pixelate, params.mosaic, params.texWidth};
-    const float params2[4] = {params.texHeight, 0.0f, 0.0f, 0.0f};
+    const float params2[4] = {params.texHeight, params.premult, 0.0f, 0.0f};
     setPixelUniform(p.uParams0, params0, 4);
     setPixelUniform(p.uParams1, params1, 4);
     setPixelUniform(p.uParams2, params2, 4);

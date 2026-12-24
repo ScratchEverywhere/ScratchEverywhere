@@ -59,6 +59,7 @@ void main() {
     float u_pixelate = u_params1.y;
     float u_mosaic = u_params1.z;
     vec2 u_tex_size = vec2(u_params1.w, u_params2.x);
+    float u_premult = u_params2.y;
 
     vec2 uv = v_uv;
 
@@ -106,6 +107,7 @@ void main() {
 
     vec4 color = texture(u_tex, uv);
     if (color.a < 0.001) discard;
+    if (u_premult > 0.5) color.rgb = clamp(color.rgb / color.a, 0.0, 1.0);
 
     if (abs(u_color) > 0.001) {
         vec3 hsv = rgb2hsv(color.rgb);

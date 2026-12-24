@@ -33,6 +33,7 @@ float u_fisheye;
 float u_whirl;
 float u_pixelate;
 float u_mosaic;
+float u_premult;
 float2 u_tex_size;
 
 struct PS_INPUT {
@@ -97,12 +98,16 @@ float4 main(PS_INPUT input) : COLOR0 {
 
     uv = centered + kCenter;
 
+    float2 uvDx = ddx(uv);
+    float2 uvDy = ddy(uv);
+
     if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
         discard;
     }
 
-    float4 color = tex2D(u_tex, uv);
+    float4 color = tex2Dgrad(u_tex, uv, uvDx, uvDy);
     if (color.a < 0.001) discard;
+    if (u_premult > 0.5) color.rgb = saturate(color.rgb / color.a);
 
     if (abs(u_color) > 0.001) {
         float3 hsv = rgb2hsv(color.rgb);
@@ -198,6 +203,9 @@ void reset(int width, int height, WindowWin32 *win) {
     IDirect3DDevice9_SetRenderState(pDev, D3DRS_ALPHABLENDENABLE, TRUE);
     IDirect3DDevice9_SetRenderState(pDev, D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
     IDirect3DDevice9_SetRenderState(pDev, D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+    IDirect3DDevice9_SetRenderState(pDev, D3DRS_SEPARATEALPHABLENDENABLE, TRUE);
+    IDirect3DDevice9_SetRenderState(pDev, D3DRS_SRCBLENDALPHA, D3DBLEND_ONE);
+    IDirect3DDevice9_SetRenderState(pDev, D3DRS_DESTBLENDALPHA, D3DBLEND_INVSRCALPHA);
     IDirect3DDevice9_SetRenderState(pDev, D3DRS_MULTISAMPLEANTIALIAS, dpp->MultiSampleType == D3DMULTISAMPLE_4_SAMPLES ? TRUE : FALSE);
 
     IDirect3DDevice9_SetTextureStageState(pDev, 0, D3DTSS_COLOROP, D3DTOP_MODULATE);
@@ -460,6 +468,10 @@ void drawBlackBars(int rW, int rH) {
 }
 
 } // namespace
+
+IDirect3DPixelShader9 *getSpritePixelShader() {
+    return pPixelShader;
+}
 
 Renderer_D3D9::Renderer_D3D9() {
     int windowWidth = 480;
@@ -871,7 +883,9 @@ void Renderer_D3D9::renderPenLayer() {
     IDirect3DDevice9_SetSamplerState(pDev, 0, D3DSAMP_MAGFILTER, penFilter);
     IDirect3DDevice9_SetTexture(pDev, 0, pPenLayer);
     IDirect3DDevice9_SetFVF(pDev, FVF_TEXVERTEX);
+    IDirect3DDevice9_SetRenderState(pDev, D3DRS_SRCBLEND, D3DBLEND_ONE);
     IDirect3DDevice9_DrawPrimitiveUP(pDev, D3DPT_TRIANGLEFAN, 2, v, sizeof(TEXVERTEX));
+    IDirect3DDevice9_SetRenderState(pDev, D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
     IDirect3DDevice9_SetTexture(pDev, 0, nullptr);
 }
 

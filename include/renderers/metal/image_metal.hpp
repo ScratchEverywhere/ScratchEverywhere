@@ -11,6 +11,7 @@ class Texture;
 class SE_EXPORT Image_Metal : public Image {
   private:
     MTL::Texture *texture = nullptr;
+    bool premultiplied = false;
 
     bool setInitialTexture();
 

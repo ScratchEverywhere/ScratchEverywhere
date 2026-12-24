@@ -741,10 +741,6 @@ void Unzip::cacheProjectIcon() {
     if (saveCostume()) return;
 
 #if defined(ENABLE_BITMAP) && !defined(__NDS__)
-    if (Scratch::textureQuality < 2) {
-        Log::logError("Project icon cannot be created unless Image Quality is set to High.");
-        return;
-    }
     const std::string target = cachedIconStem(projectPath) + "png";
     if (const std::string parent = FileSystem::parentPath(target); !parent.empty()) {
         const auto err = FileSystem::createDirectory(parent);

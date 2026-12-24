@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.16)
+cmake_minimum_required(VERSION 3.21)
 
 # Runtime-aware package probes for console toolchains
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake/modules")
@@ -985,6 +985,18 @@ endif()
 if(SE_CUSTOM_EXTENSIONS)
     cl_add_dep(se-interface lua51) # No idea why i fucking need this, it should be handled by sol2.cmake but it wasn't working with the system deps so...
     cl_add_dep(se-interface sol2)
+
+    if(SE_LUA_INCLUDE_DIR)
+        set(_se_lua_shim_dir "${CMAKE_BINARY_DIR}/_lua_shim")
+        file(MAKE_DIRECTORY "${_se_lua_shim_dir}/lua")
+        foreach(_se_lua_hdr lua.h lauxlib.h lualib.h lua.hpp luaconf.h luajit.h)
+            if(EXISTS "${SE_LUA_INCLUDE_DIR}/${_se_lua_hdr}")
+                file(WRITE "${_se_lua_shim_dir}/${_se_lua_hdr}" "#include \"${SE_LUA_INCLUDE_DIR}/${_se_lua_hdr}\"\n")
+                file(WRITE "${_se_lua_shim_dir}/lua/${_se_lua_hdr}" "#include \"${SE_LUA_INCLUDE_DIR}/${_se_lua_hdr}\"\n")
+            endif()
+        endforeach()
+        target_include_directories(se-interface BEFORE INTERFACE "${_se_lua_shim_dir}")
+    endif()
 endif()
 
 if(SE_SVG)

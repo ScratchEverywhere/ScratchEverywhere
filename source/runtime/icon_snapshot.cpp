@@ -7,6 +7,7 @@
 #include <image.hpp>
 #include <log.hpp>
 #include <math.hpp>
+#include <memory_monitor.hpp>
 #include <renderer.hpp>
 #include <runtime.hpp>
 #include <vector>
@@ -64,6 +65,10 @@ void drawSprite(Canvas &canvas, Sprite *sprite) {
     ImageData data = image->getPixels();
     const bool ownsBuffers = Render::currentRenderer == Renderers::Citro2D || Render::currentRenderer == Renderers::GL2D;
     bool restored = false;
+    if (data.pixels && !ownsBuffers && data.pitch > 0 && data.pitch < data.width * 4) {
+        image->releaseColorData();
+        data = image->getPixels();
+    }
     if (!data.pixels) {
         if (ownsBuffers || !image->ensureColorData()) return;
         restored = true;
@@ -211,14 +216,25 @@ std::vector<uint8_t> encodePng(const Canvas &canvas) {
 bool IconSnapshot::save(const std::string &pngPath) {
     if (Scratch::projectWidth <= 0 || Scratch::projectHeight <= 0) return false;
 
+    struct QualityScope {
+        uint8_t previous = Scratch::textureQuality;
+        QualityScope() { Scratch::textureQuality = 2; }
+        ~QualityScope() { Scratch::textureQuality = previous; }
+    } qualityScope;
+
     Canvas canvas;
     canvas.width = OUT_WIDTH;
     canvas.height = std::max(1, static_cast<int>(std::lround(static_cast<double>(OUT_WIDTH) * Scratch::projectHeight / Scratch::projectWidth)));
     canvas.scale = static_cast<float>(canvas.width) / static_cast<float>(Scratch::projectWidth);
     canvas.rgb.assign(static_cast<size_t>(canvas.width) * canvas.height * 3, 255);
 
-    for (auto it = Scratch::sprites.rbegin(); it != Scratch::sprites.rend(); ++it)
+    for (auto it = Scratch::sprites.rbegin(); it != Scratch::sprites.rend(); ++it) {
+        if (MemoryMonitor::refresh() != MemoryMonitor::Pressure::Ok) {
+            Log::logWarning("Low memory while generating the project icon; saving the partial snapshot.");
+            break;
+        }
         drawSprite(canvas, *it);
+    }
     if (!canvas.drewAnything) return false;
 
     const std::vector<uint8_t> png = encodePng(canvas);
