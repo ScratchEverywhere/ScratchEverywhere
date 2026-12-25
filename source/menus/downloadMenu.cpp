@@ -4,9 +4,11 @@
 #include "image.hpp"
 #include "theme.hpp"
 #include <algorithm>
+#include <ctime>
 #include <filesystem.hpp>
 #include <input.hpp>
 #include <log.hpp>
+#include <map>
 #include <memory>
 #include <net/http.hpp>
 #include <project_link.hpp>
@@ -33,6 +35,7 @@ DownloadMenu::~DownloadMenu() {
     mutex.unlock();
     thread.join();
     lookupThread.join();
+    updateThread.join();
     evictThumbs();
 }
 
@@ -83,6 +86,40 @@ void DownloadMenu::lookupLink(const std::string &text) {
     lookupRunning = true;
     MenuManager::builder.dirty = true;
     if (!lookupThread.create(lookupMain, this, 128 * 1024, 1, -1, "downloadLookup")) runLookup();
+}
+
+void DownloadMenu::updateMain(void *self) { static_cast<DownloadMenu *>(self)->runUpdateCheck(); }
+
+void DownloadMenu::runUpdateCheck() {
+    std::vector<UpdateResult> found;
+    std::map<std::string, std::unique_ptr<Http::Session>> sessions;
+    for (const InstalledEntry &entry : InstallIndex::load()) {
+        if (isClosing()) break;
+        ProjectSource *source = ProjectSources::find(entry.source);
+        if (!source) continue;
+        std::unique_ptr<Http::Session> &session = sessions[entry.source];
+        if (!session) session = std::make_unique<Http::Session>();
+        NetContext net{*session, [this] { return isClosing(); }};
+        if (const auto latest = source->lookup(entry.id, net)) found.push_back({entry.source, entry.id, latest->updated});
+    }
+
+    mutex.lock();
+    updateResults = std::move(found);
+    updateDone = true;
+    mutex.unlock();
+}
+
+void DownloadMenu::startUpdateCheck() {
+    if (updateRunning) return;
+    updateThread.join();
+    mutex.lock();
+    updateDone = false;
+    updateResults.clear();
+    mutex.unlock();
+    updateRunning = true;
+    updateCount = -1;
+    MenuManager::builder.dirty = true;
+    if (!updateThread.create(updateMain, this, 128 * 1024, 1, -1, "downloadUpdates")) runUpdateCheck();
 }
 
 bool DownloadMenu::isCancelled() {
@@ -197,6 +234,24 @@ void DownloadMenu::openProject(const RemoteProject &project) {
 }
 
 void DownloadMenu::callback(UI::Builder &b) {
+    if (updateRunning) {
+        mutex.lock();
+        const bool finished = updateDone;
+        mutex.unlock();
+        if (finished) {
+            updateThread.join();
+            updateRunning = false;
+            const std::string checkedAt = std::to_string(static_cast<long long>(std::time(nullptr)));
+            for (const UpdateResult &result : updateResults)
+                InstallIndex::recordRemote(result.source, result.id, result.updated, checkedAt);
+            refreshInstalled();
+            updateCount = 0;
+            for (const auto &entry : installed)
+                if (InstallIndex::outdated(entry.second)) updateCount++;
+            b.dirty = true;
+        }
+    }
+
     if (lookupRunning) {
         mutex.lock();
         const bool finished = lookupDone;
@@ -318,6 +373,7 @@ void DownloadMenu::build(UI::Builder &b) {
                                         queue();
                                     });
                                 }
+                                actionButton(TranslationManager::getTranslation("ui.download.checkUpdates"), [this] { startUpdateCheck(); });
                                 actionButton(TranslationManager::getTranslation("ui.download.linkOrId"), [this] {
                                     Input::requestText(TranslationManager::getTranslation("ui.download.linkOrId"), [this](const std::string &answer) { lookupLink(answer); });
                                 });
@@ -334,6 +390,13 @@ void DownloadMenu::build(UI::Builder &b) {
                                 });
                             });
 
+                  if (updateRunning) b.text({.translation = "ui.news.loading", .fontId = 1, .scale = 0.85, .color = UI::Theme::palette.text, .hAlign = UI::Align::Center});
+                  else if (updateCount >= 0) {
+                      std::string summary = TranslationManager::getTranslation("ui.download.updatesFound");
+                      const size_t at = summary.find("{count}");
+                      if (at != std::string::npos) summary.replace(at, 7, std::to_string(updateCount));
+                      b.text({.text = summary, .fontId = 1, .scale = 0.85, .color = UI::Theme::palette.text, .hAlign = UI::Align::Center});
+                  }
                   if (lookupRunning) b.text({.translation = "ui.news.loading", .fontId = 1, .scale = 0.85, .color = UI::Theme::palette.text, .hAlign = UI::Align::Center});
                   if (lookupFailed) b.text({.translation = "ui.download.notFound", .fontId = 1, .scale = 0.85, .color = UI::Theme::palette.textError, .hAlign = UI::Align::Center});
 
@@ -387,7 +450,10 @@ void DownloadMenu::build(UI::Builder &b) {
                                                   });
                                                   b.text({.text = project.name, .fontId = 1, .color = UI::Theme::palette.textOnCard});
                                                   std::string line = project.author;
-                                                  if (entry != installed.end()) line += std::string(line.empty() ? "" : "  -  ") + TranslationManager::getTranslation("ui.download.installed");
+                                                  if (entry != installed.end()) {
+                                                      const bool outdated = InstallIndex::isNewer(project.updated, entry->second.updated) || InstallIndex::outdated(entry->second);
+                                                      line += std::string(line.empty() ? "" : "  -  ") + TranslationManager::getTranslation(outdated ? "ui.download.updateAvailable" : "ui.download.installed");
+                                                  }
                                                   if (!line.empty()) b.text({.text = line, .fontId = 1, .scale = 0.75, .color = UI::Theme::palette.textOnCardMuted});
                                               });
                                 }

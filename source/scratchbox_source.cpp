@@ -42,6 +42,10 @@ std::string extensionFor(const RemoteProject &project) {
 
 } // namespace
 
+std::string ScratchBoxSource::projectUrl(const std::string &projectId) const {
+    return baseUrl() + "/project/" + projectId;
+}
+
 std::vector<SortOption> ScratchBoxSource::sorts() const {
     return {{"trending", "ui.sort.trending"}, {"newest", "ui.sort.newest"}, {"likes", "ui.sort.mostLiked"}};
 }

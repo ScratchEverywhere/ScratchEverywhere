@@ -6,7 +6,7 @@
 
 class SE_EXPORT DownloadSheetMenu : public Menu {
   public:
-    explicit DownloadSheetMenu(const RemoteProject &project);
+    explicit DownloadSheetMenu(const RemoteProject &project, bool autoStart = false);
     ~DownloadSheetMenu() override;
     void build(UI::Builder &b) override;
     void callback(UI::Builder &b) override;
@@ -23,6 +23,7 @@ class SE_EXPORT DownloadSheetMenu : public Menu {
     Phase phase = Phase::Ready;
     bool playAfter = false;
     bool alreadyInstalled = false;
+    bool outdated = false;
     std::string thumbPath;
     std::string installedPath;
 

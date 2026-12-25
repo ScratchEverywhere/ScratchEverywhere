@@ -9,6 +9,12 @@
 #include "unpackMenu.hpp"
 #include <replay.hpp>
 #include <unzip.hpp>
+#ifdef ENABLE_DOWNLOAD
+#include "downloadSheetMenu.hpp"
+#include <net/http.hpp>
+#include <renderer.hpp>
+#include <window.hpp>
+#endif
 
 ProjectSettingsMenu::ProjectSettingsMenu() : editingDefaults(true) {
     json = SettingsManager::getProjectDefaults();
@@ -34,6 +40,7 @@ ProjectSettingsMenu::ProjectSettingsMenu(const std::string &projectPath) {
     Replay::armRecording(false);
     userDefaults = SettingsManager::getProjectDefaults();
     json = SettingsManager::getProjectSettings(projectPath.substr(0, projectPath.size() - 4));
+    loadedSettings = json.dump();
     this->projectPath = projectPath;
     fileSize = FileSystem::formatFilesize(FileSystem::getFileSize(OS::getScratchFolderLocation() + projectPath));
 
@@ -46,11 +53,19 @@ ProjectSettingsMenu::ProjectSettingsMenu(const std::string &projectPath) {
 }
 
 ProjectSettingsMenu::~ProjectSettingsMenu() {
+#ifdef ENABLE_DOWNLOAD
+    if (originStarted) {
+        originMutex.lock();
+        originClosing = true;
+        originMutex.unlock();
+        originThread.join();
+    }
+#endif
     if (editingDefaults) {
         saveDefaults();
         return;
     }
-    SettingsManager::saveProjectSettings(json, projectPath.substr(0, projectPath.size() - 4));
+    if (json.dump() != loadedSettings) SettingsManager::saveProjectSettings(json, projectPath.substr(0, projectPath.size() - 4));
 }
 
 static std::vector<std::string> getRuntimeBackends() {
@@ -106,7 +121,70 @@ void ProjectSettingsMenu::goBack() {
     MenuManager::changeMenu(parent());
 }
 
+#ifdef ENABLE_DOWNLOAD
+void ProjectSettingsMenu::originMain(void *self) { static_cast<ProjectSettingsMenu *>(self)->runOriginCheck(); }
+
+void ProjectSettingsMenu::runOriginCheck() {
+    std::optional<RemoteProject> latest;
+    if (ProjectSource *source = ProjectSources::find(origin->source)) {
+        Http::Session session;
+        NetContext net{session, [this] {
+                           originMutex.lock();
+                           const bool closing = originClosing;
+                           originMutex.unlock();
+                           return closing;
+                       }};
+        latest = source->lookup(origin->id, net);
+    }
+
+    originMutex.lock();
+    originLatest = std::move(latest);
+    originDone = true;
+    originMutex.unlock();
+}
+
+void ProjectSettingsMenu::loadOrigin() {
+    originLoaded = true;
+    if (editingDefaults) return;
+    origin = InstallIndex::findByPath(projectPath);
+    if (!origin || !ProjectSources::find(origin->source)) return;
+
+    originMutex.init();
+    originStarted = true;
+    if (!originThread.create(originMain, this, 128 * 1024, 1, -1, "projectOrigin")) runOriginCheck();
+    MenuManager::builder.dirty = true;
+}
+
+bool ProjectSettingsMenu::updateAvailable() const {
+    return !originStarted && origin && originLatest && InstallIndex::isNewer(originLatest->updated, origin->updated);
+}
+
+void ProjectSettingsMenu::openUpdate() {
+    if (!originLatest) return;
+    if (json.dump() != loadedSettings) {
+        SettingsManager::saveProjectSettings(json, projectPath.substr(0, projectPath.size() - 4));
+        loadedSettings = json.dump();
+    }
+    MenuManager::unloadMenu(MenuId::DownloadSheetMenu);
+    MenuManager::loadedMenus[MenuId::DownloadSheetMenu] = std::make_unique<DownloadSheetMenu>(*originLatest, true);
+    MenuManager::changeMenu(MenuId::DownloadSheetMenu);
+}
+#endif
+
 void ProjectSettingsMenu::callback(UI::Builder &b) {
+#ifdef ENABLE_DOWNLOAD
+    if (!originLoaded) loadOrigin();
+    if (originStarted) {
+        originMutex.lock();
+        const bool finished = originDone;
+        originMutex.unlock();
+        if (finished) {
+            originThread.join();
+            originStarted = false;
+            b.dirty = true;
+        }
+    }
+#endif
     if (MenuManager::backPressed()) goBack();
 }
 
@@ -178,6 +256,32 @@ void ProjectSettingsMenu::build(UI::Builder &b) {
                              .hAlign = UI::Align::Start,
                              .id = 0xF022},
                             [&] {
+#ifdef ENABLE_DOWNLOAD
+                                if (updateAvailable()) {
+                                    b.element({.w = UI::Size::grow(), .hAlign = UI::Align::Center}, [&] {
+                                        b.element({.w = UI::Size::fit(),
+                                                   .childDirection = UI::ChildDir::LeftRight,
+                                                   .childGap = 12,
+                                                   .padding = UI::Padding::axis(14, 8),
+                                                   .vAlign = UI::Align::Center,
+                                                   .color = UI::Theme::palette.banner},
+                                                  [&] {
+                                                      b.text({.translation = "ui.download.updateAvailable", .fontId = 1, .color = UI::Theme::palette.textOnCard});
+                                                      b.element({.flags = UI::Flag::Focusable,
+                                                                 .w = UI::Size::fit(),
+                                                                 .h = UI::Size::fit(),
+                                                                 .padding = UI::Padding::axis(12, 6),
+                                                                 .hAlign = UI::Align::Center,
+                                                                 .vAlign = UI::Align::Center,
+                                                                 .style = UI::StyleId::BannerButton,
+                                                                 .onClick = [this] { openUpdate(); }},
+                                                                [&] {
+                                                                    b.text({.translation = "ui.download.update", .fontId = 1, .color = UI::Theme::palette.textOnCard});
+                                                                });
+                                                  });
+                                    });
+                                }
+#endif
                                 if (!editingDefaults) {
                                     b.element({
                                                   .flags = UI::Flag::Focusable,
@@ -206,6 +310,17 @@ void ProjectSettingsMenu::build(UI::Builder &b) {
 
                                     info(b, projectPath);
                                     info(b, fileSize);
+#ifdef ENABLE_DOWNLOAD
+                                    if (origin) {
+                                        if (ProjectSource *source = ProjectSources::find(origin->source)) {
+                                            const std::string url = source->projectUrl(origin->id);
+                                            info(b, TranslationManager::getTranslation("ui.download.downloadedFrom") + " " + source->name());
+                                            info(b, url);
+                                            const Renderer *renderer = Render::getGlobalRenderer();
+                                            if (renderer && renderer->window && renderer->window->canOpenURL()) button(b, "ui.download.openInBrowser", [url] { Render::getGlobalRenderer()->window->openURL(url); });
+                                        }
+                                    }
+#endif
                                 }
 
                                 if (!editingDefaults) {

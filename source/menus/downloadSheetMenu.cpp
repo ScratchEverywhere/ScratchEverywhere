@@ -11,11 +11,14 @@
 #include <log.hpp>
 #include <translation.hpp>
 
-DownloadSheetMenu::DownloadSheetMenu(const RemoteProject &project) : project(project) {
+DownloadSheetMenu::DownloadSheetMenu(const RemoteProject &project, bool autoStart) : project(project) {
     mutex.init();
     thumbPath = ProjectSources::thumbnailPath(project, ProjectSources::cardThumbWidth());
     if (!FileSystem::fileExists(thumbPath)) thumbPath.clear();
-    alreadyInstalled = InstallIndex::find(project.source, project.id).has_value();
+    const auto entry = InstallIndex::find(project.source, project.id);
+    alreadyInstalled = entry.has_value();
+    outdated = entry && (InstallIndex::isNewer(project.updated, entry->updated) || InstallIndex::outdated(*entry));
+    if (autoStart) start(false);
 }
 
 DownloadSheetMenu::~DownloadSheetMenu() {
@@ -57,11 +60,13 @@ void DownloadSheetMenu::finish() {
         InstallIndex::record({project.source, project.id, result.projectPath, project.updated});
         installedPath = result.projectPath;
         alreadyInstalled = true;
+        outdated = false;
         phase = Phase::Done;
         if (const auto it = MenuManager::loadedMenus.find(MenuId::ProjectMenu); it != MenuManager::loadedMenus.end() && it->second)
             static_cast<ProjectMenu *>(it->second.get())->refresh();
         if (const auto it = MenuManager::loadedMenus.find(MenuId::DownloadMenu); it != MenuManager::loadedMenus.end() && it->second)
             static_cast<DownloadMenu *>(it->second.get())->refreshInstalled();
+        MenuManager::unloadMenu(MenuId::ProjectSettingsMenu);
         if (playAfter) ProjectSettingsMenu::play(installedPath);
     } else if (result.cancelled) {
         phase = Phase::Ready;
@@ -178,7 +183,7 @@ void DownloadSheetMenu::build(UI::Builder &b) {
                                 } else if (phase == Phase::Done) {
                                     b.text({.text = t("ui.download.installed") + ": " + installedPath, .fontId = 1, .scale = 0.85, .color = UI::Theme::palette.text, .hAlign = UI::Align::Center});
                                 } else if (alreadyInstalled) {
-                                    b.text({.text = t("ui.download.installed"), .fontId = 1, .scale = 0.85, .color = UI::Theme::palette.text, .hAlign = UI::Align::Center});
+                                    b.text({.text = t(outdated ? "ui.download.updateAvailable" : "ui.download.installed"), .fontId = 1, .scale = 0.85, .color = UI::Theme::palette.text, .hAlign = UI::Align::Center});
                                 }
 
                                 b.element({.w = UI::Size::grow(),
@@ -192,8 +197,8 @@ void DownloadSheetMenu::build(UI::Builder &b) {
                                                   button(t("ui.menu.play"), [this] { ProjectSettingsMenu::play(installedPath); });
                                                   return;
                                               }
-                                              button(t("ui.download.download"), [this] { start(false); });
-                                              button(t("ui.download.downloadPlay"), [this] { start(true); });
+                                              button(t(outdated ? "ui.download.update" : "ui.download.download"), [this] { start(false); });
+                                              button(t(outdated ? "ui.download.updateAndPlay" : "ui.download.downloadPlay"), [this] { start(true); });
                                           });
                             });
               });

@@ -104,6 +104,7 @@ class SE_EXPORT ProjectSource {
 
     virtual std::string id() const = 0;
     virtual std::string name() const = 0;
+    virtual std::string projectUrl(const std::string &projectId) const = 0;
     virtual std::vector<SortOption> sorts() const = 0;
 
     virtual RemoteListResult list(const RemoteListRequest &request, NetContext &net) = 0;

@@ -130,6 +130,10 @@ bool packageSb2(const std::string &body, Package &package) {
 
 } // namespace
 
+std::string ScratchSource::projectUrl(const std::string &projectId) const {
+    return "https://scratch.mit.edu/projects/" + projectId + "/";
+}
+
 std::vector<SortOption> ScratchSource::sorts() const {
     return {{"popular", "ui.sort.popular"}, {"trending", "ui.sort.trending"}, {"recent", "ui.sort.newest"}};
 }

@@ -5,6 +5,7 @@ class ScratchSource : public ProjectSource {
   public:
     std::string id() const override { return "scratch"; }
     std::string name() const override { return "Scratch"; }
+    std::string projectUrl(const std::string &projectId) const override;
     std::vector<SortOption> sorts() const override;
 
     RemoteListResult list(const RemoteListRequest &request, NetContext &net) override;

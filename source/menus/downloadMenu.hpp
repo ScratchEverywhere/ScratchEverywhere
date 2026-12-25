@@ -41,6 +41,17 @@ class SE_EXPORT DownloadMenu : public Menu {
     SE_Mutex mutex;
     bool cancelFlag = false;
 
+    struct UpdateResult {
+        std::string source;
+        std::string id;
+        std::string updated;
+    };
+    SE_Thread updateThread;
+    bool updateRunning = false;
+    bool updateDone = false;
+    int updateCount = -1;
+    std::vector<UpdateResult> updateResults;
+
     SE_Thread lookupThread;
     bool lookupRunning = false;
     bool lookupDone = false;
@@ -63,6 +74,9 @@ class SE_EXPORT DownloadMenu : public Menu {
     void run();
     static void lookupMain(void *self);
     void runLookup();
+    static void updateMain(void *self);
+    void runUpdateCheck();
+    void startUpdateCheck();
     void lookupLink(const std::string &text);
     bool isClosing();
     bool isCancelled();

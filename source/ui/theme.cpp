@@ -82,6 +82,12 @@ void Theme::load() {
         .pressed = {.color = {152, 104, 148, 255}, .round = CornerRadii::all(8)},
         .has = StateFlag::Pressed | StateFlag::Focused,
     };
+    styles[StyleId::BannerButton] = {
+        .normal = {.color = {232, 184, 60, 255}, .textColor = {0, 0, 0, 255}, .round = CornerRadii::all(6)},
+        .focused = {.color = {248, 204, 84, 255}, .textColor = {0, 0, 0, 255}, .round = CornerRadii::all(6)},
+        .pressed = {.color = {208, 160, 36, 255}, .textColor = {0, 0, 0, 255}, .round = CornerRadii::all(6)},
+        .has = StateFlag::Pressed | StateFlag::Focused,
+    };
     styles[StyleId::PageButton] = {
         .normal = {.color = {255, 255, 255, 255}, .round = CornerRadii::all(3), .borderColor = {194, 204, 217, 255}, .borderThickness = 2},
         .focused = {.color = {229, 240, 255, 255}, .round = CornerRadii::all(3), .borderColor = {194, 204, 217, 255}, .borderThickness = 2},
@@ -173,6 +179,7 @@ static void loadPlaydateTheme() {
     s[StyleId::Tab] = outlined(CornerRadii::bottom(6));
     s[StyleId::TabPressed] = {.normal = {.color = white, .textColor = black, .round = CornerRadii::bottom(6)}, .fadeMs = 0};
     s[StyleId::Button] = outlined(CornerRadii::all(4));
+    s[StyleId::BannerButton] = outlined(CornerRadii::all(4));
     s[StyleId::TransparentButton] = outlined(CornerRadii::all(4), 0);
     s[StyleId::TransparentButton].normal = {.color = clear, .textColor = white, .round = CornerRadii::all(4)};
     s[StyleId::ProjectButton] = card(CornerRadii::all(4), 6);
