@@ -209,17 +209,12 @@ macro(package_platform)
         COMMAND "${XODK_ROOT}/bin/cxbe" "-OUT:${CMAKE_CURRENT_BINARY_DIR}/default.xbe"
             "-TITLE:${SE_APP_NAME}" "-TITLEID:SE-053" ${xbox_memory_flag}
             "${CMAKE_CURRENT_BINARY_DIR}/stripped.exe"
+        COMMAND "${CMAKE_COMMAND}" -E remove_directory "${CMAKE_CURRENT_BINARY_DIR}/iso_root"
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/iso_root"
         COMMAND "${CMAKE_COMMAND}" -E copy "${CMAKE_CURRENT_BINARY_DIR}/default.xbe"
             "${CMAKE_CURRENT_BINARY_DIR}/iso_root/default.xbe"
         COMMAND "${CMAKE_COMMAND}" -E copy "${XODK_ROOT}/share/certificates/mozilla_ca_bundle.pem"
             "${CMAKE_CURRENT_BINARY_DIR}/iso_root/ca_bundle.pem"
-        COMMAND "${CMAKE_COMMAND}" -E copy_directory "${XODK_ROOT}/LICENSES"
-            "${CMAKE_CURRENT_BINARY_DIR}/iso_root/licenses/xodk"
-        COMMAND "${CMAKE_COMMAND}" -E copy "${XODK_ROOT}/LICENSE" "${XODK_ROOT}/THIRD_PARTY.md"
-            "${CMAKE_CURRENT_BINARY_DIR}/iso_root/licenses/xodk"
-        COMMAND "${CMAKE_COMMAND}" -E copy "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE"
-            "${CMAKE_CURRENT_BINARY_DIR}/iso_root/LICENSE"
         COMMAND "${XODK_ROOT}/bin/extract-xiso" -c "${CMAKE_CURRENT_BINARY_DIR}/iso_root"
             "${CMAKE_CURRENT_BINARY_DIR}/scratch-xbox.iso"
         VERBATIM
