@@ -141,14 +141,6 @@ void ProjectSettingsMenu::build(UI::Builder &b) {
     const std::string runtimeHard = "bytecode";
 #endif
 
-#if defined(__PSP__) || defined(__NDS__) || defined(GAMECUBE) || defined(__PLAYDATE__) || defined(__3DS__)
-    const std::string textureQualHard = "Low";
-#elif defined(WII) || defined(VITA)
-    const std::string textureQualHard = "Medium";
-#else
-    const std::string textureQualHard = "High";
-#endif
-
     const bool collisionDefault = fallbackBool("accurateCollision", collisionHard);
     const bool unpackDefault = fallbackBool("unpack", unpackHard);
     const bool ramDefault = fallbackBool("sb3InRam", ramHard);
@@ -157,7 +149,7 @@ void ProjectSettingsMenu::build(UI::Builder &b) {
     const bool warpDefault = fallbackBool("warpTimer", true);
     const bool overlayDefault = fallbackBool("debugVars", false);
     const std::string runtimeDefault = fallbackString("runtime", runtimeHard);
-    const std::string textureQualDefault = fallbackString("textureQuality", textureQualHard);
+    const std::string textureQualDefault = fallbackString("textureQuality", Scratch::defaultTextureQuality);
     const bool cacheDefault = fallbackBool("imageCache", true);
 
     b.element({

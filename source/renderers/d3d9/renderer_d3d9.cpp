@@ -703,7 +703,7 @@ bool Renderer_D3D9::samplePenColor(float x, float y, uint8_t &r, uint8_t &g, uin
     b = pixel[0];
     g = pixel[1];
     r = pixel[2];
-    a = static_cast<uint8_t>(std::lround(std::sqrt(pixel[3] / 255.0) * 255.0));
+    a = pixel[3];
     return a != 0;
 }
 

@@ -1599,7 +1599,7 @@ void BytecodeExecutor::runThread(BytecodeThread &thread) {
                     double seconds = thread.numberStack.back();
                     thread.numberStack.pop_back();
                     thread.sleepTimer = seconds;
-                    thread.waitTimer.start();
+                    thread.waitStartMs = BlockExecutor::frameClockMs;
                     thread.isSleeping = true;
                     Scratch::forceRedraw = true;
                     if (!thread.withoutScreenRefresh) goto done;
@@ -1608,7 +1608,7 @@ void BytecodeExecutor::runThread(BytecodeThread &thread) {
                         goto done;
                     }
                 }
-                if (thread.waitTimer.hasElapsed(static_cast<int>(thread.sleepTimer * 1000.0))) {
+                if (BlockExecutor::frameClockMs - thread.waitStartMs >= thread.sleepTimer * 1000.0) {
                     thread.isSleeping = false;
                     thread.pc++;
                     SE_NEXT();

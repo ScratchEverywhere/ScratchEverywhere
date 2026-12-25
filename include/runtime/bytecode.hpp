@@ -426,7 +426,7 @@ struct SE_EXPORT BytecodeThread {
     std::vector<BytecodeCallFrame> callStack;
     BytecodeIndex pendingRecursiveCallPc = invalidBytecodeIndex;
 
-    Timer waitTimer;
+    double waitStartMs = 0.0;
     double sleepTimer = 0.0;
     bool isSleeping = false;
 

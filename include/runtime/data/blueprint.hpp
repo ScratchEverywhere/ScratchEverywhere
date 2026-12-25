@@ -46,6 +46,7 @@ struct SE_EXPORT BlockState {
     int completedSteps = 0;
     double repeatTimes = -1;
     double waitDuration = 0;
+    double waitStartMs = 0;
     double glideStartX = 0, glideStartY = 0;
     double glideEndX = 0, glideEndY = 0;
     int musicChannel = 0;
@@ -145,6 +146,7 @@ inline void BlockState::clear() {
     completedSteps = 0;
     repeatTimes = -1;
     waitDuration = 0;
+    waitStartMs = 0;
     glideStartX = glideStartY = glideEndX = glideEndY = 0;
     waitTimer = Timer();
     name = "";
