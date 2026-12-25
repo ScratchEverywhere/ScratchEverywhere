@@ -1,4 +1,5 @@
 #include "blockUtils.hpp"
+#include <bytecode.hpp>
 #include <cmath>
 #include <math.hpp>
 #include <renderer.hpp>
@@ -258,7 +259,7 @@ SCRATCH_BLOCK(data, deleteoflist) {
     }
 
     if ((indexStr == "random" || indexStr == "any") && !items->empty()) {
-        int idx = rand() % items->size();
+        int idx = fastRandomIntBetween(0, items->size() - 1);
         items->erase(items->begin() + idx);
         return BlockResult::CONTINUE;
     }
@@ -315,7 +316,7 @@ SCRATCH_BLOCK(data, insertatlist) {
     }
 
     if (indexStr == "random" || indexStr == "any") {
-        int idx = rand() % (items->size() + 1);
+        int idx = fastRandomIntBetween(0, items->size());
         items->insert(items->begin() + idx, item);
         if (items->size() > MAX_LIST_ITEMS) items->pop_back();
         return BlockResult::CONTINUE;
@@ -360,7 +361,7 @@ SCRATCH_BLOCK(data, replaceitemoflist) {
     }
 
     if ((indexStr == "random" || indexStr == "any")) {
-        (*items)[rand() % items->size()] = item;
+        (*items)[static_cast<size_t>(fastRandomIntBetween(0, items->size() - 1))] = item;
         return BlockResult::CONTINUE;
     }
 
@@ -401,7 +402,7 @@ SCRATCH_BLOCK(data, itemoflist) {
     if (indexStr == "last") *outValue = items->back();
 
     else if (indexStr == "random" || indexStr == "any") {
-        int idx = rand() % items->size();
+        int idx = fastRandomIntBetween(0, items->size() - 1);
         *outValue = (*items)[idx];
     } else {
         double d = indexStrVal.get<double>();

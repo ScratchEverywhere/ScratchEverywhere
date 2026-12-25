@@ -165,7 +165,7 @@ SCRATCH_BLOCK(sensing, of) {
 SCRATCH_BLOCK_SIGNATURE(sensing, of, {"OBJECT", BytecodeStackKind::String}, {"PROPERTY", BytecodeStackKind::String});
 
 SCRATCH_BLOCK_POSITIONAL_SPRITE_N(sensing, mousex) {
-    return Input::mousePointer.x;
+    return Input::mouseX();
 }
 SCRATCH_BLOCK_DOUBLE(sensing, mousex) {
     *outValue = block_sensing_mousex_pos_(sprite);
@@ -174,7 +174,7 @@ SCRATCH_BLOCK_DOUBLE(sensing, mousex) {
 SCRATCH_BLOCK_SIGNATURE(sensing, mousex);
 
 SCRATCH_BLOCK_POSITIONAL_SPRITE_N(sensing, mousey) {
-    return Input::mousePointer.y;
+    return Input::mouseY();
 }
 SCRATCH_BLOCK_DOUBLE(sensing, mousey) {
     *outValue = block_sensing_mousey_pos_(sprite);
@@ -192,8 +192,8 @@ SCRATCH_BLOCK_DOUBLE(sensing, distanceto) {
     }
 
     if (distanceTo == "_mouse_") {
-        const double dx = Input::mousePointer.x - sprite->xPosition;
-        const double dy = Input::mousePointer.y - sprite->yPosition;
+        const double dx = Input::mouseX() - sprite->xPosition;
+        const double dy = Input::mouseY() - sprite->yPosition;
         *outValue = std::sqrt(dx * dx + dy * dy);
         return BlockResult::CONTINUE;
     }
@@ -213,8 +213,8 @@ SCRATCH_BLOCK_POSITIONAL_SPRITE_S_N(sensing, distanceto) {
     if (sprite->isStage) return 10000;
 
     if (str == "_mouse_") {
-        const double dx = Input::mousePointer.x - sprite->xPosition;
-        const double dy = Input::mousePointer.y - sprite->yPosition;
+        const double dx = Input::mouseX() - sprite->xPosition;
+        const double dy = Input::mouseY() - sprite->yPosition;
         return std::sqrt(dx * dx + dy * dy);
     }
 

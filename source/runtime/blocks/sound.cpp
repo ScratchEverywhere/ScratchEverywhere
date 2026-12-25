@@ -167,16 +167,23 @@ SCRATCH_BLOCK(sound, stopallsounds) {
 }
 SCRATCH_BLOCK_SIGNATURE(sound, stopallsounds);
 
+static bool waitsForNextFrame() {
+    if (Scratch::miscellaneousLimits) return true;
+    Scratch::forceRedraw = true;
+    return false;
+}
+
 static bool updateSoundEffect(Sprite *sprite, const std::string &effect, double amount, bool change) {
     if (Math::caseInsensitiveEqual(effect, "pitch")) {
-        sprite->pitch = std::clamp(static_cast<float>(change ? sprite->pitch + amount : amount), -360.0f, 360.0f);
+        const float pitchLimit = Scratch::miscellaneousLimits ? 360.0f : 1000.0f;
+        sprite->pitch = std::clamp(static_cast<float>(change ? sprite->pitch + amount : amount), -pitchLimit, pitchLimit);
         Mixer::setPitch(sprite->sounds, sprite->pitch);
-        return true;
+        return waitsForNextFrame();
     }
     if (Math::caseInsensitiveEqual(effect, "pan")) {
         sprite->pan = std::clamp(static_cast<float>(change ? sprite->pan + amount : amount), -100.0f, 100.0f);
         Mixer::setPan(sprite->sounds, sprite->pan);
-        return true;
+        return waitsForNextFrame();
     }
     return false;
 }
@@ -184,6 +191,7 @@ static bool updateSoundEffect(Sprite *sprite, const std::string &effect, double 
 static BlockResult soundEffectBlock(Block *block, ScriptThread *thread, Sprite *sprite, bool change) {
     BlockState *state = thread->getState(block);
     if (state->completedSteps != 0) {
+        if (state->waitStartMs == BlockExecutor::frameClockMs) return BlockResult::REPEAT;
         thread->eraseState(block);
         return BlockResult::CONTINUE;
     }
@@ -198,6 +206,7 @@ static BlockResult soundEffectBlock(Block *block, ScriptThread *thread, Sprite *
         return BlockResult::CONTINUE;
     }
     state->completedSteps = 1;
+    state->waitStartMs = BlockExecutor::frameClockMs;
     return BlockResult::REPEAT;
 }
 
@@ -237,6 +246,7 @@ static void setVolume(Sprite *sprite, double volume) {
 SCRATCH_BLOCK(sound, changevolumeby) {
     BlockState *state = thread->getState(block);
     if (state->completedSteps != 0) {
+        if (state->waitStartMs == BlockExecutor::frameClockMs) return BlockResult::REPEAT;
         state->completedSteps = 0;
         return BlockResult::CONTINUE;
     }
@@ -245,18 +255,21 @@ SCRATCH_BLOCK(sound, changevolumeby) {
     if (!Scratch::getInputValueAs(block, "VOLUME", thread, sprite, volume)) return BlockResult::REPEAT;
 
     setVolume(sprite, sprite->volume + volume);
+    if (!waitsForNextFrame()) return BlockResult::CONTINUE;
     state->completedSteps = 1;
+    state->waitStartMs = BlockExecutor::frameClockMs;
     return BlockResult::REPEAT;
 }
 SCRATCH_BLOCK_BLOCKING_SIGNATURE(sound, changevolumeby, {"VOLUME", BytecodeStackKind::Number});
 SCRATCH_BLOCK_POSITIONAL_N_YIELD(sound, changevolumeby) {
     setVolume(sprite, sprite->volume + num);
-    return true;
+    return waitsForNextFrame();
 }
 
 SCRATCH_BLOCK(sound, setvolumeto) {
     BlockState *state = thread->getState(block);
     if (state->completedSteps != 0) {
+        if (state->waitStartMs == BlockExecutor::frameClockMs) return BlockResult::REPEAT;
         state->completedSteps = 0;
         return BlockResult::CONTINUE;
     }
@@ -265,13 +278,15 @@ SCRATCH_BLOCK(sound, setvolumeto) {
     if (!Scratch::getInputValueAs(block, "VOLUME", thread, sprite, volume)) return BlockResult::REPEAT;
 
     setVolume(sprite, volume);
+    if (!waitsForNextFrame()) return BlockResult::CONTINUE;
     state->completedSteps = 1;
+    state->waitStartMs = BlockExecutor::frameClockMs;
     return BlockResult::REPEAT;
 }
 SCRATCH_BLOCK_BLOCKING_SIGNATURE(sound, setvolumeto, {"VOLUME", BytecodeStackKind::Number});
 SCRATCH_BLOCK_POSITIONAL_N_YIELD(sound, setvolumeto) {
     setVolume(sprite, num);
-    return true;
+    return waitsForNextFrame();
 }
 
 SCRATCH_BLOCK_POSITIONAL_SPRITE_N(sound, volume) {

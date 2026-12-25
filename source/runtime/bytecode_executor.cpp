@@ -882,7 +882,7 @@ size_t bytecodeResolveListIndex(const Value &index, size_t size) {
 }
 
 void BytecodeExecutor::runThread(BytecodeThread &thread) {
-    if (thread.finished || thread.escapedToLegacy) return;
+    if (thread.finished || thread.escapedToLegacy || thread.heldFrameMs == BlockExecutor::frameClockMs) return;
 
     Timer executionTimer(false);
     bool timerStarted = false;
@@ -1228,7 +1228,10 @@ void BytecodeExecutor::runThread(BytecodeThread &thread) {
                 bool waits = false;
                 if (thread.blockingBlock == nullptr && instr.op == BytecodeOp::CallNativeBlocking && tryPositionalYield(thread, opSlot, waits)) {
                     thread.pc++;
-                    if (waits) goto done;
+                    if (waits) {
+                        thread.heldFrameMs = BlockExecutor::frameClockMs;
+                        goto done;
+                    }
                     SE_NEXT();
                 }
                 const BlockFunc *handler = (thread.link && opSlot < thread.link->opcodes.size()) ? thread.link->opcodes[opSlot] : nullptr;

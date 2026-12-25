@@ -1,4 +1,5 @@
 #include "blockUtils.hpp"
+#include <bytecode.hpp>
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -93,9 +94,9 @@ SCRATCH_BLOCK_DOUBLE(operator, random) {
         *outValue = from + u * (to - from);
 #else
     if (fromValue.isScratchInt() && toValue.isScratchInt())
-        *outValue = from + std::floor(rand() / (RAND_MAX + 1.0) * (to + 1.0 - from));
+        *outValue = from + std::floor(fastRandomDouble() * (to + 1.0 - from));
     else
-        *outValue = from + rand() * (to - from) / (RAND_MAX + 1.0);
+        *outValue = from + fastRandomDouble() * (to - from);
 #endif
 
     return BlockResult::CONTINUE;

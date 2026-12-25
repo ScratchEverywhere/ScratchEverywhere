@@ -95,6 +95,7 @@ void InputDevice_Libretro::getInput() {
     checkKey(RETROK_PAGEUP, "page up");
     checkKey(RETROK_PAGEDOWN, "page down");
     checkKey(RETROK_CAPSLOCK, "caps lock");
+    checkKey(RETROK_SCROLLOCK, "scroll lock");
     checkKey(RETROK_LSHIFT, "shift");
     checkKey(RETROK_RSHIFT, "shift");
     checkKey(RETROK_LCTRL, "control");

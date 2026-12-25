@@ -515,6 +515,6 @@ void jsext::vm::registerNatives(js::Context &context) {
         return std::find(Input::inputKeys.begin(), Input::inputKeys.end(), key) != Input::inputKeys.end();
     });
     context.defineNative("__se.vm.mouse", [](const std::vector<Scalar> &) -> Scalar {
-        return sejson::Mut::object({{"x", Input::mousePointer.x}, {"y", Input::mousePointer.y}, {"down", Input::mousePointer.isPressed}}).dump();
+        return sejson::Mut::object({{"x", Input::mouseX()}, {"y", Input::mouseY()}, {"down", Input::mousePointer.isPressed}}).dump();
     });
 }
