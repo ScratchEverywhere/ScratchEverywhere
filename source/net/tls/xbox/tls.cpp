@@ -1,5 +1,6 @@
 #include <ctime>
 #include <net/tls.hpp>
+#include <xbox_ca_bundle.hpp>
 #include <xodk/debug/output.hpp>
 #include <xodk/network/tls.hpp>
 namespace tls = xodk::network::tls;
@@ -13,7 +14,7 @@ struct TlsStream::Impl {
 TlsStream::TlsStream(SE_Socket &s) : impl(new Impl(s)) {}
 TlsStream::~TlsStream() { delete impl; }
 bool TlsStream::handshake(const std::string &host, int ms) {
-    auto result = tls::LoadCertificateAuthorities(impl->authorities, tls::DISC_CA_BUNDLE_PATH);
+    auto result = tls::AddCertificateAuthorities(impl->authorities, std::as_bytes(std::span(xboxCaBundle)));
     if (result != tls::Result::SUCCESS) {
         lastError = tls::DescribeResult(result);
         return false;

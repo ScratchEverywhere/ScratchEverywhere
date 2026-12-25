@@ -213,8 +213,6 @@ macro(package_platform)
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/iso_root"
         COMMAND "${CMAKE_COMMAND}" -E copy "${CMAKE_CURRENT_BINARY_DIR}/default.xbe"
             "${CMAKE_CURRENT_BINARY_DIR}/iso_root/default.xbe"
-        COMMAND "${CMAKE_COMMAND}" -E copy "${XODK_ROOT}/share/certificates/mozilla_ca_bundle.pem"
-            "${CMAKE_CURRENT_BINARY_DIR}/iso_root/ca_bundle.pem"
         COMMAND "${XODK_ROOT}/bin/extract-xiso" -c "${CMAKE_CURRENT_BINARY_DIR}/iso_root"
             "${CMAKE_CURRENT_BINARY_DIR}/scratch-xbox.iso"
         VERBATIM
