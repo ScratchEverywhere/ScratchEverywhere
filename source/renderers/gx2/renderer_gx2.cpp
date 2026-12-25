@@ -6,12 +6,12 @@
 #include <log.hpp>
 #include <menuManager.hpp>
 #include <penColorCache.hpp>
+#include <penLine.hpp>
 #include <runtime.hpp>
 #include <window.hpp>
 
 #include <algorithm>
 #include <cmath>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -30,8 +30,8 @@ static bool penDirty = false;
 static GX2Gfx::Readback penReadback;
 static PenColorTiles penReadbackTiles;
 
-static std::vector<float> penBatchVerts;
-static constexpr size_t kPenBatchFlushThreshold = 60000 * 6; // ~60k vertices
+static std::vector<PenLine> penBatch;
+static constexpr size_t kPenBatchFlushLines = 4096;
 
 static GX2ColorBuffer *overrideColorBuffer = nullptr;
 static bool hasOverrideTarget = false;
@@ -126,98 +126,17 @@ static void drawSolidFan(const std::vector<float> &verts, const float proj[16]) 
     drawSolid(verts.data(), verts.size(), GX2_PRIMITIVE_MODE_TRIANGLE_FAN, proj);
 }
 
-static int segmentsForRadius(float radius, int maxSegments) {
-    constexpr int kMinSegments = 6;
-    int segments = static_cast<int>(std::ceil(radius * 1.5f));
-    return std::clamp(segments, kMinSegments, maxSegments);
-}
-
-static void appendSolidCircleTris(std::vector<float> &out, float cx, float cy, float radius,
-                                  float r, float g, float b, float a, int segments = -1) {
-    if (segments <= 0) segments = segmentsForRadius(radius, 24);
-    const float twoPi = 2.0f * static_cast<float>(M_PI);
-    float prevX = cx + radius, prevY = cy;
-    out.reserve(out.size() + segments * 3 * 6);
-    static std::unordered_map<int, std::vector<std::pair<float, float>>> unitTables;
-    auto unitIt = unitTables.find(segments);
-    if (unitIt == unitTables.end()) {
-        std::vector<std::pair<float, float>> table(segments + 1);
-        for (int i = 1; i <= segments; ++i) {
-            float angle = i * twoPi / segments;
-            table[i] = {std::cos(angle), std::sin(angle)};
-        }
-        unitIt = unitTables.emplace(segments, std::move(table)).first;
-    }
-    const auto &unit = unitIt->second;
-    for (int i = 1; i <= segments; ++i) {
-        float curX = cx + unit[i].first * radius;
-        float curY = cy + unit[i].second * radius;
-        out.insert(out.end(), {cx, cy, r, g, b, a,
-                               prevX, prevY, r, g, b, a,
-                               curX, curY, r, g, b, a});
-        prevX = curX;
-        prevY = curY;
-    }
-}
-
-static void appendSolidCapsuleTris(std::vector<float> &out, float x1, float y1, float x2, float y2,
-                                   float radius, float r, float g, float b, float a, int capSegments = -1) {
-    if (capSegments <= 0) capSegments = segmentsForRadius(radius, 12);
-
-    float dx = x2 - x1, dy = y2 - y1;
-    float length = std::sqrt(dx * dx + dy * dy);
-
-    if (length <= 0.001f) {
-        appendSolidCircleTris(out, x1, y1, radius, r, g, b, a, capSegments * 2);
-        return;
-    }
-
-    float phi = std::atan2(dy, dx);
-    std::vector<float> ring;
-    ring.reserve(((capSegments + 1) * 2 + 1) * 2);
-
-    float startAngle2 = phi - static_cast<float>(M_PI_2);
-    for (int i = 0; i <= capSegments; ++i) {
-        float angle = startAngle2 + (i * static_cast<float>(M_PI) / capSegments);
-        ring.push_back(x2 + std::cos(angle) * radius);
-        ring.push_back(y2 + std::sin(angle) * radius);
-    }
-
-    float startAngle1 = phi + static_cast<float>(M_PI_2);
-    for (int i = 0; i <= capSegments; ++i) {
-        float angle = startAngle1 + (i * static_cast<float>(M_PI) / capSegments);
-        ring.push_back(x1 + std::cos(angle) * radius);
-        ring.push_back(y1 + std::sin(angle) * radius);
-    }
-
-    const float centerX = (x1 + x2) * 0.5f, centerY = (y1 + y2) * 0.5f;
-    const size_t ringCount = ring.size() / 2;
-    out.reserve(out.size() + ringCount * 3 * 6);
-    for (size_t i = 0; i < ringCount; ++i) {
-        size_t next = (i + 1) % ringCount;
-        out.insert(out.end(), {centerX, centerY, r, g, b, a,
-                               ring[i * 2], ring[i * 2 + 1], r, g, b, a,
-                               ring[next * 2], ring[next * 2 + 1], r, g, b, a});
-    }
-}
-
 static void flushPenBatch() {
-    if (penBatchVerts.empty()) return;
+    if (penBatch.empty()) return;
 
     float proj[16];
     GX2Gfx::buildOrtho(proj, 0.0f, static_cast<float>(penWidth), static_cast<float>(penHeight), 0.0f);
-
-    constexpr size_t kChunkFloats = 6 * 3 * 20000; // 20k triangles
-    for (size_t offset = 0; offset < penBatchVerts.size(); offset += kChunkFloats) {
-        const size_t count = std::min(kChunkFloats, penBatchVerts.size() - offset);
-        drawSolid(penBatchVerts.data() + offset, count, GX2_PRIMITIVE_MODE_TRIANGLES, proj);
-    }
-
-    penBatchVerts.clear();
+    GX2Gfx::drawPenLines(penBatch.data(), static_cast<uint32_t>(penBatch.size()), proj);
+    penBatch.clear();
 }
 
 static void discardPenBatch() {
-    penBatchVerts.clear();
+    penBatch.clear();
 }
 
 static bool createPenTarget(WindowSE *window) {
@@ -433,6 +352,11 @@ void Renderer_GX2::cleanupPen() {
     destroyPenTarget();
 }
 
+static void appendPenLine(const PenLine &line) {
+    penBatch.push_back(line);
+    if (penBatch.size() >= kPenBatchFlushLines) flushPenBatch();
+}
+
 void Renderer_GX2::penMoveFast(double x1, double y1, double x2, double y2, Sprite *sprite) {
     penMoveAccurate(x1, y1, x2, y2, sprite);
 }
@@ -446,23 +370,25 @@ void Renderer_GX2::penMoveAccurate(double x1, double y1, double x2, double y2, S
     if (!penTarget.valid) return;
 
     const double scale = penHeight / static_cast<double>(Scratch::projectHeight);
-    float px1 = static_cast<float>((x1 + penOffset) * scale + penWidth / 2.0);
-    float py1 = static_cast<float>(-(y1 + penOffset) * scale + penHeight / 2.0);
-    float px2 = static_cast<float>((x2 + penOffset) * scale + penWidth / 2.0);
-    float py2 = static_cast<float>(-(y2 + penOffset) * scale + penHeight / 2.0);
-    float radius = static_cast<float>((sprite->penData.size / 2.0) * scale);
+    double dx1 = (x1 + penOffset) * scale + penWidth / 2.0;
+    double dy1 = -(y1 + penOffset) * scale + penHeight / 2.0;
+    double dx2 = (x2 + penOffset) * scale + penWidth / 2.0;
+    double dy2 = -(y2 + penOffset) * scale + penHeight / 2.0;
+    const double dRadius = (sprite->penData.size / 2.0) * scale;
+    const float radius = static_cast<float>(dRadius);
 
-    if (!rectOverlapsPenCanvas(std::min(px1, px2) - radius, std::min(py1, py2) - radius,
-                               std::max(px1, px2) + radius, std::max(py1, py2) + radius))
+    const double margin = dRadius + 1.0;
+    if (!clipSegmentToRect(dx1, dy1, dx2, dy2, -margin, -margin, penWidth + margin, penHeight + margin))
         return;
+    const float px1 = static_cast<float>(dx1), py1 = static_cast<float>(dy1);
+    const float px2 = static_cast<float>(dx2), py2 = static_cast<float>(dy2);
 
     const ColorRGBA rgbColor = CSBT2RGBA(sprite->penData.color);
     float alpha = (100.0f - static_cast<float>(sprite->penData.color.transparency)) / 100.0f;
     float r = rgbColor.r / 255.0f, g = rgbColor.g / 255.0f, b = rgbColor.b / 255.0f;
 
     penBegin(window, std::min(px1, px2) - radius, std::min(py1, py2) - radius, std::max(px1, px2) + radius, std::max(py1, py2) + radius);
-    appendSolidCapsuleTris(penBatchVerts, px1, py1, px2, py2, radius, r, g, b, alpha);
-    if (penBatchVerts.size() >= kPenBatchFlushThreshold) flushPenBatch();
+    appendPenLine({px1, py1, px2, py2, radius, r, g, b, alpha});
 }
 
 void Renderer_GX2::penDotAccurate(Sprite *sprite) {
@@ -474,15 +400,14 @@ void Renderer_GX2::penDotAccurate(Sprite *sprite) {
     float py = static_cast<float>(-(sprite->yPosition + penOffset) * scale + penHeight / 2.0);
     float radius = static_cast<float>((sprite->penData.size / 2.0) * scale);
 
-    if (!rectOverlapsPenCanvas(px - radius, py - radius, px + radius, py + radius)) return;
+    if (!rectOverlapsPenCanvas(px - radius - 1.0f, py - radius - 1.0f, px + radius + 1.0f, py + radius + 1.0f)) return;
 
     const ColorRGBA rgbColor = CSBT2RGBA(sprite->penData.color);
     float alpha = (100.0f - static_cast<float>(sprite->penData.color.transparency)) / 100.0f;
     float r = rgbColor.r / 255.0f, g = rgbColor.g / 255.0f, b = rgbColor.b / 255.0f;
 
     penBegin(window, px - radius, py - radius, px + radius, py + radius);
-    appendSolidCircleTris(penBatchVerts, px, py, radius, r, g, b, alpha);
-    if (penBatchVerts.size() >= kPenBatchFlushThreshold) flushPenBatch();
+    appendPenLine({px, py, px, py, radius, r, g, b, alpha});
 }
 
 void Renderer_GX2::penStamp(Sprite *sprite) {

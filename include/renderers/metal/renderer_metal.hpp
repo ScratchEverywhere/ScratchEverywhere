@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cstdint>
 #include <penColorCache.hpp>
+#include <penLine.hpp>
 #include <renderer.hpp>
 #include <se_export.hpp>
 #include <vector>
@@ -67,7 +68,7 @@ class SE_EXPORT Renderer_Metal : public Renderer {
     MTL::RenderPipelineState *spriteOpaquePipeline = nullptr;
     MTL::RenderPipelineState *textPipeline = nullptr;
     MTL::RenderPipelineState *spritePremultipliedPipeline = nullptr;
-    MTL::RenderPipelineState *penSolidPipeline = nullptr;
+    MTL::RenderPipelineState *penLinePipeline = nullptr;
     MTL::RenderPipelineState *penSpritePipeline = nullptr;
     MTL::SamplerState *nearestSampler = nullptr;
     MTL::SamplerState *linearSampler = nullptr;
@@ -96,7 +97,7 @@ class SE_EXPORT Renderer_Metal : public Renderer {
     int penHeight = 0;
     MTL::CommandBuffer *penCommandBuffer = nullptr;
     MTL::RenderCommandEncoder *penEncoder = nullptr;
-    std::vector<SolidVertex> penBatch;
+    std::vector<PenLine> penBatch;
     bool penTargetActive = false;
 
     PenColorCache penColorCache;
@@ -107,6 +108,7 @@ class SE_EXPORT Renderer_Metal : public Renderer {
     void closePenPass();
     void flushPenBatch();
     void penBegin(float minX, float minY, float maxX, float maxY);
+    void appendPenLine(Sprite *sprite, float x0, float y0, float x1, float y1, float radius);
 
     bool createPipelines();
     void applyClip();
