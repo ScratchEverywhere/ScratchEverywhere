@@ -760,6 +760,7 @@ void onFastPass(uint64_t taken) {
 }
 
 bool replaying() { return replayActive; }
+bool replayingBaseRecording() { return replayActive && frameTimesMs.empty(); }
 bool recording() { return recordActive; }
 bool suppressingRealInput() { return suppressHats; }
 

@@ -524,7 +524,7 @@ void Renderer_SDL2::penStamp(Sprite *sprite) {
     params.rotation = sprite->renderInfo.renderRotation;
     params.scale = penScale;
     params.flip = (sprite->rotationStyle == sprite->LEFT_RIGHT && sprite->rotation < 0);
-    params.opacity = 1.0f - (std::clamp(sprite->ghostEffect, 0.0f, 100.0f) * 0.01f);
+    params.opacity = 1.0f - (std::clamp(sprite->ghostEffect, 0.0, 100.0) * 0.01f);
     params.brightness = sprite->brightnessEffect;
 
     image->render(params);
@@ -722,7 +722,7 @@ void Renderer_SDL2::renderSprites() {
             params.stretchX = std::abs(currentSprite->stretchX) * 0.01f;
             params.stretchY = std::abs(currentSprite->stretchY) * 0.01f;
             params.flip = (currentSprite->rotationStyle == currentSprite->LEFT_RIGHT && currentSprite->rotation < 0);
-            params.opacity = 1.0f - (std::clamp(currentSprite->ghostEffect, 0.0f, 100.0f) * 0.01f);
+            params.opacity = 1.0f - (std::clamp(currentSprite->ghostEffect, 0.0, 100.0) * 0.01f);
             params.brightness = currentSprite->brightnessEffect;
 
             image->render(params);

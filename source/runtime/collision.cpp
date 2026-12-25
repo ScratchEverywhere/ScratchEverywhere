@@ -559,7 +559,7 @@ static bool environmentColorAt(const std::vector<Sprite *> &environment, float x
         if (!candidate->isStage && !penApplied) compositePen();
         uint8_t cr, cg, cb;
         if (colorAt(candidate, x, y, cr, cg, cb)) {
-            const float ghostAlpha = 1.0f - std::clamp(candidate->ghostEffect, 0.0f, 100.0f) / 100.0f;
+            const float ghostAlpha = 1.0f - std::clamp(candidate->ghostEffect, 0.0, 100.0) / 100.0f;
             accR = cr * ghostAlpha + accR * (1 - ghostAlpha);
             accG = cg * ghostAlpha + accG * (1 - ghostAlpha);
             accB = cb * ghostAlpha + accB * (1 - ghostAlpha);
@@ -682,7 +682,7 @@ static bool environmentColorAtPrepared(const std::vector<ColorQuery> &env, float
         if (!q.sprite->isStage && !penApplied) compositePen();
         uint8_t cr, cg, cb;
         if (queryColorAt(q, x, y, cr, cg, cb)) {
-            const float ghostAlpha = 1.0f - std::clamp(q.sprite->ghostEffect, 0.0f, 100.0f) / 100.0f;
+            const float ghostAlpha = 1.0f - std::clamp(q.sprite->ghostEffect, 0.0, 100.0) / 100.0f;
             accR = cr * ghostAlpha + accR * (1 - ghostAlpha);
             accG = cg * ghostAlpha + accG * (1 - ghostAlpha);
             accB = cb * ghostAlpha + accB * (1 - ghostAlpha);

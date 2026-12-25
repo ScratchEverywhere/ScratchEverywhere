@@ -65,7 +65,7 @@ SCRATCH_BYTECODE_BLOCK(sensing, setdragmode) {
 }
 
 void BlockExecutor::tickFrameClock() {
-    frameClockMs = Timer::virtualClockActive() ? clock.getTimeMsDouble() : clock.getTimeMs();
+    frameClockMs = Timer::virtualClockActive() ? TimeSE::getVirtualUnixMs() : clock.getTimeMs();
 }
 
 void BlockExecutor::resetTimer() {

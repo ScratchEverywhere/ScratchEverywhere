@@ -72,3 +72,7 @@ int64_t TimeSE::getUnixSeconds() {
 void TimeSE::setVirtualUnixMs(double unixMs) {
     virtualUnixMs = unixMs;
 }
+
+double TimeSE::getVirtualUnixMs() {
+    return virtualUnixMs;
+}

@@ -1602,7 +1602,7 @@ void BytecodeExecutor::runThread(BytecodeThread &thread) {
                     thread.waitStartMs = BlockExecutor::frameClockMs;
                     thread.isSleeping = true;
                     Scratch::forceRedraw = true;
-                    if (!thread.withoutScreenRefresh) goto done;
+                    if (!thread.withoutScreenRefresh || Replay::replayingBaseRecording()) goto done;
                     if (thread.sleepTimer > 0.0) {
                         thread.sleepTimer = 0.0;
                         goto done;

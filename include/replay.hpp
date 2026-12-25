@@ -12,6 +12,7 @@ void onFastPass(uint64_t taken);
 double timerReading(double value);
 std::string username(const std::string &actual);
 bool replaying();
+bool replayingBaseRecording();
 bool recording();
 
 void configure(const std::string &replayFile, const std::string &id, double budgetMs, const std::string &recordFile);
