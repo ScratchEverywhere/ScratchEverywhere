@@ -203,6 +203,8 @@ struct Pool {
 
     // basically what element is right on top of x, y
     uint16_t hitTest(int x, int y, bool focusableOnly) const;
+    uint16_t modalIndex() const;
+    bool isInside(uint16_t index, uint16_t ancestor) const;
 
     ScrollState *findOrCreateScroll(uint16_t id);
     const ScrollState *findScroll(uint16_t id) const;

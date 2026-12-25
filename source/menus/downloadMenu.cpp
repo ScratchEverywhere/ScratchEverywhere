@@ -20,6 +20,13 @@ constexpr int cardPadding = 8;
 constexpr int thumbWidth = cardWidth - 2 * cardPadding;
 constexpr int thumbHeight = thumbWidth * 3 / 4;
 constexpr int searchDelayMs = 500;
+constexpr uint16_t filtersButtonId = 4;
+constexpr uint16_t filtersListId = 0xF032;
+constexpr int popoverWidth = 300;
+constexpr int popoverRowHeight = 46;
+constexpr int popoverGap = 6;
+constexpr int popoverPadding = 8;
+constexpr int menuBarHeight = 50;
 } // namespace
 
 DownloadMenu::DownloadMenu() {
@@ -227,6 +234,147 @@ std::string DownloadMenu::sortLabel(ProjectSource &source) const {
     return "";
 }
 
+bool DownloadMenu::hasSourceChoice() const { return ProjectSources::all().size() > 1; }
+
+bool DownloadMenu::hasSortChoice() const {
+    const ProjectSource *source = ProjectSources::find(request.source);
+    return source && source->sorts().size() > 1;
+}
+
+std::string DownloadMenu::sourceButtonLabel() const {
+    const ProjectSource *source = ProjectSources::find(request.source);
+    return TranslationManager::getTranslation("ui.download.source") + ": " + (source ? source->name() : std::string());
+}
+
+std::string DownloadMenu::sortButtonLabel() const {
+    ProjectSource *source = ProjectSources::find(request.source);
+    return TranslationManager::getTranslation("ui.sort.label") + ": " + (source ? sortLabel(*source) : std::string());
+}
+
+void DownloadMenu::cycleSource() {
+    const auto &sources = ProjectSources::all();
+    size_t index = 0;
+    for (size_t i = 0; i < sources.size(); i++)
+        if (sources[i]->id() == request.source) index = i;
+    selectSource(sources[(index + 1) % sources.size()]->id());
+    queue();
+}
+
+void DownloadMenu::cycleSort() {
+    ProjectSource *source = ProjectSources::find(request.source);
+    if (!source) return;
+    const std::vector<SortOption> options = source->sorts();
+    size_t index = 0;
+    for (size_t i = 0; i < options.size(); i++)
+        if (options[i].id == request.sort) index = i;
+    request.sort = options[(index + 1) % options.size()].id;
+    sortBySource[request.source] = request.sort;
+    request.page = 1;
+    queue();
+}
+
+void DownloadMenu::checkForUpdates() { startUpdateCheck(); }
+
+void DownloadMenu::promptLink() {
+    Input::requestText(TranslationManager::getTranslation("ui.download.linkOrId"), [this](const std::string &answer) { lookupLink(answer); });
+}
+
+void DownloadMenu::toggleFilters() {
+    if (filtersOpen) {
+        filtersOpen = false;
+        return;
+    }
+
+    const UI::Pool &pool = *MenuManager::elements;
+    const float scale = MenuManager::builder.scale;
+    for (uint16_t i = 0; i < pool.count; i++) {
+        const UI::Element &element = pool.elements[i];
+        if (element.id != filtersButtonId) continue;
+        popoverX = static_cast<int>(std::lround(element.rect.x / scale));
+        popoverY = static_cast<int>(std::lround((element.rect.y + element.rect.h) / scale)) + 4;
+        popoverMaxH = static_cast<int>(std::lround((pool.safeArea.y + pool.safeArea.h) / scale)) - popoverY - menuBarHeight - 4;
+        break;
+    }
+    popoverContentH = 0;
+    filtersOpen = true;
+}
+
+void DownloadMenu::buildFilters(UI::Builder &b) {
+    const UI::Pool &pool = *MenuManager::elements;
+    const float scale = b.scale;
+    const int screenX = static_cast<int>(std::lround(pool.safeArea.x / scale));
+    const int screenY = static_cast<int>(std::lround(pool.safeArea.y / scale));
+    const int screenW = static_cast<int>(std::lround(pool.safeArea.w / scale));
+    const int screenH = static_cast<int>(std::lround(pool.safeArea.h / scale));
+
+    const int width = std::min(popoverWidth, screenW - 2 * popoverPadding);
+    const int left = std::clamp(popoverX, screenX + popoverPadding, screenX + screenW - width - popoverPadding);
+
+    const auto row = [&](const std::string &label, std::function<void()> onClick) {
+        b.element({.flags = UI::Flag::Focusable,
+                   .w = UI::Size::grow(),
+                   .h = UI::Size::fit(),
+                   .padding = UI::Padding::axis(14, 10),
+                   .hAlign = UI::Align::Center,
+                   .vAlign = UI::Align::Center,
+                   .style = UI::StyleId::Button,
+                   .onClick = [&b, onClick] {
+                       onClick();
+                       b.dirty = true;
+                   }},
+                  [&] {
+                      b.text({.text = label, .color = UI::Theme::palette.text, .hAlign = UI::Align::Center});
+                  });
+    };
+
+    int rows = 2;
+    if (hasSourceChoice()) rows++;
+    if (hasSortChoice()) rows++;
+    const int content = popoverContentH > 0 ? popoverContentH : rows * popoverRowHeight + (rows - 1) * popoverGap;
+    const int height = std::max(popoverRowHeight + 2 * popoverPadding, std::min(content + 2 * popoverPadding, popoverMaxH));
+
+    b.element({.flags = UI::Flag::Floating | UI::Flag::Modal,
+               .w = UI::Size::fixed(screenW),
+               .h = UI::Size::fixed(screenH),
+               .x = static_cast<int16_t>(screenX),
+               .y = static_cast<int16_t>(screenY),
+               .color = UI::Color{0, 0, 0, 0},
+               .onClick = [this, &b] {
+                   filtersOpen = false;
+                   b.dirty = true;
+               }},
+              [&] {
+                  b.element({.flags = UI::Flag::Floating,
+                             .w = UI::Size::fixed(width),
+                             .h = UI::Size::fixed(height),
+                             .x = static_cast<int16_t>(left),
+                             .y = static_cast<int16_t>(popoverY),
+                             .childDirection = UI::ChildDir::UpDown,
+                             .padding = UI::Padding::all(popoverPadding),
+                             .style = UI::StyleId::Popover},
+                            [&] {
+                                b.element({.flags = UI::Flag::ScrollY,
+                                           .w = UI::Size::grow(),
+                                           .h = UI::Size::grow(),
+                                           .childDirection = UI::ChildDir::UpDown,
+                                           .childGap = popoverGap,
+                                           .id = filtersListId},
+                                          [&] {
+                                              if (hasSourceChoice()) row(sourceButtonLabel(), [this] { cycleSource(); });
+                                              if (hasSortChoice()) row(sortButtonLabel(), [this] { cycleSort(); });
+                                              row(TranslationManager::getTranslation("ui.download.checkUpdates"), [this] {
+                                                  filtersOpen = false;
+                                                  checkForUpdates();
+                                              });
+                                              row(TranslationManager::getTranslation("ui.download.linkOrId"), [this] {
+                                                  filtersOpen = false;
+                                                  promptLink();
+                                              });
+                                          });
+                            });
+              });
+}
+
 void DownloadMenu::openProject(const RemoteProject &project) {
     MenuManager::unloadMenu(MenuId::DownloadSheetMenu);
     MenuManager::loadedMenus[MenuId::DownloadSheetMenu] = std::make_unique<DownloadSheetMenu>(project);
@@ -234,6 +382,19 @@ void DownloadMenu::openProject(const RemoteProject &project) {
 }
 
 void DownloadMenu::callback(UI::Builder &b) {
+    if (filtersOpen && MenuManager::backPressed()) {
+        filtersOpen = false;
+        b.dirty = true;
+    }
+    if (filtersOpen) {
+        const UI::ScrollState *list = MenuManager::elements->findScroll(filtersListId);
+        const int measured = list ? static_cast<int>(std::lround(list->extentH / b.scale)) : 0;
+        if (measured > 0 && measured != popoverContentH) {
+            popoverContentH = measured;
+            b.dirty = true;
+        }
+    }
+
     if (updateRunning) {
         mutex.lock();
         const bool finished = updateDone;
@@ -327,7 +488,7 @@ void DownloadMenu::build(UI::Builder &b) {
               [&] {
                   b.text({.text = heading, .scale = 1.15, .color = UI::Theme::palette.text, .hAlign = UI::Align::Center});
 
-                  const auto actionButton = [&](const std::string &label, std::function<void()> onClick) {
+                  const auto actionButton = [&](const std::string &label, std::function<void()> onClick, uint16_t id = 0) {
                       b.element({.flags = UI::Flag::Focusable,
                                  .w = UI::Size::fit(),
                                  .h = UI::Size::fit(),
@@ -335,6 +496,7 @@ void DownloadMenu::build(UI::Builder &b) {
                                  .hAlign = UI::Align::Center,
                                  .vAlign = UI::Align::Center,
                                  .style = UI::StyleId::Button,
+                                 .id = id,
                                  .onClick = [&b, onClick] {
                                      onClick();
                                      b.dirty = true;
@@ -346,37 +508,12 @@ void DownloadMenu::build(UI::Builder &b) {
 
                   b.element({.w = UI::Size::grow(),
                              .h = UI::Size::fit(),
-                             .childDirection = UI::ChildDir::Grid,
+                             .childDirection = UI::ChildDir::LeftRight,
                              .childGap = 10,
                              .hAlign = UI::Align::Center,
                              .vAlign = UI::Align::Center},
                             [&] {
-                                if (source && ProjectSources::all().size() > 1) {
-                                    actionButton(TranslationManager::getTranslation("ui.download.source") + ": " + source->name(), [this] {
-                                        const auto &sources = ProjectSources::all();
-                                        size_t index = 0;
-                                        for (size_t i = 0; i < sources.size(); i++)
-                                            if (sources[i]->id() == request.source) index = i;
-                                        selectSource(sources[(index + 1) % sources.size()]->id());
-                                        queue();
-                                    });
-                                }
-                                if (source && source->sorts().size() > 1) {
-                                    actionButton(TranslationManager::getTranslation("ui.sort.label") + ": " + sortLabel(*source), [this, source] {
-                                        const std::vector<SortOption> options = source->sorts();
-                                        size_t index = 0;
-                                        for (size_t i = 0; i < options.size(); i++)
-                                            if (options[i].id == request.sort) index = i;
-                                        request.sort = options[(index + 1) % options.size()].id;
-                                        sortBySource[request.source] = request.sort;
-                                        request.page = 1;
-                                        queue();
-                                    });
-                                }
-                                actionButton(TranslationManager::getTranslation("ui.download.checkUpdates"), [this] { startUpdateCheck(); });
-                                actionButton(TranslationManager::getTranslation("ui.download.linkOrId"), [this] {
-                                    Input::requestText(TranslationManager::getTranslation("ui.download.linkOrId"), [this](const std::string &answer) { lookupLink(answer); });
-                                });
+                                actionButton(TranslationManager::getTranslation("ui.download.filters"), [this] { toggleFilters(); }, filtersButtonId);
                                 b.textField({
                                     .value = &searchText,
                                     .edit = &searchEdit,
@@ -400,95 +537,99 @@ void DownloadMenu::build(UI::Builder &b) {
                   if (lookupRunning) b.text({.translation = "ui.news.loading", .fontId = 1, .scale = 0.85, .color = UI::Theme::palette.text, .hAlign = UI::Align::Center});
                   if (lookupFailed) b.text({.translation = "ui.download.notFound", .fontId = 1, .scale = 0.85, .color = UI::Theme::palette.textError, .hAlign = UI::Align::Center});
 
-                  if (state == State::Loading) {
-                      b.text({.translation = "ui.news.loading", .fontId = 1, .scale = 0.85, .color = UI::Theme::palette.text, .hAlign = UI::Align::Center});
-                      return;
-                  }
-                  if (state == State::Failed) {
-                      b.text({.translation = "ui.download.loadFailed", .fontId = 1, .scale = 0.85, .color = UI::Theme::palette.textError, .hAlign = UI::Align::Center});
-                      actionButton(TranslationManager::getTranslation("ui.download.retry"), [this] { queue(); });
-                      return;
-                  }
-                  if (items.empty()) {
-                      b.text({.translation = "ui.search.noResults", .fontId = 1, .scale = 0.85, .color = UI::Theme::palette.text, .hAlign = UI::Align::Center});
-                  }
+                  const auto content = [&] {
+                      if (state == State::Loading) {
+                          b.text({.translation = "ui.news.loading", .fontId = 1, .scale = 0.85, .color = UI::Theme::palette.text, .hAlign = UI::Align::Center});
+                          return;
+                      }
+                      if (state == State::Failed) {
+                          b.text({.translation = "ui.download.loadFailed", .fontId = 1, .scale = 0.85, .color = UI::Theme::palette.textError, .hAlign = UI::Align::Center});
+                          actionButton(TranslationManager::getTranslation("ui.download.retry"), [this] { queue(); });
+                          return;
+                      }
+                      if (items.empty()) {
+                          b.text({.translation = "ui.search.noResults", .fontId = 1, .scale = 0.85, .color = UI::Theme::palette.text, .hAlign = UI::Align::Center});
+                      }
 
-                  b.element({.flags = UI::Flag::ScrollY | UI::Flag::EqualRowHeight,
-                             .w = UI::Size::grow(),
-                             .h = UI::Size::grow(),
-                             .childDirection = UI::ChildDir::Grid,
-                             .childGap = 20,
-                             .padding = UI::Padding::axis(4, 12),
-                             .hAlign = UI::Align::Center,
-                             .vAlign = UI::Align::Center,
-                             .id = 3},
-                            [&] {
-                                [[maybe_unused]] const int width = ProjectSources::cardThumbWidth();
-                                for (const RemoteProject &project : items) {
-                                    const bool hasThumb = thumbsReady.count(project.id) > 0;
-                                    const auto entry = installed.find(project.source + "/" + project.id);
-                                    b.element({.flags = UI::Flag::Focusable,
-                                               .w = UI::Size::fixed(cardWidth),
-                                               .h = UI::Size::fit(),
-                                               .childDirection = UI::ChildDir::UpDown,
-                                               .childGap = 6,
-                                               .padding = UI::Padding::all(cardPadding),
-                                               .hAlign = UI::Align::Start,
-                                               .vAlign = UI::Align::Start,
-                                               .color = UI::Theme::palette.card,
-                                               .style = UI::StyleId::ProjectButton,
-                                               .onClick = [this, project] { openProject(project); }},
-                                              [&] {
-                                                  b.element({.w = UI::Size::fixed(thumbWidth), .h = UI::Size::fixed(thumbHeight), .color = UI::Theme::palette.panel}, [&] {
+                      b.element({.flags = UI::Flag::ScrollY | UI::Flag::EqualRowHeight,
+                                 .w = UI::Size::grow(),
+                                 .h = UI::Size::grow(),
+                                 .childDirection = UI::ChildDir::Grid,
+                                 .childGap = 20,
+                                 .padding = UI::Padding::axis(4, 12),
+                                 .hAlign = UI::Align::Center,
+                                 .vAlign = UI::Align::Center,
+                                 .id = 3},
+                                [&] {
+                                    [[maybe_unused]] const int width = ProjectSources::cardThumbWidth();
+                                    for (const RemoteProject &project : items) {
+                                        const bool hasThumb = thumbsReady.count(project.id) > 0;
+                                        const auto entry = installed.find(project.source + "/" + project.id);
+                                        b.element({.flags = UI::Flag::Focusable,
+                                                   .w = UI::Size::fixed(cardWidth),
+                                                   .h = UI::Size::fit(),
+                                                   .childDirection = UI::ChildDir::UpDown,
+                                                   .childGap = 6,
+                                                   .padding = UI::Padding::all(cardPadding),
+                                                   .hAlign = UI::Align::Start,
+                                                   .vAlign = UI::Align::Start,
+                                                   .color = UI::Theme::palette.card,
+                                                   .style = UI::StyleId::ProjectButton,
+                                                   .onClick = [this, project] { openProject(project); }},
+                                                  [&] {
+                                                      b.element({.w = UI::Size::fixed(thumbWidth), .h = UI::Size::fixed(thumbHeight), .color = UI::Theme::palette.panel}, [&] {
 #ifdef ENABLE_BITMAP
-                                                      if (hasThumb) {
-                                                          const std::string path = ProjectSources::thumbnailPath(project, width);
-                                                          if (std::find(shownThumbPaths.begin(), shownThumbPaths.end(), path) == shownThumbPaths.end()) shownThumbPaths.push_back(path);
-                                                          b.image({.imagePath = externalImagePath(path), .fitSize = thumbWidth});
-                                                      }
+                                                          if (hasThumb) {
+                                                              const std::string path = ProjectSources::thumbnailPath(project, width);
+                                                              if (std::find(shownThumbPaths.begin(), shownThumbPaths.end(), path) == shownThumbPaths.end()) shownThumbPaths.push_back(path);
+                                                              b.image({.imagePath = externalImagePath(path), .fitSize = thumbWidth});
+                                                          }
 #endif
+                                                      });
+                                                      b.text({.text = project.name, .fontId = 1, .color = UI::Theme::palette.textOnCard});
+                                                      std::string line = project.author;
+                                                      if (entry != installed.end()) {
+                                                          const bool outdated = InstallIndex::isNewer(project.updated, entry->second.updated) || InstallIndex::outdated(entry->second);
+                                                          line += std::string(line.empty() ? "" : "  -  ") + TranslationManager::getTranslation(outdated ? "ui.download.updateAvailable" : "ui.download.installed");
+                                                      }
+                                                      if (!line.empty()) b.text({.text = line, .fontId = 1, .scale = 0.75, .color = UI::Theme::palette.textOnCardMuted});
                                                   });
-                                                  b.text({.text = project.name, .fontId = 1, .color = UI::Theme::palette.textOnCard});
-                                                  std::string line = project.author;
-                                                  if (entry != installed.end()) {
-                                                      const bool outdated = InstallIndex::isNewer(project.updated, entry->second.updated) || InstallIndex::outdated(entry->second);
-                                                      line += std::string(line.empty() ? "" : "  -  ") + TranslationManager::getTranslation(outdated ? "ui.download.updateAvailable" : "ui.download.installed");
-                                                  }
-                                                  if (!line.empty()) b.text({.text = line, .fontId = 1, .scale = 0.75, .color = UI::Theme::palette.textOnCardMuted});
-                                              });
-                                }
+                                    }
 
-                                b.element({
-                                              .w = UI::Size::grow(),
-                                              .childDirection = UI::ChildDir::LeftRight,
-                                              .childGap = 10,
-                                              .hAlign = UI::Align::Center,
-                                              .vAlign = UI::Align::Center,
-                                          },
-                                          [&] {
-                                              const auto pageButton = [&](const char *label, int delta) {
-                                                  b.element({
-                                                                .flags = UI::Flag::Focusable,
-                                                                .w = UI::Size::fit(),
-                                                                .h = UI::Size::fit(),
-                                                                .padding = UI::Padding::axis(14, 8),
-                                                                .hAlign = UI::Align::Center,
-                                                                .vAlign = UI::Align::Center,
-                                                                .style = UI::StyleId::Button,
-                                                                .onClick = [this, delta] {
-                                                                    request.page += delta;
-                                                                    queue();
+                                    b.element({
+                                                  .w = UI::Size::grow(),
+                                                  .childDirection = UI::ChildDir::LeftRight,
+                                                  .childGap = 10,
+                                                  .hAlign = UI::Align::Center,
+                                                  .vAlign = UI::Align::Center,
+                                              },
+                                              [&] {
+                                                  const auto pageButton = [&](const char *label, int delta) {
+                                                      b.element({
+                                                                    .flags = UI::Flag::Focusable,
+                                                                    .w = UI::Size::fit(),
+                                                                    .h = UI::Size::fit(),
+                                                                    .padding = UI::Padding::axis(14, 8),
+                                                                    .hAlign = UI::Align::Center,
+                                                                    .vAlign = UI::Align::Center,
+                                                                    .style = UI::StyleId::Button,
+                                                                    .onClick = [this, delta] {
+                                                                        request.page += delta;
+                                                                        queue();
+                                                                    },
                                                                 },
-                                                            },
-                                                            [&] {
-                                                                b.text({.text = label, .color = UI::Theme::palette.text, .hAlign = UI::Align::Center});
-                                                            });
-                                              };
-                                              if (request.page > 1) pageButton("<", -1);
-                                              if (request.page > 1 || hasMore) b.text({.text = std::to_string(request.page), .color = UI::Theme::palette.text});
-                                              if (hasMore) pageButton(">", 1);
-                                          });
-                            });
+                                                                [&] {
+                                                                    b.text({.text = label, .color = UI::Theme::palette.text, .hAlign = UI::Align::Center});
+                                                                });
+                                                  };
+                                                  if (request.page > 1) pageButton("<", -1);
+                                                  if (request.page > 1 || hasMore) b.text({.text = std::to_string(request.page), .color = UI::Theme::palette.text});
+                                                  if (hasMore) pageButton(">", 1);
+                                              });
+                                });
+                  };
+                  content();
+                  if (filtersOpen) buildFilters(b);
               });
 }
 #endif

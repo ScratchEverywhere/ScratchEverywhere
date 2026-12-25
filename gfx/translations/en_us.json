@@ -50,6 +50,7 @@
   "ui.download.update": "Update",
   "ui.download.updateAndPlay": "Update & play",
   "ui.download.updateAvailable": "Update available",
+  "ui.download.filters": "Filters",
   "ui.download.checkUpdates": "Check for updates",
   "ui.download.updatesFound": "Updates available: {count}",
   "ui.download.downloadedFrom": "Downloaded from",

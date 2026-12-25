@@ -17,6 +17,15 @@ class SE_EXPORT DownloadMenu : public Menu {
     void callback(UI::Builder &b) override;
     void refreshInstalled();
 
+    bool hasSourceChoice() const;
+    bool hasSortChoice() const;
+    std::string sourceButtonLabel() const;
+    std::string sortButtonLabel() const;
+    void cycleSource();
+    void cycleSort();
+    void checkForUpdates();
+    void promptLink();
+
   private:
     enum class State : uint8_t { Loading,
                                  Ready,
@@ -52,6 +61,12 @@ class SE_EXPORT DownloadMenu : public Menu {
     int updateCount = -1;
     std::vector<UpdateResult> updateResults;
 
+    bool filtersOpen = false;
+    int popoverX = 0;
+    int popoverY = 0;
+    int popoverMaxH = 0;
+    int popoverContentH = 0;
+
     SE_Thread lookupThread;
     bool lookupRunning = false;
     bool lookupDone = false;
@@ -85,6 +100,8 @@ class SE_EXPORT DownloadMenu : public Menu {
     void queue();
     void evictThumbs();
     void openProject(const RemoteProject &project);
+    void toggleFilters();
+    void buildFilters(UI::Builder &b);
     void selectSource(const std::string &id);
     std::string sortLabel(ProjectSource &source) const;
 };

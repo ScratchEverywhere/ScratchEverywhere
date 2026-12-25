@@ -33,6 +33,7 @@ constexpr uint8_t Floating = 1 << 2;
 constexpr uint8_t ScrollHost = 1 << 3;
 constexpr uint8_t EqualRowHeight = 1 << 4;
 constexpr uint8_t KeyboardOverlay = 1 << 5;
+constexpr uint8_t Modal = 1 << 6;
 } // namespace Flag
 
 namespace StateFlag {

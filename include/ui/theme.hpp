@@ -31,6 +31,7 @@ enum StyleId : uint8_t {
     KeyboardKey,
     TextField,
     BannerButton,
+    Popover,
 };
 
 struct StateStyle {
