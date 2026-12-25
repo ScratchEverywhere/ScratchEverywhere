@@ -97,7 +97,7 @@ void renderImage(Sprite *currentSprite, const std::string &costumeId, const bool
     params.stretchX = std::abs(currentSprite->stretchX) * 0.01f;
     params.stretchY = std::abs(currentSprite->stretchY) * 0.01f;
     params.flip = (currentSprite->rotationStyle == currentSprite->LEFT_RIGHT && currentSprite->rotation < 0);
-    params.opacity = 1.0f - (std::clamp(currentSprite->ghostEffect, 0.0f, 100.0f) * 0.01f);
+    params.opacity = 1.0f - (std::clamp(currentSprite->ghostEffect, 0.0, 100.0) * 0.01f);
     params.brightness = currentSprite->brightnessEffect;
     image->render(params);
 }
@@ -353,7 +353,7 @@ void Renderer_C2D::penStamp(Sprite *sprite) {
     params.stretchX = std::abs(sprite->stretchX) * 0.01f;
     params.stretchY = std::abs(sprite->stretchY) * 0.01f;
     params.flip = (sprite->rotationStyle == sprite->LEFT_RIGHT && sprite->rotation < 0);
-    params.opacity = 1.0f - (std::clamp(sprite->ghostEffect, 0.0f, 100.0f) * 0.01f);
+    params.opacity = 1.0f - (std::clamp(sprite->ghostEffect, 0.0, 100.0) * 0.01f);
     params.brightness = sprite->brightnessEffect;
     image->render(params);
 }

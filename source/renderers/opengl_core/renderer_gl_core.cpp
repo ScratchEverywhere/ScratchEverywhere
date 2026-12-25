@@ -985,7 +985,7 @@ void Renderer_GLCore::penStamp(Sprite *sprite) {
     params.scale = renderScale;
     params.rotation = sprite->renderInfo.renderRotation;
     params.flip = (sprite->rotationStyle == sprite->LEFT_RIGHT && sprite->rotation < 0);
-    params.opacity = 1.0f - std::clamp(sprite->ghostEffect, 0.0f, 100.0f) * 0.01f;
+    params.opacity = 1.0f - std::clamp(sprite->ghostEffect, 0.0, 100.0) * 0.01f;
     params.brightness = sprite->brightnessEffect;
     params.blend = true;
 
@@ -1169,7 +1169,7 @@ void Renderer_GLCore::renderSprites() {
             params.stretchX = std::abs(currentSprite->stretchX) * 0.01f;
             params.stretchY = std::abs(currentSprite->stretchY) * 0.01f;
             params.flip = (currentSprite->rotationStyle == currentSprite->LEFT_RIGHT && currentSprite->rotation < 0);
-            params.opacity = 1.0f - std::clamp(currentSprite->ghostEffect, 0.0f, 100.0f) * 0.01f;
+            params.opacity = 1.0f - std::clamp(currentSprite->ghostEffect, 0.0, 100.0) * 0.01f;
             params.brightness = currentSprite->brightnessEffect;
             params.colorEffect = currentSprite->colorEffect;
             params.fisheyeEffect = currentSprite->fisheyeEffect;

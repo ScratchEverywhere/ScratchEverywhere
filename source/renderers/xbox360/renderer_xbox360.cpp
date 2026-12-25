@@ -659,7 +659,7 @@ void Renderer_Xbox360::renderSprites() {
         p.stretchY = std::abs(sprite->stretchY) * 0.01f;
         p.rotation = sprite->renderInfo.renderRotation;
         p.flip = sprite->rotationStyle == Sprite::LEFT_RIGHT && sprite->rotation < 0;
-        p.opacity = 1 - std::clamp(sprite->ghostEffect, 0.0f, 100.0f) * 0.01f;
+        p.opacity = 1 - std::clamp(sprite->ghostEffect, 0.0, 100.0) * 0.01f;
         p.brightness = sprite->brightnessEffect;
         p.colorEffect = sprite->colorEffect;
         p.fisheyeEffect = sprite->fisheyeEffect;
@@ -953,7 +953,7 @@ void Renderer_Xbox360::penStamp(Sprite *sprite) {
     p.stretchY = std::abs(sprite->stretchY) * 0.01f;
     p.rotation = sprite->renderInfo.renderRotation;
     p.flip = sprite->rotationStyle == Sprite::LEFT_RIGHT && sprite->rotation < 0;
-    p.opacity = 1.0f - std::clamp(sprite->ghostEffect, 0.0f, 100.0f) * 0.01f;
+    p.opacity = 1.0f - std::clamp(sprite->ghostEffect, 0.0, 100.0) * 0.01f;
     p.brightness = sprite->brightnessEffect;
     p.colorEffect = sprite->colorEffect;
     p.fisheyeEffect = sprite->fisheyeEffect;

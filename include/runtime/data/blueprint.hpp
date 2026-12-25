@@ -500,13 +500,13 @@ class SE_EXPORT Sprite {
     int instrument = 1;
 
     /** Costume effects */
-    float ghostEffect;
-    float brightnessEffect;
-    float colorEffect = 0.0f;
-    float fisheyeEffect = 0.0f;
-    float whirlEffect = 0.0f;
-    float pixelateEffect = 0.0f;
-    float mosaicEffect = 0.0f;
+    double ghostEffect;
+    double brightnessEffect;
+    double colorEffect = 0.0;
+    double fisheyeEffect = 0.0;
+    double whirlEffect = 0.0;
+    double pixelateEffect = 0.0;
+    double mosaicEffect = 0.0;
 
     /** Audio effects */
     float volume = 100.0f;

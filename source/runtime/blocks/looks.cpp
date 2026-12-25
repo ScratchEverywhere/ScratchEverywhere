@@ -473,10 +473,10 @@ SCRATCH_BLOCK(looks, changeeffectby) {
         sprite->mosaicEffect += amount;
     } else if (effect == "BRIGHTNESS") {
         sprite->brightnessEffect += amount;
-        sprite->brightnessEffect = std::clamp(sprite->brightnessEffect, -100.0f, 100.0f);
+        sprite->brightnessEffect = std::clamp(sprite->brightnessEffect, -100.0, 100.0);
     } else if (effect == "GHOST") {
         sprite->ghostEffect += amount;
-        sprite->ghostEffect = std::clamp(sprite->ghostEffect, 0.0f, 100.0f);
+        sprite->ghostEffect = std::clamp(sprite->ghostEffect, 0.0, 100.0);
     }
 
     if (sprite->visible) Scratch::forceRedraw = true;
