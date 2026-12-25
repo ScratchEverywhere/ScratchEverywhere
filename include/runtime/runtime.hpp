@@ -79,12 +79,13 @@ class SE_EXPORT Scratch {
     static std::vector<Value> *getListItems(Block &block, Sprite *sprite);
     static std::vector<Value> *getListItems(const std::string &name, Sprite *sprite);
 
-    static bool resolveSoundName(Sprite *sprite, const Value &soundValue, std::string &outFullName);
+    static bool resolveSoundName(Sprite *sprite, const Value &soundValue, std::string &outFullName, std::string &outName);
 
     /**
-     * Starts the sound `fullName` at the sprite's volume so that "play sound until done" can wait on it with `Mixer::isSoundPlaying`.
+     * Starts the sound `fullName` at the sprite's volume so that "play sound until done" can wait on it with `isSoundStillPlaying`.
      */
-    static void startSoundUntilDone(Sprite *sprite, const std::string &fullName);
+    static uint32_t startSoundUntilDone(Sprite *sprite, const std::string &fullName, const std::string &soundName);
+    static bool isSoundStillPlaying(const std::string &fullName, uint32_t start);
 
     /**
      * Frees every Sprite from memory.
@@ -94,6 +95,7 @@ class SE_EXPORT Scratch {
     static void gotoXY(Sprite *sprite, double x, double y);
     static void fenceSpriteWithinBounds(Sprite *sprite, double &x, double &y);
     static bool isColliding(const std::string &collisionType, Sprite *currentSprite, Sprite *targetSprite = nullptr, const std::string &targetName = "");
+    static bool isTouchingObject(Sprite *sprite, const std::string &targetName);
     static void switchCostume(Sprite *sprite, double costumeIndex);
     static void setDirection(Sprite *sprite, double direction);
 
@@ -112,6 +114,8 @@ class SE_EXPORT Scratch {
     static void moveLayer(Sprite *s, int layers);
 
     static std::unordered_map<std::string, std::shared_ptr<Image>> costumeImages;
+    /** Raised whenever costumeImages gains, loses or replaces an image */
+    static uint64_t costumeImagesGeneration;
     static std::set<std::string> failedCostumeImages;
     static void loadCurrentCostumeImage(Sprite *sprite);
     static void flushCostumeImages();

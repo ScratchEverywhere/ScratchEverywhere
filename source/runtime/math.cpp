@@ -12,9 +12,9 @@
 #include <limits>
 #include <math.h>
 #include <memory>
-#include <se_json.hpp>
 #include <os.hpp>
 #include <random>
+#include <se_json.hpp>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -189,6 +189,25 @@ nonstd::expected<double, std::string> Math::parseNumber(std::string_view str) {
                 return static_cast<double>(value);
             }
             if (significant >= 310) return nonstd::make_unexpected("Invalid Argument");
+#if defined(__cpp_lib_to_chars) && (__cpp_lib_to_chars >= 201611L)
+            uint64_t leading = 0;
+            for (size_t i = first; i < first + 19; i++)
+                leading = leading * 10 + static_cast<uint64_t>(data[i] - '0');
+            const auto scaled = [exponent = significant - 19](uint64_t digits, double &out) {
+                char text[32];
+                char *at = std::to_chars(text, text + sizeof text, digits).ptr;
+                *at++ = 'e';
+                at = std::to_chars(at, text + sizeof text, exponent).ptr;
+                return std::from_chars(text, at, out).ec == std::errc();
+            };
+            double below, above;
+            if (scaled(leading, below) && scaled(leading + 1, above) && below == above) return below;
+#endif
+        } else {
+            const char next = data[end];
+            const bool sign = end == 0 && (next == '+' || next == '-');
+            const bool prefix = end == 1 && data[0] == '0' && (next == 'x' || next == 'X' || next == 'b' || next == 'B' || next == 'o' || next == 'O');
+            if (next != '.' && next != 'e' && next != 'E' && !sign && !prefix) return nonstd::make_unexpected("Invalid Argument");
         }
     }
 
@@ -216,6 +235,8 @@ nonstd::expected<double, std::string> Math::parseNumber(std::string_view str) {
         }
         return conversion;
     }
+
+    if (str.find_first_of("xX") != std::string_view::npos) return nonstd::make_unexpected("Invalid Argument");
 
     size_t e_pos = std::string_view::npos;
     for (size_t i = 0; i < str.size(); i++) {
@@ -649,6 +670,25 @@ double Math::jsRound(double value) {
     if (!std::isfinite(value)) return value;
     const double floored = std::floor(value);
     return (value - floored >= 0.5) ? floored + 1 : floored;
+}
+
+double Math::roundTrig(double value) {
+    if (value == 0.0) return 0.0;
+    const double magnitude = std::fabs(value);
+    const double scaled = magnitude * 1e10;
+    if (!(scaled < 4503599627370496.0)) return value;
+    const double error = std::fma(magnitude, 1e10, -scaled);
+    double digits = std::floor(scaled);
+    const double half = (scaled - digits) - 0.5;
+    if (half > 0.0 || (half == 0.0 && error >= 0.0)) digits += 1.0;
+    return std::copysign(digits / 1e10, value);
+}
+
+double Math::scratchTan(double degrees) {
+    const double angle = std::fmod(degrees, 360.0);
+    if (angle == 90.0 || angle == -270.0) return std::numeric_limits<double>::infinity();
+    if (angle == -90.0 || angle == 270.0) return -std::numeric_limits<double>::infinity();
+    return roundTrig(std::tan(degreesToRadians(angle)));
 }
 
 double Math::degreesToRadians(double degrees) {

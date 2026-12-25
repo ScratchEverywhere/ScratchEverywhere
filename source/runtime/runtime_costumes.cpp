@@ -83,6 +83,7 @@ void Scratch::loadCurrentCostumeImage(Sprite *sprite) {
         const auto missingIt = costumeImages.find(missingName);
         if (missingIt != costumeImages.end()) {
             costumeImages[costumeName] = missingIt->second;
+            costumeImagesGeneration++;
             sprite->spriteWidth = missingIt->second->getWidth();
             sprite->spriteHeight = missingIt->second->getHeight();
             sprite->spriteWidthExact = missingIt->second->getExactWidth();
@@ -124,6 +125,7 @@ void Scratch::loadCurrentCostumeImage(Sprite *sprite) {
         auto img = createImageFromFile("gfx/ingame/missing.png", false, false, 1.0);
         if (img.has_value()) {
             costumeImages[missingName] = img.value();
+            costumeImagesGeneration++;
             image = img.value();
             sprite->currentCostumeImage = image.get();
             return true;
@@ -177,6 +179,7 @@ void Scratch::loadCurrentCostumeImage(Sprite *sprite) {
         applyImageGeometry(sprite, costume, *image);
 
         costumeImages[costumeName] = image;
+        costumeImagesGeneration++;
 #ifdef __XBOX__
         s_costumeCacheDirty = true;
 #endif
@@ -190,6 +193,8 @@ void Scratch::loadCurrentCostumeImage(Sprite *sprite) {
 }
 
 void Scratch::flushCostumeImages() {
+    Render::freeUnusedPenColor();
+
     static std::vector<std::string_view> activeCostumes;
     activeCostumes.clear();
     activeCostumes.reserve(sprites.size());
@@ -222,6 +227,7 @@ void Scratch::flushCostumeImages() {
 
     for (const std::string &id : toDelete) {
         costumeImages.erase(id);
+        costumeImagesGeneration++;
     }
 }
 
@@ -269,6 +275,7 @@ void Scratch::freeUnusedCostumeImages(const Image *keep, bool evictHidden) {
 
     for (const std::string &id : toDelete) {
         costumeImages.erase(id);
+        costumeImagesGeneration++;
     }
 #ifdef __XBOX__
     s_costumeCacheDirty = false;

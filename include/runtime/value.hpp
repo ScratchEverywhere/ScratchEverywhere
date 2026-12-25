@@ -32,6 +32,7 @@ class SE_EXPORT StringPool {
                                           INDEXED };
         Utf16State utf16State = Utf16State::NOT_BUILT;
         std::vector<uint32_t> utf16Offsets;
+        bool letterRead = false;
 
         enum class NumericState : uint8_t { NOT_COMPUTED,
                                             NUMERIC,

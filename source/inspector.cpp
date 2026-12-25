@@ -210,7 +210,7 @@ void processCommands() {
                       << "Clones: " << Scratch::cloneCount << "/" << Scratch::maxClones << "\n"
                       << "Threads running: " << BlockExecutor::threads.size() << "\n"
                       << "Pools: States=" << Pools::states.size() << ", Threads=" << Pools::threads.size() << "\n"
-                      << "Timer: " << (BlockExecutor::timer.getTimeMs() / 1000.0) << "s\n"
+                      << "Timer: " << BlockExecutor::timerSeconds() << "s\n"
                       << "Turbo mode: " << (Scratch::turbo ? "ON" : "OFF") << "\n";
         } else if (cmd == "inspect" || cmd == "inspectext") {
             bool extended = (cmd == "inspectext");

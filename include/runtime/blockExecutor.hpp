@@ -65,8 +65,8 @@ class SE_EXPORT BlockExecutor {
     static void linkPointers(Sprite *sprite);
 
     static void executeKeyHats();
-    static void executeWhenGreaterThanHats();
-    static void resetWhenGreaterThanHats();
+    static void executeEdgeHats();
+    static void resetEdgeHats();
     static void doSpriteClicking();
 
     /**
@@ -171,7 +171,11 @@ class SE_EXPORT BlockExecutor {
 #endif
 
     // For the `Timer` Scratch block.
-    static Timer timer;
+    static Timer clock;
+    static double frameClockMs;
+    static double timerStartMs;
+    static void tickFrameClock();
+    static void resetTimer();
     static double timerSeconds();
 
     static int dragPositionOffsetX;

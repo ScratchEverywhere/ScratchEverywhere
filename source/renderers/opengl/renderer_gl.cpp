@@ -30,6 +30,7 @@ static int penWidth = 0;
 static int penHeight = 0;
 
 static std::vector<uint8_t> penColorPixels;
+static bool penColorStale = true;
 
 namespace {
 void drawCircle(float x, float y, float radius, ColorRGBA color, uint8_t alpha) {
@@ -87,6 +88,7 @@ void preparePenDrawing() {
 }
 
 void finishPenDrawing() {
+    penColorStale = true;
     glBindTexture(GL_TEXTURE_2D, penTexture);
     glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, penWidth, penHeight);
 
@@ -250,6 +252,7 @@ bool Renderer_GL::initPen() {
         penHeight = Scratch::projectHeight;
     }
 
+    penColorStale = true;
     glGenTextures(1, &penTexture);
     glBindTexture(GL_TEXTURE_2D, penTexture);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
@@ -265,6 +268,7 @@ bool Renderer_GL::initPen() {
 
 void Renderer_GL::penClear() {
     if (penTexture == 0) return;
+    penColorStale = true;
     std::vector<uint8_t> emptyData(penWidth * penHeight * 4, 0);
     glBindTexture(GL_TEXTURE_2D, penTexture);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, penWidth, penHeight, 0, GL_RGBA, GL_UNSIGNED_BYTE, emptyData.data());
@@ -277,9 +281,16 @@ void Renderer_GL::cleanupPen() {
     }
 }
 
+size_t Renderer_GL::penColorBytes() const { return penColorPixels.capacity(); }
+void Renderer_GL::releasePenColor() { std::vector<uint8_t>().swap(penColorPixels); }
+
 void Renderer_GL::preparePenColorQuery(float minX, float minY, float maxX, float maxY) {
-    penColorPixels.clear();
-    if (penTexture == 0) return;
+    if (penTexture == 0) {
+        penColorPixels.clear();
+        return;
+    }
+    if (!penColorStale && !penColorPixels.empty()) return;
+    penColorStale = false;
 
     penColorPixels.resize(static_cast<size_t>(penWidth) * penHeight * 4);
     glPushAttrib(GL_TEXTURE_BIT | GL_CLIENT_PIXEL_STORE_BIT);

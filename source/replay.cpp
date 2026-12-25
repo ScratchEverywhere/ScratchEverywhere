@@ -1162,8 +1162,9 @@ std::pair<bool, bool> stepFrame(ScriptThread &monitorThread) {
     while (nextEvent < events.size() && events[nextEvent].frame <= f)
         applyEvent(events[nextEvent++].data);
     if (!unpolledFrames.count(f)) {
+        BlockExecutor::tickFrameClock();
         Input::getInput();
-        BlockExecutor::executeWhenGreaterThanHats();
+        BlockExecutor::executeEdgeHats();
     }
 
     const int wanted = f < static_cast<int>(passesPerFrame.size()) ? passesPerFrame[f] : 1;

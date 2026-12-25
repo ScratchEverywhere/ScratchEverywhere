@@ -43,8 +43,6 @@ inline constexpr uint32_t maxTemps = 256;
 alignas(64) inline Value temps[maxTemps];
 inline uint8_t tempLazy[maxTemps];
 alignas(64) inline Value shadowValues[maxPromoted];
-inline std::shared_ptr<const std::string> untouchedText[maxPromoted];
-inline Value untouchedValue[maxPromoted];
 inline std::vector<double> saveStack;
 struct alignas(64) NativeFrame {
     const CallDescriptor *call;

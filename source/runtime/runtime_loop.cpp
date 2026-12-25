@@ -168,8 +168,9 @@ std::pair<bool, bool> Scratch::stepScratchProject(ScriptThread &monitorDisplayTh
 #endif
 
         if (checkFPS) {
+            BlockExecutor::tickFrameClock();
             Input::getInput();
-            BlockExecutor::executeWhenGreaterThanHats();
+            BlockExecutor::executeEdgeHats();
         }
         Replay::recordFrameInputs(checkFPS);
         static const bool diagStall = std::getenv("SE_DIAG_STALL") != nullptr;
@@ -326,8 +327,9 @@ void Scratch::greenFlagClicked() {
     XboxVariableWatch::reset();
     BlockExecutor::stopClicked = false;
     answer.clear();
-    BlockExecutor::timer.start();
-    BlockExecutor::resetWhenGreaterThanHats();
+    BlockExecutor::tickFrameClock();
+    BlockExecutor::resetTimer();
+    BlockExecutor::resetEdgeHats();
 #ifdef ENABLE_JS_EXTENSIONS
     jsext::emit("PROJECT_START");
 #endif

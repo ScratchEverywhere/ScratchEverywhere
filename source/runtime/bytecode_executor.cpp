@@ -4,6 +4,7 @@
 #include <unordered_map>
 #ifdef SE_JIT
 #include "bytecode_jit.hpp"
+#include "bytecode_poll.hpp"
 #endif
 #include "blockExecutor.hpp"
 #include "math.hpp"
@@ -213,6 +214,12 @@ void fastRandomSeedSfc32(uint32_t seed) {
     for (int i = 0; i < 16; i++)
         sfc32Next();
     sfc32Active = true;
+}
+
+double fastRandomIntBetween(double from, double to) {
+    const double span = to + 1.0 - from;
+    if (span == std::floor(span) && span < 9007199254740992.0) return from + static_cast<double>(fastRandomBelow(static_cast<uint64_t>(span)));
+    return from + std::floor(fastRandomDouble() * span);
 }
 
 double fastRandomDouble() {
@@ -544,6 +551,28 @@ BlockResult callGenericNative(BytecodeThread &thread, BytecodeIndex opSlot, Valu
     return result;
 }
 
+bool tryPositionalYield(BytecodeThread &thread, BytecodeIndex opSlot, bool &waits) {
+    if (thread.link == nullptr || opSlot >= thread.link->positional.size()) return false;
+    const BytecodePositionalFn &fn = thread.link->positional[opSlot];
+    const BytecodeIndex start = thread.chunk->paramKindsStart[opSlot], count = thread.chunk->paramKindsCount[opSlot];
+    const auto &kinds = thread.chunk->paramKinds;
+    if (fn.n_yield && count == 1 && kinds[start] == BytecodeStackKind::Number) {
+        const double num = thread.numberStack.back();
+        thread.numberStack.pop_back();
+        waits = fn.n_yield(thread.sprite, std::isnan(num) ? 0.0 : num);
+        return true;
+    }
+    if (fn.ns_yield && count == 2 && kinds[start] == BytecodeStackKind::Number && kinds[start + 1] == BytecodeStackKind::String) {
+        const double num = thread.numberStack.back();
+        thread.numberStack.pop_back();
+        const std::string str = std::move(thread.stringStack.back());
+        thread.stringStack.pop_back();
+        waits = fn.ns_yield(thread.sprite, std::isnan(num) ? 0.0 : num, str);
+        return true;
+    }
+    return false;
+}
+
 bool tryPositionalVoid(BytecodeThread &thread, const BytecodePositionalFn &fn, BytecodeIndex start, BytecodeIndex count) {
     const auto &kinds = thread.chunk->paramKinds;
     if (fn.v_void && count == 1 && kinds[start] == BytecodeStackKind::Value) {
@@ -809,17 +838,11 @@ double mathOpApply(BytecodeMathOp op, double value) {
     case BytecodeMathOp::Sqrt:
         return std::sqrt(value);
     case BytecodeMathOp::Sin:
-        return std::round(std::sin(Math::degreesToRadians(value)) * 1e10) / 1e10;
+        return Math::roundTrig(std::sin(Math::degreesToRadians(value)));
     case BytecodeMathOp::Cos:
-        return std::round(std::cos(Math::degreesToRadians(value)) * 1e10) / 1e10;
-    case BytecodeMathOp::Tan: {
-        double modAngle = std::fmod(value, 360.0);
-        if (modAngle < -180.0) modAngle += 360.0;
-        if (modAngle > 180.0) modAngle -= 360.0;
-        if (modAngle == 90.0 || modAngle == -270.0) return std::numeric_limits<double>::infinity();
-        if (modAngle == -90.0 || modAngle == 270.0) return -std::numeric_limits<double>::infinity();
-        return std::round(std::tan(Math::degreesToRadians(modAngle)) * 1e10) / 1e10;
-    }
+        return Math::roundTrig(std::cos(Math::degreesToRadians(value)));
+    case BytecodeMathOp::Tan:
+        return Math::scratchTan(value);
     case BytecodeMathOp::Asin:
         return Math::radiansToDegrees(std::asin(value));
     case BytecodeMathOp::Acos:
@@ -870,6 +893,8 @@ void BytecodeExecutor::runThread(BytecodeThread &thread) {
         if (!thread.chunk->jitTried) BytecodeJit::compile(*thread.chunk, *thread.link);
         if (thread.chunk->jit) jitEntries = thread.chunk->jitEntryAt.data();
     }
+
+    if (jitEntries != nullptr && !thread.jitSuppressOnce && !Scratch::shouldStop && BytecodePoll::runSlice(thread)) return;
 #endif
 #ifdef SE_BYTECODE_STATS
     const std::vector<BytecodeValueType> *facts = nullptr;
@@ -1200,6 +1225,12 @@ void BytecodeExecutor::runThread(BytecodeThread &thread) {
             SE_CASE(CallNativeBlocking)
             SE_CASE_ALIAS(CallNativeBlockingValue) {
                 const BytecodeIndex opSlot = instr.a;
+                bool waits = false;
+                if (thread.blockingBlock == nullptr && instr.op == BytecodeOp::CallNativeBlocking && tryPositionalYield(thread, opSlot, waits)) {
+                    thread.pc++;
+                    if (waits) goto done;
+                    SE_NEXT();
+                }
                 const BlockFunc *handler = (thread.link && opSlot < thread.link->opcodes.size()) ? thread.link->opcodes[opSlot] : nullptr;
 
                 if (thread.blockingBlock == nullptr) {
@@ -1614,15 +1645,16 @@ void BytecodeExecutor::runThread(BytecodeThread &thread) {
                     Value soundValue = std::move(thread.valueStack.back());
                     thread.valueStack.pop_back();
 
-                    if (Scratch::resolveSoundName(thread.sprite, soundValue, thread.soundName)) {
-                        Scratch::startSoundUntilDone(thread.sprite, thread.soundName);
+                    std::string soundName;
+                    if (Scratch::resolveSoundName(thread.sprite, soundValue, thread.soundName, soundName)) {
+                        thread.soundStart = Scratch::startSoundUntilDone(thread.sprite, thread.soundName, soundName);
                         thread.isWaitingForSound = true;
                         goto done;
                     }
                     thread.pc++;
                     SE_NEXT();
                 }
-                if (!thread.soundName.empty() && Mixer::isSoundPlaying(thread.soundName)) goto done;
+                if (!thread.soundName.empty() && Scratch::isSoundStillPlaying(thread.soundName, thread.soundStart)) goto done;
                 Mixer::setAutoClean(thread.soundName, true);
                 thread.soundName.clear();
                 thread.isWaitingForSound = false;
@@ -1728,7 +1760,7 @@ void BytecodeExecutor::runThread(BytecodeThread &thread) {
                     const double from = std::min(a, b);
                     const double to = std::max(a, b);
                     if (fromValue.isScratchInt() && toValue.isScratchInt())
-                        result = from + static_cast<double>(fastRandomBelow(static_cast<uint64_t>(to + 1 - from)));
+                        result = fastRandomIntBetween(from, to);
                     else
                         result = from + fastRandomDouble() * (to - from);
                 }
@@ -1748,7 +1780,7 @@ void BytecodeExecutor::runThread(BytecodeThread &thread) {
                 } else {
                     double from = std::min(a, b);
                     double to = std::max(a, b);
-                    result = from + static_cast<double>(fastRandomBelow(static_cast<uint64_t>(to + 1 - from)));
+                    result = fastRandomIntBetween(from, to);
                 }
                 thread.numberStack.push_back(result);
                 thread.pc++;

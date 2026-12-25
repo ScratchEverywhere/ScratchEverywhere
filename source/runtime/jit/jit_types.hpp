@@ -288,6 +288,12 @@ struct Code {
     std::vector<int32_t> entryIdAt;
     std::vector<void *> entryTable;
     std::vector<uint32_t> promoted;
+    std::vector<uint32_t> storedVariables;
+    struct TextValue {
+        std::shared_ptr<const std::string> text;
+        Value value;
+    };
+    mutable std::vector<TextValue> textValues;
     std::vector<uint8_t> strictNaN;
     std::vector<double> pool;
     uint32_t slotBooleans = 0;
