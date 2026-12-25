@@ -14,11 +14,19 @@ struct TlsStream::Impl {
 TlsStream::TlsStream(SE_Socket &s) : impl(new Impl(s)) {}
 TlsStream::~TlsStream() { delete impl; }
 bool TlsStream::handshake(const std::string &host, int ms) {
-    auto result = tls::AddCertificateAuthorities(impl->authorities, std::as_bytes(std::span(xboxCaBundle)));
-    if (result != tls::Result::SUCCESS) {
+    const auto fail = [&](tls::Result result) {
+        if (result == tls::Result::NO_RANDOMNESS) {
+            const auto random = tls::GetRandomInfo();
+            xodk::debug::output::Print(
+                "<ERR> TLS randomness unavailable (seeded=%u, seedRead=%u, seedWritten=%u, elapsedMs=%u)\n",
+                unsigned(random.seeded), unsigned(random.seedFileRead), unsigned(random.seedFileWritten),
+                unsigned(random.seedingMilliseconds));
+        }
         lastError = tls::DescribeResult(result);
         return false;
-    }
+    };
+    auto result = tls::AddCertificateAuthorities(impl->authorities, std::as_bytes(std::span(xboxCaBundle)));
+    if (result != tls::Result::SUCCESS) return fail(result);
     tls::ClientSettings settings;
     settings.authorities = &impl->authorities;
     settings.timeout = std::chrono::milliseconds(ms);
@@ -40,8 +48,7 @@ bool TlsStream::handshake(const std::string &host, int ms) {
                                            static_cast<long long>(now));
             }
         }
-        lastError = tls::DescribeResult(result);
-        return false;
+        return fail(result);
     }
     return true;
 }
