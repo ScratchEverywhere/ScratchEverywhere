@@ -35,6 +35,8 @@ class SE_EXPORT Image_Xbox : public Image {
         int rgbaPitch = 0;
     };
 
+    bool compactUpload = false;
+    nonstd::expected<void, std::string> loadTextureWithRetry();
     nonstd::expected<void, std::string> setInitialTexture();
     nonstd::expected<void, std::string> buildTiles();
     void destroyTiles();

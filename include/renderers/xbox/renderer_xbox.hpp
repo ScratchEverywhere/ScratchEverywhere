@@ -114,6 +114,7 @@ class SE_EXPORT Renderer_Xbox : public Renderer {
     // Disabling clearing requires complete caller initialization before binding.
     NV2ATexture *createTexture(int width, int height, uint32_t format, bool swizzled, bool clearStorage = true);
     void destroyTexture(NV2ATexture *&texture);
+    void reclaimRetiredTextures();
     bool updateTexture(NV2ATexture *texture, const void *pixels, int pitch);
     // Complete CPU writes to fresh or GPU-idle storage; does not wait for readers.
     void commitTextureUpload(NV2ATexture *texture);

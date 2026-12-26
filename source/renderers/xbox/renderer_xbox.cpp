@@ -768,6 +768,10 @@ void Renderer_Xbox::destroyTexture(NV2ATexture *&texture) {
     texture = nullptr;
 }
 
+void Renderer_Xbox::reclaimRetiredTextures() {
+    flushRetiredTextures(true);
+}
+
 bool Renderer_Xbox::updateTexture(NV2ATexture *texture, const void *pixels, int pitch) {
     if (!texture || !texture->data || !pixels) return false;
 

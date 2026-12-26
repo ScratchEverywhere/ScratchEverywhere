@@ -169,6 +169,7 @@ set_property(SOURCE ${SE_XBOX_HOT_SOURCES} APPEND PROPERTY COMPILE_OPTIONS
 set_property(SOURCE
     "${CMAKE_CURRENT_SOURCE_DIR}/source/font_atlas.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/source/renderers/xbox/text_xbox.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/source/renderers/xbox/image_xbox.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/source/renderers/xbox/renderer_xbox.cpp"
     APPEND PROPERTY COMPILE_OPTIONS -fexceptions)
 
