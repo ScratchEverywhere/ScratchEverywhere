@@ -91,7 +91,7 @@ static inline uint32_t npot2pot(uint32_t num) {
 }
 
 static Renderer_Xbox::VideoDisplaySettings s_nv2aVideoSettings = {
-    640, 480, 32, 60, false, false, false, false, 0.04f, 0};
+    640, 480, 32, 60, false, false, false, false, 0};
 static bool s_videoInitialized = false;
 
 static uint32_t mapSmcToAvPack(uint32_t smcVal) {
@@ -152,35 +152,12 @@ void Renderer_Xbox::initVideo() {
     s_nv2aVideoSettings.bpp = 32;
     s_nv2aVideoSettings.refresh = 60;
 
-    float autoOverscan = 0.0f;
-    switch (s_nv2aVideoSettings.avPackType) {
-    case AV_PACK_VGA:
-        autoOverscan = 0.0f;
-        break;
-    case AV_PACK_HDTV:
-        if (s_nv2aVideoSettings.width == 640 && s_nv2aVideoSettings.height == 480 && !s_nv2aVideoSettings.supports480p) {
-            autoOverscan = 0.05f;
-        } else {
-            autoOverscan = 0.0f;
-        }
-        break;
-    default:
-        if (s_nv2aVideoSettings.width == 640 && s_nv2aVideoSettings.height == 480) {
-            autoOverscan = 0.05f;
-        } else {
-            autoOverscan = 0.0f;
-        }
-        break;
-    }
-    s_nv2aVideoSettings.overscanRatio = autoOverscan;
-
     char vidLog[256];
     snprintf(vidLog, sizeof(vidLog),
-             "NV2A Video: %s cable detected. Mode %dx%d@%dHz (widescreen: %s, 720p: %s, overscan: %d%%)",
+             "NV2A Video: %s cable detected. Mode %dx%d@%dHz (widescreen: %s, 720p: %s)",
              getAVPackName(), s_nv2aVideoSettings.width, s_nv2aVideoSettings.height, s_nv2aVideoSettings.refresh,
              s_nv2aVideoSettings.isWidescreen ? "yes" : "no",
-             s_nv2aVideoSettings.supports720p ? "yes" : "no",
-             static_cast<int>(s_nv2aVideoSettings.overscanRatio * 100.0f));
+             s_nv2aVideoSettings.supports720p ? "yes" : "no");
     Log::log(vidLog);
 }
 
@@ -214,10 +191,6 @@ const char *Renderer_Xbox::getAVPackName() {
     }
 }
 
-static float s_mainViewportScaleX = 1.0f;
-static float s_mainViewportScaleY = 1.0f;
-static float s_mainViewportOffsetX = 0.0f;
-static float s_mainViewportOffsetY = 0.0f;
 static bool s_penTargetActive = false;
 static int s_stageScissorX = 0;
 static int s_stageScissorY = 0;
@@ -225,30 +198,10 @@ static int s_stageScissorW = 640;
 static int s_stageScissorH = 480;
 static bool s_stageScissorActive = false;
 
-static void updateViewportOverscan();
-
-void Renderer_Xbox::applyVideoSettings() {
-    applyOverscan(s_nv2aVideoSettings.overscanRatio);
-}
-
-void Renderer_Xbox::applyOverscan(float overscanRatio) {
-    s_nv2aVideoSettings.overscanRatio = overscanRatio;
-    updateViewportOverscan();
-}
-
 void Renderer_Xbox::applyAspectRatio(int logicalWidth, int logicalHeight, bool isWidescreen) {
     (void)logicalWidth;
     (void)logicalHeight;
     s_nv2aVideoSettings.isWidescreen = isWidescreen;
-}
-
-void Renderer_Xbox::setOverscanRatio(float ratio) {
-    s_nv2aVideoSettings.overscanRatio = ratio;
-    updateViewportOverscan();
-}
-
-float Renderer_Xbox::getOverscanRatio() {
-    return s_nv2aVideoSettings.overscanRatio;
 }
 
 bool Renderer_Xbox::isWidescreen() {
@@ -269,22 +222,6 @@ bool Renderer_Xbox::supports480p() {
 bool Renderer_Xbox::supports1080i() {
     initVideo();
     return s_nv2aVideoSettings.supports1080i;
-}
-
-float Renderer_Xbox::getViewportScaleX() {
-    return s_mainViewportScaleX;
-}
-
-float Renderer_Xbox::getViewportScaleY() {
-    return s_mainViewportScaleY;
-}
-
-float Renderer_Xbox::getViewportOffsetX() {
-    return s_mainViewportOffsetX;
-}
-
-float Renderer_Xbox::getViewportOffsetY() {
-    return s_mainViewportOffsetY;
 }
 
 bool Renderer_Xbox::isPenTargetActive() {
@@ -515,54 +452,6 @@ static bool s_lastCapValid = false;
 static float s_lastCapX = 0.0f, s_lastCapY = 0.0f, s_lastCapRadius = 0.0f;
 static uint32_t s_lastCapColor = 0;
 
-static void updateViewportOverscan() {
-    float ratio = s_nv2aVideoSettings.overscanRatio;
-    int width = 0, height = 0;
-    width = pb_back_buffer_width();
-    height = pb_back_buffer_height();
-    if (width <= 0) width = s_nv2aVideoSettings.width;
-    if (height <= 0) height = s_nv2aVideoSettings.height;
-
-    if (ratio <= 0.0f) {
-        s_mainViewportScaleX = 1.0f;
-        s_mainViewportScaleY = 1.0f;
-        s_mainViewportOffsetX = 0.0f;
-        s_mainViewportOffsetY = 0.0f;
-    } else {
-        float totalW = static_cast<float>(width);
-        float totalH = static_cast<float>(height);
-        float offsetX = std::floor(totalW * ratio);
-        float offsetY = std::floor(totalH * ratio);
-        float safeW = totalW - (offsetX * 2.0f);
-        float safeH = totalH - (offsetY * 2.0f);
-        s_mainViewportScaleX = safeW / totalW;
-        s_mainViewportScaleY = safeH / totalH;
-        s_mainViewportOffsetX = offsetX;
-        s_mainViewportOffsetY = offsetY;
-    }
-
-    float screenW = static_cast<float>(width);
-    float screenH = static_cast<float>(height);
-    float screenAspect = screenW / screenH;
-    float projectAspect = static_cast<float>(Scratch::projectWidth) / Scratch::projectHeight;
-
-    float stageX = 0, stageY = 0, stageW = screenW, stageH = screenH;
-    if (screenAspect > projectAspect) {
-        float scale = screenH / Scratch::projectHeight;
-        stageW = Scratch::projectWidth * scale;
-        stageX = (screenW - stageW) / 2.0f;
-    } else if (screenAspect < projectAspect) {
-        float scale = screenW / Scratch::projectWidth;
-        stageH = Scratch::projectHeight * scale;
-        stageY = (screenH - stageH) / 2.0f;
-    }
-
-    s_stageScissorX = static_cast<int>(std::round(stageX * s_mainViewportScaleX + s_mainViewportOffsetX));
-    s_stageScissorY = static_cast<int>(std::round(stageY * s_mainViewportScaleY + s_mainViewportOffsetY));
-    s_stageScissorW = static_cast<int>(std::round(stageW * s_mainViewportScaleX));
-    s_stageScissorH = static_cast<int>(std::round(stageH * s_mainViewportScaleY));
-}
-
 // Circle calculation table
 struct CirclePoint {
     float c, s;
@@ -686,7 +575,6 @@ Renderer_Xbox::Renderer_Xbox() {
     pb_create_dma_ctx(PEN_DMA_HANDLE, DMA_CLASS_3D, 0, MAXRAM, &s_penDmaCtx);
     pb_bind_channel(&s_penDmaCtx);
 
-    applyVideoSettings();
 
     uint32_t *pInit = pb_begin();
     pInit = pb_push1(pInit, NV097_BREAK_VERTEX_BUFFER_CACHE, 0);
@@ -1215,10 +1103,10 @@ void Renderer_Xbox::setScissor(int x, int y, int w, int h) {
     if (s_penTargetActive) {
         p = xgu_set_scissor_rect(p, false, x, y, w, h);
     } else {
-        int sx = static_cast<int>(std::round(x * s_mainViewportScaleX + s_mainViewportOffsetX));
-        int sy = static_cast<int>(std::round(y * s_mainViewportScaleY + s_mainViewportOffsetY));
-        int sw = static_cast<int>(std::round(w * s_mainViewportScaleX));
-        int sh = static_cast<int>(std::round(h * s_mainViewportScaleY));
+        int sx = x;
+        int sy = y;
+        int sw = w;
+        int sh = h;
         if (s_stageScissorActive) {
             int x1 = std::max(sx, s_stageScissorX);
             int y1 = std::max(sy, s_stageScissorY);
@@ -1267,20 +1155,7 @@ void Renderer_Xbox::drawTriangles(const NV2AVertex *vertices, size_t count) {
 
     const size_t vertOffset = s_arenaOffset;
     auto *dstVerts = reinterpret_cast<NV2AVertex *>(s_vertexArena + vertOffset);
-    if (!s_penTargetActive && (s_mainViewportScaleX != 1.0f || s_mainViewportScaleY != 1.0f || s_mainViewportOffsetX != 0.0f || s_mainViewportOffsetY != 0.0f)) {
-        for (size_t i = 0; i < count; ++i) {
-            dstVerts[i].pos[0] = vertices[i].pos[0] * s_mainViewportScaleX + s_mainViewportOffsetX;
-            dstVerts[i].pos[1] = vertices[i].pos[1] * s_mainViewportScaleY + s_mainViewportOffsetY;
-            dstVerts[i].color[0] = vertices[i].color[0];
-            dstVerts[i].color[1] = vertices[i].color[1];
-            dstVerts[i].color[2] = vertices[i].color[2];
-            dstVerts[i].color[3] = vertices[i].color[3];
-            dstVerts[i].tex[0] = vertices[i].tex[0];
-            dstVerts[i].tex[1] = vertices[i].tex[1];
-        }
-    } else {
-        memcpy(dstVerts, vertices, count * sizeof(NV2AVertex));
-    }
+    memcpy(dstVerts, vertices, count * sizeof(NV2AVertex));
     s_arenaOffset += byteSize;
 
     nv2a_cache_flush();
@@ -2102,10 +1977,10 @@ void Renderer_Xbox::renderSprites() {
         stageY = (screenH - stageH) / 2.0f;
     }
 
-    s_stageScissorX = static_cast<int>(std::round(stageX * s_mainViewportScaleX + s_mainViewportOffsetX));
-    s_stageScissorY = static_cast<int>(std::round(stageY * s_mainViewportScaleY + s_mainViewportOffsetY));
-    s_stageScissorW = static_cast<int>(std::round(stageW * s_mainViewportScaleX));
-    s_stageScissorH = static_cast<int>(std::round(stageH * s_mainViewportScaleY));
+    s_stageScissorX = static_cast<int>(std::round(stageX));
+    s_stageScissorY = static_cast<int>(std::round(stageY));
+    s_stageScissorW = static_cast<int>(std::round(stageW));
+    s_stageScissorH = static_cast<int>(std::round(stageH));
 
     s_stageScissorActive = true;
     clearScissor();

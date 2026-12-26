@@ -117,13 +117,6 @@ void TextObjectXbox::render(int xPos, int yPos) {
     NV2AVertex *dstVerts = renderer->beginDirectVertices(totalVerts);
     if (!dstVerts) return;
 
-    const bool penActive = Renderer_Xbox::isPenTargetActive();
-    const float sx = Renderer_Xbox::getViewportScaleX();
-    const float sy = Renderer_Xbox::getViewportScaleY();
-    const float ox = Renderer_Xbox::getViewportOffsetX();
-    const float oy = Renderer_Xbox::getViewportOffsetY();
-    const bool applyViewport = !penActive && (sx != 1.0f || sy != 1.0f || ox != 0.0f || oy != 0.0f);
-
     size_t vertIndex = 0;
     for (size_t li = 0; li < layoutLines.size(); ++li) {
         const auto &glyphs = layoutLines[li];
@@ -144,17 +137,6 @@ void TextObjectXbox::render(int xPos, int yPos) {
             rot.apply(bx, by);
             rot.apply(cx, cy);
             rot.apply(dx, dy);
-
-            if (applyViewport) {
-                ax = ax * sx + ox;
-                ay = ay * sy + oy;
-                bx = bx * sx + ox;
-                by = by * sy + oy;
-                cx = cx * sx + ox;
-                cy = cy * sy + oy;
-                dx = dx * sx + ox;
-                dy = dy * sy + oy;
-            }
 
             // Normalized UV coordinates for the atlas
             float u0 = q.s0 * tex->uScale;

@@ -91,7 +91,6 @@ class SE_EXPORT Renderer_Xbox : public Renderer {
         bool supports720p = false;
         bool supports480p = false;
         bool supports1080i = false;
-        float overscanRatio = 0.05f;
         uint32_t avPackType = 0;
     };
 
@@ -102,21 +101,13 @@ class SE_EXPORT Renderer_Xbox : public Renderer {
     static VideoDisplaySettings getVideoDisplaySettings();
     static uint32_t getAVPackType();
     static const char *getAVPackName();
-    static void setOverscanRatio(float ratio);
-    static float getOverscanRatio();
     static bool isWidescreen();
     static bool supports720p();
     static bool supports480p();
     static bool supports1080i();
     static void getVideoMode(int &width, int &height, int &bpp, int &refresh);
-    static float getViewportScaleX();
-    static float getViewportScaleY();
-    static float getViewportOffsetX();
-    static float getViewportOffsetY();
     static bool isPenTargetActive();
 
-    void applyVideoSettings();
-    void applyOverscan(float overscanRatio);
     void applyAspectRatio(int logicalWidth, int logicalHeight, bool isWidescreen);
 
     // NV2A Direct GPU Texture Management
