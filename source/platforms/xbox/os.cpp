@@ -1,5 +1,7 @@
+#include <algorithm>
 #include <cstdio>
 #include <filesystem>
+#include <malloc.h>
 
 #include <log.hpp>
 #include <os.hpp>
@@ -51,6 +53,12 @@ bool getMemoryStats(MemoryStats &out) {
     out = {};
     out.totalBytes = xodk::runtime::memory::GetTotalMemoryBytes();
     out.availableBytes = xodk::runtime::memory::GetAvailableMemoryBytes();
+
+    // Xbox titles share the console RAM with the kernel and device allocations.
+    out.processBytes = out.totalBytes - std::min(out.availableBytes, out.totalBytes);
+    const struct mallinfo heap = mallinfo();
+    out.heapInUse = heap.uordblks;
+    out.heapReserved = heap.arena + heap.hblkhd;
     return out.totalBytes != 0;
 }
 
