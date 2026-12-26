@@ -85,17 +85,15 @@ const ListLayout &listLayout() {
         probe.items.push_back(Value(-1.25));
         probe.items.push_back(Value(true));
         const char *base = reinterpret_cast<const char *>(&probe) + l.items;
-        const char *begin = *reinterpret_cast<const char *const *>(base);
-        const char *end = *reinterpret_cast<const char *const *>(base + sizeof(void *));
-        const char *capacity = *reinterpret_cast<const char *const *>(base + 2 * sizeof(void *));
+        const char *pointers[3];
+        std::memcpy(pointers, base, sizeof pointers);
+        const char *begin = pointers[0], *end = pointers[1], *capacity = pointers[2];
         const char *second = begin + l.valueSize;
         const char *third = begin + 2 * l.valueSize;
         const bool pointerLayout = end == begin + 3 * l.valueSize && capacity == begin + 8 * l.valueSize;
-        const bool sizeLayout = reinterpret_cast<uintptr_t>(end) == 3 && reinterpret_cast<uintptr_t>(capacity) == 8;
-        l.sizeBased = !pointerLayout && sizeLayout;
         while ((static_cast<BytecodeJitLir::Word>(1) << l.valueShift) < l.valueSize)
             l.valueShift++;
-        l.ok = begin == reinterpret_cast<const char *>(probe.items.data()) && (pointerLayout || sizeLayout) && (static_cast<BytecodeJitLir::Word>(1) << l.valueShift) == l.valueSize &&
+        l.ok = begin == reinterpret_cast<const char *>(&probe.items.get(0)) && pointerLayout && (static_cast<BytecodeJitLir::Word>(1) << l.valueShift) == l.valueSize &&
                static_cast<uint8_t>(begin[l.tag]) == l.numberTag && *reinterpret_cast<const double *>(begin + l.number) == 3.5 &&
                static_cast<uint8_t>(second[l.tag]) == l.numberTag && *reinterpret_cast<const double *>(second + l.number) == -1.25 &&
                static_cast<uint8_t>(third[l.tag]) == l.booleanTag && *reinterpret_cast<const bool *>(third + l.number) == true && l.typedFlags != 0;

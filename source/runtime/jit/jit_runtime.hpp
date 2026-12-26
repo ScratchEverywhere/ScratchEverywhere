@@ -29,7 +29,6 @@ namespace BytecodeJitInternal::Runtime {
 
 struct ListLayout {
     bool ok = false;
-    bool sizeBased = false;
     int valueShift = 0;
     BytecodeJitLir::Word items = 0;
     BytecodeJitLir::Word valueSize = 0;
@@ -96,7 +95,7 @@ inline const Value *listItemValue(const BytecodeThread &thread, uint32_t list, d
     const List *source = listAt(thread, list);
     if (source == nullptr || source->items.empty()) return &empty;
     const size_t position = listPosition(index, source->items.size());
-    return position < source->items.size() ? &source->items[position] : &empty;
+    return position < source->items.size() ? &source->items.get(position) : &empty;
 }
 
 inline double fromBits(int64_t bits) {

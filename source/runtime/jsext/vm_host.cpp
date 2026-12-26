@@ -267,7 +267,7 @@ void jsext::vm::registerNatives(js::Context &context) {
         if (stringArg(args, 2) == "list") {
             List *found = findList(sprite, id);
             if (!found) return false;
-            std::vector<Value> *values = &found->items;
+            ValueList *values = &found->items;
             const sejson::Doc itemsDoc = sejson::Doc::parse(text(args[3]));
             if (!itemsDoc.root().is_array()) return false;
             values->clear();

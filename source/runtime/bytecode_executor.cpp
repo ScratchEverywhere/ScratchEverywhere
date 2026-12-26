@@ -383,7 +383,7 @@ void listInsert(List &list, const Value &index, Value item) {
         }
     }
     if (pos <= list.items.size()) {
-        insertValueAt(list.items, pos, std::move(item));
+        list.items.insert(pos, std::move(item));
         if (list.items.size() > BYTECODE_MAX_LIST_ITEMS) list.items.pop_back();
     }
 }
@@ -400,7 +400,7 @@ void listDelete(List &list, const Value &index) {
             return;
         }
         if (indexStr == "random" || indexStr == "any") {
-            if (!list.items.empty()) eraseValueAt(list.items, fastRandomBelow(list.items.size()));
+            if (!list.items.empty()) list.items.erase(fastRandomBelow(list.items.size()));
             return;
         }
     }
@@ -408,7 +408,7 @@ void listDelete(List &list, const Value &index) {
     if (std::isfinite(d)) {
         double idx = std::floor(d) - 1;
         if (idx >= 0 && idx < static_cast<double>(list.items.size())) {
-            eraseValueAt(list.items, static_cast<size_t>(idx));
+            list.items.erase(static_cast<size_t>(idx));
         }
     }
 }
@@ -416,17 +416,17 @@ void listDelete(List &list, const Value &index) {
 void listReplace(List &list, const Value &index, const Value &item) {
     if (list.items.empty()) return;
     size_t pos = resolveListIndex(index, list.items.size());
-    if (pos < list.items.size()) list.items[pos] = item;
+    if (pos < list.items.size()) list.items.set(pos, item);
 }
 
 bool valuesEqual(const Value &a, const Value &b) { return a == b; }
 
-size_t findInList(const std::vector<Value> &items, const Value &target) {
+size_t findInList(const ValueList &items, const Value &target) {
     double wanted;
     if (target.plainNumber(wanted)) {
         const bool textCanMatch = std::isinf(wanted);
         for (size_t i = 0; i < items.size(); i++) {
-            const Value &existing = items[i];
+            const Value &existing = items.get(i);
             if (existing.isDouble() && !existing.isNaN()) {
                 if (existing.numberRaw() == wanted) return i;
                 continue;
@@ -440,7 +440,7 @@ size_t findInList(const std::vector<Value> &items, const Value &target) {
         const std::string &text = StringPool::get(target.stringId());
         if (text.empty()) {
             for (size_t i = 0; i < items.size(); i++) {
-                const Value &existing = items[i];
+                const Value &existing = items.get(i);
                 if (existing.isString()) {
                     if (existing.stringId() == target.stringId()) return i;
                 } else if (!existing.isDouble() && existing == target) {
@@ -453,7 +453,7 @@ size_t findInList(const std::vector<Value> &items, const Value &target) {
         const bool plainText = (first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z');
         if (plainText && first != 'i' && first != 'I' && first != 'n' && first != 'N') {
             for (size_t i = 0; i < items.size(); i++) {
-                const Value &existing = items[i];
+                const Value &existing = items.get(i);
                 if (existing.isString()) {
                     if (existing.stringId() == target.stringId() || Math::caseInsensitiveEqual(StringPool::get(existing.stringId()), text)) return i;
                 } else if (existing.isDouble()) {
@@ -466,7 +466,7 @@ size_t findInList(const std::vector<Value> &items, const Value &target) {
         }
     }
     for (size_t i = 0; i < items.size(); i++) {
-        if (items[i] == target) return i;
+        if (items.get(i) == target) return i;
     }
     return items.size();
 }
@@ -873,7 +873,7 @@ void bytecodeListInsert(List &list, const Value &index, Value item) { listInsert
 void bytecodeListDelete(List &list, const Value &index) { listDelete(list, index); }
 void bytecodeListReplace(List &list, const Value &index, const Value &item) { listReplace(list, index, item); }
 
-size_t bytecodeFindInList(const std::vector<Value> &items, const Value &target) {
+size_t bytecodeFindInList(const ValueList &items, const Value &target) {
     return findInList(items, target);
 }
 
@@ -1137,7 +1137,7 @@ void BytecodeExecutor::runThread(BytecodeThread &thread) {
                 Value result;
                 if (list && !list->items.empty()) {
                     size_t pos = resolveListIndex(index, list->items.size());
-                    if (pos < list->items.size()) result = list->items[pos];
+                    if (pos < list->items.size()) result = list->items.get(pos);
                 }
                 thread.valueStack.push_back(result);
                 thread.pc++;

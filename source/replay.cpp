@@ -204,7 +204,7 @@ std::string commonFields(Sprite *s) {
                 const size_t index = static_cast<size_t>(std::floor(static_cast<double>(i) * (static_cast<double>(length) / 1000.0)));
                 if (!first) text += "\x1e";
                 first = false;
-                text += valueText(list.items[index]);
+                text += valueText(list.items.get(index));
             }
         } else {
             for (const Value &item : list.items) {

@@ -182,7 +182,7 @@ Value BlockExecutor::getListValue(const std::string &listId, Sprite *sprite) {
     if (sprite != nullptr) {
         List newList;
         newList.id = listId;
-        newList.items = {};
+        newList.items.clear();
         sprite->lists[listId] = newList;
     }
 
