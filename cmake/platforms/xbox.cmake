@@ -1,71 +1,49 @@
 set(SE_DEFAULT_OUTPUT_NAME "scratch-xbox")
 
-# Apparently setting these flags like this makes both xemu and real hardware work...
-# Only the direct hardware backend is supported. Migrate existing build caches.
-if(SE_RENDERER STREQUAL "nv2a")
-    message(STATUS "Renaming cached Xbox renderer nv2a -> xbox")
-    set(SE_RENDERER "xbox" CACHE STRING "Select the desired renderer backend." FORCE)
-endif()
-if(SE_WINDOWING STREQUAL "nv2a" OR SE_WINDOWING STREQUAL "sdl3")
-    message(STATUS "Migrating cached Xbox windowing backend -> xbox")
-    set(SE_WINDOWING "xbox" CACHE STRING "Select the desired windowing backend." FORCE)
-endif()
 set(SE_RENDERER_VALID_OPTIONS "xbox")
 set(SE_WINDOWING_VALID_OPTIONS "xbox")
-set(SE_AUDIO_ENGINE_VALID_OPTIONS "sdl3" "xbox")
+set(SE_AUDIO_ENGINE_VALID_OPTIONS "xbox")
 set(SE_AUDIO_ENGINE_DEFAULT "xbox")
-
-set(SE_DEPS_VALID_OPTIONS "fallback" "system")
 set(SE_ZIP_BACKEND_VALID_OPTIONS "miniz")
-set(SE_LUA_BACKEND_VALID_OPTIONS "fallback" "lua51")
+set(SE_DEPS_VALID_OPTIONS "fallback" "system")
 set(SE_ALLOW_JS_EXTENSIONS ON)
+set(SE_LUA_BACKEND_VALID_OPTIONS "fallback" "lua51")
 
-set(SE_DECTALK_BACKEND_VALID_OPTIONS dectalkmini)
 set(SE_DECTALK_DEFAULT ON)
-
 set(SE_CACHING_DEFAULT ON)
-set(SE_BUNDLE_DEFAULT ON) # DO NOT TOUCH; Xbox relies on using bundle entirely.
+set(SE_BUNDLE_DEFAULT OFF)
 set(SE_ALLOW_BUNDLE ON)
 set(SE_ALLOW_CLOUDVARS ON)
 set(SE_ALLOW_DOWNLOAD ON)
 set(SE_ALLOW_SOUND_CACHE OFF)
-set(SE_TLS_BACKEND_VALID_OPTIONS "mbedtls")
-set(SE_TLS_BACKEND_PRIORITY "mbedtls")
+set(SE_TLS_BACKEND_VALID_OPTIONS "xbox")
+set(SE_TLS_BACKEND_PRIORITY "xbox")
 
-set(SE_HAS_TOUCH FALSE)
-set(SE_HAS_MOUSE FALSE)
-set(SE_HAS_KEYBOARD FALSE)
-set(SE_HAS_CONTROLLER TRUE)
+set(SE_HAS_TOUCH OFF)
+set(SE_HAS_MOUSE OFF)
+set(SE_HAS_KEYBOARD OFF)
+set(SE_HAS_CONTROLLER ON)
 
 set(SE_HAS_THREADS ON)
 
-# While the runtime already adds any compatible project.sb/sb2/sb3 file into the executable,
-# you can set this flag to ON if you want to place whatever projects you have in the romfs
-# folder into the ISO image. This is helpful if you have a buggy Xemu FTP implementation.
-set(COPY_PROJECTS_TO_XBOX OFF)
-
-set(SE_PLATFORM_DEFINITIONS "__XBOX__")
+set(SE_PLATFORM_DEFINITIONS "__XBOX__" "SE_NO_OPENGL" "STBI_NO_SIMD")
 set(SE_PLATFORM "xbox")
 
-# Debugging flags
-option(SE_XBOX_NV2A_FRAME_CAPTURE "Capture 600 runtime frames in memory with routine Xbox logging suppressed" OFF)
+# SDK headers and POSIX socket probes
+add_compile_definitions("__XBOX__" "SE_NO_OPENGL" "STBI_NO_SIMD")
+set(HAVE_WINSOCK2_H "" CACHE INTERNAL "Use XODK POSIX sockets" FORCE)
+set(HAVE_ARPA_INET_H 1 CACHE INTERNAL "XODK POSIX byte order" FORCE)
+include_directories(BEFORE "${CMAKE_CURRENT_SOURCE_DIR}/include/platforms/xbox")
+
+# Various Xbox-specific configuration settings
 option(SE_XBOX_LOG_TO_DISK "Append Xbox log messages to E:/ScratchEverywhere/debug.txt" OFF)
 set_property(SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/source/log.cpp"
     APPEND PROPERTY COMPILE_DEFINITIONS "SE_XBOX_LOG_TO_DISK=$<BOOL:${SE_XBOX_LOG_TO_DISK}>")
 option(SE_NV2A_PROFILE "Enable NV2A profiling" OFF)
-option(SE_XBOX_NV2A_HARDWARE_COLOR_ADJUSTMENTS "Use hardware-accelerated color adjustments" ON)
-option(SE_XBOX_NV2A_HYBRID_HUE "Use experimental GPU hue rendering for eligible draws (CPU fallback retained)" OFF)
-option(SE_XBOX_NV2A_TEST_SUITE "Run the consolidated NV2A hardware regression, workload and visual suite at startup" OFF)
-# Retired probe cache entries must never reactivate individual startup tests.
-get_cmake_property(nv2a_cached_variables CACHE_VARIABLES)
-foreach(nv2a_cached_variable IN LISTS nv2a_cached_variables)
-    if(nv2a_cached_variable MATCHES "^SE_XBOX_NV2A_.*_PROBE$")
-        unset(${nv2a_cached_variable} CACHE)
-        unset(${nv2a_cached_variable})
-    endif()
-endforeach()
-option(SE_XBOX_FORCE_480P "Use 640x480 instead of automatic Xbox HD mode selection" OFF)
-option(SE_XBOX_ALLOW_EXPANDED_RAM "Clear the XBE's 64MB memory limit for expanded consoles" ON)
+option(SE_XBOX_NV2A_HARDWARE_COLOR_ADJUSTMENTS "NV2A color effects" ON)
+option(SE_XBOX_NV2A_HYBRID_HUE "Experimental hybrid hue" OFF)
+option(SE_XBOX_FORCE_480P "Force base video mode" OFF)
+option(SE_XBOX_ALLOW_EXPANDED_RAM "Allow expanded consoles to use their additional RAM" ON)
 option(SE_XBOX_TRACE_GAME_STATE "Log stage variables when opening the runtime pause menu" OFF)
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/udp_trace_config.cmake")
 se_configure_udp_trace(XBOX
@@ -78,7 +56,6 @@ se_configure_udp_trace(XBOX
 set(SE_XBOX_TRACE_WATCH_VARIABLES "" CACHE STRING "Optional comma-separated stage variables or sprite fields for live diagnostic samples")
 option(SE_XBOX_TRACE_MENU_INPUT "Log bounded Xbox menu handoff input snapshots" OFF)
 option(SE_XBOX_TRACE_RENDERER "Log render-cache statistics" OFF)
-option(SE_XBOX_DEBUG_SYMBOLS "Keep DWARF symbols for xemu guest debugging" OFF)
 
 if(NOT SE_XBOX_TRACE_WATCH_VARIABLES STREQUAL "")
     if(NOT _XBOX_UDP_TRACE_ENABLED)
@@ -123,8 +100,6 @@ endif()
 if(SE_XBOX_TRACE_RENDERER)
     set_property(SOURCE
         "${CMAKE_CURRENT_SOURCE_DIR}/source/renderers/xbox/renderer_xbox.cpp"
-        "${CMAKE_CURRENT_SOURCE_DIR}/source/renderers/xbox/renderer_xbox.cpp"
-        "${CMAKE_CURRENT_SOURCE_DIR}/source/renderers/xbox/image_xbox.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/source/renderers/xbox/image_xbox.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/source/windowing/sdl3/window_sdl3.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/source/windowing/xbox/window_xbox.cpp"
@@ -140,34 +115,11 @@ if(SE_XBOX_FORCE_480P)
     add_compile_definitions(SE_XBOX_FORCE_480P)
 endif()
 
-if(SE_XBOX_NV2A_TEST_SUITE)
-    # Only these two sources see test interfaces. No runtime feature is enabled.
-    set_property(SOURCE
-        "${CMAKE_CURRENT_SOURCE_DIR}/source/renderers/xbox/renderer_xbox.cpp"
-        "${CMAKE_CURRENT_SOURCE_DIR}/source/renderers/xbox/image_xbox.cpp"
-        APPEND PROPERTY COMPILE_DEFINITIONS SE_XBOX_NV2A_TEST_SUITE SE_XBOX_TRACE_RENDERER)
-    set_property(SOURCE
-        "${CMAKE_CURRENT_SOURCE_DIR}/source/renderers/xbox/renderer_xbox.cpp"
-        "${CMAKE_CURRENT_SOURCE_DIR}/source/renderers/xbox/image_xbox.cpp"
-        APPEND PROPERTY INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/tests/nv2a/xbox")
-endif()
-
 if(SE_XBOX_NV2A_HYBRID_HUE)
     set_property(SOURCE
         "${CMAKE_CURRENT_SOURCE_DIR}/source/renderers/xbox/renderer_xbox.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/source/renderers/xbox/image_xbox.cpp"
         APPEND PROPERTY COMPILE_DEFINITIONS SE_XBOX_NV2A_HYBRID_HUE)
-endif()
-
-if(SE_XBOX_NV2A_FRAME_CAPTURE)
-    if(NOT SE_XBOX_NV2A_HYBRID_HUE OR NOT SE_XBOX_TRACE_RENDERER)
-        message(FATAL_ERROR "SE_XBOX_NV2A_FRAME_CAPTURE requires hybrid hue and renderer tracing")
-    endif()
-    set_property(SOURCE
-        "${CMAKE_CURRENT_SOURCE_DIR}/source/log.cpp"
-        "${CMAKE_CURRENT_SOURCE_DIR}/source/renderers/xbox/renderer_xbox.cpp"
-        "${CMAKE_CURRENT_SOURCE_DIR}/source/renderers/xbox/image_xbox.cpp"
-        APPEND PROPERTY COMPILE_DEFINITIONS SE_XBOX_NV2A_FRAME_CAPTURE)
 endif()
 
 if(SE_XBOX_NV2A_HYBRID_HUE AND SE_XBOX_TRACE_RENDERER)
@@ -192,155 +144,76 @@ if(SE_NV2A_PROFILE)
     )
 endif()
 
-include_directories(BEFORE ${CMAKE_CURRENT_SOURCE_DIR}/include/platforms/xbox)
-include_directories(
-    ${NXDK_DIR}/lib/net/lwip/src/include
-    ${NXDK_DIR}/lib/net/nforceif/include
-    ${NXDK_DIR}/lib/net/nvnetdrv
-)
+# Favor code size in release builds, with speed optimization for hot paths.
+add_compile_options(-march=pentium3 -mtune=pentium3 -fomit-frame-pointer
+    -msse -mfpmath=sse -fno-math-errno -falign-functions=16
+    "$<$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>,$<CONFIG:MinSizeRel>>:-Os>"
+    "$<$<CONFIG:Debug>:-O1>")
 
-set(HAVE_ARPA_INET_H 1 CACHE INTERNAL "Forced for NXDK")
-set(HAVE_NETINET_IN_H 1 CACHE INTERNAL "Forced for NXDK")
-set(CL_wslay_STAGES source)
-
-add_compile_options(-Wno-error -Wno-pedantic)
-
-add_compile_options(
-    $<$<COMPILE_LANGUAGE:CXX>:-include>
-    $<$<COMPILE_LANGUAGE:CXX>:${CMAKE_CURRENT_SOURCE_DIR}/include/platforms/xbox/xbox_iostream_injector.hpp>
-    $<$<COMPILE_LANGUAGE:C>:-std=gnu99>
-    $<$<COMPILE_LANGUAGE:C>:-U_MSC_VER>
-    -march=pentium3
-    -mtune=pentium3
-    -D__XBOX__
-    -DSE_NO_OPENGL
-    -DSTBI_NO_SIMD
-    -DHAVE_UNISTD_H
-    -DHAVE_DIRENT_H
-    -DHAVE_UTIME_H
-    -DHAVE_FCNTL_H
-    -DHAVE_IO_H
-    -DUSE_LWIPSOCK
-    -DLWIP_POSIX_SOCKETS_IO_NAMES=0
-    -DLWIP_TIMEVAL_PRIVATE=0
-    -DMINIZ_NO_TIME=1
-    -Drestrict=__restrict
-    -DXBOXRT_RESTRICT=__restrict
-    -Dalloca=__builtin_alloca
-    -Dftello=ftell
-    -Dfseeko=fseek
-    -DUNLEN=256
-    -fms-extensions
-
-    # Miscellaneous Xbox performance tuning
-    -O1                  # Baseline optimizations, further ones are below
-    -fomit-frame-pointer # Frees up the EBP register
-    -msse                # Enable SSE instructions
-    -mfpmath=sse         # Use SSE for floating point math instead of x87 FPU
-    -fno-math-errno      # Tells the compiler math functions won't set errno (allows better vectorization)
-
-    # Aligning loops and functions to the CPU's cache line boundary
-    -falign-functions=16
-    -falign-loops=16
-)
-
-# These will run with -O3 optimizations.
-file(GLOB_RECURSE SE_MAX_OPTIMIZE_SOURCES CONFIGURE_DEPENDS
-    "${CMAKE_CURRENT_SOURCE_DIR}/source/runtime/*.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/source/renderers/*.cpp"
+file(GLOB_RECURSE SE_XBOX_HOT_SOURCES CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/source/runtime/executor/*.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/source/runtime/jit/*.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/source/renderers/xbox/*.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/source/audio/*.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/source/audio.cpp"
+)
+list(APPEND SE_XBOX_HOT_SOURCES
+    "${CMAKE_CURRENT_SOURCE_DIR}/source/runtime/runtime_loop.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/source/runtime/bytecode_executor.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/source/runtime/math.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/source/audiostack.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/source/windowing/*.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/source/platforms/*.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/source/menus/*.cpp")
+)
+set_property(SOURCE ${SE_XBOX_HOT_SOURCES} APPEND PROPERTY COMPILE_OPTIONS
+    "$<$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>>:-O2>")
 
-# These will receive -O2 optimizations.
-file(GLOB_RECURSE SE_OPTIMIZE_SOURCES CONFIGURE_DEPENDS
-    "${CMAKE_CURRENT_SOURCE_DIR}/source/runtime/zip/*.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/source/runtime/unzip.cpp")
-
-# These will receive -O1 optimizations.
-file(GLOB_RECURSE SE_BASIC_OPTIMIZE_SOURCES CONFIGURE_DEPENDS
-    "${CMAKE_CURRENT_SOURCE_DIR}/source/*.cpp")
-
-# Make sure that each list does not contain any files that are in the other lists
-list(REMOVE_ITEM SE_MAX_OPTIMIZE_SOURCES ${SE_OPTIMIZE_SOURCES} ${SE_BASIC_OPTIMIZE_SOURCES})
-list(REMOVE_ITEM SE_OPTIMIZE_SOURCES ${SE_MAX_OPTIMIZE_SOURCES} ${SE_BASIC_OPTIMIZE_SOURCES})
-list(REMOVE_ITEM SE_BASIC_OPTIMIZE_SOURCES ${SE_MAX_OPTIMIZE_SOURCES} ${SE_OPTIMIZE_SOURCES})
-
-# Apply optimization rules
-set_source_files_properties(${SE_MAX_OPTIMIZE_SOURCES} PROPERTIES COMPILE_OPTIONS "-O3")
-set_source_files_properties(${SE_OPTIMIZE_SOURCES} PROPERTIES COMPILE_OPTIONS "-O2")
-set_source_files_properties(${SE_BASIC_OPTIMIZE_SOURCES} PROPERTIES COMPILE_OPTIONS "-O1")
+# These allocation boundaries preserve existing content when an upload runs out of memory.
+set_property(SOURCE
+    "${CMAKE_CURRENT_SOURCE_DIR}/source/font_atlas.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/source/renderers/xbox/text_xbox.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/source/renderers/xbox/image_xbox.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/source/renderers/xbox/renderer_xbox.cpp"
+    APPEND PROPERTY COMPILE_OPTIONS -fexceptions)
 
 macro(package_platform)
-    if(SE_XBOX_DEBUG_SYMBOLS)
-        target_compile_options(scratch-everywhere PRIVATE -g -gdwarf-4)
-        target_link_options(scratch-everywhere PRIVATE -debug:dwarf -opt:ref -opt:icf)
-        find_program(SE_XBOX_OBJCOPY NAMES i386-elf-objcopy i686-elf-objcopy
-            x86_64-elf-objcopy gobjcopy objcopy
-            HINTS /opt/homebrew/opt/binutils/bin /usr/local/opt/binutils/bin REQUIRED)
-        add_custom_command(TARGET scratch-everywhere POST_BUILD
-            COMMAND "${SE_XBOX_OBJCOPY}" -O elf32-i386
-            "$<TARGET_FILE:scratch-everywhere>" "${CMAKE_CURRENT_BINARY_DIR}/scratch-xbox-symbols.elf"
-            COMMAND "${SE_XBOX_OBJCOPY}" --strip-debug "$<TARGET_FILE:scratch-everywhere>"
-            COMMENT "Saving xemu/GDB guest symbols"
-        )
-    endif()
-    target_link_libraries(scratch-everywhere PUBLIC
-        ${NXDK_DIR}/lib/libnxdk_automount_d.lib
-        ${NXDK_DIR}/lib/libnxdk_net.lib
-    )
-    target_link_options(scratch-everywhere PRIVATE 
-        "-safeseh:no"                  # REQUIRED FOR BUNDLE
-        "-include:_automount_d_drive"  # TODO: Do we even need D: anymore if automount is on?
-        "-stack:524288"                # 512 KB main thread stack reserve (prevents 64 KB default overflow)
-    )
-
-    find_program(CXBE_BIN cxbe PATHS "${NXDK_DIR}/bin" "${NXDK_DIR}/tools/cxbe" "$ENV{NXDK_DIR}/bin" "$ENV{NXDK_DIR}/tools/cxbe")
-    if(NOT CXBE_BIN)
-        set(CXBE_BIN "${NXDK_DIR}/bin/cxbe")
-    endif()
-
-    add_custom_command(TARGET scratch-everywhere POST_BUILD
-        COMMAND ${CXBE_BIN}
-        -OUT:${CMAKE_CURRENT_BINARY_DIR}/default.xbe
-        -TITLE:"${SE_APP_NAME}"
-        $<TARGET_FILE:scratch-everywhere>
-        COMMENT "Making default.xbe"
-    )
-
-    if(SE_XBOX_ALLOW_EXPANDED_RAM)
-        find_program(SE_XBOX_PYTHON NAMES python3 python REQUIRED)
-        add_custom_command(TARGET scratch-everywhere POST_BUILD
-            COMMAND "${SE_XBOX_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/xbox/configure-xbox-memory.py"
-            "${CMAKE_CURRENT_BINARY_DIR}/default.xbe"
-            COMMENT "Allowing expanded Xbox RAM"
-        )
-    endif()
-
-    find_program(EXTRACT_XISO_BIN extract-xiso PATHS "${NXDK_DIR}/bin" "${NXDK_DIR}/tools/extract-xiso/build" "$ENV{NXDK_DIR}/bin" "$ENV{NXDK_DIR}/tools/extract-xiso/build")
-    if(EXTRACT_XISO_BIN)
-        add_custom_command(TARGET scratch-everywhere POST_BUILD
-            COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/iso_root"
-            COMMAND "${CMAKE_COMMAND}" -E copy "${CMAKE_CURRENT_BINARY_DIR}/default.xbe" "${CMAKE_CURRENT_BINARY_DIR}/iso_root/default.xbe"
-            COMMENT "Preparing ISO root directory..."
-        )
-        if(COPY_PROJECTS_TO_XBOX)
-            add_custom_command(TARGET scratch-everywhere POST_BUILD
-                COMMAND "${CMAKE_COMMAND}" -E copy "${CMAKE_CURRENT_SOURCE_DIR}/romfs/*.sb*" "${CMAKE_CURRENT_BINARY_DIR}/iso_root"
-                COMMENT "Copying projects in romfs to ISO..."
-            )
+    set_target_properties(scratch-everywhere PROPERTIES SUFFIX ".exe")
+    foreach(dependency dtc miniz)
+        if(TARGET ${dependency})
+            target_compile_options(${dependency} PRIVATE
+                -include "${CMAKE_CURRENT_SOURCE_DIR}/include/platforms/xbox/libc_compat.h")
         endif()
-        add_custom_command(TARGET scratch-everywhere POST_BUILD
-            COMMAND "${EXTRACT_XISO_BIN}" -c "${CMAKE_CURRENT_BINARY_DIR}/iso_root" "${CMAKE_CURRENT_BINARY_DIR}/scratch-xbox.iso"
-            COMMENT "Building scratch-xbox.iso"
-        )
-        add_custom_command(TARGET scratch-everywhere POST_BUILD
-            COMMAND "${CMAKE_COMMAND}" -E remove_directory "${CMAKE_CURRENT_BINARY_DIR}/iso_root"
-            COMMAND "${CMAKE_COMMAND}" -E remove "${CMAKE_CURRENT_BINARY_DIR}/scratch-xbox.exe"
-            COMMENT "Cleaning up"
-        )
+    endforeach()
+    find_package(Python3 COMPONENTS Interpreter REQUIRED)
+    find_program(XBOX_SYMBOL_OBJCOPY NAMES objcopy REQUIRED)
+    set(xbox_memory_flag)
+    if(SE_XBOX_ALLOW_EXPANDED_RAM)
+        set(xbox_memory_flag "-LIMIT64MB:no")
     endif()
+    find_program(XBOX_OBJCOPY NAMES llvm-objcopy HINTS "${XBOX_LLVM_BIN}" REQUIRED)
+    add_custom_command(TARGET scratch-everywhere POST_BUILD
+        COMMAND "${Python3_EXECUTABLE}" -I "${XODK_ROOT}/bin/check_kernel_imports.py"
+            "${XBOX_LLVM_BIN}/llvm-readobj" "$<TARGET_FILE:scratch-everywhere>"
+        COMMAND "${Python3_EXECUTABLE}" -I "${XODK_ROOT}/bin/compact_unwind_tables.py"
+            "$<TARGET_FILE:scratch-everywhere>"
+        COMMAND "${XBOX_SYMBOL_OBJCOPY}" --remove-leading-char -O elf32-i386
+            "$<TARGET_FILE:scratch-everywhere>" "${CMAKE_CURRENT_BINARY_DIR}/scratch-xbox-symbols.elf"
+        COMMAND "${XBOX_OBJCOPY}" --strip-debug "$<TARGET_FILE:scratch-everywhere>"
+            "${CMAKE_CURRENT_BINARY_DIR}/stripped.exe"
+        COMMAND "${XODK_ROOT}/bin/cxbe" "-OUT:${CMAKE_CURRENT_BINARY_DIR}/default.xbe"
+            "-TITLE:${SE_APP_NAME}" "-TITLEID:SE-053" ${xbox_memory_flag}
+            "${CMAKE_CURRENT_BINARY_DIR}/stripped.exe"
+        VERBATIM
+    )
+    add_custom_target(xbox-package ALL
+        DEPENDS scratch-everywhere
+        COMMAND "${CMAKE_COMMAND}" -E remove_directory "${CMAKE_CURRENT_BINARY_DIR}/iso_root"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/iso_root"
+        COMMAND "${CMAKE_COMMAND}" -E copy "${CMAKE_CURRENT_BINARY_DIR}/default.xbe"
+            "${CMAKE_CURRENT_BINARY_DIR}/iso_root/default.xbe"
+        COMMAND "${CMAKE_COMMAND}" "-DSE_BUNDLE=${SE_BUNDLE}"
+            "-DSE_ROMFS_DIR=${CMAKE_CURRENT_SOURCE_DIR}/romfs"
+            "-DSE_ISO_ROOT=${CMAKE_CURRENT_BINARY_DIR}/iso_root"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/xbox-assets.cmake"
+        COMMAND "${XODK_ROOT}/bin/extract-xiso" -c "${CMAKE_CURRENT_BINARY_DIR}/iso_root"
+            "${CMAKE_CURRENT_BINARY_DIR}/scratch-xbox.iso"
+        VERBATIM
+    )
 endmacro()

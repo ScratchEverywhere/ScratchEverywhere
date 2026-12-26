@@ -1,55 +1,57 @@
-FROM debian:trixie AS main_builder
-ENV CATALOG_NON_INTERACTIVE=1
-WORKDIR /app
-
-# I'm brute-forcing this to use the exact same dependencies that my local machine uses.
+# syntax=docker/dockerfile:1
+FROM ubuntu:26.04 AS sdk_builder
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential \
-    cmake \
-    clang-19 \
-    lld-19 \
-    llvm-19 \
-    bison \
-    flex \
-    git \
-    curl \
-    ca-certificates \
-    python3 && \
-    ln -sf /usr/bin/clang-19 /usr/bin/clang && \
-    ln -sf /usr/bin/clang++-19 /usr/bin/clang++ && \
-    ln -sf /usr/bin/lld-19 /usr/bin/lld && \
-    ln -sf /usr/bin/ld.lld-19 /usr/bin/ld.lld && \
-    ln -sf /usr/bin/llvm-dlltool-19 /usr/bin/llvm-dlltool && \
-    ln -sf /usr/bin/llvm-lib-19 /usr/bin/llvm-lib && \
-    ln -sf /usr/bin/llvm-ar-19 /usr/bin/llvm-ar && \
-    ln -sf /usr/bin/llvm-objcopy-19 /usr/bin/llvm-objcopy && \
-    ln -sf /usr/bin/llvm-strip-19 /usr/bin/llvm-strip && \
-    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable --profile minimal && \
-    rm -rf /var/lib/apt/lists/*
+    build-essential cmake ninja-build git curl unzip ca-certificates python3 binutils patch \
+    clang-21 lld-21 llvm-21 pkg-config && rm -rf /var/lib/apt/lists/*
+ENV XODK_ROOT=/opt/xodk XODK_LLVM=/usr/lib/llvm-21
+# Resolve the current published SDK release; no preinstalled SDK or source checkout is needed.
+ADD https://api.github.com/repos/kooscode/xodk/releases/latest /tmp/xodk-release.json
+COPY cmake/patches/xbox-tls-timeout.patch /tmp/xbox-tls-timeout.patch
+RUN <<'SH'
+set -eu
+python3 - <<'PY'
+import hashlib
+import json
+import urllib.request
+with open('/tmp/xodk-release.json') as source:
+    release = json.load(source)
+asset = next(asset for asset in release['assets'] if asset['name'].endswith('_linux_x86_64.zip'))
+urllib.request.urlretrieve(asset['browser_download_url'], '/tmp/xodk.zip')
+if asset.get('digest'):
+    algorithm, expected = asset['digest'].split(':', 1)
+    with open('/tmp/xodk.zip', 'rb') as archive:
+        if hashlib.file_digest(archive, algorithm).hexdigest() != expected:
+            raise SystemExit('SDK download checksum does not match the published release')
+with open('/tmp/xodk-tag', 'w') as output:
+    output.write(release['tag_name'])
+PY
+unzip -q /tmp/xodk.zip -d /tmp/sdk
+mv "$(dirname "$(find /tmp/sdk -name xodk.mk)")" "$XODK_ROOT"
+git clone --depth 1 --branch "$(cat /tmp/xodk-tag)" https://github.com/kooscode/xodk.git /tmp/sdk-source
+git -C /tmp/sdk-source submodule update --init --depth 1 third_party/mbedtls
+# Preserve HTTP/WebSocket timeout changes through the approved public TLS setter.
+# All other SDK objects, including production entropy and certificate checks, remain official.
+git -C /tmp/sdk-source apply /tmp/xbox-tls-timeout.patch
+cp /tmp/sdk-source/src/network/tls/tls.hpp "$XODK_ROOT/include/xodk/network/tls.hpp"
+"$XODK_ROOT/bin/xodk-c++" -I/tmp/sdk-source/src \
+    -isystem /tmp/sdk-source/src/runtime/win32/include \
+    -isystem /tmp/sdk-source/third_party/mbedtls/include -I/tmp/sdk-source/make/mbedtls \
+    '-DMBEDTLS_CONFIG_FILE="xodk_mbedtls_config.h"' \
+    -c /tmp/sdk-source/src/network/tls/connection.cpp -o /tmp/connection.cpp.o
+"$XODK_LLVM/bin/llvm-ar" d "$XODK_ROOT/lib/libxodk.a" connection.cpp.o
+"$XODK_LLVM/bin/llvm-ar" r "$XODK_ROOT/lib/libxodk.a" /tmp/connection.cpp.o
+rm -rf /tmp/sdk /tmp/sdk-source /tmp/xodk.zip /tmp/connection.cpp.o
+SH
 
-# Point to the NXDK toolchain used by the container.
-ENV NXDK_DIR=/app/nxdk
-ENV PATH="/app/nxdk/bin:/root/.cargo/bin:$PATH"
-
-# Clone the github.com/xboxDev/nxdk repository
-RUN git clone https://github.com/xboxDev/nxdk.git /app/nxdk && \
-    cd /app/nxdk && \
-    git checkout 14d5ee97e73347c973f1f57b68b79ec08c9e77f2 && \
-    git submodule update --init --recursive
-
+FROM sdk_builder AS main_builder
+ENV CATALOG_NON_INTERACTIVE=1
+ARG JOBS=2
+WORKDIR /app
 COPY . .
+RUN cmake -S . -B build-xbox -G Ninja \
+      -DCMAKE_TOOLCHAIN_FILE=cmake/xbox-toolchain.cmake -DCMAKE_BUILD_TYPE=Release && \
+    cmake --build build-xbox -j "$JOBS"
 
-# Apply the NXDK compatibility patch. CMake fetches nxaudio separately.
-RUN cd /app/nxdk && patch -p1 < /app/cmake/patches/nxdk.patch
-
-# Create a build-xbox directory and run the necessary cmake commands
-RUN mkdir build-xbox && cd build-xbox && \
-    cmake .. -DCMAKE_TOOLCHAIN_FILE="$NXDK_DIR/share/toolchain-nxdk.cmake" \
-    -DXBOX=ON \
-    -DCMAKE_BUILD_TYPE=Release && \
-    cmake --build . -j$(nproc)
-
-# Export the iso_root folder's contents as well as SE.iso
 FROM scratch AS exporter
 COPY --from=main_builder /app/build-xbox/scratch-xbox.iso /
-COPY --from=main_builder /app/build-xbox/default.xbe /
+COPY --from=main_builder /app/build-xbox/iso_root/ /

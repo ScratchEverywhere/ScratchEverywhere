@@ -272,11 +272,11 @@ void GlobalSettingsMenu::changeProjectPath() {
     // FIXME: Translate this into every localization supported by SE!
     const char *folder_picker_dialog_titlebar_caption = "Select a custom path to load *.sb3 Scratch project files...";
 
-#if defined(_WIN32) || defined(_WIN64) || defined(__APPLE__) || (defined(__linux__) && !defined(__ANDROID__) && !defined(WEBOS) && !defined(LIBRETRO)) || defined(__FreeBSD__) || defined(__NetBSD__) || defined(__OpenBSD__) || defined(__DragonFly__) || (defined(__sun) && defined(__SVR4))
+#if (defined(_WIN32) || defined(_WIN64)) && !defined(__XBOX__) || defined(__APPLE__) || (defined(__linux__) && !defined(__ANDROID__) && !defined(WEBOS) && !defined(LIBRETRO)) || defined(__FreeBSD__) || defined(__NetBSD__) || defined(__OpenBSD__) || defined(__DragonFly__) || (defined(__sun) && defined(__SVR4))
 
     std::string newPathGui = get_directory_alt(folder_picker_dialog_titlebar_caption, "");
 
-#if defined(_WIN32) || defined(_WIN64)
+#if (defined(_WIN32) || defined(_WIN64)) && !defined(__XBOX__)
     std::replace(newPathGui.begin(), newPathGui.end(), '\\', '/'); // Normalize path separators
 #endif
 

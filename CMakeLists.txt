@@ -1,7 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 
-# keep this here; allows us to automatically build nxdk during the build process
-# instead of failing due to missing libs
+# Runtime-aware package probes for console toolchains
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake/modules")
 if(XBOX)
     set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
@@ -26,7 +25,9 @@ endif()
 
 # error C7555: use of designated initializers requires at least '/std:c++20'
 # tldr: MSVC strictly enforces the standard as designated initializers were a compiler extension until C++20
-if(MSVC)
+if(XBOX)
+    set(CMAKE_CXX_STANDARD 23)
+elseif(MSVC)
     set(CMAKE_CXX_STANDARD 20)
 else()
     set(CMAKE_CXX_STANDARD 17)
@@ -118,9 +119,6 @@ elseif(WEBOS)
 elseif(XBOX360 OR XSDK)
     include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/platforms/xbox360.cmake")
 elseif(XBOX)
-    # I give up, putting this here seems to be the only fix for it to properly patch on builds
-    cl_add_dep(nxdk)
-    unset(CMAKE_TRY_COMPILE_TARGET_TYPE)
     include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/platforms/xbox.cmake")
 endif()
 
@@ -601,8 +599,12 @@ if(XBOX360)
     list(FILTER SOURCE_FILES EXCLUDE REGEX ".*/source/log\\.cpp$")
 endif()
 
-if(WIN32)
+if(WIN32 AND NOT XBOX)
     list(APPEND SOURCE_FILES "${CMAKE_CURRENT_BINARY_DIR}/resource.rc")
+endif()
+
+if(XBOX)
+    list(FILTER SOURCE_FILES EXCLUDE REGEX ".*/source/filesystem\\.cpp$")
 endif()
 
 if(SE_LIBRARY)
@@ -958,7 +960,7 @@ if(SE_JS_EXTENSIONS)
         set(CMAKE_DL_LIBS "")
     endif()
     if(XBOX)
-        set(CL_quickjs-ng_PATCHES "${CMAKE_CURRENT_SOURCE_DIR}/cmake/patches/quickjs-nxdk.patch")
+        set(CL_quickjs-ng_PATCHES "${CMAKE_CURRENT_SOURCE_DIR}/cmake/patches/quickjs-xbox.patch")
     endif()
     set(QJS_ENABLE_INSTALL OFF CACHE BOOL "Enable quickjs installation" FORCE)
     cl_add_dep(se-interface quickjs-ng OPTIONS QJS_BUILD_LIBC OFF)

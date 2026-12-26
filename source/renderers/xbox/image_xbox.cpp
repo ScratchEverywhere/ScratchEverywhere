@@ -2,6 +2,9 @@
 #include "nonstd/expected.hpp"
 #include "renderer_xbox.hpp"
 #include "swizzle.h"
+#include "texture_budget.hpp"
+#include <log.hpp>
+#include <new>
 #include "xgu.h"
 #include <extension_assets.hpp>
 #include <pixel_snap.hpp>
@@ -39,10 +42,7 @@
 #define NV2A_LOG(...) ((void)0)
 #endif
 
-#ifdef __XBOX__
-#include <windows.h>
-#include <xboxkrnl/xboxkrnl.h>
-#endif
+#include <platforms/xbox/compat.hpp>
 
 static constexpr int TILE_SIZE = 256;
 static constexpr int TILE_THRESHOLD = 512;
@@ -95,14 +95,12 @@ enum : uint32_t {
 };
 
 static size_t getAvailablePhysicalMemory() {
-#ifdef __XBOX__
     MM_STATISTICS stats;
     memset(&stats, 0, sizeof(stats));
     stats.Length = sizeof(stats);
     if (NT_SUCCESS(MmQueryStatistics(&stats))) {
         return static_cast<size_t>(stats.AvailablePages) * 4096;
     }
-#endif
     return 64 * 1024 * 1024;
 }
 
@@ -270,13 +268,24 @@ static std::vector<uint8_t> encodeRegionDXT(const uint8_t *src, int pitch, int i
     return out;
 }
 
+static size_t textureMemoryReserve() {
+    return std::max(size_t(2 * 1024 * 1024), xodk::runtime::memory::GetTotalMemoryBytes() / 20);
+}
+
+static bool textureModeFits(int w, int h, XboxTextureBudget::Format format, bool tiled, bool cache, bool cachedInput = false) {
+    return XboxTextureBudget::fits(XboxTextureBudget::project(w, h, format, tiled, cache, cachedInput),
+                                   getAvailablePhysicalMemory(), textureMemoryReserve());
+}
+
+static void reclaimTextureUploadMemory(Renderer_Xbox *r, const Image *keep, bool evictHidden = false);
+
 static NV2ATexture *createDXTTexture(Renderer_Xbox *r, int w, int h, uint32_t codec,
                                      const uint8_t *data, const Image *keep = nullptr) {
     if (!r || !data || !isDXTCodec(codec) || expectedCacheDataSize(w, h, codec) == 0) return nullptr;
     const uint32_t fmt = (codec == CODEC_DXT5) ? XGU_TEXTURE_FORMAT_DXT5 : XGU_TEXTURE_FORMAT_DXT1;
     NV2ATexture *t = r->createTexture(w, h, fmt, false);
     if (!t) {
-        Scratch::freeUnusedCostumeImages(keep);
+        reclaimTextureUploadMemory(r, keep);
         t = r->createTexture(w, h, fmt, false);
     }
     if (!t) return nullptr;
@@ -309,7 +318,7 @@ static NV2ATexture *createRawTexture(Renderer_Xbox *r, int w, int h, uint32_t co
     const uint32_t fmt = rawCodecFormat(codec);
     NV2ATexture *t = r->createTexture(w, h, fmt, true);
     if (!t) {
-        Scratch::freeUnusedCostumeImages(keep);
+        reclaimTextureUploadMemory(r, keep);
         t = r->createTexture(w, h, fmt, true);
     }
     if (!t) return nullptr;
@@ -393,13 +402,17 @@ nonstd::expected<void, std::string> Image_Xbox::buildTiles() {
     const uint8_t *src = static_cast<const uint8_t *>(imgData.pixels);
     if (!src) return nonstd::make_unexpected("Missing NV2A source pixels");
     const int tileSize = TILE_SIZE;
-    const size_t freeMem = getAvailablePhysicalMemory();
-    const bool prefer32Bit = OS::isEnhancedPlatform() && freeMem > 20u * 1024u * 1024u;
-    const bool prefer16Bit = (isSVGImage || imgData.scale <= 1.0f) && freeMem > 8u * 1024u * 1024u;
-
-    // Encoded tiles are only kept (for the cache file) when one will be written.
-    const bool keepEncoded = willWriteCache();
+    // Budget the complete image, not just one tile, before selecting raw formats.
+    const bool keepEncoded = willWriteCache() && !compactUpload;
+    const bool allow32Bit = !compactUpload && textureModeFits(imgData.width, imgData.height, XboxTextureBudget::Format::RGBA32, true, keepEncoded);
+    const bool allow16Bit = !compactUpload && textureModeFits(imgData.width, imgData.height, XboxTextureBudget::Format::Raw16, true, keepEncoded);
+    const bool prefer32Bit = OS::isEnhancedPlatform() && allow32Bit;
+    const bool prefer16Bit = (isSVGImage || imgData.scale <= 1.0f) && allow16Bit;
     std::vector<EncodedTile> encoded;
+    const size_t tileCount = size_t((imgData.width + TILE_SIZE - 1) / TILE_SIZE) *
+                             ((imgData.height + TILE_SIZE - 1) / TILE_SIZE);
+    tiles.reserve(tileCount);
+    if (keepEncoded) encoded.reserve(tileCount);
 
     for (int ty = 0; ty < imgData.height; ty += tileSize) {
         for (int tx = 0; tx < imgData.width; tx += tileSize) {
@@ -464,11 +477,11 @@ nonstd::expected<void, std::string> Image_Xbox::buildTiles() {
                 return t;
             };
 
-            if (prefer32Bit) tile.texture = upload32();
-            if (!tile.texture && prefer16Bit) tile.texture = upload16();
+            if (prefer32Bit && textureModeFits(tile.w, tile.h, XboxTextureBudget::Format::RGBA32, false, false)) tile.texture = upload32();
+            if (!tile.texture && prefer16Bit && textureModeFits(tile.w, tile.h, XboxTextureBudget::Format::Raw16, false, false)) tile.texture = upload16();
             if (!tile.texture) tile.texture = uploadDXT();
-            if (!tile.texture && !prefer16Bit) tile.texture = upload16();
-            if (!tile.texture && !prefer32Bit) tile.texture = upload32();
+            if (!tile.texture && !prefer16Bit && allow16Bit && textureModeFits(tile.w, tile.h, XboxTextureBudget::Format::Raw16, false, false)) tile.texture = upload16();
+            if (!tile.texture && !prefer32Bit && allow32Bit && textureModeFits(tile.w, tile.h, XboxTextureBudget::Format::RGBA32, false, false)) tile.texture = upload32();
 
             if (!tile.texture) {
                 destroyTiles();
@@ -1142,6 +1155,20 @@ Image_Xbox::EffectCacheStats Image_Xbox::getEffectCacheStats() {
     return {s_effectCacheBytes, s_effectPeakBytes, s_effectCache.size(), s_effectCreated, s_effectEvicted};
 }
 
+size_t Image_Xbox::gpuBytes() const {
+    size_t bytes = texture ? texture->allocationSize : 0;
+    for (const auto &tile : tiles) {
+        if (tile.texture) bytes += tile.texture->allocationSize;
+    }
+    for (const auto &slot : effectSlots) {
+        if (slot.texture) bytes += slot.texture->allocationSize;
+    }
+    for (const auto &entry : s_effectCache) {
+        if (entry.first.owner == this && entry.second.tex) bytes += entry.second.tex->allocationSize;
+    }
+    return bytes;
+}
+
 static size_t effectCacheBudget() {
     if (s_effectBudgetOverride) return s_effectBudgetOverride;
     return OS::isEnhancedPlatform() ? (12u * 1024u * 1024u) : (4u * 1024u * 1024u);
@@ -1195,6 +1222,18 @@ static bool reclaimEffectCacheMemory(Renderer_Xbox *r, size_t requiredBytes) {
     }
 
     return getAvailablePhysicalMemory() >= requiredBytes;
+}
+
+static void evictAllEffectCacheEntries(Renderer_Xbox *r) {
+    for (auto it = s_effectCache.begin(); it != s_effectCache.end();) {
+        it = evictEffectEntry(r, it, EffectEvictionReason::AllocationRetry);
+    }
+}
+
+static void reclaimTextureUploadMemory(Renderer_Xbox *r, const Image *keep, bool evictHidden) {
+    Scratch::freeUnusedCostumeImages(keep, evictHidden);
+    evictAllEffectCacheEntries(r);
+    if (r) r->reclaimRetiredTextures();
 }
 
 static void trimEffectCache(Renderer_Xbox *r, uint32_t now, const EffectKey *keep) {
@@ -2988,6 +3027,49 @@ void *Image_Xbox::getNativeTexture() {
     return texture;
 }
 
+nonstd::expected<void, std::string> Image_Xbox::loadTextureWithRetry() {
+    compactUpload = false;
+    std::string failure = "Texture upload failed";
+    for (unsigned attempt = 0; attempt < 4; ++attempt) {
+        try {
+            const auto result = setInitialTexture();
+            if (result.has_value()) return {};
+            failure = result.error();
+        } catch (const std::bad_alloc &) {
+            failure = "No memory while preparing texture";
+        }
+        destroyTiles();
+        if (texture && nv2aRenderer) nv2aRenderer->destroyTexture(texture);
+        if (attempt == 3) break;
+        reclaimTextureUploadMemory(nv2aRenderer, this, attempt > 0);
+        compactUpload = true;
+        if (cachedNative && !dropCachedTexture(false)) break;
+        if (!imgData.pixels) break;
+        if (attempt > 0) {
+            if (imgData.width <= 1 && imgData.height <= 1) break;
+            int width, height;
+            auto *pixels = Image::resizeRaster(static_cast<unsigned char *>(imgData.pixels),
+                                               imgData.width, imgData.height, width, height, this);
+            if (!pixels) break;
+            Log::logWarning("Texture allocation retry: reducing " + cachedAssetPath + " from " +
+                            std::to_string(imgData.width) + "x" + std::to_string(imgData.height) + " to " +
+                            std::to_string(width) + "x" + std::to_string(height));
+            imgData.scale *= static_cast<float>(width) / imgData.width;
+            free(imgData.pixels);
+            imgData.pixels = pixels;
+            imgData.width = width;
+            imgData.height = height;
+            imgData.pitch = width * 4;
+            alphaMask.clear();
+            alpha8.clear();
+            alphaMaskPitch = 0;
+        } else {
+            Log::logWarning("Texture allocation retry: reclaiming unused costumes and selecting compressed storage for " + cachedAssetPath);
+        }
+    }
+    return nonstd::make_unexpected(failure);
+}
+
 nonstd::expected<void, std::string> Image_Xbox::setInitialTexture() {
     if (!nv2aRenderer && Render::getGlobalRenderer()) {
         nv2aRenderer = static_cast<Renderer_Xbox *>(Render::getGlobalRenderer());
@@ -3036,16 +3118,21 @@ nonstd::expected<void, std::string> Image_Xbox::setInitialTexture() {
     }
 
     const size_t area = static_cast<size_t>(imgData.width) * imgData.height;
-    const size_t freeMem = getAvailablePhysicalMemory();
-    // Keep small textures crisp; use 32-bit surfaces on enhanced consoles when memory allows.
-    const bool prefer32Bit = area <= 128u * 128u ||
-                             (OS::isEnhancedPlatform() && freeMem > 20u * 1024u * 1024u);
-    // DXT saves memory but introduces visible blocks. For 1:1/upscaled content and SVGs, prefer
-    // a 16-bit swizzled surface when the contiguous heap has room for it.
-    const bool prefer16Bit = (isSVGImage || imgData.scale <= 1.0f) &&
-                             freeMem > 8u * 1024u * 1024u;
     const uint32_t codec16 = isOpaqueImg ? CODEC_RGB565 : (isBinaryAlpha ? CODEC_ARGB1555 : CODEC_ARGB4444);
     const uint32_t codecDXT = (isOpaqueImg || isBinaryAlpha) ? CODEC_DXT1 : CODEC_DXT5;
+    const auto dxtFormat = codecDXT == CODEC_DXT1 ? XboxTextureBudget::Format::DXT1 : XboxTextureBudget::Format::DXT5;
+    const bool cache = willWriteCache() && !compactUpload;
+    const bool allow32Bit = !compactUpload && textureModeFits(imgData.width, imgData.height, XboxTextureBudget::Format::RGBA32, false, cache);
+    const bool allow16Bit = !compactUpload && textureModeFits(imgData.width, imgData.height, XboxTextureBudget::Format::Raw16, false, cache);
+    const bool prefer32Bit = allow32Bit && (area <= 128u * 128u || OS::isEnhancedPlatform());
+    const bool prefer16Bit = allow16Bit && (isSVGImage || imgData.scale <= 1.0f);
+    const auto single = XboxTextureBudget::project(imgData.width, imgData.height, dxtFormat, false, cache);
+    const auto tiled = XboxTextureBudget::project(imgData.width, imgData.height, dxtFormat, true, cache);
+    const bool pressure = compactUpload || !allow16Bit || !XboxTextureBudget::fits(single, getAvailablePhysicalMemory(), textureMemoryReserve());
+    if ((imgData.width > TILE_SIZE || imgData.height > TILE_SIZE) &&
+        ((pressure && tiled.largestAllocation < single.largestAllocation) || tiled.peak < single.peak)) {
+        return buildTiles();
+    }
 
     // Whatever ends up uploaded is also what goes in the cache file.
     std::vector<EncodedTile> encoded(1);
@@ -3060,7 +3147,7 @@ nonstd::expected<void, std::string> Image_Xbox::setInitialTexture() {
         } else {
             enc.data = std::move(data);
         }
-        storeInCache(false, encoded);
+        if (!compactUpload) storeInCache(false, encoded);
         return {};
     };
 
@@ -3085,21 +3172,21 @@ nonstd::expected<void, std::string> Image_Xbox::setInitialTexture() {
     texture = dxtData.empty() ? nullptr : createDXTTexture(nv2aRenderer, imgData.width, imgData.height, codecDXT, dxtData.data(), this);
     if (texture) return uploaded(codecDXT, std::move(dxtData));
 
-    if (!prefer16Bit) {
+    if (!prefer16Bit && allow16Bit) {
         auto packed = encodeRegionCache(src, imgData.pitch, imgData.width, imgData.height,
                                         0, 0, imgData.width, imgData.height, codec16, isOpaqueImg, false);
         texture = packed.empty() ? nullptr : createRawTexture(nv2aRenderer, imgData.width, imgData.height, codec16, packed.data(), this);
         if (texture) return uploaded(codec16, std::move(packed));
     }
 
-    if (!prefer32Bit) {
+    if (!prefer32Bit && allow32Bit) {
         texture = createRawTexture(nv2aRenderer, imgData.width, imgData.height,
                                    CODEC_RGBA32, src, this, imgData.pitch);
         if (texture) return uploaded(CODEC_RGBA32, {});
     }
 
     if (imgData.width > TILE_SIZE || imgData.height > TILE_SIZE) {
-        Scratch::freeUnusedCostumeImages(this);
+        reclaimTextureUploadMemory(nv2aRenderer, this);
         return buildTiles();
     }
     return nonstd::make_unexpected("Failed to create NV2A texture");
@@ -3186,17 +3273,23 @@ nonstd::expected<void, std::string> Image_Xbox::uploadCachedPayload(bool &corrup
 
     // Raw formats are higher quality but can fragment the 64MB contiguous heap. If the current memory budget no
     // longer permits one, decode normally so the runtime can pick DXT (the file is kept for later).
-    const size_t imagePixels = static_cast<size_t>(width) * height;
-    const size_t freeMem = getAvailablePhysicalMemory();
-    const bool allowRGBA32 = imagePixels <= 128u * 128u || (OS::isEnhancedPlatform() && freeMem > 20u * 1024u * 1024u);
-    const bool allowRaw16 = imagePixels <= 128u * 128u || freeMem > 8u * 1024u * 1024u;
+    const bool allowRGBA32 = !compactUpload && textureModeFits(width, height, XboxTextureBudget::Format::RGBA32, info.isTiled != 0, false, true);
+    const bool allowRaw16 = !compactUpload && textureModeFits(width, height, XboxTextureBudget::Format::Raw16, info.isTiled != 0, false, true);
 
     NV2ATexture *loadedTexture = nullptr;
     std::vector<Tile> loadedTiles;
+    // Keep partial uploads owned even when encoding/eviction throws bad_alloc.
+    struct UploadGuard {
+        Renderer_Xbox *renderer;
+        NV2ATexture *&single;
+        std::vector<Tile> &tiles;
+        ~UploadGuard() {
+            renderer->destroyTexture(single);
+            for (Tile &tile : tiles) renderer->destroyTexture(tile.texture);
+        }
+    } guard{nv2aRenderer, loadedTexture, loadedTiles};
+    loadedTiles.reserve(info.isTiled ? info.numTiles : 0);
     auto fail = [&](bool isCorrupt, const char *why) -> nonstd::expected<void, std::string> {
-        if (loadedTexture) nv2aRenderer->destroyTexture(loadedTexture);
-        for (Tile &tile : loadedTiles)
-            nv2aRenderer->destroyTexture(tile.texture);
         corrupt = isCorrupt;
         return nonstd::make_unexpected(why);
     };
@@ -3245,7 +3338,9 @@ nonstd::expected<void, std::string> Image_Xbox::uploadCachedPayload(bool &corrup
     alphaMaskPitch = mask.empty() ? 0 : static_cast<int>(maskPitch);
     alphaMask = std::move(mask);
     texture = loadedTexture;
+    loadedTexture = nullptr;
     tiles = std::move(loadedTiles);
+    loadedTiles.clear();
     return {};
 }
 
@@ -3343,7 +3438,7 @@ nonstd::expected<void, std::string> Image_Xbox::refreshTexture() {
     if (!imgData.pixels && !reloadSourcePixels()) return nonstd::make_unexpected("Failed to reload " + cachedAssetPath);
     alphaMask.clear(); // describes the old pixels; getAlphaAt() reads the new ones
     alphaMaskPitch = 0;
-    return setInitialTexture();
+    return loadTextureWithRetry();
 }
 
 Image_Xbox::Image_Xbox(std::string filePath, ZipArchive *zip, bool bitmapHalfQuality, float scale) {
@@ -3357,7 +3452,7 @@ Image_Xbox::Image_Xbox(std::string filePath, ZipArchive *zip, bool bitmapHalfQua
         error = initResult.error();
         return;
     }
-    const auto potentialError = setInitialTexture();
+    const auto potentialError = loadTextureWithRetry();
     if (!potentialError.has_value()) error = potentialError.error();
 }
 
@@ -3372,7 +3467,7 @@ Image_Xbox::Image_Xbox(std::string filePath, bool fromScratchProject, bool bitma
         error = initResult.error();
         return;
     }
-    const auto potentialError = setInitialTexture();
+    const auto potentialError = loadTextureWithRetry();
     if (!potentialError.has_value()) error = potentialError.error();
 }
 

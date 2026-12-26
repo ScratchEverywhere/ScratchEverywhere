@@ -39,7 +39,7 @@
 #include <renderers/xbox/image_xbox.hpp>
 #endif
 
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(__XBOX__)
 #define NOMINMAX
 #include <windows.h>
 #else
@@ -79,11 +79,7 @@ std::string Unzip::getLoadingState() {
 UnzipShared<bool> Unzip::threadFinished = false;
 std::string Unzip::filePath = "";
 std::unique_ptr<ZipArchive> Unzip::zipArchive;
-#ifdef __XBOX__
-std::vector<char, DefaultInitAllocator<char>> Unzip::zipBuffer;
-#else
-std::vector<char> Unzip::zipBuffer;
-#endif
+Unzip::ZipBuffer Unzip::zipBuffer;
 std::unique_ptr<ProjectLoader> Unzip::loader;
 std::optional<ProjectFormat> Unzip::unpackedFormatHint;
 ProjectFormat Unzip::currentFormat = ProjectFormat::SB3;
@@ -255,28 +251,10 @@ void projectLoaderThread(void *data) {
 }
 
 void loadInitialImages() {
-#ifdef __XBOX__
-    Unzip::setLoadingState(TranslationManager::getTranslation("ui.loading.images"));
-    const std::string missingName = "SE__Missingno";
-    if (Scratch::costumeImages.find(missingName) == Scratch::costumeImages.end()) {
-        auto missingImg = createImageFromFile("gfx/ingame/missing.png", false, false, 1.0);
-        if (missingImg.has_value()) {
-            Scratch::costumeImages[missingName] = missingImg.value();
-            Scratch::costumeImagesGeneration++;
-        }
-    }
-    for (auto &currentSprite : Scratch::sprites) {
-        if (Scratch::costumeImages.size() >= (Scratch::sprites.size() + 2)) {
-            Scratch::freeUnusedCostumeImages();
-        }
-        Scratch::loadCurrentCostumeImage(currentSprite);
-    }
-#else
     Unzip::setLoadingState(TranslationManager::getTranslation("ui.loading.images"));
     for (auto &currentSprite : Scratch::sprites) {
         Scratch::loadCurrentCostumeImage(currentSprite);
     }
-#endif
 }
 
 #ifdef ENABLE_MENU

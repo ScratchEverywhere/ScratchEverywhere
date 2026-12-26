@@ -12,7 +12,7 @@ static std::string managedSaveTimestamp(uint64_t timestamp) {
 
     const std::time_t value = static_cast<std::time_t>(timestamp);
     std::tm local{};
-#if defined(_WIN32)
+#if defined(_WIN32) && !defined(__XBOX__)
     if (localtime_s(&local, &value) != 0) {
         return TranslationManager::getTranslation("ui.pause.unknownTime");
     }
