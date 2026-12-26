@@ -123,6 +123,11 @@ void InputHandler::update(Pool &pool, bool keyboardNav, float uiScale) {
         std::abs(pointer.x - pressX) < DRAG_ACTIVATION_PX && std::abs(pointer.y - pressY) < DRAG_ACTIVATION_PX)
         activate = hovered;
 
+    if (activate == NONE && pointer.released && !endedDrag && std::abs(pointer.x - pressX) < DRAG_ACTIVATION_PX && std::abs(pointer.y - pressY) < DRAG_ACTIVATION_PX) {
+        const uint16_t modal = pool.modalIndex();
+        if (modal != NONE && pool.hitTest(pointer.x, pointer.y, false) == modal) activate = modal;
+    }
+
     updateHighlight(pool, pointer, hovered);
     handleWheel(pool, pointer, uiScale);
 
@@ -315,20 +320,26 @@ void InputHandler::setFocus(const Pool &pool, uint16_t index) {
 
 void InputHandler::validateFocus(const Pool &pool) {
     if (focusedIndex == NONE) return;
-    if (focusedIndex >= pool.count || !(pool.elements[focusedIndex].flags & Flag::Focusable))
+    if (focusedIndex >= pool.count || !canFocus(pool, focusedIndex, pool.modalIndex()))
         setFocus(pool, NONE);
 }
 
+bool InputHandler::canFocus(const Pool &pool, uint16_t index, uint16_t modal) const {
+    return (pool.elements[index].flags & Flag::Focusable) && (modal == NONE || pool.isInside(index, modal));
+}
+
 uint16_t InputHandler::firstFocusable(const Pool &pool) const {
+    const uint16_t modal = pool.modalIndex();
     for (uint16_t i = 0; i < pool.count; i++)
-        if (pool.elements[i].flags & Flag::Focusable) return i;
+        if (canFocus(pool, i, modal)) return i;
     return NONE;
 }
 
 int InputHandler::ordinalOf(const Pool &pool, uint16_t index) const {
+    const uint16_t modal = pool.modalIndex();
     int n = 0;
     for (uint16_t i = 0; i < pool.count; i++) {
-        if (!(pool.elements[i].flags & Flag::Focusable)) continue;
+        if (!canFocus(pool, i, modal)) continue;
         if (i == index) return n;
         n++;
     }
@@ -339,10 +350,11 @@ void InputHandler::restoreFocus(const Pool &pool) {
     focusedIndex = NONE;
     if (focusOrdinal < 0) return;
 
+    const uint16_t modal = pool.modalIndex();
     int n = 0;
     uint16_t last = NONE;
     for (uint16_t i = 0; i < pool.count; i++) {
-        if (!(pool.elements[i].flags & Flag::Focusable)) continue;
+        if (!canFocus(pool, i, modal)) continue;
         if (n == focusOrdinal) {
             focusedIndex = i;
             return;
@@ -358,13 +370,14 @@ void InputHandler::restoreFocus(const Pool &pool) {
 
 uint16_t InputHandler::findNeighbor(const Pool &pool, uint16_t from, Direction dir) const {
     const Rect a = pool.elements[from].screenRect();
+    const uint16_t modal = pool.modalIndex();
     uint16_t best = NONE;
     int64_t bestScore = INT64_MAX;
 
     for (uint16_t i = 0; i < pool.count; i++) {
         if (i == from) continue;
         const Element &candidate = pool.elements[i];
-        if (!(candidate.flags & Flag::Focusable) || candidate.rect.w <= 0 || candidate.rect.h <= 0) continue;
+        if (!canFocus(pool, i, modal) || candidate.rect.w <= 0 || candidate.rect.h <= 0) continue;
         const Rect b = candidate.screenRect();
 
         int primary, crossGap, crossCenter;
