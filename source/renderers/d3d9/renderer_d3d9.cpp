@@ -12,6 +12,8 @@
 #include <input.hpp>
 #include <log.hpp>
 #include <penColorCache.hpp>
+#include <penLine.hpp>
+#include <replay.hpp>
 #include <runtime.hpp>
 #include <string>
 #include <unordered_map>
@@ -133,8 +135,60 @@ float4 main(PS_INPUT input) : COLOR0 {
 }
 )hlsl";
 
-/* D3DXLine is slow and bad, this makes pen very accurate tho */
-// #define USE_D3DXLINE
+static const char *kPenLineVertex = R"hlsl(
+float4 u_size : register(c0);
+
+struct VS_INPUT {
+    float2 corner : POSITION0;
+    float4 ends : TEXCOORD0;
+    float radius : TEXCOORD1;
+    float4 color : TEXCOORD2;
+};
+
+struct VS_OUTPUT {
+    float4 position : POSITION;
+    float2 pos : TEXCOORD0;
+    float4 ends : TEXCOORD1;
+    float radius : TEXCOORD2;
+    float4 color : TEXCOORD3;
+};
+
+VS_OUTPUT main(VS_INPUT input) {
+    float reach = input.radius + 1.0;
+    float2 dir = input.ends.zw - input.ends.xy;
+    float len = length(dir);
+    float2 along = len > 0.0 ? dir / max(len, 1e-6) : float2(1.0, 0.0);
+    float2 across = float2(-along.y, along.x);
+    float2 p = input.corner.x > 0.5 ? input.ends.zw + along * reach : input.ends.xy - along * reach;
+    p += across * reach * input.corner.y;
+
+    VS_OUTPUT output;
+    output.position = float4((2.0 * p.x - 1.0) / u_size.x - 1.0, 1.0 - (2.0 * p.y - 1.0) / u_size.y, 0.0, 1.0);
+    output.pos = p;
+    output.ends = input.ends;
+    output.radius = input.radius;
+    output.color = input.color;
+    return output;
+}
+)hlsl";
+
+static const char *kPenLinePixel = R"hlsl(
+struct PS_INPUT {
+    float2 pos : TEXCOORD0;
+    float4 ends : TEXCOORD1;
+    float radius : TEXCOORD2;
+    float4 color : TEXCOORD3;
+};
+
+float4 main(PS_INPUT input) : COLOR0 {
+    float2 ab = input.ends.zw - input.ends.xy;
+    float2 ap = input.pos - input.ends.xy;
+    float h = saturate(dot(ap, ab) / max(dot(ab, ab), 1e-6));
+    float cover = saturate(input.radius + 0.5 - length(ap - ab * h));
+    clip(cover - 1e-6);
+    return float4(input.color.rgb, input.color.a * cover);
+}
+)hlsl";
 
 IDirect3DSurface9 *pBackbuffer = nullptr;
 IDirect3DSurface9 *pPenLayerMSSurface = nullptr;
@@ -142,9 +196,14 @@ IDirect3DSurface9 *pPenLayerSurface = nullptr;
 IDirect3DTexture9 *pPenLayer = nullptr;
 IDirect3DPixelShader9 *pPixelShader = nullptr;
 
-#ifdef USE_D3DXLINE
-ID3DXLine *pLine = nullptr;
-#endif
+IDirect3DVertexShader9 *pPenLineVertexShader = nullptr;
+IDirect3DPixelShader9 *pPenLinePixelShader = nullptr;
+IDirect3DVertexDeclaration9 *pPenLineDeclaration = nullptr;
+IDirect3DVertexBuffer9 *pPenCorners = nullptr;
+IDirect3DVertexBuffer9 *pPenInstances = nullptr;
+IDirect3DIndexBuffer9 *pPenIndices = nullptr;
+std::vector<PenLine> penBatch;
+constexpr size_t kPenBatchFlushLines = 4096;
 
 int penWidth = 480;
 int penHeight = 360;
@@ -161,6 +220,11 @@ void releasePenReadback() {
     pPenReadback = nullptr;
     penReadbackPixels = {0, nullptr};
     penReadbackTiles.invalidate();
+}
+
+void releasePenInstances() {
+    if (pPenInstances != nullptr) IDirect3DVertexBuffer9_Release(pPenInstances);
+    pPenInstances = nullptr;
 }
 
 ID3DXBuffer *compileShader(std::string source, ID3DXConstantTable **table, bool vert) {
@@ -184,10 +248,9 @@ void reset(int width, int height, WindowWin32 *win) {
 
     if (width == 0 || height == 0) return;
 
-#ifdef USE_D3DXLINE
-    if (pLine != nullptr) ID3DXLine_Release(pLine);
-#endif
     releasePenReadback();
+    releasePenInstances();
+    penBatch.clear();
     if (pPenLayerMSSurface != nullptr) IDirect3DSurface9_Release(pPenLayerMSSurface);
     if (pPenLayerSurface != nullptr) IDirect3DSurface9_Release(pPenLayerSurface);
     if (pPenLayer != nullptr) IDirect3DTexture9_Release(pPenLayer);
@@ -229,10 +292,6 @@ void reset(int width, int height, WindowWin32 *win) {
     if (FAILED(IDirect3DDevice9_CreateRenderTarget(pDev, penWidth, penHeight, D3DFMT_A8R8G8B8, D3DMULTISAMPLE_4_SAMPLES, 0, FALSE, &pPenLayerMSSurface, nullptr))) {
         pPenLayerMSSurface = nullptr;
     }
-
-#ifdef USE_D3DXLINE
-    D3DXCreateLine(pDev, &pLine);
-#endif
 }
 
 void matrix(int width, int height) {
@@ -278,123 +337,116 @@ void endPen() {
     IDirect3DDevice9_SetRenderTarget(pDev, 0, pBackbuffer);
 }
 
-/* ehh is this enough? */
-#define NSEG 30
-void drawCircle(double x, double y, double r, D3DCOLOR color) {
-    int i;
-    NOTEXVERTEX v[NSEG + 2];
+bool createPenLineResources() {
+    ID3DXBuffer *code = compileShader(kPenLineVertex, nullptr, true);
+    if (code == nullptr) return false;
+    HRESULT result = IDirect3DDevice9_CreateVertexShader(pDev, (const DWORD *)ID3DXBuffer_GetBufferPointer(code), &pPenLineVertexShader);
+    ID3DXBuffer_Release(code);
+    if (FAILED(result)) return false;
 
-    for (i = 0; i < NSEG + 2; i++) {
-        v[i].z = 0;
-        v[i].rhw = 1;
-        v[i].color = color;
+    code = compileShader(kPenLinePixel, nullptr, false);
+    if (code == nullptr) return false;
+    result = IDirect3DDevice9_CreatePixelShader(pDev, (const DWORD *)ID3DXBuffer_GetBufferPointer(code), &pPenLinePixelShader);
+    ID3DXBuffer_Release(code);
+    if (FAILED(result)) return false;
 
-        if (i > 0) {
-            static const std::vector<std::pair<double, double>> unit = [] {
-                std::vector<std::pair<double, double>> table(NSEG + 1);
-                for (int k = 0; k <= NSEG; k++) {
-                    double rad = k * (360 / NSEG) / 180.0 * M_PI;
-                    table[k] = {cos(rad), sin(rad)};
-                }
-                return table;
-            }();
+    const D3DVERTEXELEMENT9 elements[] = {
+        {0, 0, D3DDECLTYPE_FLOAT2, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_POSITION, 0},
+        {1, offsetof(PenLine, x0), D3DDECLTYPE_FLOAT4, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 0},
+        {1, offsetof(PenLine, radius), D3DDECLTYPE_FLOAT1, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 1},
+        {1, offsetof(PenLine, r), D3DDECLTYPE_FLOAT4, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 2},
+        D3DDECL_END()};
+    if (FAILED(IDirect3DDevice9_CreateVertexDeclaration(pDev, elements, &pPenLineDeclaration))) return false;
 
-            v[i].x = x + unit[i - 1].first * r;
-            v[i].y = y + unit[i - 1].second * r;
-        } else {
-            v[i].x = x;
-            v[i].y = y;
-        }
-    }
+    static const float corners[4][2] = {{0, -1}, {1, -1}, {0, 1}, {1, 1}};
+    static const uint16_t indices[6] = {0, 1, 2, 2, 1, 3};
+    void *memory = nullptr;
+    if (FAILED(IDirect3DDevice9_CreateVertexBuffer(pDev, sizeof(corners), D3DUSAGE_WRITEONLY, 0, D3DPOOL_MANAGED, &pPenCorners, nullptr))) return false;
+    if (FAILED(IDirect3DVertexBuffer9_Lock(pPenCorners, 0, 0, &memory, 0))) return false;
+    std::memcpy(memory, corners, sizeof(corners));
+    IDirect3DVertexBuffer9_Unlock(pPenCorners);
 
-    IDirect3DDevice9_SetFVF(pDev, FVF_NOTEXVERTEX);
-    IDirect3DDevice9_DrawPrimitiveUP(pDev, D3DPT_TRIANGLEFAN, NSEG, v, sizeof(NOTEXVERTEX));
+    if (FAILED(IDirect3DDevice9_CreateIndexBuffer(pDev, sizeof(indices), D3DUSAGE_WRITEONLY, D3DFMT_INDEX16, D3DPOOL_MANAGED, &pPenIndices, nullptr))) return false;
+    if (FAILED(IDirect3DIndexBuffer9_Lock(pPenIndices, 0, 0, &memory, 0))) return false;
+    std::memcpy(memory, indices, sizeof(indices));
+    IDirect3DIndexBuffer9_Unlock(pPenIndices);
+    return true;
 }
 
-void penMove(double x1, double y1, double x2, double y2, Sprite *sprite, bool accurate) {
-    const ColorRGBA rgbColor = CSBT2RGBA(sprite->penData.color);
-    const double scale = penHeight / static_cast<double>(Scratch::projectHeight);
-    double r = sprite->penData.size / scale;
-    float dx;
-    float dy;
-    float nx;
-    float ny;
-    float length;
-    uint8_t alpha = (uint8_t)((100.0f - sprite->penData.color.transparency) / 100.0f * 255.0f);
-    D3DCOLOR color = D3DCOLOR_ARGB(alpha, (int)rgbColor.r, (int)rgbColor.g, (int)rgbColor.b);
+void releasePenLineResources() {
+    releasePenInstances();
+    if (pPenCorners != nullptr) IDirect3DVertexBuffer9_Release(pPenCorners);
+    if (pPenIndices != nullptr) IDirect3DIndexBuffer9_Release(pPenIndices);
+    if (pPenLineDeclaration != nullptr) IDirect3DVertexDeclaration9_Release(pPenLineDeclaration);
+    if (pPenLineVertexShader != nullptr) IDirect3DVertexShader9_Release(pPenLineVertexShader);
+    if (pPenLinePixelShader != nullptr) IDirect3DPixelShader9_Release(pPenLinePixelShader);
+}
 
-    x1 += penWidth * scale / 2;
-    y1 = -y1 + penHeight * scale / 2;
-    x2 += penWidth * scale / 2;
-    y2 = -y2 + penHeight * scale / 2;
+void flushPenBatch() {
+    if (penBatch.empty()) return;
+    const UINT count = static_cast<UINT>(penBatch.size());
+    const UINT bytes = count * sizeof(PenLine);
 
-    x1 /= scale;
-    y1 /= scale;
-    x2 /= scale;
-    y2 /= scale;
-
-    penReadbackTiles.drew(std::min(x1, x2) - r, std::min(y1, y2) - r, std::max(x1, x2) + r, std::max(y1, y2) + r);
-
-#ifdef USE_D3DXLINE
-    if (pLine != nullptr) {
-        D3DXVECTOR2 v[2];
-
-        v[0].x = x1;
-        v[0].y = y1;
-        v[1].x = x2;
-        v[1].y = y2;
-
-        ID3DXLine_SetWidth(pLine, r);
-
-        beginPen();
-        ID3DXLine_Begin(pLine);
-        ID3DXLine_Draw(pLine, v, 2, color);
-        ID3DXLine_End(pLine);
-
-        r /= 2;
-    } else
-#endif
-    {
-        NOTEXVERTEX v[4];
-
-        r /= 2;
-
-        dx = x2 - x1;
-        dy = y2 - y1;
-        length = std::sqrt(dx * dx + dy * dy);
-
-        beginPen();
-
-        if (length > 0) {
-            nx = -dy / length * r;
-            ny = dx / length * r;
-
-            v[0].x = x1 + nx;
-            v[0].y = y1 + ny;
-
-            v[1].x = x2 + nx;
-            v[1].y = y2 + ny;
-
-            v[2].x = x2 - nx;
-            v[2].y = y2 - ny;
-
-            v[3].x = x1 - nx;
-            v[3].y = y1 - ny;
-
-            v[0].z = v[1].z = v[2].z = v[3].z = 0;
-            v[0].rhw = v[1].rhw = v[2].rhw = v[3].rhw = 1;
-            v[0].color = v[1].color = v[2].color = v[3].color = color;
-
-            IDirect3DDevice9_SetFVF(pDev, FVF_NOTEXVERTEX);
-            IDirect3DDevice9_DrawPrimitiveUP(pDev, D3DPT_TRIANGLEFAN, 2, v, sizeof(NOTEXVERTEX));
-        }
+    if (pPenInstances == nullptr && FAILED(IDirect3DDevice9_CreateVertexBuffer(pDev, kPenBatchFlushLines * sizeof(PenLine), D3DUSAGE_DYNAMIC | D3DUSAGE_WRITEONLY, 0, D3DPOOL_DEFAULT, &pPenInstances, nullptr))) {
+        pPenInstances = nullptr;
+        penBatch.clear();
+        return;
     }
-
-    if (accurate) {
-        drawCircle(x1, y1, r, color);
-        drawCircle(x2, y2, r, color);
+    void *memory = nullptr;
+    if (FAILED(IDirect3DVertexBuffer9_Lock(pPenInstances, 0, bytes, &memory, D3DLOCK_DISCARD))) {
+        penBatch.clear();
+        return;
     }
+    std::memcpy(memory, penBatch.data(), bytes);
+    IDirect3DVertexBuffer9_Unlock(pPenInstances);
+    penBatch.clear();
+
+    const bool beganScene = SUCCEEDED(IDirect3DDevice9_BeginScene(pDev));
+    beginPen();
+
+    const float size[4] = {static_cast<float>(penWidth), static_cast<float>(penHeight), 0, 0};
+    IDirect3DDevice9_SetVertexDeclaration(pDev, pPenLineDeclaration);
+    IDirect3DDevice9_SetVertexShader(pDev, pPenLineVertexShader);
+    IDirect3DDevice9_SetVertexShaderConstantF(pDev, 0, size, 1);
+    IDirect3DDevice9_SetPixelShader(pDev, pPenLinePixelShader);
+    IDirect3DDevice9_SetStreamSource(pDev, 0, pPenCorners, 0, 2 * sizeof(float));
+    IDirect3DDevice9_SetStreamSourceFreq(pDev, 0, D3DSTREAMSOURCE_INDEXEDDATA | count);
+    IDirect3DDevice9_SetStreamSource(pDev, 1, pPenInstances, 0, sizeof(PenLine));
+    IDirect3DDevice9_SetStreamSourceFreq(pDev, 1, D3DSTREAMSOURCE_INSTANCEDATA | 1u);
+    IDirect3DDevice9_SetIndices(pDev, pPenIndices);
+    IDirect3DDevice9_DrawIndexedPrimitive(pDev, D3DPT_TRIANGLELIST, 0, 0, 4, 0, 2);
+
+    IDirect3DDevice9_SetStreamSourceFreq(pDev, 0, 1);
+    IDirect3DDevice9_SetStreamSourceFreq(pDev, 1, 1);
+    IDirect3DDevice9_SetStreamSource(pDev, 1, nullptr, 0, 0);
+    IDirect3DDevice9_SetVertexShader(pDev, nullptr);
+    IDirect3DDevice9_SetPixelShader(pDev, nullptr);
+
     endPen();
+    if (beganScene) IDirect3DDevice9_EndScene(pDev);
+}
+
+void penMove(double x1, double y1, double x2, double y2, Sprite *sprite) {
+    const double offset = Render::penAlignOffset(sprite);
+    const double scale = penHeight / static_cast<double>(Scratch::projectHeight);
+    x1 = (x1 + offset) * scale + penWidth / 2.0;
+    y1 = -(y1 + offset) * scale + penHeight / 2.0;
+    x2 = (x2 + offset) * scale + penWidth / 2.0;
+    y2 = -(y2 + offset) * scale + penHeight / 2.0;
+    const double radius = (sprite->penData.size / 2.0) * scale;
+
+    const double reach = radius + 1.0;
+    if (!clipSegmentToRect(x1, y1, x2, y2, -reach, -reach, penWidth + reach, penHeight + reach)) return;
+
+    penReadbackTiles.drew(std::min(x1, x2) - reach, std::min(y1, y2) - reach, std::max(x1, x2) + reach, std::max(y1, y2) + reach);
+
+    const ColorRGBA rgbColor = CSBT2RGBA(sprite->penData.color);
+    const float alpha = (100.0f - static_cast<float>(sprite->penData.color.transparency)) / 100.0f;
+    penBatch.push_back({static_cast<float>(x1), static_cast<float>(y1), static_cast<float>(x2), static_cast<float>(y2), static_cast<float>(radius), rgbColor.r / 255.0f, rgbColor.g / 255.0f, rgbColor.b / 255.0f, alpha});
+    if (penBatch.size() >= kPenBatchFlushLines) {
+        Replay::DrawScope drawTime;
+        flushPenBatch();
+    }
 }
 
 void drawBlackBars(int rW, int rH) {
@@ -509,6 +561,11 @@ Renderer_D3D9::Renderer_D3D9() {
         return;
     }
     ID3DXBuffer_Release(code);
+
+    if (!createPenLineResources()) {
+        error = "Failed to create pen shaders.";
+        return;
+    }
 }
 
 Renderer_D3D9::~Renderer_D3D9() {
@@ -522,9 +579,7 @@ Renderer_D3D9::~Renderer_D3D9() {
     if (pPixelShaderConstantTable != nullptr) ID3DXConstantTable_Release(pPixelShaderConstantTable);
     if (pPixelShader != nullptr) IDirect3DPixelShader9_Release(pPixelShader);
 
-#ifdef USE_D3DXLINE
-    if (pLine != nullptr) ID3DXLine_Release(pLine);
-#endif
+    releasePenLineResources();
     if (pPenLayerMSSurface != nullptr) IDirect3DSurface9_Release(pPenLayerMSSurface);
     if (pPenLayerSurface != nullptr) IDirect3DSurface9_Release(pPenLayerSurface);
     if (pPenLayer != nullptr) IDirect3DTexture9_Release(pPenLayer);
@@ -580,19 +635,19 @@ bool Renderer_D3D9::initPen() {
 }
 
 void Renderer_D3D9::penMoveFast(double x1, double y1, double x2, double y2, Sprite *sprite) {
-    penMove(x1, y1, x2, y2, sprite, false);
+    penMove(x1, y1, x2, y2, sprite);
 }
 
 void Renderer_D3D9::penDotFast(Sprite *sprite) {
-    penMoveFast(sprite->xPosition, sprite->yPosition, sprite->xPosition, sprite->yPosition, sprite);
+    penDotAccurate(sprite);
 }
 
 void Renderer_D3D9::penMoveAccurate(double x1, double y1, double x2, double y2, Sprite *sprite) {
-    penMove(x1, y1, x2, y2, sprite, true);
+    penMove(x1, y1, x2, y2, sprite);
 }
 
 void Renderer_D3D9::penDotAccurate(Sprite *sprite) {
-    penMoveAccurate(sprite->xPosition, sprite->yPosition, sprite->xPosition, sprite->yPosition, sprite);
+    penMove(sprite->xPosition, sprite->yPosition, sprite->xPosition, sprite->yPosition, sprite);
 }
 
 void Renderer_D3D9::penStamp(Sprite *sprite) {
@@ -633,6 +688,7 @@ void Renderer_D3D9::penStamp(Sprite *sprite) {
     params.pixelateEffect = sprite->pixelateEffect;
     params.mosaicEffect = sprite->mosaicEffect;
 
+    flushPenBatch();
     penReadbackTiles.invalidate();
     beginPen();
     image->render(params);
@@ -640,6 +696,7 @@ void Renderer_D3D9::penStamp(Sprite *sprite) {
 }
 
 void Renderer_D3D9::penClear() {
+    penBatch.clear();
     penReadbackTiles.invalidate();
     beginPen();
     IDirect3DDevice9_Clear(pDev, 0, nullptr, D3DCLEAR_TARGET, 0, 1.0, 0);
@@ -648,8 +705,8 @@ void Renderer_D3D9::penClear() {
 
 static void penColorPixelOf(double x, double y, int &px, int &py) {
     const double scale = penHeight / static_cast<double>(Scratch::projectHeight);
-    px = static_cast<int>(std::floor((x + penWidth * scale / 2) / scale));
-    py = static_cast<int>(std::floor((-y + penHeight * scale / 2) / scale));
+    px = static_cast<int>(std::floor(x * scale + penWidth / 2.0));
+    py = static_cast<int>(std::floor(-y * scale + penHeight / 2.0));
 }
 
 size_t Renderer_D3D9::penColorBytes() const { return pPenReadback != nullptr ? static_cast<size_t>(penReadbackTiles.width()) * penReadbackTiles.height() * 4 : 0; }
@@ -682,6 +739,7 @@ void Renderer_D3D9::preparePenColorQuery(float minX, float minY, float maxX, flo
         penReadbackPixels = {0, nullptr};
     }
 
+    flushPenBatch();
     if (pPenLayerMSSurface != nullptr) {
         IDirect3DDevice9_StretchRect(pDev, pPenLayerMSSurface, nullptr, pPenLayerSurface, nullptr, D3DTEXF_NONE);
     }
@@ -875,6 +933,7 @@ void Renderer_D3D9::renderPenLayer() {
     v[3].tu = 0;
     v[3].tv = 1;
 
+    flushPenBatch();
     if (pPenLayerMSSurface != nullptr) {
         IDirect3DDevice9_StretchRect(pDev, pPenLayerMSSurface, nullptr, pPenLayerSurface, nullptr, D3DTEXF_NONE);
     }

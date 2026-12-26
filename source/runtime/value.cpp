@@ -208,7 +208,7 @@ void StringPool::utf16LetterAt(uint32_t id, double index, std::string &out) {
     }
     if (e.utf16Offsets.empty() || index >= static_cast<double>(e.utf16Offsets.size() - 1)) return;
     const size_t at = static_cast<size_t>(index);
-    out.assign(e.data, e.utf16Offsets[at], e.utf16Offsets[at + 1] - e.utf16Offsets[at]);
+    out = Math::utf16UnitAt(e.data, e.utf16Offsets[at], e.utf16Offsets[at + 1] - e.utf16Offsets[at]);
 }
 
 std::string StringPool::utf16CharAt(uint32_t id, size_t index) {
@@ -217,7 +217,7 @@ std::string StringPool::utf16CharAt(uint32_t id, size_t index) {
     ensureUtf16(e);
     if (e.utf16State == Entry::Utf16State::ASCII) return index < e.data.size() ? std::string(1, e.data[index]) : std::string();
     if (index + 1 >= e.utf16Offsets.size()) return "";
-    return e.data.substr(e.utf16Offsets[index], e.utf16Offsets[index + 1] - e.utf16Offsets[index]);
+    return Math::utf16UnitAt(e.data, e.utf16Offsets[index], e.utf16Offsets[index + 1] - e.utf16Offsets[index]);
 }
 
 uint32_t StringPool::utf16CharId(uint32_t id, size_t index) {
@@ -229,7 +229,7 @@ uint32_t StringPool::utf16CharId(uint32_t id, size_t index) {
         return asciiIdsRef()[static_cast<unsigned char>(e.data[index])];
     }
     if (index + 1 >= e.utf16Offsets.size()) return 0u;
-    return StringPool::getOrInsert(e.data.substr(e.utf16Offsets[index], e.utf16Offsets[index + 1] - e.utf16Offsets[index]));
+    return StringPool::getOrInsert(Math::utf16UnitAt(e.data, e.utf16Offsets[index], e.utf16Offsets[index + 1] - e.utf16Offsets[index]));
 }
 
 const std::string &StringPool::get(uint32_t id) {

@@ -272,8 +272,8 @@ bool Renderer_GDI::samplePenColor(float x, float y, uint8_t &r, uint8_t &g, uint
     const int rW = this->getWidth();
     const int rH = this->getHeight();
     const double scale = (rH < rW) ? ((float)Scratch::projectHeight / rH) : ((float)Scratch::projectWidth / rW);
-    const int px = static_cast<int>(std::round(x / scale + rW / 2.0));
-    const int py = static_cast<int>(std::round(-y / scale + rH / 2.0));
+    const int px = static_cast<int>(std::floor(x / scale + rW / 2.0));
+    const int py = static_cast<int>(std::floor(-y / scale + rH / 2.0));
     if (px < 0 || py < 0 || px >= rW || py >= rH) return false;
 
     const size_t index = static_cast<size_t>(py) * rW + px;

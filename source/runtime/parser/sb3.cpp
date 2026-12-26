@@ -392,6 +392,7 @@ Sprite *Parser::loadSpriteSb3(const sejson::Value &target, bool useBytecodeCache
             setSubstackSb3(newBlock);
         }
 
+        std::unordered_set<std::string> definedProcedures;
         for (const std::string &id : procedureCallBlocks) {
             const auto data = blockIndex[id];
 
@@ -420,6 +421,8 @@ Sprite *Parser::loadSpriteSb3(const sejson::Value &target, bool useBytecodeCache
                 continue;
             }
             std::string proccode = prototype["mutation"]["proccode"];
+
+            if (!definedProcedures.insert(proccode).second) continue;
 
             if (newSprite->customHatBlock.find(proccode) == newSprite->customHatBlock.end()) {
                 newSprite->customHatBlock[proccode] = new Block();

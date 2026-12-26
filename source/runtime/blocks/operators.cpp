@@ -1,5 +1,6 @@
 #include "blockUtils.hpp"
 #include <algorithm>
+#include <bytecode.hpp>
 #include <cmath>
 #include <cstdlib>
 #include <math.h>
@@ -93,9 +94,9 @@ SCRATCH_BLOCK_DOUBLE(operator, random) {
         *outValue = from + u * (to - from);
 #else
     if (fromValue.isScratchInt() && toValue.isScratchInt())
-        *outValue = from + std::floor(rand() / (RAND_MAX + 1.0) * (to + 1.0 - from));
+        *outValue = from + std::floor(fastRandomDouble() * (to + 1.0 - from));
     else
-        *outValue = from + rand() * (to - from) / (RAND_MAX + 1.0);
+        *outValue = from + fastRandomDouble() * (to - from);
 #endif
 
     return BlockResult::CONTINUE;
@@ -125,13 +126,18 @@ SCRATCH_BLOCK_STRING(operator, join) {
     std::string string1, string2;
     if (!Scratch::getInputValueAs(block, "STRING1", thread, sprite, string1) ||
         !Scratch::getInputValueAs(block, "STRING2", thread, sprite, string2)) return BlockResult::REPEAT;
-    *outValue = string1 + string2;
+    Math::appendString(string1, string2);
+    *outValue = std::move(string1);
 
     return BlockResult::CONTINUE;
 }
 SCRATCH_BLOCK_SIGNATURE(operator, join, {"STRING1", BytecodeStackKind::String}, {"STRING2", BytecodeStackKind::String});
 SCRATCH_BLOCK_POSITIONAL_SS_S(operator, join) {
-    return str1 + str2;
+    std::string joined;
+    joined.reserve(str1.size() + str2.size());
+    joined = str1;
+    Math::appendString(joined, str2);
+    return joined;
 }
 
 static bool stringVariableSlot(BytecodeCompiler &compiler, Block *block, BytecodeIndex &slot) {
@@ -220,13 +226,22 @@ SCRATCH_BLOCK_DOUBLE(operator, mod) {
 SCRATCH_BLOCK_SIGNATURE(operator, mod, {"NUM1", BytecodeStackKind::Number}, {"NUM2", BytecodeStackKind::Number});
 SCRATCH_BLOCK_POSITIONAL_NN_N(operator, mod) {
     if (num2 == 0.0) return std::numeric_limits<double>::quiet_NaN();
-    if (num1 > 0 && num1 < 9007199254740992.0 && std::fabs(num2) < 9007199254740992.0) {
+
+    if (num2 == 1.0) {
+        const double fraction = std::copysign(num1 - std::trunc(num1), num1);
+        return fraction < 0 ? fraction + 1.0 : fraction;
+    }
+    constexpr double int64Limit = 9223372036854775808.0;
+    if (std::fabs(num1) < int64Limit && std::fabs(num2) < int64Limit) {
         const int64_t whole1 = static_cast<int64_t>(num1), whole2 = static_cast<int64_t>(num2);
         if (static_cast<double>(whole1) == num1 && static_cast<double>(whole2) == num2) {
-            const int64_t remainder = whole1 % whole2;
-            return static_cast<double>(remainder != 0 && whole2 < 0 ? remainder + whole2 : remainder);
+            int64_t remainder = whole1 % whole2;
+            if (remainder == 0) return std::copysign(0.0, num1);
+            if ((remainder < 0) != (whole2 < 0)) remainder += whole2;
+            return static_cast<double>(remainder);
         }
     }
+
     double res = std::fmod(num1, num2);
     if (res / num2 < 0) res += num2;
     return res;

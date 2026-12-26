@@ -162,9 +162,6 @@ class Emitter {
     void emitListEnd(lir::Int dst, const Runtime::ListLayout &layout) {
         const lir::Word pointer = static_cast<lir::Word>(sizeof(void *));
         lir::emitOp1(c_, lir::MOV, dst, 0, lir::MEM1(lir::R0), layout.items + pointer);
-        if (!layout.sizeBased) return;
-        lir::emitOp2(c_, lir::SHL, dst, 0, dst, 0, lir::IMM, layout.valueShift);
-        lir::emitOp2(c_, lir::ADD, dst, 0, dst, 0, lir::MEM1(lir::R0), layout.items);
     }
 
     void emitHoistLoad() {

@@ -4,6 +4,7 @@
 #include "shared_map.hpp"
 #include "small_string_map.hpp"
 #include "value.hpp"
+#include "value_list.hpp"
 #include <functional>
 #include <memory>
 #include <se_export.hpp>
@@ -166,7 +167,7 @@ struct SE_EXPORT Variable {
 struct SE_EXPORT List {
     std::string id;
     std::string name;
-    std::vector<Value> items;
+    ValueList items;
 };
 
 struct SE_EXPORT ParsedInput {

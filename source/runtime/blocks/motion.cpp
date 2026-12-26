@@ -1,4 +1,5 @@
 #include "blockUtils.hpp"
+#include <bytecode.hpp>
 #include "runtime/blockExecutor.hpp"
 #include <audio.hpp>
 #include <blockExecutor.hpp>
@@ -13,13 +14,13 @@
 
 static bool targetPosition(const std::string &name, double &x, double &y) {
     if (name == "_mouse_") {
-        x = Input::mousePointer.x;
-        y = Input::mousePointer.y;
+        x = Input::mouseX();
+        y = Input::mouseY();
         return true;
     }
     if (name == "_random_") {
-        x = std::round(Scratch::projectWidth * (rand() / (RAND_MAX + 1.0) - 0.5));
-        y = std::round(Scratch::projectHeight * (rand() / (RAND_MAX + 1.0) - 0.5));
+        x = std::round(Scratch::projectWidth * (fastRandomDouble() - 0.5));
+        y = std::round(Scratch::projectHeight * (fastRandomDouble() - 0.5));
         return true;
     }
     for (Sprite *currentSprite : Scratch::sprites) {
@@ -33,7 +34,7 @@ static bool targetPosition(const std::string &name, double &x, double &y) {
 
 static void pointTowardsName(Sprite *sprite, const std::string &name) {
     if (name == "_random_") {
-        Scratch::setDirection(sprite, std::round(rand() / (RAND_MAX + 1.0) * 360) - 180);
+        Scratch::setDirection(sprite, std::round(fastRandomDouble() * 360) - 180);
         return;
     }
 

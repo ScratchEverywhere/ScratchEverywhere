@@ -37,13 +37,13 @@ void BlockExecutor::updateMonitors(ScriptThread *thread) {
                 // Check lists
                 auto listIt = sprite->lists.find(var.id);
                 if (listIt != sprite->lists.end()) {
-                    var.list = listIt->second.items;
+                    var.list.assign(listIt->second.items.begin(), listIt->second.items.end());
                 }
 
                 // Check global lists
                 auto globalIt = Scratch::stageSprite->lists.find(var.id);
                 if (globalIt != Scratch::stageSprite->lists.end()) {
-                    var.list = globalIt->second.items;
+                    var.list.assign(globalIt->second.items.begin(), globalIt->second.items.end());
                 }
             } else {
                 Block newBlock;

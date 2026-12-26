@@ -174,6 +174,10 @@ void InputDevice_SDL3::getInput() {
                 else if (keyName == "return") keyName = "enter";
                 else if (keyName == "left shift" || keyName == "right shift") keyName = "shift";
                 else if (keyName == "left ctrl" || keyName == "right ctrl") keyName = "control";
+                else if (keyName == "pageup") keyName = "page up";
+                else if (keyName == "pagedown") keyName = "page down";
+                else if (keyName == "capslock") keyName = "caps lock";
+                else if (keyName == "scrolllock") keyName = "scroll lock";
 
                 Input::inputKeys.push_back(keyName);
             }

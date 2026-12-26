@@ -159,6 +159,56 @@ void main() {
 }
 )glsl";
 
+static const char *kPenLineVert =
+    SE_GX2_GLSL_VERSION
+    R"glsl(
+layout(location = 0) in vec2 a_corner;
+layout(location = 1) in vec4 a_ends;
+layout(location = 2) in float a_radius;
+layout(location = 3) in vec4 a_color;
+
+out vec2 v_pos;
+flat out vec4 v_ends;
+flat out float v_radius;
+flat out vec4 v_color;
+
+uniform mat4 u_projection;
+
+void main() {
+    float reach = a_radius + 1.0;
+    vec2 dir = a_ends.zw - a_ends.xy;
+    float len = length(dir);
+    vec2 along = len > 0.0 ? dir / len : vec2(1.0, 0.0);
+    vec2 across = vec2(-along.y, along.x);
+    vec2 p = a_corner.x > 0.5 ? a_ends.zw + along * reach : a_ends.xy - along * reach;
+    p += across * reach * a_corner.y;
+    gl_Position = u_projection * vec4(p, 0.0, 1.0);
+    v_pos = p;
+    v_ends = a_ends;
+    v_radius = a_radius;
+    v_color = a_color;
+}
+)glsl";
+
+static const char *kPenLineFrag =
+    SE_GX2_GLSL_VERSION
+    R"glsl(
+in vec2 v_pos;
+flat in vec4 v_ends;
+flat in float v_radius;
+flat in vec4 v_color;
+out vec4 frag_color;
+
+void main() {
+    vec2 ab = v_ends.zw - v_ends.xy;
+    vec2 ap = v_pos - v_ends.xy;
+    float h = clamp(dot(ap, ab) / max(dot(ab, ab), 1e-6), 0.0, 1.0);
+    float cover = clamp(v_radius + 0.5 - length(ap - ab * h), 0.0, 1.0);
+    if (cover <= 0.0) discard;
+    frag_color = vec4(v_color.rgb, v_color.a * cover);
+}
+)glsl";
+
 static const char *kTextVert =
     SE_GX2_GLSL_VERSION
     R"glsl(

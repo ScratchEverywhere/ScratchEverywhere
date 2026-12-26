@@ -208,8 +208,8 @@ void BlockExecutor::doSpriteClicking() {
                 // click a sprite
                 if (sprite->shouldDoSpriteClick) {
                     bool colliding;
-                    if (Scratch::accurateCollision) colliding = collision::pointInSprite(sprite, Input::mousePointer.x, Input::mousePointer.y, true);
-                    else colliding = collision::pointInSpriteFast(sprite, Input::mousePointer.x, Input::mousePointer.y);
+                    if (Scratch::accurateCollision) colliding = collision::pointInSprite(sprite, Input::mouseTouchX(), Input::mouseTouchY(), true);
+                    else colliding = collision::pointInSpriteFast(sprite, Input::mouseTouchX(), Input::mouseTouchY());
                     if (Input::mousePointer.heldFrames < 2 && colliding) {
 
                         // run all "when this sprite clicked" blocks in the sprite

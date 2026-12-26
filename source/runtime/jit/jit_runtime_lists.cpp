@@ -27,7 +27,7 @@ void LIR_FUNC jitListItem(Context *ctx, const ListOpDescriptor *op) {
     const Value *source = &empty;
     if (list != nullptr && !list->items.empty()) {
         const size_t position = listPosition(ctx->slots[ctx->code->slotValues + op->indexPosition], list->items.size());
-        if (position < list->items.size()) source = &list->items[position];
+        if (position < list->items.size()) source = &list->items.get(position);
     }
     ctx->tempHigh = std::max(ctx->tempHigh, op->indexPosition + 1);
     if (source->isRealNumber()) {
@@ -67,7 +67,7 @@ void LIR_FUNC jitListItemAny(Context *ctx, const ListOpDescriptor *op) {
     const Value *source = &empty;
     if (list != nullptr && !list->items.empty()) {
         const size_t position = bytecodeResolveListIndex(index, list->items.size());
-        if (position < list->items.size()) source = &list->items[position];
+        if (position < list->items.size()) source = &list->items.get(position);
     }
     ctx->tempHigh = std::max(ctx->tempHigh, op->indexPosition + 1);
     if (source->isRealNumber()) {
@@ -321,7 +321,7 @@ void LIR_FUNC jitListReplace(Context *ctx, const ListOpDescriptor *op) {
     List *list = listAt(*ctx->thread, op->list);
     if (list == nullptr || list->items.empty()) return;
     const size_t position = listPosition(ctx->slots[ctx->code->slotValues + op->indexPosition], list->items.size());
-    if (position < list->items.size()) list->items[position] = materializeEntry(ctx, op->item, op->itemPosition);
+    if (position < list->items.size()) list->items.set(position, materializeEntry(ctx, op->item, op->itemPosition));
 }
 
 void LIR_FUNC jitListAdd(Context *ctx, const ListOpDescriptor *op) {
@@ -339,7 +339,7 @@ void LIR_FUNC jitListInsert(Context *ctx, const ListOpDescriptor *op) {
     if (!std::isfinite(index)) return;
     const double position = std::floor(index) - 1;
     if (position < 0 || position > static_cast<double>(list->items.size())) return;
-    insertValueAt(list->items, static_cast<size_t>(position), std::move(item));
+    list->items.insert(static_cast<size_t>(position), std::move(item));
     if (list->items.size() > BYTECODE_MAX_LIST_ITEMS) list->items.pop_back();
 }
 
@@ -350,7 +350,7 @@ void LIR_FUNC jitListDelete(Context *ctx, const ListOpDescriptor *op) {
     if (std::isnan(index)) index = 0.0;
     if (!std::isfinite(index)) return;
     const double position = std::floor(index) - 1;
-    if (position >= 0 && position < static_cast<double>(list->items.size())) eraseValueAt(list->items, static_cast<size_t>(position));
+    if (position >= 0 && position < static_cast<double>(list->items.size())) list->items.erase(static_cast<size_t>(position));
 }
 
 void LIR_FUNC jitListClear(Context *ctx, const ListOpDescriptor *op) {

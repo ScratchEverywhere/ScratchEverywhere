@@ -163,7 +163,7 @@ bool interpret(BytecodeThread &thread, size_t &writeCount, Counters &counters) {
             }
             if (v < 1 || !values[v - 1].isRealNumber()) return false;
             const size_t at = list->items.empty() ? 0 : bytecodeResolveListIndex(values[v - 1], list->items.size());
-            values[v - 1] = at < list->items.size() ? list->items[at] : Value();
+            values[v - 1] = at < list->items.size() ? list->items.get(at) : Value();
             break;
         }
         case BytecodeOp::CallNativeNumber:

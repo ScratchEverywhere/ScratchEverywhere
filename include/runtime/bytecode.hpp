@@ -429,6 +429,7 @@ struct SE_EXPORT BytecodeThread {
     double waitStartMs = 0.0;
     double sleepTimer = 0.0;
     bool isSleeping = false;
+    double heldFrameMs = -1.0;
 
     std::vector<uint64_t> waitHandle;
     bool isWaitingForBroadcast = false;

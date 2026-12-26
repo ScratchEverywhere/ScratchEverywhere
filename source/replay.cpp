@@ -11,10 +11,10 @@
 #include <filesystem.hpp>
 #include <fstream>
 #include <input.hpp>
-#include <overlay.hpp>
 #include <log.hpp>
 #include <map>
 #include <os.hpp>
+#include <overlay.hpp>
 #include <renderer.hpp>
 #include <se_json.hpp>
 #include <set>
@@ -41,7 +41,7 @@ struct KeyName {
     int code;
 };
 constexpr KeyName SPECIAL_KEYS[] = {
-    {"up arrow", "ArrowUp", 38}, {"down arrow", "ArrowDown", 40}, {"left arrow", "ArrowLeft", 37}, {"right arrow", "ArrowRight", 39}, {"space", " ", 32}, {"enter", "Enter", 13}, {"shift", "Shift", 16}, {"control", "Control", 17}, {"escape", "Escape", 27}, {"backspace", "Backspace", 8}, {"tab", "Tab", 9}, {"delete", "Delete", 46}};
+    {"up arrow", "ArrowUp", 38}, {"down arrow", "ArrowDown", 40}, {"left arrow", "ArrowLeft", 37}, {"right arrow", "ArrowRight", 39}, {"space", " ", 32}, {"enter", "Enter", 13}, {"shift", "Shift", 16}, {"control", "Control", 17}, {"escape", "Escape", 27}, {"backspace", "Backspace", 8}, {"tab", "Tab", 9}, {"delete", "Delete", 46}, {"insert", "Insert", 45}, {"home", "Home", 36}, {"end", "End", 35}, {"page up", "PageUp", 33}, {"page down", "PageDown", 34}, {"caps lock", "CapsLock", 20}, {"scroll lock", "ScrollLock", 145}};
 
 std::string browserToScratchKey(const std::string &key) {
     for (const auto &k : SPECIAL_KEYS)
@@ -160,37 +160,7 @@ Timer recordTimer(false, true);
 constexpr int CHECKPOINT_FRAMES[] = {1, 2, 3, 5, 8, 13, 20, 30, 50, 80, 120, 200, 300, 500, 800};
 
 std::string jsNumber(double n) {
-    if (std::isnan(n)) return "NaN";
-    if (std::isinf(n)) return n < 0 ? "-Infinity" : "Infinity";
-    if (n == 0) return "0";
-    char buffer[64];
-    for (int precision = 0; precision < 17; precision++) {
-        std::snprintf(buffer, sizeof(buffer), "%.*e", precision, n);
-        if (std::strtod(buffer, nullptr) == n) break;
-    }
-    std::string text(buffer);
-    const bool negative = text[0] == '-';
-    if (negative) text.erase(0, 1);
-    const size_t ePos = text.find('e');
-    std::string digits = text.substr(0, ePos);
-    const int exponent = std::atoi(text.c_str() + ePos + 1);
-    digits.erase(std::remove(digits.begin(), digits.end(), '.'), digits.end());
-    const int k = static_cast<int>(digits.size());
-    const int nExp = exponent + 1;
-    std::string out;
-    if (k <= nExp && nExp <= 21) {
-        out = digits + std::string(nExp - k, '0');
-    } else if (0 < nExp && nExp <= 21) {
-        out = digits.substr(0, nExp) + "." + digits.substr(nExp);
-    } else if (-6 < nExp && nExp <= 0) {
-        out = "0." + std::string(-nExp, '0') + digits;
-    } else {
-        const int e = nExp - 1;
-        out = digits.substr(0, 1);
-        if (k > 1) out += "." + digits.substr(1);
-        out += std::string("e") + (e < 0 ? "-" : "+") + std::to_string(std::abs(e));
-    }
-    return negative ? "-" + out : out;
+    return Math::toString(n);
 }
 
 std::string roundedNumber(double n) {
@@ -234,7 +204,7 @@ std::string commonFields(Sprite *s) {
                 const size_t index = static_cast<size_t>(std::floor(static_cast<double>(i) * (static_cast<double>(length) / 1000.0)));
                 if (!first) text += "\x1e";
                 first = false;
-                text += valueText(list.items[index]);
+                text += valueText(list.items.get(index));
             }
         } else {
             for (const Value &item : list.items) {
@@ -278,6 +248,10 @@ std::string stateHash() {
                                      commonFields(Scratch::stageSprite);
     for (auto &r : records)
         text += "\x1d" + r;
+
+    for (size_t i = text.find('\xED'); i != std::string::npos && i + 2 < text.size(); i = text.find('\xED', i + 1)) {
+        if ((text[i + 1] & 0xE0) == 0xA0) text.replace(i, 3, "\xEF\xBF\xBD");
+    }
 
     if (const char *dump = std::getenv("SE_REPLAY_STATE_DUMP")) {
         static bool written = false;
@@ -480,8 +454,15 @@ void applyEvent(const sejson::Value &e) {
         if (e.value("down", false)) heldKeys.insert(name);
         else heldKeys.erase(name);
     } else if (type == "mouse") {
-        if (e.contains("x")) Input::mousePointer.x = static_cast<int>(std::lround(e["x"].get<double>()));
-        if (e.contains("y")) Input::mousePointer.y = static_cast<int>(std::lround(e["y"].get<double>()));
+        if (e.contains("x") || e.contains("y")) Input::mousePointer.isUnplaced = false;
+        if (e.contains("x")) {
+            const double width = Scratch::projectWidth;
+            Input::mousePointer.x = width * ((e["x"].get<double>() + width / 2) / width - 0.5);
+        }
+        if (e.contains("y")) {
+            const double height = Scratch::projectHeight;
+            Input::mousePointer.y = -height * ((height / 2 - e["y"].get<double>()) / height - 0.5);
+        }
         Input::clampMouseToStage();
         Input::mousePointer.isMoving = true;
         if (e.contains("down")) {
@@ -490,6 +471,12 @@ void applyEvent(const sejson::Value &e) {
             const int button = e.value("button", 0);
             Input::mousePointer.mouseButton = button == 2 ? Input::Mouse::RIGHT : button == 1 ? Input::Mouse::MIDDLE
                                                                                               : Input::Mouse::LEFT;
+            if (Input::mousePointer.isPressed && Input::mousePointer.heldFrames == 0) BlockExecutor::doSpriteClicking();
+        }
+    } else if (type == "answer") {
+        if (Input::isTextInputActive()) {
+            Input::inputText = e.value("text", "");
+            Input::endTextInput();
         }
     } else if (type == "wheel") {
         const double dy = e.value("dy", 0.0);
@@ -543,7 +530,7 @@ int recReadIndex = 0;
 double recReadLast = -1;
 
 std::set<std::string> recKeys;
-int recMouseX = 0, recMouseY = 0;
+double recMouseX = 0, recMouseY = 0;
 bool recMouseDown = false, recMouseInit = false;
 bool recWritten = false;
 bool recTurbo = false;
@@ -1041,6 +1028,7 @@ bool begin() {
     Input::mousePointer.x = 0;
     Input::mousePointer.y = 0;
     Input::mousePointer.isPressed = false;
+    Input::mousePointer.isUnplaced = true;
     Input::mousePointer.isMoving = true;
     Input::mousePointer.heldFrames = 0;
 
@@ -1301,7 +1289,7 @@ void recordFrameInputs(bool polled) {
         e["on"] = recTurbo;
     }
 
-    const int x = Input::mousePointer.x, y = Input::mousePointer.y;
+    const double x = Input::mousePointer.x, y = Input::mousePointer.y;
     const bool down = Input::mousePointer.isPressed;
     if (!recMouseInit || x != recMouseX || y != recMouseY || down != recMouseDown) {
         sejson::Mut e = sejson::Mut::object();

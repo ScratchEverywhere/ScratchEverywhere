@@ -152,7 +152,8 @@ Value BlockExecutor::getListValue(const std::string &listId, Sprite *sprite) {
                 }
             }
             for (const auto &item : listIt->second.items) {
-                result += item.asString() + seperator;
+                Math::appendString(result, item.asString());
+                result += seperator;
             }
             if (!result.empty() && !seperator.empty()) result.pop_back();
             return Value(result);
@@ -171,7 +172,8 @@ Value BlockExecutor::getListValue(const std::string &listId, Sprite *sprite) {
             }
         }
         for (const auto &item : globalListIt->second.items) {
-            result += item.asString() + seperator;
+            Math::appendString(result, item.asString());
+            result += seperator;
         }
         if (!result.empty() && !seperator.empty()) result.pop_back();
         return Value(result);
@@ -180,7 +182,7 @@ Value BlockExecutor::getListValue(const std::string &listId, Sprite *sprite) {
     if (sprite != nullptr) {
         List newList;
         newList.id = listId;
-        newList.items = {};
+        newList.items.clear();
         sprite->lists[listId] = newList;
     }
 
