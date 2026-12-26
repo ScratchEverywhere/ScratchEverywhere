@@ -149,17 +149,17 @@ add_compile_options(-march=pentium3 -mtune=pentium3 -O1 -fomit-frame-pointer
     -msse -mfpmath=sse -fno-math-errno -falign-functions=16)
 
 # These will run with -O3 optimizations.
-file(GLOB_RECURSE SE_MAX_OPTIMIZE_SOURCES CONFIGURE_DEPENDS
-    "${CMAKE_CURRENT_SOURCE_DIR}/source/runtime/*.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/source/renderers/*.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/source/audio/*.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/source/net/*.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/source/ui/*.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/source/audio.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/source/audiostack.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/source/windowing/*.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/source/platforms/*.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/source/menus/*.cpp")
+#file(GLOB_RECURSE SE_MAX_OPTIMIZE_SOURCES CONFIGURE_DEPENDS
+#    "${CMAKE_CURRENT_SOURCE_DIR}/source/runtime/*.cpp"
+#    "${CMAKE_CURRENT_SOURCE_DIR}/source/renderers/*.cpp"
+#    "${CMAKE_CURRENT_SOURCE_DIR}/source/audio/*.cpp"
+#    "${CMAKE_CURRENT_SOURCE_DIR}/source/net/*.cpp"
+#    "${CMAKE_CURRENT_SOURCE_DIR}/source/ui/*.cpp"
+#    "${CMAKE_CURRENT_SOURCE_DIR}/source/audio.cpp"
+#    "${CMAKE_CURRENT_SOURCE_DIR}/source/audiostack.cpp"
+#   "${CMAKE_CURRENT_SOURCE_DIR}/source/windowing/*.cpp"
+#    "${CMAKE_CURRENT_SOURCE_DIR}/source/platforms/*.cpp"
+#    "${CMAKE_CURRENT_SOURCE_DIR}/source/menus/*.cpp")
 
 # These will receive -O2 optimizations.
 #file(GLOB_RECURSE SE_OPTIMIZE_SOURCES CONFIGURE_DEPENDS
@@ -167,15 +167,19 @@ file(GLOB_RECURSE SE_MAX_OPTIMIZE_SOURCES CONFIGURE_DEPENDS
 #    "${CMAKE_CURRENT_SOURCE_DIR}/source/runtime/unzip.cpp")
 
 # These will receive -O1 optimizations.
-file(GLOB_RECURSE SE_BASIC_OPTIMIZE_SOURCES CONFIGURE_DEPENDS
-    "${CMAKE_CURRENT_SOURCE_DIR}/source/*.cpp")
+#file(GLOB_RECURSE SE_BASIC_OPTIMIZE_SOURCES CONFIGURE_DEPENDS
+#    "${CMAKE_CURRENT_SOURCE_DIR}/source/*.cpp")
 
 # More specific optimization groups take precedence over the root source list.
 #list(REMOVE_ITEM SE_MAX_OPTIMIZE_SOURCES ${SE_OPTIMIZE_SOURCES})
-list(REMOVE_ITEM SE_BASIC_OPTIMIZE_SOURCES ${SE_MAX_OPTIMIZE_SOURCES} ${SE_OPTIMIZE_SOURCES})
-set_source_files_properties(${SE_MAX_OPTIMIZE_SOURCES} PROPERTIES COMPILE_OPTIONS "-O3")
+#list(REMOVE_ITEM SE_BASIC_OPTIMIZE_SOURCES ${SE_MAX_OPTIMIZE_SOURCES} ${SE_OPTIMIZE_SOURCES})
+#set_source_files_properties(${SE_MAX_OPTIMIZE_SOURCES} PROPERTIES COMPILE_OPTIONS "-O3")
 #set_source_files_properties(${SE_OPTIMIZE_SOURCES} PROPERTIES COMPILE_OPTIONS "-O2")
-set_source_files_properties(${SE_BASIC_OPTIMIZE_SOURCES} PROPERTIES COMPILE_OPTIONS "-O1")
+#set_source_files_properties(${SE_BASIC_OPTIMIZE_SOURCES} PROPERTIES COMPILE_OPTIONS "-O1")
+
+# EXPERIMENT: make everything -O3
+# So far works in xemu but my dumb aah xbox won't get a DHCP address
+set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/source/*.cpp" PROPERTIES COMPILE_OPTIONS "-O3")
 
 # These allocation boundaries preserve existing content when an upload runs out of memory.
 set_property(SOURCE
