@@ -34,7 +34,11 @@ std::string getFilesystemRootPrefix() {
 }
 
 std::string getRomFSLocation() {
+#ifdef USE_BUNDLE
     return "";
+#else
+    return "D:\\";
+#endif
 }
 
 std::string getConfigFolderLocation() {

@@ -11,7 +11,7 @@ set(SE_LUA_BACKEND_VALID_OPTIONS "fallback" "lua51")
 
 set(SE_DECTALK_DEFAULT ON)
 set(SE_CACHING_DEFAULT ON)
-set(SE_BUNDLE_DEFAULT ON) # DO NOT TOUCH; Xbox relies on using bundle entirely.
+set(SE_BUNDLE_DEFAULT OFF)
 set(SE_ALLOW_BUNDLE ON)
 set(SE_ALLOW_CLOUDVARS ON)
 set(SE_ALLOW_DOWNLOAD ON)
@@ -215,10 +215,18 @@ macro(package_platform)
         COMMAND "${XODK_ROOT}/bin/cxbe" "-OUT:${CMAKE_CURRENT_BINARY_DIR}/default.xbe"
             "-TITLE:${SE_APP_NAME}" "-TITLEID:SE-053" ${xbox_memory_flag}
             "${CMAKE_CURRENT_BINARY_DIR}/stripped.exe"
+        VERBATIM
+    )
+    add_custom_target(xbox-package ALL
+        DEPENDS scratch-everywhere
         COMMAND "${CMAKE_COMMAND}" -E remove_directory "${CMAKE_CURRENT_BINARY_DIR}/iso_root"
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/iso_root"
         COMMAND "${CMAKE_COMMAND}" -E copy "${CMAKE_CURRENT_BINARY_DIR}/default.xbe"
             "${CMAKE_CURRENT_BINARY_DIR}/iso_root/default.xbe"
+        COMMAND "${CMAKE_COMMAND}" "-DSE_BUNDLE=${SE_BUNDLE}"
+            "-DSE_ROMFS_DIR=${CMAKE_CURRENT_SOURCE_DIR}/romfs"
+            "-DSE_ISO_ROOT=${CMAKE_CURRENT_BINARY_DIR}/iso_root"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/xbox-assets.cmake"
         COMMAND "${XODK_ROOT}/bin/extract-xiso" -c "${CMAKE_CURRENT_BINARY_DIR}/iso_root"
             "${CMAKE_CURRENT_BINARY_DIR}/scratch-xbox.iso"
         VERBATIM

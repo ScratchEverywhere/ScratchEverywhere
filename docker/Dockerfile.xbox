@@ -54,4 +54,4 @@ RUN cmake -S . -B build-xbox -G Ninja \
 
 FROM scratch AS exporter
 COPY --from=main_builder /app/build-xbox/scratch-xbox.iso /
-COPY --from=main_builder /app/build-xbox/default.xbe /
+COPY --from=main_builder /app/build-xbox/iso_root/ /
