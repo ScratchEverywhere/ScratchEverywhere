@@ -61,6 +61,30 @@ inline double letterIndex(double n) {
     return std::floor(n) - 1;
 }
 
+namespace {
+bool allAscii(const char *data, size_t n) {
+#if defined(__SSE2__)
+    while (n >= 16) {
+        if (_mm_movemask_epi8(_mm_loadu_si128(reinterpret_cast<const __m128i *>(data))) != 0) return false;
+        data += 16;
+        n -= 16;
+    }
+#endif
+    while (n >= 8) {
+        uint64_t word;
+        std::memcpy(&word, data, 8);
+        if (word & 0x8080808080808080ULL) return false;
+        data += 8;
+        n -= 8;
+    }
+    while (n-- > 0) {
+        if (static_cast<unsigned char>(*data++) >= 0x80) return false;
+    }
+    return true;
+}
+bool allAscii(const std::string &text) { return allAscii(text.data(), text.size()); }
+} // namespace
+
 void refreshStringChar(uint32_t k) {
     const std::string &text = stringVariables[k];
     const unsigned char c = text.size() == 1 ? static_cast<unsigned char>(text[0]) : 0x80;
@@ -192,7 +216,7 @@ void LIR_FUNC jitStringAppend(Context *ctx, const StringOp *op) {
         text += suffix;
         stringNumberValid[k] = 0;
         if (!suffix.empty()) {
-            if (stringAscii[k] == 1) stringAscii[k] = -1;
+            if (stringAscii[k] == 1 && !allAscii(suffix)) stringAscii[k] = 0;
             if (wasEmpty) refreshStringChar(k);
             else stringChar[k] = -1;
         }
@@ -276,30 +300,6 @@ void LIR_FUNC jitLetterOfVariable(Context *ctx, const StringOp *op) {
     }
     return;
 }
-
-namespace {
-bool allAscii(const char *data, size_t n) {
-#if defined(__SSE2__)
-    while (n >= 16) {
-        if (_mm_movemask_epi8(_mm_loadu_si128(reinterpret_cast<const __m128i *>(data))) != 0) return false;
-        data += 16;
-        n -= 16;
-    }
-#endif
-    while (n >= 8) {
-        uint64_t word;
-        std::memcpy(&word, data, 8);
-        if (word & 0x8080808080808080ULL) return false;
-        data += 8;
-        n -= 8;
-    }
-    while (n-- > 0) {
-        if (static_cast<unsigned char>(*data++) >= 0x80) return false;
-    }
-    return true;
-}
-bool allAscii(const std::string &text) { return allAscii(text.data(), text.size()); }
-} // namespace
 
 __attribute__((noinline)) static void letterOfJoin(Context *ctx, const StringOp *op) {
     const auto number = [&](uint32_t slot) { return ctx->slots[slot]; };

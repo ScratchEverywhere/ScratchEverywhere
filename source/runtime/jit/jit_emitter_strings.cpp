@@ -41,11 +41,13 @@ bool Emitter::emitInlineAppend(StringOp &op) {
     lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::R2), 0, lir::IMM, static_cast<lir::Word>(bits));
     lir::emitOp2(c_, lir::ADD, lir::R1, 0, lir::R1, 0, lir::IMM, static_cast<lir::Word>(literal.size()));
     lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::R0), layout.size, lir::R1, 0);
-    lir::emitOp1(c_, lir::MOV, lir::R2, 0, lir::IMM, reinterpret_cast<lir::Word>(&Runtime::stringAscii[k]));
-    lir::emitOp1(c_, lir::MOV_U8, lir::R3, 0, lir::MEM1(lir::R2), 0);
-    lir::Jump *notAscii = lir::emitCmp(c_, lir::NOT_EQUAL, lir::R3, 0, lir::IMM, 1);
-    lir::emitOp1(c_, lir::MOV_U8, lir::MEM1(lir::R2), 0, lir::IMM, 0xff);
-    lir::setLabel(notAscii, lir::emitLabel(c_));
+    bool asciiLiteral = true;
+    for (const unsigned char byte : literal)
+        asciiLiteral &= byte < 0x80;
+    if (!asciiLiteral) {
+        lir::emitOp1(c_, lir::MOV, lir::R2, 0, lir::IMM, reinterpret_cast<lir::Word>(&Runtime::stringAscii[k]));
+        lir::emitOp1(c_, lir::MOV_U8, lir::MEM1(lir::R2), 0, lir::IMM, 0);
+    }
     lir::emitOp1(c_, lir::MOV, lir::R2, 0, lir::IMM, reinterpret_cast<lir::Word>(&Runtime::stringChar[k]));
     lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::R2), 0, lir::IMM, -1);
     lir::emitOp1(c_, lir::MOV, lir::R2, 0, lir::IMM, reinterpret_cast<lir::Word>(&Runtime::stringNumberValid[k]));
