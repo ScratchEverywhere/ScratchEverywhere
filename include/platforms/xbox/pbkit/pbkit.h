@@ -40,7 +40,7 @@ inline bool pb_finished() { return !se_gpu::FinishFrame(); }
 inline void pb_fill(int x, int y, int w, int h, uint32_t c) { se_gpu::Fill(x, y, w, h, c); }
 inline void pb_erase_depth_stencil_buffer(int x, int y, int w, int h) { se_gpu::ClearDepthStencil(x, y, w, h); }
 inline void pb_create_dma_ctx(uint32_t handle, uint32_t cls, uint32_t base, uint32_t limit, s_CtxDma *p) {
-    auto o = se_gpu::CreateDmaObject(handle == 3 ? 0x5345 : handle, cls, base, limit);
+    auto o = se_gpu::CreateDmaObject(handle, cls, base, limit);
     *p = {o.handle, o.instance, o.objectClass, o.isGraphics};
 }
 inline void pb_bind_channel(s_CtxDma *p) { se_gpu::BindObject({p->ChannelID, p->Inst, p->Class, p->isGr}); }

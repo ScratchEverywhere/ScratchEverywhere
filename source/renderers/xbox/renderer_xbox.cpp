@@ -503,6 +503,8 @@ static inline void textureCombinerApply() {
 // Pen & RenderTarget State
 static NV2ATexture s_penTexture;
 static bool s_hasPenTexture = false;
+// Keep the pen object outside the SDK's reserved handles and within its 4 KiB RAMHT.
+static constexpr uint32_t PEN_DMA_HANDLE = 0x100;
 static s_CtxDma s_penDmaCtx;
 static float s_penScaleY = 1.0f;
 static std::vector<NV2AVertex> s_penVerts;
@@ -673,8 +675,8 @@ Renderer_Xbox::Renderer_Xbox() {
     combinerInit();
     unlitCombinerApply();
 
-    // Create DMA channel for off-screen pen rendering (channel 3)
-    pb_create_dma_ctx(3, DMA_CLASS_3D, 0, MAXRAM, &s_penDmaCtx);
+    // Create a DMA object for off-screen pen rendering.
+    pb_create_dma_ctx(PEN_DMA_HANDLE, DMA_CLASS_3D, 0, MAXRAM, &s_penDmaCtx);
     pb_bind_channel(&s_penDmaCtx);
 
     applyVideoSettings();
