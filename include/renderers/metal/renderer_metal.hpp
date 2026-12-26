@@ -99,12 +99,13 @@ class SE_EXPORT Renderer_Metal : public Renderer {
     MTL::RenderCommandEncoder *penEncoder = nullptr;
     std::vector<PenLine> penBatch;
     bool penTargetActive = false;
+    bool penClearPending = false;
 
     PenColorCache penColorCache;
 
     bool createPenCanvas();
     void destroyPenCanvas();
-    void openPenPass(bool clear);
+    void openPenPass();
     void closePenPass();
     void flushPenBatch();
     void penBegin(float minX, float minY, float maxX, float maxY);

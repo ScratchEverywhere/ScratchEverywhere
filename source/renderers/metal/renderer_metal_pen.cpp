@@ -62,7 +62,7 @@ bool Renderer_Metal::createPenCanvas() {
         return false;
     }
 
-    openPenPass(true);
+    penClearPending = true;
     closePenPass();
     penColorCache.invalidate();
     return true;
@@ -70,6 +70,7 @@ bool Renderer_Metal::createPenCanvas() {
 
 void Renderer_Metal::destroyPenCanvas() {
     penBatch.clear();
+    penClearPending = false;
     closePenPass();
     if (penTexture) {
         penTexture->release();
@@ -83,12 +84,8 @@ void Renderer_Metal::destroyPenCanvas() {
     penColorCache.release();
 }
 
-void Renderer_Metal::openPenPass(bool clear) {
-    if (!penTexture || !penMSTexture) return;
-    if (penEncoder) {
-        if (!clear) return;
-        closePenPass();
-    }
+void Renderer_Metal::openPenPass() {
+    if (penEncoder || !penTexture || !penMSTexture) return;
 
     NS::AutoreleasePool *pool = NS::AutoreleasePool::alloc()->init();
 
@@ -96,7 +93,8 @@ void Renderer_Metal::openPenPass(bool clear) {
     MTL::RenderPassColorAttachmentDescriptor *color = pass->colorAttachments()->object(0);
     color->setTexture(penMSTexture);
     color->setResolveTexture(penTexture);
-    color->setLoadAction(clear ? MTL::LoadActionClear : MTL::LoadActionLoad);
+    color->setLoadAction(penClearPending ? MTL::LoadActionClear : MTL::LoadActionLoad);
+    penClearPending = false;
     color->setStoreAction(MTL::StoreActionStoreAndMultisampleResolve);
     color->setClearColor(MTL::ClearColor::Make(0.0, 0.0, 0.0, 0.0));
 
@@ -107,6 +105,7 @@ void Renderer_Metal::openPenPass(bool clear) {
 }
 
 void Renderer_Metal::closePenPass() {
+    if (!penEncoder && penClearPending) openPenPass();
     if (!penEncoder) return;
 
     flushPenBatch();
@@ -146,7 +145,7 @@ void Renderer_Metal::flushPenBatch() {
 
 void Renderer_Metal::penBegin(float minX, float minY, float maxX, float maxY) {
     penColorCache.drew(minX, minY, maxX, maxY);
-    openPenPass(false);
+    openPenPass();
 }
 
 static bool rectOverlapsCanvas(float minX, float minY, float maxX, float maxY, int width, int height) {
@@ -156,8 +155,8 @@ static bool rectOverlapsCanvas(float minX, float minY, float maxX, float maxY, i
 void Renderer_Metal::penClear() {
     if (!penTexture) return;
     penBatch.clear();
-    openPenPass(true);
     closePenPass();
+    penClearPending = true;
     penColorCache.invalidate();
 }
 
