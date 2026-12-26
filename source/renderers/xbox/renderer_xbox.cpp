@@ -1384,21 +1384,7 @@ static void ensureMainTarget() {
     pb_target_back_buffer();
 
     uint32_t *p = pb_begin();
-    p = pb_push1(p, NV097_SET_CONTEXT_DMA_COLOR, DMA_CHANNEL_PIXEL_RENDERER);
-    p = pb_push1(p, NV097_SET_SURFACE_PITCH,
-                 XGU_MASK(NV097_SET_SURFACE_PITCH_COLOR, pb_back_buffer_pitch()) |
-                     XGU_MASK(NV097_SET_SURFACE_PITCH_ZETA, pb_back_buffer_width() * 4));
-    p = pb_push1(p, NV097_SET_SURFACE_COLOR_OFFSET, xodk::runtime::memory::GetPhysicalAddress(xodk::graphics::gpu::GetBackBuffer()));
-    p = pb_push1(p, NV097_SET_SURFACE_CLIP_HORIZONTAL,
-                 XGU_MASK(NV097_SET_SURFACE_CLIP_HORIZONTAL_WIDTH, pb_back_buffer_width()) |
-                     XGU_MASK(NV097_SET_SURFACE_CLIP_HORIZONTAL_X, 0));
-    p = pb_push1(p, NV097_SET_SURFACE_CLIP_VERTICAL,
-                 XGU_MASK(NV097_SET_SURFACE_CLIP_VERTICAL_HEIGHT, pb_back_buffer_height()) |
-                     XGU_MASK(NV097_SET_SURFACE_CLIP_VERTICAL_Y, 0));
-    p = pb_push1(p, NV097_SET_SURFACE_FORMAT,
-                 XGU_MASK(NV097_SET_SURFACE_FORMAT_COLOR, pb_ColorFmt) |
-                     XGU_MASK(NV097_SET_SURFACE_FORMAT_ZETA, NV097_SET_SURFACE_FORMAT_ZETA_Z24S8) |
-                     XGU_MASK(NV097_SET_SURFACE_FORMAT_TYPE, NV097_SET_SURFACE_FORMAT_TYPE_PITCH));
+    // TargetBackBuffer restores the SDK-owned DMA objects and surface layout.
     p = xgu_set_viewport_scale(p, 1.0f, 1.0f, 1.0f, 1.0f);
     p = xgu_set_viewport_offset(p, 0.0f, 0.0f, 0.0f, 0.0f);
     if (s_stageScissorActive) {
