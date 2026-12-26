@@ -530,16 +530,16 @@ SCRATCH_BLOCK_STRING(data, listcontents) {
         for (const auto &item : *items) {
             if (allSingle) {
                 if (const auto *ref = item.tryGetStringRef()) {
-                    ret += *ref;
+                    Math::appendString(ret, *ref);
                 } else {
-                    ret += item.asString();
+                    Math::appendString(ret, item.asString());
                 }
             } else {
                 if (i > 0) ret += " ";
                 if (const auto *ref = item.tryGetStringRef()) {
-                    ret += *ref;
+                    Math::appendString(ret, *ref);
                 } else {
-                    ret += item.asString();
+                    Math::appendString(ret, item.asString());
                 }
             }
 

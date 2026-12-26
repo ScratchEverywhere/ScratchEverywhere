@@ -249,6 +249,10 @@ std::string stateHash() {
     for (auto &r : records)
         text += "\x1d" + r;
 
+    for (size_t i = text.find('\xED'); i != std::string::npos && i + 2 < text.size(); i = text.find('\xED', i + 1)) {
+        if ((text[i + 1] & 0xE0) == 0xA0) text.replace(i, 3, "\xEF\xBF\xBD");
+    }
+
     if (const char *dump = std::getenv("SE_REPLAY_STATE_DUMP")) {
         static bool written = false;
         if (!written) {

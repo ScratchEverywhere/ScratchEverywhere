@@ -126,13 +126,18 @@ SCRATCH_BLOCK_STRING(operator, join) {
     std::string string1, string2;
     if (!Scratch::getInputValueAs(block, "STRING1", thread, sprite, string1) ||
         !Scratch::getInputValueAs(block, "STRING2", thread, sprite, string2)) return BlockResult::REPEAT;
-    *outValue = string1 + string2;
+    Math::appendString(string1, string2);
+    *outValue = std::move(string1);
 
     return BlockResult::CONTINUE;
 }
 SCRATCH_BLOCK_SIGNATURE(operator, join, {"STRING1", BytecodeStackKind::String}, {"STRING2", BytecodeStackKind::String});
 SCRATCH_BLOCK_POSITIONAL_SS_S(operator, join) {
-    return str1 + str2;
+    std::string joined;
+    joined.reserve(str1.size() + str2.size());
+    joined = str1;
+    Math::appendString(joined, str2);
+    return joined;
 }
 
 static bool stringVariableSlot(BytecodeCompiler &compiler, Block *block, BytecodeIndex &slot) {

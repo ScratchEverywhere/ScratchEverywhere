@@ -550,12 +550,23 @@ size_t Math::utf16Length(std::string_view str) {
     return units;
 }
 
+std::string Math::utf16UnitAt(std::string_view str, size_t pos, size_t length) {
+    size_t lead = std::string_view::npos;
+    if (pos + 3 < str.size() && (str[pos] & 0xF8) == 0xF0) lead = pos;
+    else if (pos >= 2 && pos + 1 < str.size() && (str[pos] & 0xC0) == 0x80 && (str[pos - 2] & 0xF8) == 0xF0) lead = pos - 2;
+    if (lead == std::string_view::npos) return std::string(str.substr(pos, length));
+
+    const uint32_t astral = decodeUtf8At(str, lead).first - 0x10000;
+    const uint32_t unit = lead == pos ? 0xD800 + (astral >> 10) : 0xDC00 + (astral & 0x3FF);
+    return {static_cast<char>(0xE0 | (unit >> 12)), static_cast<char>(0x80 | ((unit >> 6) & 0x3F)), static_cast<char>(0x80 | (unit & 0x3F))};
+}
+
 std::string Math::utf16CharAt(std::string_view str, size_t index) {
     size_t unit = 0;
     size_t pos = 0;
     while (pos < str.size()) {
         size_t len = utf16UnitByteLen(str, pos);
-        if (unit == index) return std::string(str.substr(pos, len));
+        if (unit == index) return utf16UnitAt(str, pos, len);
         unit++;
         pos += len;
     }
@@ -604,7 +615,7 @@ std::string Math::utf16CharAt(const std::shared_ptr<const std::string> &str, siz
     if (!str) return "";
     const std::vector<uint32_t> &offsets = getOrBuildUtf16Index(str);
     if (offsets.empty() || utf16Index + 1 >= offsets.size()) return "";
-    return str->substr(offsets[utf16Index], offsets[utf16Index + 1] - offsets[utf16Index]);
+    return utf16UnitAt(*str, offsets[utf16Index], offsets[utf16Index + 1] - offsets[utf16Index]);
 }
 
 namespace {
@@ -759,6 +770,18 @@ bool Math::containsCaseInsensitive(std::string_view haystack, std::string_view n
             if (candidate == nextLower) nextLower = static_cast<const char *>(std::memchr(begin + from, first, remaining));
             else nextUpper = static_cast<const char *>(std::memchr(begin + from, firstUpper, remaining));
         }
+    }
+
+    if (needle.find('\xED') != std::string_view::npos) {
+        const auto units = [](std::string_view text) {
+            std::u16string out;
+            LowerCaseCursor cursor(text);
+            uint32_t unit;
+            while (cursor.next(unit))
+                out += static_cast<char16_t>(unit);
+            return out;
+        };
+        return units(haystack).find(units(needle)) != std::u16string::npos;
     }
 
     return toLowerCaseJs(haystack).find(toLowerCaseJs(needle)) != std::string::npos;

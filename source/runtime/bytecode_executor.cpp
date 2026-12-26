@@ -1056,10 +1056,10 @@ void BytecodeExecutor::runThread(BytecodeThread &thread) {
                 if (var) {
                     auto *current = std::get_if<std::shared_ptr<const std::string>>(&var->value);
                     if (current != nullptr && *current && current->use_count() == 1) {
-                        const_cast<std::string &>(**current).append(suffix);
+                        Math::appendString(const_cast<std::string &>(**current), suffix);
                     } else {
                         std::string joined = BlockExecutor::getVariableValueAs<std::string>(var);
-                        joined.append(suffix);
+                        Math::appendString(joined, suffix);
                         var->value = std::make_shared<std::string>(std::move(joined));
                     }
                 }

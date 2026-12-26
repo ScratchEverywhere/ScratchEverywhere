@@ -13,7 +13,7 @@ bool Emitter::emitInlineAppend(StringOp &op) {
     const Runtime::StringLayout &layout = Runtime::stringLayout();
     if (!wide || !layout.ok || op.a.kind != StrEntry::Const || op.a.constant >= chunk_.stringConstants.size() || op.variable >= maxPromoted) return false;
     const std::string &literal = chunk_.stringConstants[op.a.constant];
-    if (literal.empty() || literal.size() > 7) return false;
+    if (literal.empty() || literal.size() > 7 || literal[0] == '\xED') return false;
 
     const uint16_t endianProbe = 1;
     const bool little = *reinterpret_cast<const uint8_t *>(&endianProbe) == 1;

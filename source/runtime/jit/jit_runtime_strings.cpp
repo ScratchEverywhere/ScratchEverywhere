@@ -213,7 +213,7 @@ void LIR_FUNC jitStringAppend(Context *ctx, const StringOp *op) {
         const std::string &suffix = stringOf(ctx, op->a, op->aPosition);
         std::string &text = stringVariables[k];
         const bool wasEmpty = text.empty();
-        text += suffix;
+        Math::appendString(text, suffix);
         stringNumberValid[k] = 0;
         if (!suffix.empty()) {
             if (stringAscii[k] == 1 && !allAscii(suffix)) stringAscii[k] = 0;
@@ -224,7 +224,7 @@ void LIR_FUNC jitStringAppend(Context *ctx, const StringOp *op) {
     }
     const std::string suffix = stringOf(ctx, op->a, op->aPosition);
     std::string joined = readVariableString(ctx, k);
-    joined += suffix;
+    Math::appendString(joined, suffix);
     setStringVariable(ctx, k, std::move(joined));
 }
 
@@ -388,7 +388,7 @@ void LIR_FUNC jitStringOp(Context *ctx, const StringOp *op) {
             const std::string &y = stringOf(ctx, op->b, op->bPosition);
             std::string &out = strs[op->outPosition];
             if (&x != &out) out.assign(x);
-            out.append(y);
+            Math::appendString(out, y);
             ctx->strHigh = std::max(ctx->strHigh, op->outPosition + 1);
             return;
         }
