@@ -12,10 +12,10 @@
 #include <input.hpp>
 #include <limits>
 #include <math.hpp>
-#include <se_json.hpp>
 #include <parser/parser.hpp>
 #include <renderer.hpp>
 #include <runtime.hpp>
+#include <se_json.hpp>
 #include <types.hpp>
 #include <unordered_map>
 #include <unordered_set>
@@ -444,12 +444,12 @@ void jsext::vm::registerNatives(js::Context &context) {
     });
     context.defineNative("__se.vm.options", [](const std::vector<Scalar> &) -> Scalar {
         return sejson::Mut::object({{"fencing", Scratch::fencing},
-                               {"miscLimits", Scratch::miscellaneousLimits},
-                               {"maxClones", Scratch::maxClones >= 1000000000 ? -1 : Scratch::maxClones},
-                               {"turbo", Scratch::turbo},
-                               {"interpolation", Scratch::interpolation},
-                               {"hqpen", Scratch::hqpen},
-                               {"fps", Scratch::FPS}})
+                                    {"miscLimits", Scratch::miscellaneousLimits},
+                                    {"maxClones", Scratch::maxClones >= 1000000000 ? -1 : Scratch::maxClones},
+                                    {"turbo", Scratch::turbo},
+                                    {"interpolation", Scratch::interpolation},
+                                    {"hqpen", Scratch::hqpen},
+                                    {"fps", Scratch::FPS}})
             .dump();
     });
     context.defineNative("__se.vm.setOption", [](const std::vector<Scalar> &args) -> Scalar {

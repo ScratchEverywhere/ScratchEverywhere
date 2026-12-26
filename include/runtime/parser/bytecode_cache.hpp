@@ -1,8 +1,8 @@
 #pragma once
 #include <cstdint>
 #include <iosfwd>
-#include <se_json.hpp>
 #include <se_export.hpp>
+#include <se_json.hpp>
 #include <string>
 
 class Sprite;

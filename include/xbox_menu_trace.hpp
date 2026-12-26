@@ -14,9 +14,11 @@ inline std::vector<std::string> previousKeys;
 inline bool previousMouse = false;
 inline void snapshot(const std::string &event) {
     std::string line = "Menu input " + std::to_string(SDL_GetTicks()) + " " + event + " buttons=";
-    for (const auto &button : Input::inputButtons) line += button + ",";
+    for (const auto &button : Input::inputButtons)
+        line += button + ",";
     line += " keys=";
-    for (const auto &key : Input::inputKeys) line += key + ",";
+    for (const auto &key : Input::inputKeys)
+        line += key + ",";
     for (const auto *key : {"a", "x", "up arrow", "space"}) {
         auto it = Input::keyHeldDuration.find(key);
         line += " [" + std::string(key) + "=" + std::to_string(it == Input::keyHeldDuration.end() ? 0 : it->second) + "]";
@@ -36,7 +38,10 @@ inline void beginGameFrames() {
     previousMouse = false;
 }
 inline void gameFrame() {
-    if (gameFrames) { --gameFrames; snapshot("post-handoff poll"); }
+    if (gameFrames) {
+        --gameFrames;
+        snapshot("post-handoff poll");
+    }
     if (gameTransitions && (Input::inputButtons != previousButtons ||
                             Input::inputKeys != previousKeys ||
                             Input::mousePointer.isPressed != previousMouse)) {
@@ -47,12 +52,12 @@ inline void gameFrame() {
         snapshot("game input transition");
     }
 }
-}
+} // namespace XboxMenuTrace
 #else
 namespace XboxMenuTrace {
 inline constexpr bool enabled = false;
 inline void snapshot(const std::string &) {}
 inline void beginGameFrames() {}
 inline void gameFrame() {}
-}
+} // namespace XboxMenuTrace
 #endif

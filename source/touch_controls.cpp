@@ -8,9 +8,9 @@
 #include <log.hpp>
 #include <memory>
 #include <menuManager.hpp>
-#include <se_json.hpp>
 #include <renderer.hpp>
 #include <runtime.hpp>
+#include <se_json.hpp>
 #include <set>
 #include <string>
 #include <text.hpp>

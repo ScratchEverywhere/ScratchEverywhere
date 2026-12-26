@@ -873,12 +873,52 @@ void bytecodeListInsert(List &list, const Value &index, Value item) { listInsert
 void bytecodeListDelete(List &list, const Value &index) { listDelete(list, index); }
 void bytecodeListReplace(List &list, const Value &index, const Value &item) { listReplace(list, index, item); }
 
+void bytecodeApplyEffect(Sprite *sprite, uint32_t effect, double amount, bool set) {
+    applyEffect(sprite, static_cast<BytecodeEffect>(effect), amount, set);
+}
 size_t bytecodeFindInList(const ValueList &items, const Value &target) {
     return findInList(items, target);
 }
 
-size_t bytecodeResolveListIndex(const Value &index, size_t size) {
-    return resolveListIndex(index, size);
+void bytecodeGoToFrontBack(Sprite *sprite, uint32_t mode) {
+    goToFrontBack(sprite, mode);
+}
+
+void bytecodeGoLayers(Sprite *sprite, double amount, uint32_t mode) {
+    goLayers(sprite, amount, mode);
+}
+
+void bytecodeSetMonitorVisible(BytecodeThread &thread, bool list, BytecodeIndex slot, bool visible) {
+    setMonitorVisible(thread, list, slot, visible);
+}
+
+Value bytecodeListValue(BytecodeThread &thread, BytecodeIndex slot) {
+    const std::string &id = listIdAt(thread, slot);
+    return BlockExecutor::getListValue(id, thread.sprite);
+}
+
+double bytecodeCurrentDateTime(uint32_t which) {
+    return currentDateTime(which);
+}
+
+void fastRandomSaveState(uint64_t &state0, uint64_t &state1, uint32_t &a, uint32_t &b, uint32_t &c, uint32_t &d, bool &sfcActive) {
+    state0 = randState0;
+    state1 = randState1;
+    a = sfc32A;
+    b = sfc32B;
+    c = sfc32C;
+    d = sfc32D;
+    sfcActive = sfc32Active;
+}
+
+void fastRandomRestoreState(uint64_t state0, uint64_t state1, uint32_t a, uint32_t b, uint32_t c, uint32_t d, bool sfcActive) {
+    randState0 = state0;
+    randState1 = state1;
+    sfc32A = a;
+    sfc32B = b;
+    sfc32C = c;
+    sfc32D = d;
+    sfc32Active = sfcActive;
 }
 
 void BytecodeExecutor::runThread(BytecodeThread &thread) {
@@ -2101,6 +2141,16 @@ BytecodeThread *BytecodeExecutor::startThread(Sprite *sprite, Block *hat, bool s
     return newThread;
 }
 
+void BytecodeExecutor::rebuildThreadIndex() {
+    threadIndex.clear();
+    hatEntryCache.clear();
+    for (BytecodeThread *thread : threads) {
+        if (thread != nullptr && thread->sprite != nullptr && thread->hatBlock != nullptr) {
+            threadIndex[{thread->sprite, thread->hatBlock}] = thread;
+        }
+    }
+}
+
 void BytecodeExecutor::dumpThreads() {
     std::fprintf(stderr, "[diag] %zu bytecode threads, %zu legacy threads\n", threads.size(), BlockExecutor::threads.size());
     for (const BytecodeThread *thread : threads) {
@@ -2174,26 +2224,10 @@ void BytecodeExecutor::runThreads() {
     }
 }
 
-void bytecodeApplyEffect(Sprite *sprite, uint32_t effect, double amount, bool set) {
-    applyEffect(sprite, static_cast<BytecodeEffect>(effect), amount, set);
+size_t bytecodeResolveListIndex(const Value &index, size_t size) {
+    return resolveListIndex(index, size);
 }
 
-void bytecodeGoToFrontBack(Sprite *sprite, uint32_t mode) {
-    goToFrontBack(sprite, mode);
-}
-
-void bytecodeGoLayers(Sprite *sprite, double amount, uint32_t mode) {
-    goLayers(sprite, amount, mode);
-}
-
-void bytecodeSetMonitorVisible(BytecodeThread &thread, bool list, BytecodeIndex slot, bool visible) {
-    setMonitorVisible(thread, list, slot, visible);
-}
-
-Value bytecodeListValue(BytecodeThread &thread, BytecodeIndex slot) {
-    return BlockExecutor::getListValue(listIdAt(thread, slot), thread.sprite);
-}
-
-double bytecodeCurrentDateTime(uint32_t which) {
-    return currentDateTime(which);
-}
+//size_t bytecodeFindInList(const ValueList &items, const Value &target) {
+//    return findInList(items, target);
+//}

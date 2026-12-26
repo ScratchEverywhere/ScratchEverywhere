@@ -43,7 +43,8 @@ void DownloadManager::startThread() {
     mtx.lock();
     batch.swap(pendingDownloads);
     mtx.unlock();
-    for (const auto &item : batch) performDownload(item);
+    for (const auto &item : batch)
+        performDownload(item);
     return;
 #endif
     mtx.lock();

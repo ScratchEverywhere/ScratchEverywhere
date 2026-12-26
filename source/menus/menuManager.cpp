@@ -17,6 +17,7 @@
 #include "projectSettings.hpp"
 #include "renderer.hpp"
 #include "safeAreaMenu.hpp"
+#include "saveStateManagerMenu.hpp"
 #include "settings.hpp"
 #include "settingsMenu.hpp"
 #include "theme.hpp"
@@ -354,6 +355,10 @@ void MenuManager::changeMenu(MenuId id) {
         }
         case MenuId::SafeAreaMenu: {
             loadedMenus[id] = std::make_unique<SafeAreaMenu>();
+            break;
+        }
+        case MenuId::SaveStateManagerMenu: {
+            loadedMenus[id] = std::make_unique<SaveStateManagerMenu>();
             break;
         }
         case MenuId::OverlayMenu: {

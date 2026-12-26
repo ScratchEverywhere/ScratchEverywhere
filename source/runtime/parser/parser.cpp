@@ -207,7 +207,7 @@ bool Parser::loadExtensions(const sejson::Value &json) {
     if (json.contains("extensionURLs") && json["extensionURLs"].is_object()) {
         std::vector<std::string> remoteUrls;
         for (const sejson::Value targetValue : json["extensions"]) {
-        const std::string targetID = targetValue.get<std::string>();
+            const std::string targetID = targetValue.get<std::string>();
             if (std::find(builtInExtensions.begin(), builtInExtensions.end(), targetID) != builtInExtensions.end()) continue;
             if (!json["extensionURLs"].contains(targetID) || !json["extensionURLs"][targetID].is_string() || jsext::existsLocally(targetID)) continue;
             const std::string url = json["extensionURLs"][targetID].get<std::string>();

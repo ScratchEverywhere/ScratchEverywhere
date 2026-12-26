@@ -3,12 +3,12 @@
 #include <cctype>
 #include <cstdio>
 #include <downloader.hpp>
-#include <map>
-#include <set>
 #include <filesystem.hpp>
 #include <log.hpp>
+#include <map>
 #include <os.hpp>
 #include <se_json.hpp>
+#include <set>
 #include <version_config.h>
 
 namespace {
@@ -39,10 +39,12 @@ std::string cacheFile() { return OS::getScratchFolderLocation() + "assets/news.j
 std::vector<int> parseVersion(const std::string &text) {
     std::vector<int> parts;
     size_t i = 0;
-    while (i < text.size() && !std::isdigit(static_cast<unsigned char>(text[i]))) i++;
+    while (i < text.size() && !std::isdigit(static_cast<unsigned char>(text[i])))
+        i++;
     while (i < text.size() && std::isdigit(static_cast<unsigned char>(text[i]))) {
         int n = 0;
-        while (i < text.size() && std::isdigit(static_cast<unsigned char>(text[i]))) n = n * 10 + (text[i++] - '0');
+        while (i < text.size() && std::isdigit(static_cast<unsigned char>(text[i])))
+            n = n * 10 + (text[i++] - '0');
         parts.push_back(n);
         if (i + 1 < text.size() && text[i] == '.' && std::isdigit(static_cast<unsigned char>(text[i + 1]))) i++;
         else break;
@@ -93,7 +95,8 @@ bool load(const std::string &path) {
             std::vector<int> version;
             if (stableTag) version = parseVersion(tag);
             else if (tag.empty()) version = parseVersion(item.title);
-            for (size_t i = 0; i < version.size(); i++) item.version += (i ? "." : "") + std::to_string(version[i]);
+            for (size_t i = 0; i < version.size(); i++)
+                item.version += (i ? "." : "") + std::to_string(version[i]);
             if (isNewer(version, newestVersion)) {
                 newest = static_cast<int>(parsed.size());
                 newestVersion = version;
@@ -119,7 +122,8 @@ std::string stripInline(std::string line) {
     }
     for (const char *mark : {"**", "__", "`"}) {
         const std::string m = mark;
-        for (size_t i = 0; (i = line.find(m, i)) != std::string::npos;) line.erase(i, m.size());
+        for (size_t i = 0; (i = line.find(m, i)) != std::string::npos;)
+            line.erase(i, m.size());
     }
     return line;
 }

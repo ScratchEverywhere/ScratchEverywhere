@@ -3,10 +3,10 @@
 
 #include <chrono>
 #include <drpc/drpc.hpp>
-#include <nlohmann/json.hpp> // drpc callback signatures
 #include <filesystem>
 #include <log.hpp>
 #include <memory>
+#include <nlohmann/json.hpp> // drpc callback signatures
 #include <settings.hpp>
 
 namespace {
