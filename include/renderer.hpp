@@ -178,6 +178,10 @@ class SE_EXPORT Renderer {
     // in the pen render target. Prepare once for a query, then sample its pixels.
     virtual void preparePenColorQuery(float minX, float minY, float maxX, float maxY) {}
     virtual bool samplePenColor(float x, float y, uint8_t &r, uint8_t &g, uint8_t &b, uint8_t &a) { return false; }
+
+    virtual size_t penColorBytes() const { return 0; }
+    virtual void releasePenColor() {}
+    int penColorIdleFrames = 0;
 };
 
 extern Renderer *globalRenderer;
@@ -194,6 +198,16 @@ struct VirtualCursor {
 };
 SE_EXPORT void updateVsync();
 SE_EXPORT double penAlignOffset(const Sprite *sprite);
+
+/**
+ * How many bytes of the pen layer may stay in main memory for color sensing. 0 while memory is low.
+ */
+SE_EXPORT size_t penColorBudget();
+
+/**
+ * Frees the copy of the pen layer once color sensing has not used it for a while. Call once per frame.
+ */
+SE_EXPORT void freeUnusedPenColor();
 SE_EXPORT VirtualCursor getVirtualCursor(float screenWidth, float screenHeight);
 SE_EXPORT void renderVirtualCursor();
 

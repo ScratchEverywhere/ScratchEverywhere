@@ -259,6 +259,7 @@ void loadInitialImages() {
         auto missingImg = createImageFromFile("gfx/ingame/missing.png", false, false, 1.0);
         if (missingImg.has_value()) {
             Scratch::costumeImages[missingName] = missingImg.value();
+            Scratch::costumeImagesGeneration++;
         }
     }
     for (auto &currentSprite : Scratch::sprites) {

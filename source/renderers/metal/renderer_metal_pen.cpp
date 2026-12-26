@@ -7,109 +7,13 @@
 #include <cmath>
 #include <cstring>
 #include <log.hpp>
+#include <penLine.hpp>
 #include <runtime.hpp>
-#include <unordered_map>
 #include <utility>
 
 static constexpr int kPenSamples = 4;
 static constexpr size_t kMaxInlineVertexBytes = 4096;
-static constexpr size_t kPenBatchFlushVertices = 6000;
-
-namespace {
-
-void push(std::vector<SolidVertex> &out, float x, float y, float r, float g, float b, float a) {
-    out.push_back({x, y, r, g, b, a});
-}
-
-int segmentsForRadius(float radius, int maxSegments) {
-    constexpr int kMinSegments = 6;
-    const int segments = static_cast<int>(std::ceil(radius * 1.5f));
-    return std::clamp(segments, kMinSegments, maxSegments);
-}
-
-void appendCircle(std::vector<SolidVertex> &out, float cx, float cy, float radius, float r, float g, float b, float a, int segments = -1) {
-    if (segments <= 0) segments = segmentsForRadius(radius, 24);
-    const float twoPi = 2.0f * static_cast<float>(M_PI);
-
-    static std::unordered_map<int, std::vector<std::pair<float, float>>> unitTables;
-    auto unitIt = unitTables.find(segments);
-    if (unitIt == unitTables.end()) {
-        std::vector<std::pair<float, float>> table(segments + 1);
-        for (int i = 1; i <= segments; ++i) {
-            const float angle = i * twoPi / segments;
-            table[i] = {std::cos(angle), std::sin(angle)};
-        }
-        unitIt = unitTables.emplace(segments, std::move(table)).first;
-    }
-    const auto &unit = unitIt->second;
-
-    float prevX = cx + radius, prevY = cy;
-    out.reserve(out.size() + segments * 3);
-    for (int i = 1; i <= segments; ++i) {
-        const float curX = cx + unit[i].first * radius;
-        const float curY = cy + unit[i].second * radius;
-        push(out, cx, cy, r, g, b, a);
-        push(out, prevX, prevY, r, g, b, a);
-        push(out, curX, curY, r, g, b, a);
-        prevX = curX;
-        prevY = curY;
-    }
-}
-
-void appendCapsule(std::vector<SolidVertex> &out, float x1, float y1, float x2, float y2, float radius, float r, float g, float b, float a, int capSegments = -1) {
-    if (capSegments <= 0) capSegments = segmentsForRadius(radius, 12);
-
-    const float dx = x2 - x1, dy = y2 - y1;
-    const float length = std::sqrt(dx * dx + dy * dy);
-
-    if (length <= 0.001f) {
-        appendCircle(out, x1, y1, radius, r, g, b, a, capSegments * 2);
-        return;
-    }
-
-    if (radius <= 0.75f) {
-        const float ux = dx / length * radius, uy = dy / length * radius;
-        const float ax = x1 - ux - uy, ay = y1 - uy + ux, bx = x1 - ux + uy, by = y1 - uy - ux;
-        const float cx = x2 + ux + uy, cy = y2 + uy - ux, ex = x2 + ux - uy, ey = y2 + uy + ux;
-        push(out, ax, ay, r, g, b, a);
-        push(out, bx, by, r, g, b, a);
-        push(out, ex, ey, r, g, b, a);
-        push(out, ax, ay, r, g, b, a);
-        push(out, ex, ey, r, g, b, a);
-        push(out, cx, cy, r, g, b, a);
-        return;
-    }
-
-    const float phi = std::atan2(dy, dx);
-    std::vector<float> ring;
-    ring.reserve(((capSegments + 1) * 2 + 1) * 2);
-
-    const float startAngle2 = phi - static_cast<float>(M_PI_2);
-    for (int i = 0; i <= capSegments; ++i) {
-        const float angle = startAngle2 + (i * static_cast<float>(M_PI) / capSegments);
-        ring.push_back(x2 + std::cos(angle) * radius);
-        ring.push_back(y2 + std::sin(angle) * radius);
-    }
-
-    const float startAngle1 = phi + static_cast<float>(M_PI_2);
-    for (int i = 0; i <= capSegments; ++i) {
-        const float angle = startAngle1 + (i * static_cast<float>(M_PI) / capSegments);
-        ring.push_back(x1 + std::cos(angle) * radius);
-        ring.push_back(y1 + std::sin(angle) * radius);
-    }
-
-    const float centerX = (x1 + x2) * 0.5f, centerY = (y1 + y2) * 0.5f;
-    const size_t ringCount = ring.size() / 2;
-    out.reserve(out.size() + ringCount * 3);
-    for (size_t i = 0; i < ringCount; ++i) {
-        const size_t next = (i + 1) % ringCount;
-        push(out, centerX, centerY, r, g, b, a);
-        push(out, ring[i * 2], ring[i * 2 + 1], r, g, b, a);
-        push(out, ring[next * 2], ring[next * 2 + 1], r, g, b, a);
-    }
-}
-
-} // namespace
+static constexpr size_t kPenBatchFlushLines = 4096;
 
 bool Renderer_Metal::createPenCanvas() {
     if (!device || !queue) return false;
@@ -158,14 +62,15 @@ bool Renderer_Metal::createPenCanvas() {
         return false;
     }
 
-    openPenPass(true);
+    penClearPending = true;
     closePenPass();
-    penGeneration++;
+    penColorCache.invalidate();
     return true;
 }
 
 void Renderer_Metal::destroyPenCanvas() {
     penBatch.clear();
+    penClearPending = false;
     closePenPass();
     if (penTexture) {
         penTexture->release();
@@ -176,16 +81,11 @@ void Renderer_Metal::destroyPenCanvas() {
         penMSTexture = nullptr;
     }
     penWidth = penHeight = 0;
-    penColorPixels.clear();
-    penColorW = penColorH = 0;
+    penColorCache.release();
 }
 
-void Renderer_Metal::openPenPass(bool clear) {
-    if (!penTexture || !penMSTexture) return;
-    if (penEncoder) {
-        if (!clear) return;
-        closePenPass();
-    }
+void Renderer_Metal::openPenPass() {
+    if (penEncoder || !penTexture || !penMSTexture) return;
 
     NS::AutoreleasePool *pool = NS::AutoreleasePool::alloc()->init();
 
@@ -193,7 +93,8 @@ void Renderer_Metal::openPenPass(bool clear) {
     MTL::RenderPassColorAttachmentDescriptor *color = pass->colorAttachments()->object(0);
     color->setTexture(penMSTexture);
     color->setResolveTexture(penTexture);
-    color->setLoadAction(clear ? MTL::LoadActionClear : MTL::LoadActionLoad);
+    color->setLoadAction(penClearPending ? MTL::LoadActionClear : MTL::LoadActionLoad);
+    penClearPending = false;
     color->setStoreAction(MTL::StoreActionStoreAndMultisampleResolve);
     color->setClearColor(MTL::ClearColor::Make(0.0, 0.0, 0.0, 0.0));
 
@@ -204,6 +105,7 @@ void Renderer_Metal::openPenPass(bool clear) {
 }
 
 void Renderer_Metal::closePenPass() {
+    if (!penEncoder && penClearPending) openPenPass();
     if (!penEncoder) return;
 
     flushPenBatch();
@@ -223,9 +125,9 @@ void Renderer_Metal::flushPenBatch() {
         return;
     }
 
-    penEncoder->setRenderPipelineState(penSolidPipeline);
+    penEncoder->setRenderPipelineState(penLinePipeline);
 
-    const size_t bytes = penBatch.size() * sizeof(SolidVertex);
+    const size_t bytes = penBatch.size() * sizeof(PenLine);
     if (bytes <= kMaxInlineVertexBytes) {
         penEncoder->setVertexBytes(penBatch.data(), bytes, 0);
     } else {
@@ -236,14 +138,14 @@ void Renderer_Metal::flushPenBatch() {
 
     const float viewSize[2] = {static_cast<float>(penWidth), static_cast<float>(penHeight)};
     penEncoder->setVertexBytes(viewSize, sizeof(viewSize), 1);
-    penEncoder->drawPrimitives(MTL::PrimitiveTypeTriangle, NS::UInteger(0), NS::UInteger(penBatch.size()));
+    penEncoder->drawPrimitives(MTL::PrimitiveTypeTriangleStrip, NS::UInteger(0), NS::UInteger(4), NS::UInteger(penBatch.size()));
 
     penBatch.clear();
 }
 
-void Renderer_Metal::penBegin() {
-    penGeneration++;
-    openPenPass(false);
+void Renderer_Metal::penBegin(float minX, float minY, float maxX, float maxY) {
+    penColorCache.drew(minX, minY, maxX, maxY);
+    openPenPass();
 }
 
 static bool rectOverlapsCanvas(float minX, float minY, float maxX, float maxY, int width, int height) {
@@ -253,9 +155,9 @@ static bool rectOverlapsCanvas(float minX, float minY, float maxX, float maxY, i
 void Renderer_Metal::penClear() {
     if (!penTexture) return;
     penBatch.clear();
-    openPenPass(true);
     closePenPass();
-    penGeneration++;
+    penClearPending = true;
+    penColorCache.invalidate();
 }
 
 void Renderer_Metal::cleanupPen() {
@@ -275,22 +177,17 @@ void Renderer_Metal::penMoveAccurate(double x1, double y1, double x2, double y2,
     if (!penTexture) return;
 
     const double scale = penHeight / static_cast<double>(Scratch::projectHeight);
-    const float px1 = static_cast<float>((x1 + penOffset) * scale + penWidth / 2.0);
-    const float py1 = static_cast<float>(-(y1 + penOffset) * scale + penHeight / 2.0);
-    const float px2 = static_cast<float>((x2 + penOffset) * scale + penWidth / 2.0);
-    const float py2 = static_cast<float>(-(y2 + penOffset) * scale + penHeight / 2.0);
+    double px1 = (x1 + penOffset) * scale + penWidth / 2.0;
+    double py1 = -(y1 + penOffset) * scale + penHeight / 2.0;
+    double px2 = (x2 + penOffset) * scale + penWidth / 2.0;
+    double py2 = -(y2 + penOffset) * scale + penHeight / 2.0;
     const float radius = static_cast<float>((sprite->penData.size / 2.0) * scale);
 
-    if (!rectOverlapsCanvas(std::min(px1, px2) - radius, std::min(py1, py2) - radius,
-                            std::max(px1, px2) + radius, std::max(py1, py2) + radius, penWidth, penHeight))
-        return;
+    // Far off-canvas ends would lose precision as floats.
+    const float reach = radius + 1.0f;
+    if (!clipSegmentToRect(px1, py1, px2, py2, -reach, -reach, penWidth + reach, penHeight + reach)) return;
 
-    const ColorRGBA rgb = CSBT2RGBA(sprite->penData.color);
-    const float alpha = (100.0f - static_cast<float>(sprite->penData.color.transparency)) / 100.0f;
-
-    penBegin();
-    appendCapsule(penBatch, px1, py1, px2, py2, radius, rgb.r / 255.0f, rgb.g / 255.0f, rgb.b / 255.0f, alpha);
-    if (penBatch.size() > kPenBatchFlushVertices) flushPenBatch();
+    appendPenLine(sprite, static_cast<float>(px1), static_cast<float>(py1), static_cast<float>(px2), static_cast<float>(py2), radius);
 }
 
 void Renderer_Metal::penDotAccurate(Sprite *sprite) {
@@ -302,14 +199,21 @@ void Renderer_Metal::penDotAccurate(Sprite *sprite) {
     const float py = static_cast<float>(-(sprite->yPosition + penOffset) * scale + penHeight / 2.0);
     const float radius = static_cast<float>((sprite->penData.size / 2.0) * scale);
 
-    if (!rectOverlapsCanvas(px - radius, py - radius, px + radius, py + radius, penWidth, penHeight)) return;
+    appendPenLine(sprite, px, py, px, py, radius);
+}
+
+void Renderer_Metal::appendPenLine(Sprite *sprite, float x0, float y0, float x1, float y1, float radius) {
+    const float reach = radius + 1.0f;
+    const float minX = std::min(x0, x1) - reach, minY = std::min(y0, y1) - reach;
+    const float maxX = std::max(x0, x1) + reach, maxY = std::max(y0, y1) + reach;
+    if (!rectOverlapsCanvas(minX, minY, maxX, maxY, penWidth, penHeight)) return;
 
     const ColorRGBA rgb = CSBT2RGBA(sprite->penData.color);
     const float alpha = (100.0f - static_cast<float>(sprite->penData.color.transparency)) / 100.0f;
 
-    penBegin();
-    appendCircle(penBatch, px, py, radius, rgb.r / 255.0f, rgb.g / 255.0f, rgb.b / 255.0f, alpha);
-    if (penBatch.size() > kPenBatchFlushVertices) flushPenBatch();
+    penBegin(minX, minY, maxX, maxY);
+    penBatch.push_back({x0, y0, x1, y1, radius, rgb.r / 255.0f, rgb.g / 255.0f, rgb.b / 255.0f, alpha});
+    if (penBatch.size() >= kPenBatchFlushLines) flushPenBatch();
 }
 
 void Renderer_Metal::penStamp(Sprite *sprite) {
@@ -348,11 +252,11 @@ void Renderer_Metal::penStamp(Sprite *sprite) {
     params.scale = renderScale;
     params.rotation = sprite->renderInfo.renderRotation;
     params.flip = (sprite->rotationStyle == sprite->LEFT_RIGHT && sprite->rotation < 0);
-    params.opacity = 1.0f - std::clamp(sprite->ghostEffect, 0.0f, 100.0f) * 0.01f;
+    params.opacity = 1.0f - std::clamp(sprite->ghostEffect, 0.0, 100.0) * 0.01f;
     params.brightness = sprite->brightnessEffect;
     params.blend = true;
 
-    penBegin();
+    penBegin(-INFINITY, -INFINITY, INFINITY, INFINITY);
     flushPenBatch();
 
     MTL::RenderCommandEncoder *savedEncoder = encoder;
@@ -402,72 +306,56 @@ void Renderer_Metal::renderPenLayer() {
     drawTexturedQuad(penTexture, smooth, SpriteBlend::Premultiplied, quad, params);
 }
 
+size_t Renderer_Metal::penColorBytes() const { return penColorCache.bytes(); }
+void Renderer_Metal::releasePenColor() { penColorCache.release(); }
+
 void Renderer_Metal::preparePenColorQuery(float minX, float minY, float maxX, float maxY) {
-    if (!penTexture) {
-        penColorPixels.clear();
-        penColorW = penColorH = 0;
-        return;
-    }
+    if (!penTexture) return;
 
     const double scale = penHeight / static_cast<double>(Scratch::projectHeight);
-    int x0 = std::clamp(static_cast<int>(std::floor(minX * scale + penWidth / 2.0)) - 1, 0, penWidth);
-    int x1 = std::clamp(static_cast<int>(std::ceil(maxX * scale + penWidth / 2.0)) + 2, 0, penWidth);
-    int rowLo = std::clamp(static_cast<int>(std::floor(-maxY * scale + penHeight / 2.0)) - 2, 0, penHeight);
-    int rowHi = std::clamp(static_cast<int>(std::ceil(-minY * scale + penHeight / 2.0)) + 2, 0, penHeight);
-    if (x1 <= x0 || rowHi <= rowLo) {
-        penColorPixels.clear();
-        penColorW = penColorH = 0;
-        return;
-    }
+    const int x0 = std::clamp(static_cast<int>(std::floor(minX * scale + penWidth / 2.0)) - 1, 0, penWidth);
+    const int x1 = std::clamp(static_cast<int>(std::ceil(maxX * scale + penWidth / 2.0)) + 2, 0, penWidth);
+    const int rowLo = std::clamp(static_cast<int>(std::floor(-maxY * scale + penHeight / 2.0)) - 2, 0, penHeight);
+    const int rowHi = std::clamp(static_cast<int>(std::ceil(-minY * scale + penHeight / 2.0)) + 2, 0, penHeight);
 
-    if (penColorGeneration == penGeneration && !penColorPixels.empty()) {
-        if (x0 >= penColorX && x1 <= penColorX + penColorW && rowLo >= penColorRow && rowHi <= penColorRow + penColorH) return;
-        x0 = 0;
-        x1 = penWidth;
-        rowLo = 0;
-        rowHi = penHeight;
-    }
+    penColorCache.require(penWidth, penHeight, x0, rowLo, x1, rowHi, [this](const PenColorCache::Rect &area, uint8_t *pixels) {
+        closePenPass();
 
-    closePenPass();
+        const size_t bytesPerRow = static_cast<size_t>(area.w) * 4;
+        const size_t bytes = bytesPerRow * area.h;
 
-    penColorX = x0;
-    penColorRow = rowLo;
-    penColorW = x1 - x0;
-    penColorH = rowHi - rowLo;
+        NS::AutoreleasePool *pool = NS::AutoreleasePool::alloc()->init();
+        MTL::Buffer *readback = device->newBuffer(bytes, MTL::ResourceStorageModeShared);
+        if (!readback) {
+            pool->release();
+            return false;
+        }
+        MTL::CommandBuffer *commands = queue->commandBuffer();
+        MTL::BlitCommandEncoder *blit = commands->blitCommandEncoder();
+        blit->copyFromTexture(penTexture, 0, 0, MTL::Origin::Make(area.x, area.y, 0), MTL::Size::Make(area.w, area.h, 1),
+                              readback, 0, bytesPerRow, bytes);
+        blit->endEncoding();
+        commands->commit();
+        commands->waitUntilCompleted();
 
-    const size_t bytesPerRow = static_cast<size_t>(penColorW) * 4;
-    const size_t bytes = bytesPerRow * penColorH;
-
-    NS::AutoreleasePool *pool = NS::AutoreleasePool::alloc()->init();
-    MTL::Buffer *readback = device->newBuffer(bytes, MTL::ResourceStorageModeShared);
-    MTL::CommandBuffer *commands = queue->commandBuffer();
-    MTL::BlitCommandEncoder *blit = commands->blitCommandEncoder();
-    blit->copyFromTexture(penTexture, 0, 0, MTL::Origin::Make(penColorX, penColorRow, 0), MTL::Size::Make(penColorW, penColorH, 1),
-                          readback, 0, bytesPerRow, bytes);
-    blit->endEncoding();
-    commands->commit();
-    commands->waitUntilCompleted();
-
-    penColorPixels.resize(bytes);
-    std::memcpy(penColorPixels.data(), readback->contents(), bytes);
-    readback->release();
-    pool->release();
-
-    penColorGeneration = penGeneration;
+        std::memcpy(pixels, readback->contents(), bytes);
+        readback->release();
+        pool->release();
+        return true;
+    });
 }
 
 bool Renderer_Metal::samplePenColor(float x, float y, uint8_t &r, uint8_t &g, uint8_t &b, uint8_t &a) {
-    if (penColorPixels.empty()) return false;
+    if (!penTexture) return false;
 
     const double scale = penHeight / static_cast<double>(Scratch::projectHeight);
-    const int px = static_cast<int>(std::floor(x * scale + penWidth / 2.0)) - penColorX;
-    const int row = static_cast<int>(std::floor(-y * scale + penHeight / 2.0)) - penColorRow;
-    if (px < 0 || row < 0 || px >= penColorW || row >= penColorH) return false;
-
-    const uint8_t *pixel = &penColorPixels[(static_cast<size_t>(row) * penColorW + px) * 4];
+    const int px = static_cast<int>(std::floor(x * scale + penWidth / 2.0));
+    const int row = static_cast<int>(std::floor(-y * scale + penHeight / 2.0));
+    const uint8_t *pixel = penColorCache.pixel(px, row);
+    if (pixel == nullptr) return false;
     r = pixel[0];
     g = pixel[1];
     b = pixel[2];
-    a = static_cast<uint8_t>(std::lround(std::sqrt(pixel[3] / 255.0) * 255.0));
+    a = pixel[3];
     return a != 0;
 }

@@ -809,6 +809,41 @@ nonstd::expected<void, std::string> Image::resizeSVG(float scale) {
     return {};
 }
 
+bool Image::rasterizeSVGAlpha(unsigned int step, std::vector<bool> &out, unsigned int &outWidth, unsigned int &outHeight, float &outScale) {
+#ifdef ENABLE_SVG
+    if (!svgDocument || imgData.scale >= 1.0f || step == 0) return false;
+
+    const float docWidth = svgDocument->width();
+    const float docHeight = svgDocument->height();
+    if (docWidth <= 0.0f || docHeight <= 0.0f) return false;
+
+    constexpr float maxArea = 2048.0f * 2048.0f;
+    const float scale = std::min(1.0f, std::sqrt(maxArea / (docWidth * docHeight)));
+    if (scale <= imgData.scale) return false;
+
+    Replay::DrawScope drawTime;
+
+    const int width = std::max(1, (int)(docWidth * scale));
+    const int height = std::max(1, (int)(docHeight * scale));
+    auto bitmap = svgDocument->renderToBitmap(width, height);
+    if (!bitmap.valid()) return false;
+
+    outWidth = (width + step - 1) / step;
+    outHeight = (height + step - 1) / step;
+    outScale = scale;
+    out.assign(static_cast<size_t>(outWidth) * outHeight, false);
+
+    for (unsigned int y = 0; y < outHeight; y++) {
+        const uint32_t *row = reinterpret_cast<const uint32_t *>(bitmap.data() + static_cast<size_t>(y) * step * bitmap.stride());
+        for (unsigned int x = 0; x < outWidth; x++)
+            out[y * outWidth + x] = (row[x * step] >> 24) != 0;
+    }
+    return true;
+#else
+    return false;
+#endif
+}
+
 unsigned char *Image::resizeRaster(const unsigned char *srcPixels, int srcW, int srcH, int &outW, int &outH, const Image *keep) {
     if (srcW <= 0 || srcH <= 0 || !srcPixels) return nullptr;
 
@@ -1272,7 +1307,9 @@ ImageData Image::getPixels(ImageSubrect rect) {
         return out;
     }
 
-    const int bytesPerPixel = 4;
+    const int bytesPerPixel = imgData.format == ImageFormat::PAL8                                               ? 1
+                              : (imgData.format == ImageFormat::RGBA4 || imgData.format == ImageFormat::RGB565) ? 2
+                                                                                                                : 4;
     unsigned char *base =
         static_cast<unsigned char *>(imgData.pixels) +
         rect.y * imgData.pitch +
@@ -1281,7 +1318,7 @@ ImageData Image::getPixels(ImageSubrect rect) {
     out.width = rect.w;
     out.height = rect.h;
     out.scale = imgData.scale;
-    out.format = ImageFormat::RGBA8;
+    out.format = imgData.format;
     out.pitch = imgData.pitch;
     out.pixels = base;
 

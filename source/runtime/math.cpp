@@ -189,6 +189,25 @@ nonstd::expected<double, std::string> Math::parseNumber(std::string_view str) {
                 return static_cast<double>(value);
             }
             if (significant >= 310) return nonstd::make_unexpected("Invalid Argument");
+#if defined(__cpp_lib_to_chars) && (__cpp_lib_to_chars >= 201611L)
+            uint64_t leading = 0;
+            for (size_t i = first; i < first + 19; i++)
+                leading = leading * 10 + static_cast<uint64_t>(data[i] - '0');
+            const auto scaled = [exponent = significant - 19](uint64_t digits, double &out) {
+                char text[32];
+                char *at = std::to_chars(text, text + sizeof text, digits).ptr;
+                *at++ = 'e';
+                at = std::to_chars(at, text + sizeof text, exponent).ptr;
+                return std::from_chars(text, at, out).ec == std::errc();
+            };
+            double below, above;
+            if (scaled(leading, below) && scaled(leading + 1, above) && below == above) return below;
+#endif
+        } else {
+            const char next = data[end];
+            const bool sign = end == 0 && (next == '+' || next == '-');
+            const bool prefix = end == 1 && data[0] == '0' && (next == 'x' || next == 'X' || next == 'b' || next == 'B' || next == 'o' || next == 'O');
+            if (next != '.' && next != 'e' && next != 'E' && !sign && !prefix) return nonstd::make_unexpected("Invalid Argument");
         }
     }
 
@@ -216,6 +235,8 @@ nonstd::expected<double, std::string> Math::parseNumber(std::string_view str) {
         }
         return conversion;
     }
+
+    if (str.find_first_of("xX") != std::string_view::npos) return nonstd::make_unexpected("Invalid Argument");
 
     size_t e_pos = std::string_view::npos;
     for (size_t i = 0; i < str.size(); i++) {
@@ -529,12 +550,23 @@ size_t Math::utf16Length(std::string_view str) {
     return units;
 }
 
+std::string Math::utf16UnitAt(std::string_view str, size_t pos, size_t length) {
+    size_t lead = std::string_view::npos;
+    if (pos + 3 < str.size() && (str[pos] & 0xF8) == 0xF0) lead = pos;
+    else if (pos >= 2 && pos + 1 < str.size() && (str[pos] & 0xC0) == 0x80 && (str[pos - 2] & 0xF8) == 0xF0) lead = pos - 2;
+    if (lead == std::string_view::npos) return std::string(str.substr(pos, length));
+
+    const uint32_t astral = decodeUtf8At(str, lead).first - 0x10000;
+    const uint32_t unit = lead == pos ? 0xD800 + (astral >> 10) : 0xDC00 + (astral & 0x3FF);
+    return {static_cast<char>(0xE0 | (unit >> 12)), static_cast<char>(0x80 | ((unit >> 6) & 0x3F)), static_cast<char>(0x80 | (unit & 0x3F))};
+}
+
 std::string Math::utf16CharAt(std::string_view str, size_t index) {
     size_t unit = 0;
     size_t pos = 0;
     while (pos < str.size()) {
         size_t len = utf16UnitByteLen(str, pos);
-        if (unit == index) return std::string(str.substr(pos, len));
+        if (unit == index) return utf16UnitAt(str, pos, len);
         unit++;
         pos += len;
     }
@@ -583,7 +615,7 @@ std::string Math::utf16CharAt(const std::shared_ptr<const std::string> &str, siz
     if (!str) return "";
     const std::vector<uint32_t> &offsets = getOrBuildUtf16Index(str);
     if (offsets.empty() || utf16Index + 1 >= offsets.size()) return "";
-    return str->substr(offsets[utf16Index], offsets[utf16Index + 1] - offsets[utf16Index]);
+    return utf16UnitAt(*str, offsets[utf16Index], offsets[utf16Index + 1] - offsets[utf16Index]);
 }
 
 namespace {
@@ -649,6 +681,25 @@ double Math::jsRound(double value) {
     if (!std::isfinite(value)) return value;
     const double floored = std::floor(value);
     return (value - floored >= 0.5) ? floored + 1 : floored;
+}
+
+double Math::roundTrig(double value) {
+    if (value == 0.0) return 0.0;
+    const double magnitude = std::fabs(value);
+    const double scaled = magnitude * 1e10;
+    if (!(scaled < 4503599627370496.0)) return value;
+    const double error = std::fma(magnitude, 1e10, -scaled);
+    double digits = std::floor(scaled);
+    const double half = (scaled - digits) - 0.5;
+    digits += static_cast<int>(half > 0.0) | (static_cast<int>(half == 0.0) & static_cast<int>(error >= 0.0));
+    return std::copysign(digits / 1e10, value);
+}
+
+double Math::scratchTan(double degrees) {
+    const double angle = std::fmod(degrees, 360.0);
+    if (angle == 90.0 || angle == -270.0) return std::numeric_limits<double>::infinity();
+    if (angle == -90.0 || angle == 270.0) return -std::numeric_limits<double>::infinity();
+    return roundTrig(std::tan(degreesToRadians(angle)));
 }
 
 double Math::degreesToRadians(double degrees) {
@@ -719,6 +770,18 @@ bool Math::containsCaseInsensitive(std::string_view haystack, std::string_view n
             if (candidate == nextLower) nextLower = static_cast<const char *>(std::memchr(begin + from, first, remaining));
             else nextUpper = static_cast<const char *>(std::memchr(begin + from, firstUpper, remaining));
         }
+    }
+
+    if (needle.find('\xED') != std::string_view::npos) {
+        const auto units = [](std::string_view text) {
+            std::u16string out;
+            LowerCaseCursor cursor(text);
+            uint32_t unit;
+            while (cursor.next(unit))
+                out += static_cast<char16_t>(unit);
+            return out;
+        };
+        return units(haystack).find(units(needle)) != std::u16string::npos;
     }
 
     return toLowerCaseJs(haystack).find(toLowerCaseJs(needle)) != std::string::npos;

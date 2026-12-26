@@ -193,8 +193,8 @@ void Image_Metal::render(ImageRenderParams &params) {
     auto corner = [&](float px, float py, float u, float v) -> TexturedVertex {
         const float dx = px - pivotX;
         const float dy = py - pivotY;
-        return {x + pivotX + c * drawW * dx - s * drawH * dy,
-                y + pivotY + s * drawW * dx + c * drawH * dy,
+        return {x + c * drawW * dx - s * drawH * dy,
+                y + s * drawW * dx + c * drawH * dy,
                 u, v};
     };
     const TexturedVertex quad[4] = {

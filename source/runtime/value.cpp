@@ -132,6 +132,7 @@ void StringPool::release(uint32_t id) {
         e.deduped = false;
         e.numericState = Entry::NumericState::NOT_COMPUTED;
         e.utf16State = Entry::Utf16State::NOT_BUILT;
+        e.letterRead = false;
         std::vector<uint32_t>().swap(e.utf16Offsets);
         freeSlots.push_back(id);
     }
@@ -140,8 +141,10 @@ void StringPool::release(uint32_t id) {
 void StringPool::ensureUtf16(Entry &entry) {
     if (entry.utf16State != Entry::Utf16State::NOT_BUILT) return;
 
-    const bool ascii = std::all_of(entry.data.begin(), entry.data.end(), [](unsigned char c) { return c < 0x80; });
-    if (ascii) {
+    unsigned char bits = 0;
+    for (const char c : entry.data)
+        bits |= static_cast<unsigned char>(c);
+    if (bits < 0x80) {
         entry.utf16State = Entry::Utf16State::ASCII;
         return;
     }
@@ -189,16 +192,23 @@ size_t StringPool::utf16Length(uint32_t id) {
 void StringPool::utf16LetterAt(uint32_t id, double index, std::string &out) {
     auto &pool = storageRef();
     Entry &e = pool[id < pool.size() ? id : 0];
-    if (e.utf16State == Entry::Utf16State::NOT_BUILT) ensureUtf16(e);
     out.clear();
     if (!(index >= 0)) return;
+    if (e.utf16State == Entry::Utf16State::NOT_BUILT) {
+        if (!e.letterRead) {
+            e.letterRead = true;
+            if (index < static_cast<double>(e.data.size())) out = Math::utf16CharAt(std::string_view(e.data), static_cast<size_t>(index));
+            return;
+        }
+        ensureUtf16(e);
+    }
     if (e.utf16State == Entry::Utf16State::ASCII) {
         if (index < static_cast<double>(e.data.size())) out.push_back(e.data[static_cast<size_t>(index)]);
         return;
     }
     if (e.utf16Offsets.empty() || index >= static_cast<double>(e.utf16Offsets.size() - 1)) return;
     const size_t at = static_cast<size_t>(index);
-    out.assign(e.data, e.utf16Offsets[at], e.utf16Offsets[at + 1] - e.utf16Offsets[at]);
+    out = Math::utf16UnitAt(e.data, e.utf16Offsets[at], e.utf16Offsets[at + 1] - e.utf16Offsets[at]);
 }
 
 std::string StringPool::utf16CharAt(uint32_t id, size_t index) {
@@ -207,7 +217,7 @@ std::string StringPool::utf16CharAt(uint32_t id, size_t index) {
     ensureUtf16(e);
     if (e.utf16State == Entry::Utf16State::ASCII) return index < e.data.size() ? std::string(1, e.data[index]) : std::string();
     if (index + 1 >= e.utf16Offsets.size()) return "";
-    return e.data.substr(e.utf16Offsets[index], e.utf16Offsets[index + 1] - e.utf16Offsets[index]);
+    return Math::utf16UnitAt(e.data, e.utf16Offsets[index], e.utf16Offsets[index + 1] - e.utf16Offsets[index]);
 }
 
 uint32_t StringPool::utf16CharId(uint32_t id, size_t index) {
@@ -219,7 +229,7 @@ uint32_t StringPool::utf16CharId(uint32_t id, size_t index) {
         return asciiIdsRef()[static_cast<unsigned char>(e.data[index])];
     }
     if (index + 1 >= e.utf16Offsets.size()) return 0u;
-    return StringPool::getOrInsert(e.data.substr(e.utf16Offsets[index], e.utf16Offsets[index + 1] - e.utf16Offsets[index]));
+    return StringPool::getOrInsert(Math::utf16UnitAt(e.data, e.utf16Offsets[index], e.utf16Offsets[index + 1] - e.utf16Offsets[index]));
 }
 
 const std::string &StringPool::get(uint32_t id) {

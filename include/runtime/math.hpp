@@ -6,6 +6,7 @@
 #include <ryu/d2s.h>
 #include <se_export.hpp>
 #include <string>
+#include <string_view>
 #include <vector>
 #ifdef __PSP__
 #include <pspmath.h>
@@ -25,6 +26,26 @@ SE_EXPORT std::vector<uint32_t> utf16Index(std::string_view str);
 SE_EXPORT size_t utf16Length(const std::shared_ptr<const std::string> &str);
 SE_EXPORT std::string utf16CharAt(const std::shared_ptr<const std::string> &str, size_t utf16Index);
 
+inline void appendString(std::string &out, std::string_view suffix) {
+    const size_t size = out.size();
+    if (suffix.size() < 3 || size < 3 || static_cast<unsigned char>(suffix[0]) != 0xED || (suffix[1] & 0xF0) != 0xB0 ||
+        static_cast<unsigned char>(out[size - 3]) != 0xED || (out[size - 2] & 0xF0) != 0xA0) {
+        out.append(suffix);
+        return;
+    }
+    const std::string rest(suffix);
+    const uint32_t high = ((out[size - 2] & 0x0F) << 6) | (out[size - 1] & 0x3F);
+    const uint32_t low = ((rest[1] & 0x0F) << 6) | (rest[2] & 0x3F);
+    const uint32_t cp = 0x10000 + (high << 10) + low;
+    out.resize(size - 3);
+    out += static_cast<char>(0xF0 | (cp >> 18));
+    out += static_cast<char>(0x80 | ((cp >> 12) & 0x3F));
+    out += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
+    out += static_cast<char>(0x80 | (cp & 0x3F));
+    out.append(rest, 3);
+}
+SE_EXPORT std::string utf16UnitAt(std::string_view str, size_t pos, size_t length);
+
 SE_EXPORT std::string toLowerCaseJs(std::string_view str);
 SE_EXPORT bool containsCaseInsensitive(std::string_view haystack, std::string_view needle);
 
@@ -36,6 +57,9 @@ SE_EXPORT std::string toString(double number);
 SE_EXPORT int color(int r, int g, int b, int a);
 
 SE_EXPORT double jsRound(double value);
+
+SE_EXPORT double roundTrig(double value);
+SE_EXPORT double scratchTan(double degrees);
 
 SE_EXPORT double degreesToRadians(double degrees);
 

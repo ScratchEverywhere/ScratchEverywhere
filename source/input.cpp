@@ -2,6 +2,7 @@
 #include "gamepad_config.hpp"
 #include "menuManager.hpp"
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <iterator>
 #include <keyboard.hpp>
@@ -358,9 +359,19 @@ void Input::scaleViewportToRenderSpace(int &x, int &y, int renderWidth, int rend
     y = std::clamp(y, 0, renderHeight);
 }
 
+static double scratchMouseCoordinate(double value) {
+    if (Scratch::miscellaneousLimits) return std::floor(value + 0.5);
+    return std::floor(value * 1000.0 + 0.5) / 1000.0;
+}
+
+double Input::mouseX() { return scratchMouseCoordinate(mousePointer.x); }
+double Input::mouseY() { return scratchMouseCoordinate(mousePointer.y); }
+float Input::mouseTouchX() { return mousePointer.isUnplaced ? INFINITY : std::floor(mousePointer.x); }
+float Input::mouseTouchY() { return std::ceil(mousePointer.y); }
+
 void Input::clampMouseToStage() {
-    mousePointer.x = std::clamp(static_cast<float>(mousePointer.x), -Scratch::projectWidth * 0.5f, Scratch::projectWidth * 0.5f);
-    mousePointer.y = std::clamp(static_cast<float>(mousePointer.y), -Scratch::projectHeight * 0.5f, Scratch::projectHeight * 0.5f);
+    mousePointer.x = std::clamp(mousePointer.x, -Scratch::projectWidth * 0.5, Scratch::projectWidth * 0.5);
+    mousePointer.y = std::clamp(mousePointer.y, -Scratch::projectHeight * 0.5, Scratch::projectHeight * 0.5);
 }
 
 void *Input::inputWindowHandleOverride = nullptr;
@@ -476,9 +487,14 @@ std::string Input::convertToKey(const Value keyName, const bool uppercaseKeys) {
         if (key == "DOWN") return "down arrow";
     }
 
-    if (key == "space" || key == "left arrow" || key == "up arrow" || key == "right arrow" || key == "down arrow" || key == "enter" || key == "any") {
-        return key;
-    }
+    static constexpr const char *namedKeys[] = {"space", "left arrow", "up arrow", "right arrow", "down arrow", "enter", "any",
+                                                "backspace", "delete", "shift", "caps lock", "scroll lock", "control", "escape",
+                                                "insert", "home", "end", "page up", "page down"};
+    for (const char *named : namedKeys)
+        if (key == named) return key;
+    if (key == "\r") return "enter";
+    if (key == "\x1b") return "escape";
+    if (key == " ") return "space";
 
     std::transform(key.begin(), key.end(), key.begin(), ::tolower);
     if (key.length() > 0) {

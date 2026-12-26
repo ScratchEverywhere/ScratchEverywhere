@@ -99,7 +99,7 @@ void drawSprite(Canvas &canvas, Sprite *sprite) {
 
     const float scaleX = std::abs(sprite->stretchX) * 0.01f * scale, scaleY = std::abs(sprite->stretchY) * 0.01f * scale;
     if (scaleX <= 0.0f || scaleY <= 0.0f) return;
-    const float opacity = 1.0f - std::clamp(sprite->ghostEffect, 0.0f, 100.0f) * 0.01f;
+    const float opacity = 1.0f - std::clamp(sprite->ghostEffect, 0.0, 100.0) * 0.01f;
 
     const float halfW = imageW * scaleX * 0.5f, halfH = imageH * scaleY * 0.5f;
     const float extentX = std::abs(cosR) * halfW + std::abs(sinR) * halfH;

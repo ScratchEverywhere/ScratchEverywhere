@@ -266,7 +266,7 @@ void Renderer_SDL1::penStamp(Sprite *sprite) {
     }
 
     // set ghost effect
-    float ghost = std::clamp(sprite->ghostEffect, 0.0f, 100.0f);
+    float ghost = std::clamp(sprite->ghostEffect, 0.0, 100.0);
     Uint8 alpha = static_cast<Uint8>(255 * (1.0f - ghost / 100.0f));
     SDL_SetAlpha(sdlImage->texture, SDL_SRCALPHA, alpha);
 
@@ -383,7 +383,7 @@ void Renderer_SDL1::renderSprites() {
             params.stretchX = std::abs(currentSprite->stretchX) * 0.01f;
             params.stretchY = std::abs(currentSprite->stretchY) * 0.01f;
             params.flip = (currentSprite->rotationStyle == currentSprite->LEFT_RIGHT && currentSprite->rotation < 0);
-            params.opacity = 1.0f - (std::clamp(currentSprite->ghostEffect, 0.0f, 100.0f) * 0.01f);
+            params.opacity = 1.0f - (std::clamp(currentSprite->ghostEffect, 0.0, 100.0) * 0.01f);
             params.brightness = currentSprite->brightnessEffect;
 
             image->render(params);

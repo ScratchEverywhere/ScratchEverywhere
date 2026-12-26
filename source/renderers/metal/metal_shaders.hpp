@@ -31,6 +31,59 @@ fragment float4 solid_fragment(SolidOut in [[stage_in]]) {
 }
 )msl";
 
+inline constexpr const char *kMetalPenShader = R"msl(
+#include <metal_stdlib>
+using namespace metal;
+
+struct PenLine {
+    packed_float2 a;
+    packed_float2 b;
+    float radius;
+    packed_float4 color;
+};
+
+struct PenOut {
+    float4 position [[position]];
+    float2 a [[flat]];
+    float2 b [[flat]];
+    float radius [[flat]];
+    float4 color [[flat]];
+};
+
+vertex PenOut pen_vertex(uint vid [[vertex_id]],
+                         uint iid [[instance_id]],
+                         constant PenLine *lines [[buffer(0)]],
+                         constant float2 &viewSize [[buffer(1)]]) {
+    PenLine l = lines[iid];
+    float2 a = float2(l.a), b = float2(l.b);
+    float len = length(b - a);
+    float2 along = len > 1e-3 ? (b - a) / len : float2(1.0, 0.0);
+    float2 across = float2(-along.y, along.x);
+    float reach = l.radius + 1.0;
+
+    float2 p = (vid & 1) ? b + along * reach : a - along * reach;
+    p += across * ((vid & 2) ? reach : -reach);
+
+    PenOut out;
+    out.position = float4(p.x / viewSize.x * 2.0 - 1.0,
+                          1.0 - p.y / viewSize.y * 2.0,
+                          0.0, 1.0);
+    out.a = a;
+    out.b = b;
+    out.radius = l.radius;
+    out.color = float4(l.color);
+    return out;
+}
+
+fragment float4 pen_fragment(PenOut in [[stage_in]]) {
+    float2 ab = in.b - in.a, ap = in.position.xy - in.a;
+    float h = clamp(dot(ap, ab) / max(dot(ab, ab), 1e-6), 0.0, 1.0);
+    float cover = clamp(in.radius + 0.5 - length(ap - ab * h), 0.0, 1.0);
+    if (cover <= 0.0) discard_fragment();
+    return float4(in.color.rgb, in.color.a * cover);
+}
+)msl";
+
 inline constexpr const char *kMetalSpriteShader = R"msl(
 #include <metal_stdlib>
 using namespace metal;

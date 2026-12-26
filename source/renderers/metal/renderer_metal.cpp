@@ -159,8 +159,8 @@ bool Renderer_Metal::createPipelines() {
     if (spriteBlendPipeline) spriteOpaquePipeline = makePipeline(device, kMetalSpriteShader, "sprite_vertex", "sprite_fragment", SpriteBlend::Opaque, kDrawablePixelFormat, frameSamples, failure);
     if (spriteOpaquePipeline) spritePremultipliedPipeline = makePipeline(device, kMetalSpriteShader, "sprite_vertex", "sprite_fragment", SpriteBlend::Premultiplied, kDrawablePixelFormat, frameSamples, failure);
     if (spritePremultipliedPipeline) textPipeline = makePipeline(device, kMetalTextShader, "text_vertex", "text_fragment", SpriteBlend::Alpha, kDrawablePixelFormat, frameSamples, failure);
-    if (textPipeline) penSolidPipeline = makePipeline(device, kMetalSolidShader, "solid_vertex", "solid_fragment", SpriteBlend::Alpha, penFormat, penSamples, failure);
-    if (penSolidPipeline) penSpritePipeline = makePipeline(device, kMetalSpriteShader, "sprite_vertex", "sprite_fragment", SpriteBlend::Alpha, penFormat, penSamples, failure);
+    if (textPipeline) penLinePipeline = makePipeline(device, kMetalPenShader, "pen_vertex", "pen_fragment", SpriteBlend::Alpha, penFormat, penSamples, failure);
+    if (penLinePipeline) penSpritePipeline = makePipeline(device, kMetalSpriteShader, "sprite_vertex", "sprite_fragment", SpriteBlend::Alpha, penFormat, penSamples, failure);
     if (!penSpritePipeline) {
         error = failure;
         return false;
@@ -191,7 +191,7 @@ Renderer_Metal::~Renderer_Metal() {
         frameMSTexture = nullptr;
     }
 
-    for (auto *pipeline : {&solidPipeline, &spriteBlendPipeline, &spriteOpaquePipeline, &spritePremultipliedPipeline, &textPipeline, &penSolidPipeline, &penSpritePipeline}) {
+    for (auto *pipeline : {&solidPipeline, &spriteBlendPipeline, &spriteOpaquePipeline, &spritePremultipliedPipeline, &textPipeline, &penLinePipeline, &penSpritePipeline}) {
         if (*pipeline) {
             (*pipeline)->release();
             *pipeline = nullptr;
@@ -412,7 +412,7 @@ void Renderer_Metal::renderSprites() {
             params.stretchX = std::abs(currentSprite->stretchX) * 0.01f;
             params.stretchY = std::abs(currentSprite->stretchY) * 0.01f;
             params.flip = (currentSprite->rotationStyle == currentSprite->LEFT_RIGHT && currentSprite->rotation < 0);
-            params.opacity = 1.0f - std::clamp(currentSprite->ghostEffect, 0.0f, 100.0f) * 0.01f;
+            params.opacity = 1.0f - std::clamp(currentSprite->ghostEffect, 0.0, 100.0) * 0.01f;
             params.brightness = currentSprite->brightnessEffect;
             params.colorEffect = currentSprite->colorEffect;
             params.fisheyeEffect = currentSprite->fisheyeEffect;

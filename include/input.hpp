@@ -69,13 +69,14 @@ extern InputDevice *globalInputDevice;
 class SE_EXPORT Input {
   public:
     struct Mouse {
-        int x;
-        int y;
+        double x;
+        double y;
         int rawX;
         int rawY;
         size_t heldFrames;
         bool isPressed;
         bool isMoving;
+        bool isUnplaced;
 
         enum {
             LEFT,
@@ -84,6 +85,11 @@ class SE_EXPORT Input {
         } mouseButton;
     };
     static Mouse mousePointer;
+
+    static double mouseX();
+    static double mouseY();
+    static float mouseTouchX();
+    static float mouseTouchY();
     static Sprite *draggingSprite;
 
     static int controllerDeadzonePercent();

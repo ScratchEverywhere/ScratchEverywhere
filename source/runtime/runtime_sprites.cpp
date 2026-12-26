@@ -80,8 +80,8 @@ void Scratch::cleanupSprites() {
 
 bool Scratch::isColliding(const std::string &collisionType, Sprite *currentSprite, Sprite *targetSprite, const std::string &targetName) {
     if (collisionType == "mouse") {
-        if (accurateCollision) return collision::pointInSprite(currentSprite, Input::mousePointer.x, Input::mousePointer.y);
-        else return collision::pointInSpriteFast(currentSprite, Input::mousePointer.x, Input::mousePointer.y);
+        if (accurateCollision) return collision::pointInSprite(currentSprite, Input::mouseTouchX(), Input::mouseTouchY());
+        else return collision::pointInSpriteFast(currentSprite, Input::mouseTouchX(), Input::mouseTouchY());
     } else if (collisionType == "edge") {
         if (accurateCollision) return collision::spriteOnEdge(currentSprite);
         else return collision::spriteOnEdgeFast(currentSprite);
@@ -116,11 +116,11 @@ void Scratch::gotoXY(Sprite *sprite, double x, double y) {
     sprite->xPosition = x;
     sprite->yPosition = y;
 
-    if (sprite->penData.down && (oldX != sprite->xPosition || oldY != sprite->yPosition)) {
+    if (sprite->penData.down) {
         if (accuratePen) Render::penMoveAccurate(oldX, oldY, sprite->xPosition, sprite->yPosition, sprite);
         else Render::penMoveFast(oldX, oldY, sprite->xPosition, sprite->yPosition, sprite);
     }
-    if (sprite->visible) Scratch::forceRedraw = true;
+    if (sprite->visible || sprite->penData.down) Scratch::forceRedraw = true;
 }
 
 void Scratch::fenceSpriteWithinBounds(Sprite *sprite, double &x, double &y) {
@@ -129,7 +129,9 @@ void Scratch::fenceSpriteWithinBounds(Sprite *sprite, double &x, double &y) {
 
     if (sprite->spriteWidth == 0 || sprite->spriteHeight == 0) loadCurrentCostumeImage(sprite);
 
-    const collision::AABB bounds = collision::getFenceBounds(sprite);
+    const double drawnX = std::floor(sprite->xPosition + 0.5);
+    const double drawnY = std::floor(sprite->yPosition + 0.5);
+    const collision::AABB bounds = collision::getFenceBounds(sprite, drawnX, drawnY);
     constexpr double fenceWidth = 15.0;
 
     const double width = bounds.right - bounds.left;
@@ -139,19 +141,19 @@ void Scratch::fenceSpriteWithinBounds(Sprite *sprite, double &x, double &y) {
     const double sx = (Scratch::projectWidth * 0.5) - std::min(fenceWidth, inset);
     const double sy = (Scratch::projectHeight * 0.5) - std::min(fenceWidth, inset);
 
-    const double dx = x - sprite->xPosition;
-    const double dy = y - sprite->yPosition;
+    const double dx = x - drawnX;
+    const double dy = y - drawnY;
 
     if (bounds.right + dx < -sx) {
-        x = std::ceil(sprite->xPosition - (sx + bounds.right));
+        x = std::ceil(drawnX - (sx + bounds.right));
     } else if (bounds.left + dx > sx) {
-        x = std::floor(sprite->xPosition + (sx - bounds.left));
+        x = std::floor(drawnX + (sx - bounds.left));
     }
 
     if (bounds.top + dy < -sy) {
-        y = std::ceil(sprite->yPosition - (sy + bounds.top));
+        y = std::ceil(drawnY - (sy + bounds.top));
     } else if (bounds.bottom + dy > sy) {
-        y = std::floor(sprite->yPosition + (sy - bounds.bottom));
+        y = std::floor(drawnY + (sy - bounds.bottom));
     }
 }
 
@@ -224,14 +226,9 @@ void Scratch::setSize(Sprite *sprite, double requestedPercent) {
         const Costume &costume = sprite->costumes[sprite->currentCostume];
         const double exactWidth = sprite->spriteWidthExact;
         const double exactHeight = sprite->spriteHeightExact;
-#ifdef __XBOX__
         const bool isHalved = Scratch::bitmapHalfQuality && !costume.isSVG && costume.bitmapResolution == 2;
         const double sprWidth = isHalved ? exactWidth : exactWidth / costume.bitmapResolution;
         const double sprHeight = isHalved ? exactHeight : exactHeight / costume.bitmapResolution;
-#else
-        const double sprWidth = exactWidth / costume.bitmapResolution;
-        const double sprHeight = exactHeight / costume.bitmapResolution;
-#endif
         minScale = std::min(1.0, std::max(5.0 / sprWidth, 5.0 / sprHeight));
         maxScale = std::min((1.5 * Scratch::projectWidth) / sprWidth, (1.5 * Scratch::projectHeight) / sprHeight);
     }
@@ -288,6 +285,7 @@ Sprite *Scratch::createClone(Sprite *original) {
     spriteToClone->broadcasts = original->broadcasts;
     spriteToClone->renderInfo.forceUpdate = true;
     spriteToClone->hats = original->hats;
+    spriteToClone->edgeHatValues = original->edgeHatValues;
     spriteToClone->currentCostumeImage = original->currentCostumeImage;
 
     Sprite *trueOriginal = original->isClone ? original->cloneOriginal : original;
@@ -457,7 +455,7 @@ size_t Scratch::projectMemoryBytes() {
         for (const Costume &costume : sprite->costumes) {
             bytes += heapBytes(costume.id) + heapBytes(costume.name) + heapBytes(costume.fullName) + heapBytes(costume.dataFormat);
             const CollisionMask *mask = costume.collisionMask.get();
-            if (mask && masks.insert(mask).second) bytes += sizeof(CollisionMask) + mask->alphaPixels.capacity();
+            if (mask && masks.insert(mask).second) bytes += sizeof(CollisionMask) + mask->alphaPixels.capacity() / 8;
         }
         if (seenShared.insert(sprite->sounds.storage()).second) {
             bytes += sharedBytes(sprite->sounds);

@@ -163,7 +163,7 @@ SCRATCH_BLOCK(control, stop) {
                 t->isWaitingForSound = false;
             }
         }
-        for (Sound sound : sprite->sounds)
+        for (const Sound &sound : sprite->sounds)
             Mixer::setAutoClean(sound.fullName, true);
     }
     return BlockResult::CONTINUE;
@@ -231,7 +231,7 @@ SCRATCH_BYTECODE_BLOCK(control, wait_until) {
 SCRATCH_BLOCK(control, wait) {
     BlockState *state = thread->getState(block);
     if (state->completedSteps == 1) {
-        if (state->waitTimer.hasElapsed(state->waitDuration)) {
+        if (BlockExecutor::frameClockMs - state->waitStartMs >= state->waitDuration) {
             thread->eraseState(block);
             return BlockResult::CONTINUE;
         }
@@ -242,7 +242,7 @@ SCRATCH_BLOCK(control, wait) {
     if (!Scratch::getInputValueAs(block, "DURATION", thread, sprite, duration)) return BlockResult::REPEAT;
     state->waitDuration = duration * 1000;
 
-    state->waitTimer.start();
+    state->waitStartMs = BlockExecutor::frameClockMs;
     Scratch::forceRedraw = true;
     state->completedSteps = 1;
     return BlockResult::REPEAT;

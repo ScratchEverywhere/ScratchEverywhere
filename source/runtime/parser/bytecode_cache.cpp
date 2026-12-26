@@ -214,7 +214,8 @@ void writeStringVec(std::ostream &out, const std::vector<std::string> &v) {
     for (const std::string &s : v)
         writeString(out, s);
 }
-void writeValueVec(std::ostream &out, const std::vector<Value> &v) {
+template <class Values>
+void writeValueVec(std::ostream &out, const Values &v) {
     writeU32(out, static_cast<uint32_t>(v.size()));
     for (const Value &x : v)
         writeValue(out, x);
@@ -306,7 +307,8 @@ bool readStringVec(std::istream &in, std::vector<std::string> &v) {
     }
     return true;
 }
-bool readValueVec(std::istream &in, std::vector<Value> &v) {
+template <class Values>
+bool readValueVec(std::istream &in, Values &v) {
     uint32_t count;
     if (!readU32(in, count) || count > (1u << 26)) return false;
     v.clear();

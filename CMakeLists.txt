@@ -9,6 +9,11 @@ endif()
 
 project(ScratchEverywhere VERSION 1.3.0 LANGUAGES CXX C)
 
+get_property(SE_MULTI_CONFIG GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+if(NOT SE_MULTI_CONFIG AND NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
+
 # The SDK toolchain may be selected directly as well as through our wrapper.
 if(XSDK)
     set(XBOX360 TRUE)
@@ -611,6 +616,9 @@ add_library(se-interface INTERFACE)
 target_compile_options(se-interface INTERFACE
   $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-fno-exceptions -fno-rtti>
   $<$<CXX_COMPILER_ID:MSVC>:/EHs-c- /GR->
+)
+target_compile_options(se-interface INTERFACE
+  $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-ffp-contract=off> # JavaScript doesn't use fused add/multiply and if we do it we can introduce parity issues at large numbers
 )
 target_compile_definitions(se-interface INTERFACE nsel_CONFIG_NO_EXCEPTIONS=1)
 

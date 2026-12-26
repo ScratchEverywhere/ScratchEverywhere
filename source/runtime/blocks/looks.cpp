@@ -1,5 +1,6 @@
 #include "blockExecutor.hpp"
 #include "blockUtils.hpp"
+#include <bytecode.hpp>
 #include "math.hpp"
 #include "runtime.hpp"
 #include <algorithm>
@@ -214,7 +215,7 @@ SCRATCH_BLOCK_POSITIONAL_V_VOID(looks, switchbackdropto) {
         goto end;
     } else if (backdropString == "random backdrop") {
         if (Scratch::stageSprite->costumes.size() == 1) goto end;
-        int randomIndex = std::rand() % (Scratch::stageSprite->costumes.size() - 1);
+        int randomIndex = static_cast<int>(fastRandomIntBetween(0, Scratch::stageSprite->costumes.size() - 2));
         if (randomIndex >= Scratch::stageSprite->currentCostume) randomIndex++;
         Scratch::switchCostume(Scratch::stageSprite, randomIndex);
         goto end;
@@ -268,7 +269,7 @@ SCRATCH_BLOCK(looks, switchbackdroptoandwait) {
                     found = true;
                 } else if (backdropString == "random backdrop") {
                     if (Scratch::stageSprite->costumes.size() > 1) {
-                        int randomIndex = std::rand() % (Scratch::stageSprite->costumes.size() - 1);
+                        int randomIndex = static_cast<int>(fastRandomIntBetween(0, Scratch::stageSprite->costumes.size() - 2));
                         if (randomIndex >= Scratch::stageSprite->currentCostume) randomIndex++;
                         Scratch::switchCostume(Scratch::stageSprite, randomIndex);
                         found = true;
@@ -473,10 +474,10 @@ SCRATCH_BLOCK(looks, changeeffectby) {
         sprite->mosaicEffect += amount;
     } else if (effect == "BRIGHTNESS") {
         sprite->brightnessEffect += amount;
-        sprite->brightnessEffect = std::clamp(sprite->brightnessEffect, -100.0f, 100.0f);
+        sprite->brightnessEffect = std::clamp(sprite->brightnessEffect, -100.0, 100.0);
     } else if (effect == "GHOST") {
         sprite->ghostEffect += amount;
-        sprite->ghostEffect = std::clamp(sprite->ghostEffect, 0.0f, 100.0f);
+        sprite->ghostEffect = std::clamp(sprite->ghostEffect, 0.0, 100.0);
     }
 
     if (sprite->visible) Scratch::forceRedraw = true;

@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <penLine.hpp>
 
 #include <gx2/draw.h>
 #include <gx2/enum.h>
@@ -140,6 +141,8 @@ void *streamAllocate(size_t bytes);
 void drawStream(const void *vertices, size_t bytes, uint32_t stride, GX2PrimitiveMode mode, uint32_t vertexCount);
 
 void drawUnitQuad();
+
+void drawPenLines(const PenLine *lines, uint32_t count, const float projection[16]);
 
 void buildOrtho(float out[16], float left, float right, float bottom, float top);
 

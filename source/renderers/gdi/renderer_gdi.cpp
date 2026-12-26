@@ -255,7 +255,7 @@ void Renderer_GDI::penStamp(Sprite *sprite) {
     params.stretchY = std::abs(sprite->stretchY) * 0.01f;
     params.rotation = sprite->renderInfo.renderRotation;
     params.flip = (sprite->rotationStyle == sprite->LEFT_RIGHT && sprite->rotation < 0);
-    params.opacity = 1.0f - (std::clamp(sprite->ghostEffect, 0.0f, 100.0f) * 0.01f);
+    params.opacity = 1.0f - (std::clamp(sprite->ghostEffect, 0.0, 100.0) * 0.01f);
     params.brightness = sprite->brightnessEffect;
 
     image->render(params, penLayer);
@@ -272,8 +272,8 @@ bool Renderer_GDI::samplePenColor(float x, float y, uint8_t &r, uint8_t &g, uint
     const int rW = this->getWidth();
     const int rH = this->getHeight();
     const double scale = (rH < rW) ? ((float)Scratch::projectHeight / rH) : ((float)Scratch::projectWidth / rW);
-    const int px = static_cast<int>(std::round(x / scale + rW / 2.0));
-    const int py = static_cast<int>(std::round(-y / scale + rH / 2.0));
+    const int px = static_cast<int>(std::floor(x / scale + rW / 2.0));
+    const int py = static_cast<int>(std::floor(-y / scale + rH / 2.0));
     if (px < 0 || py < 0 || px >= rW || py >= rH) return false;
 
     const size_t index = static_cast<size_t>(py) * rW + px;
@@ -408,7 +408,7 @@ void Renderer_GDI::renderSprites() {
             params.stretchX = std::abs(currentSprite->stretchX) * 0.01f;
             params.stretchY = std::abs(currentSprite->stretchY) * 0.01f;
             params.flip = (currentSprite->rotationStyle == currentSprite->LEFT_RIGHT && currentSprite->rotation < 0);
-            params.opacity = 1.0f - (std::clamp(currentSprite->ghostEffect, 0.0f, 100.0f) * 0.01f);
+            params.opacity = 1.0f - (std::clamp(currentSprite->ghostEffect, 0.0, 100.0) * 0.01f);
             params.brightness = currentSprite->brightnessEffect;
 
             image->render(params);

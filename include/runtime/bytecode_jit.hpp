@@ -1,4 +1,5 @@
 #pragma once
+#include "value_list.hpp"
 #include "bytecode.hpp"
 #include <cstdint>
 #include <memory>
@@ -15,7 +16,7 @@ struct List;
 SE_EXPORT void bytecodeListInsert(List &list, const Value &index, Value item);
 SE_EXPORT void bytecodeListDelete(List &list, const Value &index);
 SE_EXPORT void bytecodeListReplace(List &list, const Value &index, const Value &item);
-SE_EXPORT size_t bytecodeFindInList(const std::vector<Value> &items, const Value &target);
+SE_EXPORT size_t bytecodeFindInList(const ValueList &items, const Value &target);
 
 namespace BytecodeJit {
 

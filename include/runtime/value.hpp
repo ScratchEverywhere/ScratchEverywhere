@@ -32,6 +32,7 @@ class SE_EXPORT StringPool {
                                           INDEXED };
         Utf16State utf16State = Utf16State::NOT_BUILT;
         std::vector<uint32_t> utf16Offsets;
+        bool letterRead = false;
 
         enum class NumericState : uint8_t { NOT_COMPUTED,
                                             NUMERIC,
@@ -491,18 +492,3 @@ class SE_EXPORT Value {
 
     static Value fromJson(const sejson::Value &jsonVal);
 };
-
-inline void insertValueAt(std::vector<Value> &values, size_t pos, Value &&value) {
-    values.emplace_back();
-    Value *data = values.data();
-    std::memmove(static_cast<void *>(data + pos + 1), static_cast<const void *>(data + pos), (values.size() - 1 - pos) * sizeof(Value));
-    ::new (static_cast<void *>(data + pos)) Value(std::move(value));
-}
-
-inline void eraseValueAt(std::vector<Value> &values, size_t pos) {
-    Value *data = values.data();
-    data[pos].~Value();
-    std::memmove(static_cast<void *>(data + pos), static_cast<const void *>(data + pos + 1), (values.size() - 1 - pos) * sizeof(Value));
-    ::new (static_cast<void *>(data + values.size() - 1)) Value();
-    values.pop_back();
-}

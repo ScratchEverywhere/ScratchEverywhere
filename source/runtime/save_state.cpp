@@ -506,7 +506,7 @@ SpriteRecord captureSprite(Sprite *s) {
         q.mapId = kv.first;
         q.id = l.id;
         q.name = l.name;
-        q.items = l.items;
+        for (const Value &value : l.items) q.items.push_back(value);
         r.lists.push_back(std::move(q));
     }
     return r;
@@ -571,7 +571,8 @@ void applySpriteRecord(Sprite *s, const SpriteRecord &r) {
         List &l = s->lists[q.mapId];
         l.id = q.id;
         l.name = q.name;
-        l.items = q.items;
+        l.items.clear();
+        for (const Value &value : q.items) l.items.push_back(value);
     }
 }
 
@@ -756,7 +757,7 @@ ScriptThread *restoreLegacyThread(const LegacyThreadRecord &r) {
     t->finished = r.finished;
     t->withoutScreenRefresh = r.warp;
     t->waitingSoundName = r.waitingSound;
-    if (t->sprite && !t->waitingSoundName.empty()) Scratch::startSoundUntilDone(t->sprite, t->waitingSoundName);
+    if (t->sprite && !t->waitingSoundName.empty()) Scratch::startSoundUntilDone(t->sprite, t->waitingSoundName, t->waitingSoundName);
     t->returnValue = r.returnValue;
     for (const auto &s : r.scopes)
         t->MyBlocksVariablen[s.key] = s.value;
@@ -1083,7 +1084,7 @@ Result createSnapshot(std::string &out) {
             r.frames.push_back(q);
         }
         r.pending = t->pendingRecursiveCallPc;
-        r.waitElapsed = t->waitTimer.getTimeMsDouble();
+        r.waitElapsed = t->isSleeping ? BlockExecutor::frameClockMs - t->waitStartMs : 0.0;
         r.sleep = t->sleepTimer;
         r.sleeping = t->isSleeping;
         r.waitingBroadcast = t->isWaitingForBroadcast;
@@ -1408,8 +1409,7 @@ Result restoreSnapshot(const std::string &bytes) {
             t->callStack.push_back(f);
         }
         t->pendingRecursiveCallPc = br.pending;
-        t->waitTimer.start();
-        t->waitTimer.setElapsedMs(br.waitElapsed);
+        t->waitStartMs = BlockExecutor::frameClockMs - br.waitElapsed;
         t->sleepTimer = br.sleep;
         t->isSleeping = br.sleeping;
         t->isWaitingForBroadcast = br.waitingBroadcast;
@@ -1419,7 +1419,7 @@ Result restoreSnapshot(const std::string &bytes) {
         t->killed = br.killed;
         t->escapedToLegacy = br.escaped;
         t->legacyThreadId = br.legacyId;
-        if (t->isWaitingForSound && !t->soundName.empty()) Scratch::startSoundUntilDone(sp, t->soundName);
+        if (t->isWaitingForSound && !t->soundName.empty()) t->soundStart = Scratch::startSoundUntilDone(sp, t->soundName, t->soundName);
         if (br.hasBlocking) {
             t->blockingBlock = std::make_shared<Block>();
             t->blockingBlock->opcode = br.blockingOpcode;

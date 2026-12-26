@@ -2,6 +2,8 @@
 #include "nonstd/expected.hpp"
 #include <chrono>
 #include <cstdint>
+#include <penColorCache.hpp>
+#include <penLine.hpp>
 #include <renderer.hpp>
 #include <se_export.hpp>
 #include <vector>
@@ -66,7 +68,7 @@ class SE_EXPORT Renderer_Metal : public Renderer {
     MTL::RenderPipelineState *spriteOpaquePipeline = nullptr;
     MTL::RenderPipelineState *textPipeline = nullptr;
     MTL::RenderPipelineState *spritePremultipliedPipeline = nullptr;
-    MTL::RenderPipelineState *penSolidPipeline = nullptr;
+    MTL::RenderPipelineState *penLinePipeline = nullptr;
     MTL::RenderPipelineState *penSpritePipeline = nullptr;
     MTL::SamplerState *nearestSampler = nullptr;
     MTL::SamplerState *linearSampler = nullptr;
@@ -95,20 +97,19 @@ class SE_EXPORT Renderer_Metal : public Renderer {
     int penHeight = 0;
     MTL::CommandBuffer *penCommandBuffer = nullptr;
     MTL::RenderCommandEncoder *penEncoder = nullptr;
-    std::vector<SolidVertex> penBatch;
-    uint64_t penGeneration = 0;
+    std::vector<PenLine> penBatch;
     bool penTargetActive = false;
+    bool penClearPending = false;
 
-    std::vector<uint8_t> penColorPixels;
-    int penColorX = 0, penColorRow = 0, penColorW = 0, penColorH = 0;
-    uint64_t penColorGeneration = ~uint64_t(0);
+    PenColorCache penColorCache;
 
     bool createPenCanvas();
     void destroyPenCanvas();
-    void openPenPass(bool clear);
+    void openPenPass();
     void closePenPass();
     void flushPenBatch();
-    void penBegin();
+    void penBegin(float minX, float minY, float maxX, float maxY);
+    void appendPenLine(Sprite *sprite, float x0, float y0, float x1, float y1, float radius);
 
     bool createPipelines();
     void applyClip();
@@ -165,4 +166,6 @@ class SE_EXPORT Renderer_Metal : public Renderer {
 
     void preparePenColorQuery(float minX, float minY, float maxX, float maxY) override;
     bool samplePenColor(float x, float y, uint8_t &r, uint8_t &g, uint8_t &b, uint8_t &a) override;
+    size_t penColorBytes() const override;
+    void releasePenColor() override;
 };

@@ -210,7 +210,7 @@ void processCommands() {
                       << "Clones: " << Scratch::cloneCount << "/" << Scratch::maxClones << "\n"
                       << "Threads running: " << BlockExecutor::threads.size() << "\n"
                       << "Pools: States=" << Pools::states.size() << ", Threads=" << Pools::threads.size() << "\n"
-                      << "Timer: " << (BlockExecutor::timer.getTimeMs() / 1000.0) << "s\n"
+                      << "Timer: " << BlockExecutor::timerSeconds() << "s\n"
                       << "Turbo mode: " << (Scratch::turbo ? "ON" : "OFF") << "\n";
         } else if (cmd == "inspect" || cmd == "inspectext") {
             bool extended = (cmd == "inspectext");
@@ -251,12 +251,12 @@ void processCommands() {
                     std::cout << "  " << l.name << " (length " << l.items.size() << ")\n";
                     if (!extended && l.items.size() > 10) {
                         for (size_t i = 0; i < 10; i++) {
-                            std::cout << "    [" << i + 1 << "] " << l.items[i].asString() << "\n";
+                            std::cout << "    [" << i + 1 << "] " << l.items.get(i).asString() << "\n";
                         }
                         std::cout << "    ... and " << (l.items.size() - 10) << " more. Use inspectext to see all.\n";
                     } else {
                         for (size_t i = 0; i < l.items.size(); i++) {
-                            std::cout << "    [" << i + 1 << "] " << l.items[i].asString() << "\n";
+                            std::cout << "    [" << i + 1 << "] " << l.items.get(i).asString() << "\n";
                         }
                     }
                 }

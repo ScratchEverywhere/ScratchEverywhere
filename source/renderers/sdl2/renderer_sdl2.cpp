@@ -1,5 +1,7 @@
 #include "renderer_sdl2.hpp"
 #include "speech_manager_sdl2.hpp"
+#include <cstring>
+#include <penColorCache.hpp>
 #include <window.hpp>
 
 #include <algorithm>
@@ -54,12 +56,41 @@ static bool hasOverrideTarget = false;
 static int overrideWidth = 0;
 static int overrideHeight = 0;
 SDL_Texture *penTexture = nullptr;
+static SDL_Point penTextureSize = {640, 480};
+static void penTextureChanged() { SDL_QueryTexture(penTexture, nullptr, nullptr, &penTextureSize.x, &penTextureSize.y); }
 
 SpeechManagerSDL2 *speechManager = nullptr;
 
 #if SDL_VERSION_ATLEAST(2, 0, 18)
 #define SDL_HAS_GEOMETRY 1
 static std::vector<SDL_Vertex> penVerts;
+
+static SDL_Vertex *appendPenVerts(size_t count) {
+    const size_t size = penVerts.size();
+    if (penVerts.capacity() < size + count) penVerts.reserve(std::max<size_t>(4096, (size + count) * 2));
+    penVerts.resize(size + count);
+    return penVerts.data() + size;
+}
+
+static SDL_Vertex *writePenCircle(SDL_Vertex *out, float x, float y, double radius, unsigned int segments, const SDL_Color &color) {
+    const auto &unit = Render::penCircleUnitTable(segments);
+    SDL_Vertex previous = {{x + static_cast<float>(unit[0].first * radius), y + static_cast<float>(unit[0].second * radius)}, color, {0.0f, 0.0f}};
+    for (unsigned int i = 0; i < segments; ++i) {
+        const SDL_Vertex next = {{x + static_cast<float>(unit[i + 1].first * radius), y + static_cast<float>(unit[i + 1].second * radius)}, color, {0.0f, 0.0f}};
+        *out++ = {{x, y}, color, {0.0f, 0.0f}};
+        *out++ = previous;
+        *out++ = next;
+        previous = next;
+    }
+    return out;
+}
+
+static struct {
+    bool valid = false;
+    float x = 0, y = 0;
+    double radius = 0;
+    SDL_Color color = {0, 0, 0, 0};
+} lastPenCap;
 
 static constexpr size_t kPenVertsFlushThreshold = 60000 * 6;
 
@@ -78,8 +109,7 @@ static void flushPenVertsIfLarge(SDL_Renderer *renderer) {
 #define SDL_HAS_GEOMETRY 0
 #endif
 
-static std::vector<uint8_t> penColorPixels;
-static SDL_Rect penColorRect = {0, 0, 0, 0};
+static PenColorCache penColorCache;
 static double penColorScale = 1.0;
 static int penColorTexW = 0;
 static int penColorTexH = 0;
@@ -251,6 +281,9 @@ bool Renderer_SDL2::initPen() {
             penTexture = SDL_CreateTexture(Sdlrenderer, SDL_PIXELFORMAT_RGBA8888, SDL_TEXTUREACCESS_TARGET, getWidth(), Scratch::projectHeight * (getWidth() / static_cast<double>(Scratch::projectWidth)));
     } else penTexture = SDL_CreateTexture(Sdlrenderer, SDL_PIXELFORMAT_RGBA8888, SDL_TEXTUREACCESS_TARGET, Scratch::projectWidth, Scratch::projectHeight);
 
+    penTextureChanged();
+    penColorCache.invalidate();
+    lastPenCap.valid = false;
     // Clear the texture
     SDL_SetTextureBlendMode(penTexture, SDL_BLENDMODE_BLEND);
     SDL_SetRenderTarget(Sdlrenderer, penTexture);
@@ -265,9 +298,7 @@ void Renderer_SDL2::penMoveFast(double x1, double y1, double x2, double y2, Spri
     const ColorRGBA rgbColor = CSBT2RGBA(sprite->penData.color);
     const uint8_t alpha = (100.0 - sprite->penData.color.transparency) / 100.0 * 255.0;
 
-    int penWidth = 640;
-    int penHeight = 480;
-    SDL_QueryTexture(penTexture, nullptr, nullptr, &penWidth, &penHeight);
+    const int penWidth = penTextureSize.x, penHeight = penTextureSize.y;
 
     const double scale = (penHeight / static_cast<double>(Scratch::projectHeight));
 
@@ -298,6 +329,8 @@ void Renderer_SDL2::penMoveFast(double x1, double y1, double x2, double y2, Spri
     const SDL_Vertex v2 = {{sx2 + nx, sy2 + ny}, sdlColor, {0.0f, 0.0f}}; // top right
     const SDL_Vertex v3 = {{sx2 - nx, sy2 - ny}, sdlColor, {0.0f, 0.0f}}; // bottom right
 
+    lastPenCap.valid = false;
+    penColorCache.drew(std::min(sx1, sx2) - drawWidth, std::min(sy1, sy2) - drawWidth, std::max(sx1, sx2) + drawWidth, std::max(sy1, sy2) + drawWidth);
     // squarey
     penVerts.push_back(v0);
     penVerts.push_back(v1);
@@ -315,9 +348,7 @@ void Renderer_SDL2::penDotFast(Sprite *sprite) {
     const ColorRGBA rgbColor = CSBT2RGBA(sprite->penData.color);
     const uint8_t alpha = (100.0 - sprite->penData.color.transparency) / 100.0 * 255.0;
 
-    int penWidth = 640;
-    int penHeight = 480;
-    SDL_QueryTexture(penTexture, nullptr, nullptr, &penWidth, &penHeight);
+    const int penWidth = penTextureSize.x, penHeight = penTextureSize.y;
 
     const double scale = (penHeight / static_cast<double>(Scratch::projectHeight));
 
@@ -337,6 +368,8 @@ void Renderer_SDL2::penDotFast(Sprite *sprite) {
     const SDL_Vertex v2 = {{sx + halfSize, sy - halfSize}, sdlColor, {0.0f, 0.0f}}; // top right
     const SDL_Vertex v3 = {{sx + halfSize, sy + halfSize}, sdlColor, {0.0f, 0.0f}}; // bottom right
 
+    lastPenCap.valid = false;
+    penColorCache.drew(sx - halfSize, sy - halfSize, sx + halfSize, sy + halfSize);
     // squarey
     penVerts.push_back(v0);
     penVerts.push_back(v1);
@@ -355,9 +388,7 @@ void Renderer_SDL2::penMoveAccurate(double x1, double y1, double x2, double y2, 
     const ColorRGBA rgbColor = CSBT2RGBA(sprite->penData.color);
     const uint8_t alpha = (100.0 - sprite->penData.color.transparency) / 100.0 * 255.0;
 
-    int penWidth = 640;
-    int penHeight = 480;
-    SDL_QueryTexture(penTexture, nullptr, nullptr, &penWidth, &penHeight);
+    const int penWidth = penTextureSize.x, penHeight = penTextureSize.y;
 
     const double scale = (penHeight / static_cast<double>(Scratch::projectHeight));
 
@@ -378,6 +409,13 @@ void Renderer_SDL2::penMoveAccurate(double x1, double y1, double x2, double y2, 
         static_cast<uint8_t>(rgbColor.b),
         static_cast<uint8_t>(alpha)};
 
+    penColorCache.drew(std::min(sx1, sx2) - drawWidth, std::min(sy1, sy2) - drawWidth, std::max(sx1, sx2) + drawWidth, std::max(sy1, sy2) + drawWidth);
+
+    const unsigned int circleSegments = std::max(8.0, 8.0f * (sprite->penData.size / 150.0f));
+    const bool startDrawn = lastPenCap.valid && lastPenCap.x == sx1 && lastPenCap.y == sy1 && lastPenCap.radius == drawWidth &&
+                            std::memcmp(&lastPenCap.color, &sdlColor, sizeof sdlColor) == 0;
+    SDL_Vertex *out = appendPenVerts((length > 0 ? 6 : 0) + (startDrawn ? 3 : 6) * static_cast<size_t>(circleSegments));
+
     if (length > 0) {
         const float nx = static_cast<float>((-dy / length) * drawWidth);
         const float ny = static_cast<float>((dx / length) * drawWidth);
@@ -387,45 +425,22 @@ void Renderer_SDL2::penMoveAccurate(double x1, double y1, double x2, double y2, 
         const SDL_Vertex v2 = {{sx2 + nx, sy2 + ny}, sdlColor, {0.0f, 0.0f}};
         const SDL_Vertex v3 = {{sx2 - nx, sy2 - ny}, sdlColor, {0.0f, 0.0f}};
 
-        penVerts.push_back(v0);
-        penVerts.push_back(v1);
-        penVerts.push_back(v2);
+        *out++ = v0;
+        *out++ = v1;
+        *out++ = v2;
 
-        penVerts.push_back(v1);
-        penVerts.push_back(v3);
-        penVerts.push_back(v2);
+        *out++ = v1;
+        *out++ = v3;
+        *out++ = v2;
     }
 
-    const unsigned int circleSegments = std::max(8.0, 8.0f * (sprite->penData.size / 150.0f));
-    const auto &unit = Render::penCircleUnitTable(circleSegments);
-
-    for (unsigned int i = 0; i < circleSegments; ++i) {
-        float x1_c = sx1 + static_cast<float>(unit[i].first * drawWidth);
-        float y1_c = sy1 + static_cast<float>(unit[i].second * drawWidth);
-        float x2_c = sx1 + static_cast<float>(unit[i + 1].first * drawWidth);
-        float y2_c = sy1 + static_cast<float>(unit[i + 1].second * drawWidth);
-
-        const SDL_Vertex cv0 = {{sx1, sy1}, sdlColor, {0.0f, 0.0f}};
-        const SDL_Vertex cv1 = {{x1_c, y1_c}, sdlColor, {0.0f, 0.0f}};
-        const SDL_Vertex cv2 = {{x2_c, y2_c}, sdlColor, {0.0f, 0.0f}};
-
-        penVerts.push_back(cv0);
-        penVerts.push_back(cv1);
-        penVerts.push_back(cv2);
-
-        x1_c = sx2 + static_cast<float>(unit[i].first * drawWidth);
-        y1_c = sy2 + static_cast<float>(unit[i].second * drawWidth);
-        x2_c = sx2 + static_cast<float>(unit[i + 1].first * drawWidth);
-        y2_c = sy2 + static_cast<float>(unit[i + 1].second * drawWidth);
-
-        const SDL_Vertex cv3 = {{sx2, sy2}, sdlColor, {0.0f, 0.0f}};
-        const SDL_Vertex cv4 = {{x1_c, y1_c}, sdlColor, {0.0f, 0.0f}};
-        const SDL_Vertex cv5 = {{x2_c, y2_c}, sdlColor, {0.0f, 0.0f}};
-
-        penVerts.push_back(cv3);
-        penVerts.push_back(cv4);
-        penVerts.push_back(cv5);
-    }
+    if (!startDrawn) out = writePenCircle(out, sx1, sy1, drawWidth, circleSegments, sdlColor);
+    writePenCircle(out, sx2, sy2, drawWidth, circleSegments, sdlColor);
+    lastPenCap.valid = sdlColor.a == 255;
+    lastPenCap.x = sx2;
+    lastPenCap.y = sy2;
+    lastPenCap.radius = drawWidth;
+    lastPenCap.color = sdlColor;
 #if SDL_HAS_GEOMETRY
     flushPenVertsIfLarge(Sdlrenderer);
 #endif
@@ -436,9 +451,7 @@ void Renderer_SDL2::penDotAccurate(Sprite *sprite) {
     const ColorRGBA rgbColor = CSBT2RGBA(sprite->penData.color);
     const uint8_t alpha = static_cast<Uint8>((100.0 - sprite->penData.color.transparency) / 100.0 * 255.0);
 
-    int penWidth = 640;
-    int penHeight = 480;
-    SDL_QueryTexture(penTexture, nullptr, nullptr, &penWidth, &penHeight);
+    const int penWidth = penTextureSize.x, penHeight = penTextureSize.y;
 
     const double scale = (penHeight / static_cast<double>(Scratch::projectHeight));
 
@@ -453,23 +466,11 @@ void Renderer_SDL2::penDotAccurate(Sprite *sprite) {
         static_cast<uint8_t>(rgbColor.b),
         static_cast<uint8_t>(alpha)};
 
+    penColorCache.drew(sx - radius, sy - radius, sx + radius, sy + radius);
+
     const unsigned int circleSegments = std::max(16.0, 16.0f * (sprite->penData.size / 150.0f));
-    const auto &unit = Render::penCircleUnitTable(circleSegments);
-
-    for (unsigned int i = 0; i < circleSegments; ++i) {
-        const float x1 = sx + static_cast<float>(unit[i].first * radius);
-        const float y1 = sy + static_cast<float>(unit[i].second * radius);
-        const float x2 = sx + static_cast<float>(unit[i + 1].first * radius);
-        const float y2 = sy + static_cast<float>(unit[i + 1].second * radius);
-
-        const SDL_Vertex v0 = {{sx, sy}, sdlColor, {0.0f, 0.0f}};
-        const SDL_Vertex v1 = {{x1, y1}, sdlColor, {0.0f, 0.0f}};
-        const SDL_Vertex v2 = {{x2, y2}, sdlColor, {0.0f, 0.0f}};
-
-        penVerts.push_back(v0);
-        penVerts.push_back(v1);
-        penVerts.push_back(v2);
-    }
+    writePenCircle(appendPenVerts(3 * static_cast<size_t>(circleSegments)), sx, sy, radius, circleSegments, sdlColor);
+    lastPenCap.valid = false;
 #if SDL_HAS_GEOMETRY
     flushPenVertsIfLarge(Sdlrenderer);
 #endif
@@ -523,16 +524,20 @@ void Renderer_SDL2::penStamp(Sprite *sprite) {
     params.rotation = sprite->renderInfo.renderRotation;
     params.scale = penScale;
     params.flip = (sprite->rotationStyle == sprite->LEFT_RIGHT && sprite->rotation < 0);
-    params.opacity = 1.0f - (std::clamp(sprite->ghostEffect, 0.0f, 100.0f) * 0.01f);
+    params.opacity = 1.0f - (std::clamp(sprite->ghostEffect, 0.0, 100.0) * 0.01f);
     params.brightness = sprite->brightnessEffect;
 
     image->render(params);
+    penColorCache.invalidate();
+    lastPenCap.valid = false;
 
     SDL_SetRenderTarget(Sdlrenderer, mainRenderTarget);
 }
 
 void Renderer_SDL2::penClear() {
     if (!penTexture || penTexture == nullptr) return;
+    penColorCache.invalidate();
+    lastPenCap.valid = false;
     SDL_SetRenderTarget(Sdlrenderer, penTexture);
     SDL_SetRenderDrawColor(Sdlrenderer, 0, 0, 0, 0);
     SDL_RenderClear(Sdlrenderer);
@@ -553,49 +558,52 @@ void Renderer_SDL2::cleanupPen() {
         SDL_DestroyTexture(penTexture);
         penTexture = nullptr;
     }
+    penColorCache.release();
     penVerts.clear();
     penVerts.shrink_to_fit();
 }
 
+size_t Renderer_SDL2::penColorBytes() const { return penColorCache.bytes(); }
+void Renderer_SDL2::releasePenColor() { penColorCache.release(); }
+
 void Renderer_SDL2::preparePenColorQuery(float minX, float minY, float maxX, float maxY) {
-    penColorPixels.clear();
-    penColorRect = {0, 0, 0, 0};
     if (penTexture == nullptr) return;
 
-    SDL_QueryTexture(penTexture, nullptr, nullptr, &penColorTexW, &penColorTexH);
+    penColorTexW = penTextureSize.x;
+    penColorTexH = penTextureSize.y;
     penColorScale = penColorTexH / static_cast<double>(Scratch::projectHeight);
 
     const int x0 = std::clamp(static_cast<int>(std::floor(minX * penColorScale + penColorTexW / 2.0)) - 1, 0, penColorTexW);
     const int y0 = std::clamp(static_cast<int>(std::floor(-maxY * penColorScale + penColorTexH / 2.0)) - 1, 0, penColorTexH);
     const int x1 = std::clamp(static_cast<int>(std::ceil(maxX * penColorScale + penColorTexW / 2.0)) + 2, 0, penColorTexW);
     const int y1 = std::clamp(static_cast<int>(std::ceil(-minY * penColorScale + penColorTexH / 2.0)) + 2, 0, penColorTexH);
-    if (x1 <= x0 || y1 <= y0) return;
 
-    SDL_Texture *previous = SDL_GetRenderTarget(Sdlrenderer);
-    SDL_SetRenderTarget(Sdlrenderer, penTexture);
-    if (!penVerts.empty()) {
-        SDL_SetRenderDrawBlendMode(Sdlrenderer, SDL_BLENDMODE_BLEND);
-        {
-            Replay::DrawScope drawTime;
-            SDL_RenderGeometry(Sdlrenderer, nullptr, penVerts.data(), penVerts.size(), nullptr, 0);
+    penColorCache.require(penColorTexW, penColorTexH, x0, y0, x1, y1, [this](const PenColorCache::Rect &area, uint8_t *pixels) {
+        SDL_Texture *previous = SDL_GetRenderTarget(Sdlrenderer);
+        SDL_SetRenderTarget(Sdlrenderer, penTexture);
+#if SDL_HAS_GEOMETRY
+        if (!penVerts.empty()) {
+            SDL_SetRenderDrawBlendMode(Sdlrenderer, SDL_BLENDMODE_BLEND);
+            {
+                Replay::DrawScope drawTime;
+                SDL_RenderGeometry(Sdlrenderer, nullptr, penVerts.data(), penVerts.size(), nullptr, 0);
+            }
+            SDL_SetRenderDrawBlendMode(Sdlrenderer, SDL_BLENDMODE_NONE);
+            penVerts.clear();
         }
-        SDL_SetRenderDrawBlendMode(Sdlrenderer, SDL_BLENDMODE_NONE);
-        penVerts.clear();
-    }
-
-    const SDL_Rect rect = {x0, y0, x1 - x0, y1 - y0};
-    penColorPixels.resize(static_cast<size_t>(rect.w) * rect.h * 4);
-    if (SDL_RenderReadPixels(Sdlrenderer, &rect, SDL_PIXELFORMAT_RGBA32, penColorPixels.data(), rect.w * 4) == 0) penColorRect = rect;
-    else penColorPixels.clear();
-    SDL_SetRenderTarget(Sdlrenderer, previous);
+#endif
+        const SDL_Rect rect = {area.x, area.y, area.w, area.h};
+        const bool ok = SDL_RenderReadPixels(Sdlrenderer, &rect, SDL_PIXELFORMAT_RGBA32, pixels, area.w * 4) == 0;
+        SDL_SetRenderTarget(Sdlrenderer, previous);
+        return ok;
+    });
 }
 
 bool Renderer_SDL2::samplePenColor(float x, float y, uint8_t &r, uint8_t &g, uint8_t &b, uint8_t &a) {
-    if (penColorPixels.empty()) return false;
-    const int px = static_cast<int>(std::floor(x * penColorScale + penColorTexW / 2.0)) - penColorRect.x;
-    const int py = static_cast<int>(std::floor(-y * penColorScale + penColorTexH / 2.0)) - penColorRect.y;
-    if (px < 0 || py < 0 || px >= penColorRect.w || py >= penColorRect.h) return false;
-    const uint8_t *pixel = &penColorPixels[(static_cast<size_t>(py) * penColorRect.w + px) * 4];
+    const int px = static_cast<int>(std::floor(x * penColorScale + penColorTexW / 2.0));
+    const int py = static_cast<int>(std::floor(-y * penColorScale + penColorTexH / 2.0));
+    const uint8_t *pixel = penColorCache.pixel(px, py);
+    if (pixel == nullptr) return false;
     r = pixel[0];
     g = pixel[1];
     b = pixel[2];
@@ -714,7 +722,7 @@ void Renderer_SDL2::renderSprites() {
             params.stretchX = std::abs(currentSprite->stretchX) * 0.01f;
             params.stretchY = std::abs(currentSprite->stretchY) * 0.01f;
             params.flip = (currentSprite->rotationStyle == currentSprite->LEFT_RIGHT && currentSprite->rotation < 0);
-            params.opacity = 1.0f - (std::clamp(currentSprite->ghostEffect, 0.0f, 100.0f) * 0.01f);
+            params.opacity = 1.0f - (std::clamp(currentSprite->ghostEffect, 0.0, 100.0) * 0.01f);
             params.brightness = currentSprite->brightnessEffect;
 
             image->render(params);
@@ -815,6 +823,9 @@ bool Renderer_SDL2::appShouldRun() {
                 SDL_SetTextureBlendMode(newTexture, SDL_BLENDMODE_BLEND);
                 SDL_DestroyTexture(penTexture);
                 penTexture = newTexture;
+                penTextureChanged();
+                penColorCache.invalidate();
+                lastPenCap.valid = false;
             }
         }
 
