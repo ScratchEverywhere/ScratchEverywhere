@@ -21,6 +21,14 @@ class SE_EXPORT Timer {
      */
     void start();
 
+    /** Restore an elapsed duration on this timer without advancing its virtual/real clock */
+    void setElapsedMs(double elapsedMs) {
+        start();
+        uint64_t elapsedNs = elapsedMs <= 0.0 ? 0u : static_cast<uint64_t>(elapsedMs * 1000000.0);
+        if (elapsedNs > startTime) startTime = 0;
+        else startTime -= elapsedNs;
+    }
+
     /**
      * Gets the amount of time passed in milliseconds.
      * @return time passed (in ms)

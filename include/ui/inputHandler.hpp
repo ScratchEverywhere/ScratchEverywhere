@@ -81,6 +81,7 @@ class InputHandler {
 
     void setFocus(const Pool &pool, uint16_t index);
     void validateFocus(const Pool &pool);
+    bool canFocus(const Pool &pool, uint16_t index, uint16_t modal) const;
     uint16_t firstFocusable(const Pool &pool) const;
     int ordinalOf(const Pool &pool, uint16_t index) const;
     uint16_t findNeighbor(const Pool &pool, uint16_t from, Direction dir) const;

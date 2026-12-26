@@ -8,6 +8,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <limits>
+#include <map>
+#include <memory>
 
 namespace {
 
@@ -27,9 +29,9 @@ bool parseSize(const std::string &text, unsigned base, size_t &size) {
     if (text.empty()) return false;
     size = 0;
     for (unsigned char c : text) {
-        unsigned digit = c >= '0' && c <= '9' ? c - '0' :
-                         c >= 'a' && c <= 'f' ? c - 'a' + 10 :
-                         c >= 'A' && c <= 'F' ? c - 'A' + 10 : base;
+        unsigned digit = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10
+                                                      : c >= 'A' && c <= 'F'   ? c - 'A' + 10
+                                                                               : base;
         if (digit >= base || size > (std::numeric_limits<size_t>::max() - digit) / base) return false;
         size = size * base + digit;
     }
@@ -139,18 +141,20 @@ enum class Result { Done,
                     Redirect,
                     Failed };
 
-Result request(const NetUrl &url, const HttpSink &sink, HttpResponse &response, const HttpOptions &options, std::string &location) {
-    NetStream stream;
-    if (!stream.open(url, std::min(options.timeoutMs, 15000))) {
-        response.error = "Could not connect to " + url.host + ": " + stream.error();
-        return Result::Failed;
-    }
+constexpr int cancelPollMs = 250;
+constexpr size_t maxPooledStreams = 4;
+
+using Pool = std::map<std::string, std::unique_ptr<NetStream>>;
+
+Result request(NetStream &stream, bool reused, bool keepAlive, const NetUrl &url, const HttpSink &sink, HttpResponse &response, const HttpOptions &options, std::string &location, bool &stale, bool &keep) {
+    stale = false;
+    keep = false;
 
     std::string req = options.method + " " + url.path + " HTTP/1.1\r\n";
     req += "Host: " + url.hostHeader() + "\r\n";
     req += "User-Agent: " + options.userAgent + "\r\n";
     req += "Accept: */*\r\n";
-    req += "Connection: close\r\n";
+    req += keepAlive ? "Connection: keep-alive\r\n" : "Connection: close\r\n";
     for (const auto &h : options.headers)
         req += h.first + ": " + h.second + "\r\n";
     if (!options.body.empty() || options.method == "POST" || options.method == "PUT" || options.method == "PATCH") {
@@ -160,16 +164,34 @@ Result request(const NetUrl &url, const HttpSink &sink, HttpResponse &response, 
     req += options.body;
 
     if (stream.write(req.data(), req.size(), options.timeoutMs) < 0) {
+        stale = reused && !stream.timedOut();
         response.error = "Failed to send request";
         return Result::Failed;
+    }
+
+    if (options.cancelled) {
+        int waited = 0;
+        while (!stream.waitReadable(cancelPollMs)) {
+            waited += cancelPollMs;
+            if (options.cancelled()) {
+                response.error = "Cancelled";
+                return Result::Failed;
+            }
+            if (waited >= options.timeoutMs) {
+                response.error = "Timed out waiting for response";
+                return Result::Failed;
+            }
+        }
     }
 
     Reader reader(stream, options.timeoutMs);
     std::string line;
     if (!reader.readLine(line)) {
+        stale = reused && !stream.timedOut();
         response.error = stream.timedOut() ? "Timed out waiting for response" : "Connection closed before response";
         return Result::Failed;
     }
+    const bool http11 = line.compare(0, 8, "HTTP/1.1") == 0;
 
     if (line.compare(0, 5, "HTTP/") != 0) {
         response.error = "Malformed status line";
@@ -225,7 +247,13 @@ Result request(const NetUrl &url, const HttpSink &sink, HttpResponse &response, 
         return Result::Failed;
     }
 
-    if (options.method == "HEAD" || status == 204 || status == 304 || (status >= 100 && status < 200)) return Result::Done;
+    const auto connection = response.headers.find("connection");
+    const bool reusable = keepAlive && http11 && (connection == response.headers.end() || toLower(connection->second).find("close") == std::string::npos);
+
+    if (options.method == "HEAD" || status == 204 || status == 304 || (status >= 100 && status < 200)) {
+        keep = reusable;
+        return Result::Done;
+    }
 
     bool ok;
     auto te = response.headers.find("transfer-encoding");
@@ -242,6 +270,7 @@ Result request(const NetUrl &url, const HttpSink &sink, HttpResponse &response, 
     } else {
         ok = reader.readUntilClose(sink);
     }
+    keep = reusable && ok && (te != response.headers.end() || cl != response.headers.end());
 
     if (!ok) {
         response.error = reader.aborted ? "Aborted" : stream.timedOut() ? "Timed out during transfer"
@@ -251,9 +280,52 @@ Result request(const NetUrl &url, const HttpSink &sink, HttpResponse &response, 
     return Result::Done;
 }
 
-} // namespace
+Result requestOnce(Pool *pool, const NetUrl &url, const HttpSink &sink, HttpResponse &response, const HttpOptions &options, std::string &location) {
+    if (options.cancelled && options.cancelled()) {
+        response.error = "Cancelled";
+        return Result::Failed;
+    }
 
-bool Http::get(const std::string &urlStr, const HttpSink &sink, HttpResponse &response, const HttpOptions &options) {
+    const std::string key = url.scheme + "://" + url.hostHeader();
+    std::unique_ptr<NetStream> stream;
+    bool reused = false;
+    if (pool) {
+        const auto found = pool->find(key);
+        if (found != pool->end()) {
+            stream = std::move(found->second);
+            pool->erase(found);
+            reused = true;
+        }
+    }
+
+    for (int attempt = 0;; attempt++) {
+        if (!stream) {
+            stream = std::make_unique<NetStream>();
+            reused = false;
+            if (!stream->open(url, std::min(options.timeoutMs, 15000))) {
+                response.error = "Could not connect to " + url.host + ": " + stream->error();
+                return Result::Failed;
+            }
+        }
+
+        bool stale = false, keep = false;
+        const Result result = request(*stream, reused, pool != nullptr, url, sink, response, options, location, stale, keep);
+        if (result == Result::Failed && stale && attempt == 0) {
+            stream.reset();
+            response.status = 0;
+            response.headers.clear();
+            response.error.clear();
+            continue;
+        }
+        if (pool && keep && result == Result::Done) {
+            if (pool->size() >= maxPooledStreams) pool->erase(pool->begin());
+            (*pool)[key] = std::move(stream);
+        }
+        return result;
+    }
+}
+
+bool fetch(Pool *pool, const std::string &urlStr, const HttpSink &sink, HttpResponse &response, const HttpOptions &options) {
     response = HttpResponse();
 
     NetUrl url;
@@ -262,17 +334,12 @@ bool Http::get(const std::string &urlStr, const HttpSink &sink, HttpResponse &re
         return false;
     }
 
-    if (!SE_Socket::init()) {
-        response.error = "Network unavailable";
-        return false;
-    }
-
     bool success = false;
     HttpOptions currentOptions = options;
     for (int redirects = 0;; redirects++) {
         response.finalUrl = url.scheme + "://" + url.hostHeader() + url.path;
         std::string location;
-        Result r = request(url, sink, response, currentOptions, location);
+        Result r = requestOnce(pool, url, sink, response, currentOptions, location);
         if (r == Result::Done) {
             success = true;
             break;
@@ -304,7 +371,51 @@ bool Http::get(const std::string &urlStr, const HttpSink &sink, HttpResponse &re
         }
         url = next;
     }
+    return success;
+}
 
+} // namespace
+
+struct Http::Session::Impl {
+    Pool pool;
+    bool networkReady = false;
+};
+
+Http::Session::Session() : impl(std::make_unique<Impl>()) {
+    impl->networkReady = SE_Socket::init();
+}
+
+Http::Session::~Session() {
+    impl->pool.clear();
+    if (impl->networkReady) SE_Socket::deinit();
+}
+
+bool Http::Session::get(const std::string &url, const HttpSink &sink, HttpResponse &response, const HttpOptions &options) {
+    if (!impl->networkReady) {
+        response = HttpResponse();
+        response.error = "Network unavailable";
+        return false;
+    }
+    return fetch(&impl->pool, url, sink, response, options);
+}
+
+bool Http::Session::get(const std::string &url, std::string &body, HttpResponse &response, const HttpOptions &options) {
+    body.clear();
+    return get(
+        url, [&body](const uint8_t *data, size_t len) {
+            body.append(reinterpret_cast<const char *>(data), len);
+            return true;
+        },
+        response, options);
+}
+
+bool Http::get(const std::string &urlStr, const HttpSink &sink, HttpResponse &response, const HttpOptions &options) {
+    if (!SE_Socket::init()) {
+        response = HttpResponse();
+        response.error = "Network unavailable";
+        return false;
+    }
+    const bool success = fetch(nullptr, urlStr, sink, response, options);
     SE_Socket::deinit();
     return success;
 }

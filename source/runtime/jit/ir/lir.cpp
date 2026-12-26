@@ -46,7 +46,7 @@ const BackendOps &baselineOps() {
 
 const BackendOps *optimizingOps() {
 #if defined(JIT_OPT_BACKEND_SLJIT) || defined(JIT_OPT_BACKEND_ASMJIT) || defined(JIT_OPT_BACKEND_LLVM)
-    static const BackendOps *ops = [] () -> const BackendOps * {
+    static const BackendOps *ops = []() -> const BackendOps * {
 #if defined(JIT_OPT_BACKEND_SLJIT)
         const BackendOps &candidate = sljitOps;
 #elif defined(JIT_OPT_BACKEND_ASMJIT)

@@ -2,6 +2,7 @@
 #include "types.hpp"
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <filesystem.hpp>
 #include <fstream>
 #include <iomanip>
@@ -11,6 +12,7 @@
 #include <runtime.hpp>
 #include <settings.hpp>
 #include <unordered_map>
+#include <unzip.hpp>
 #if defined(__WIIU__) && defined(ENABLE_CLOUDVARS)
 #include <whb/sdcard.h>
 #endif
@@ -79,35 +81,42 @@ void Parser::initCloud() {
     fileStream.close();
     Log::log("initCloud: Cloud username is: " + Scratch::cloudUsername);
 
-    std::vector<std::string> assetIds;
-    for (const auto &sprite : Scratch::sprites) {
-        for (const auto &costume : sprite->costumes) {
-            assetIds.push_back(costume.id);
-        }
-        for (const auto &sound : sprite->sounds) {
-            assetIds.push_back(sound.id);
-        }
+    std::string cloudProjectId;
+    const sejson::Mut savedId = Unzip::getProjectFileSetting("cloudProjectId");
+    if (savedId.is_string()) {
+        const std::string value = savedId.get<std::string>();
+        if (!value.empty() && std::all_of(value.begin(), value.end(), [](unsigned char c) { return std::isdigit(c); })) cloudProjectId = value;
+        else Log::logWarning("initCloud: Ignoring invalid cloudProjectId setting.");
     }
 
-    uint64_t assetHash = FNV_OFFSET_BASIS_64;
-    for (const auto &assetId : assetIds) {
-        for (char c : assetId) {
-            assetHash ^= static_cast<uint64_t>(static_cast<unsigned char>(c));
-            assetHash *= FNV_PRIME_64;
+    if (cloudProjectId.empty()) {
+        uint64_t assetHash = FNV_OFFSET_BASIS_64;
+        for (const auto &sprite : Scratch::sprites) {
+            const auto mix = [&](const std::string &assetId) {
+                for (char c : assetId) {
+                    assetHash ^= static_cast<uint64_t>(static_cast<unsigned char>(c));
+                    assetHash *= FNV_PRIME_64;
+                }
+            };
+            for (const auto &costume : sprite->costumes)
+                mix(costume.id);
+            for (const auto &sound : sprite->sounds)
+                mix(sound.id);
         }
-    }
 
-    std::ostringstream projectID;
-    projectID << "ScratchEverywhere/hash-" << std::hex << std::setw(16) << std::setfill('0') << assetHash;
+        std::ostringstream hashId;
+        hashId << "ScratchEverywhere/hash-" << std::hex << std::setw(16) << std::setfill('0') << assetHash;
+        cloudProjectId = hashId.str();
+    }
     const std::string cloudURL = SettingsManager::getConfigSettings().value("CloudVariableServer", "wss://clouddata.turbowarp.org/");
 
-    Log::log("initCloud: Creating CloudProvider with URL " + cloudURL + " and project ID " + projectID.str());
-    cloudConnection = std::make_unique<CloudProvider>(cloudURL, projectID.str(), Scratch::cloudUsername, "ScratchEverywhere/" SE_VERSION_STRING " contact@grady.link");
+    Log::log("initCloud: Creating CloudProvider with URL " + cloudURL + " and project ID " + cloudProjectId);
+    cloudConnection = std::make_unique<CloudProvider>(cloudURL, cloudProjectId, Scratch::cloudUsername, "ScratchEverywhere/" SE_VERSION_STRING " contact@grady.link");
     cloudConnection->onVariableUpdate([](const std::string &name, const std::string &value) {
         BlockExecutor::handleCloudVariableChange(name, value);
     });
 
-    Log::log("initCloud: Connecting to cloud variables with id: " + projectID.str());
+    Log::log("initCloud: Connecting to cloud variables with id: " + cloudProjectId);
     cloudConnection->start();
 }
 
@@ -198,7 +207,7 @@ bool Parser::loadExtensions(const sejson::Value &json) {
     if (json.contains("extensionURLs") && json["extensionURLs"].is_object()) {
         std::vector<std::string> remoteUrls;
         for (const sejson::Value targetValue : json["extensions"]) {
-        const std::string targetID = targetValue.get<std::string>();
+            const std::string targetID = targetValue.get<std::string>();
             if (std::find(builtInExtensions.begin(), builtInExtensions.end(), targetID) != builtInExtensions.end()) continue;
             if (!json["extensionURLs"].contains(targetID) || !json["extensionURLs"][targetID].is_string() || jsext::existsLocally(targetID)) continue;
             const std::string url = json["extensionURLs"][targetID].get<std::string>();

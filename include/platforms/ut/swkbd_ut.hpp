@@ -11,11 +11,11 @@ class UbuntuTouchKeyboard {
     struct Event {
         enum class Type {
             CommitString, // insert `text`, after removing `replaceLength` chars
-            Backspace, // remove one character
-            Enter, // finish text entry
-            Escape, // cancel text entry
-            Preedit, // `text` is the current preedit (display only)
-            Dismissed, // the input method asked to be hidden
+            Backspace,    // remove one character
+            Enter,        // finish text entry
+            Escape,       // cancel text entry
+            Preedit,      // `text` is the current preedit (display only)
+            Dismissed,    // the input method asked to be hidden
         };
 
         Type type;

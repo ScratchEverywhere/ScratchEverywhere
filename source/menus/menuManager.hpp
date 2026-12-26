@@ -23,7 +23,10 @@ enum class MenuId : uint8_t {
     NewsMenu,
     NewsPostMenu,
     ReplaysMenu,
+    SaveStateManagerMenu,
     OverlayMenu,
+    DownloadMenu,
+    DownloadSheetMenu,
 };
 
 enum class Presentation : uint8_t {

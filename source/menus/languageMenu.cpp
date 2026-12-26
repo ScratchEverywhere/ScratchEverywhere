@@ -27,14 +27,13 @@ void LanguageMenu::build(UI::Builder &b) {
                   b.text({.translation = "ui.settings.language", .scale = 1.15, .color = UI::Theme::palette.text, .hAlign = UI::Align::Center});
                   if (MenuManager::canChangeTabs) button(b, "ui.action.back", [] { MenuManager::changeMenu(MenuId::GlobalSettingsMenu); });
 
-                  b.element({
-                                .flags = UI::Flag::ScrollY,
-                                .w = UI::Size::grow(),
-                                .h = UI::Size::grow(),
-                                .childDirection = UI::ChildDir::UpDown,
-                                .childGap = 20,
-                                .hAlign = UI::Align::Start,
-                                .id = 0xF021},
+                  b.element({.flags = UI::Flag::ScrollY,
+                             .w = UI::Size::grow(),
+                             .h = UI::Size::grow(),
+                             .childDirection = UI::ChildDir::UpDown,
+                             .childGap = 20,
+                             .hAlign = UI::Align::Start,
+                             .id = 0xF021},
                             [&] {
                                 for (auto &lang : languages) {
                                     button(b, lang.name, [&] {

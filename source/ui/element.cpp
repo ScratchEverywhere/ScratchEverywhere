@@ -10,10 +10,24 @@ Rect Pool::visibleArea(uint16_t clipOwner) const {
     return area;
 }
 
+uint16_t Pool::modalIndex() const {
+    for (int i = count - 1; i >= 0; i--)
+        if (elements[i].flags & Flag::Modal) return static_cast<uint16_t>(i);
+    return NONE;
+}
+
+bool Pool::isInside(uint16_t index, uint16_t ancestor) const {
+    for (uint16_t i = index; i != NONE; i = elements[i].parent)
+        if (i == ancestor) return true;
+    return false;
+}
+
 uint16_t Pool::hitTest(int x, int y, bool focusableOnly) const {
+    const uint16_t modal = modalIndex();
     for (int i = count - 1; i >= 0; i--) {
         const Element &e = elements[i];
         if (focusableOnly && !(e.flags & Flag::Focusable)) continue;
+        if (modal != NONE && !isInside(static_cast<uint16_t>(i), modal)) continue;
 
         if (!e.screenRect().contains(x, y)) continue;
         if (e.clipOwner != NONE && !visibleArea(e.clipOwner).contains(x, y)) continue;

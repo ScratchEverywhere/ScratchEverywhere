@@ -77,8 +77,7 @@ static inline void unswizzle_rect(
     unsigned int height,
     uint8_t *dst_buf,
     unsigned int pitch,
-    unsigned int bytes_per_pixel)
-{
+    unsigned int bytes_per_pixel) {
     unswizzle_box(src_buf, width, height, 1, dst_buf, pitch, 0, bytes_per_pixel);
 }
 
@@ -88,8 +87,7 @@ static inline void swizzle_rect(
     unsigned int height,
     uint8_t *dst_buf,
     unsigned int pitch,
-    unsigned int bytes_per_pixel)
-{
+    unsigned int bytes_per_pixel) {
     swizzle_box(src_buf, width, height, 1, dst_buf, pitch, 0, bytes_per_pixel);
 }
 

@@ -8,6 +8,9 @@
 #include <algorithm>
 #include <atomic>
 #include <bytecode_cache.hpp>
+#ifdef ENABLE_DOWNLOAD
+#include <install_index.hpp>
+#endif
 #include <cctype>
 #include <cstring>
 #include <ctime>
@@ -581,7 +584,7 @@ std::vector<std::string> Unzip::getProjectFiles(const std::string &directory) {
 }
 
 bool Unzip::isReservedFolderName(const std::string &name) {
-    return name == "cache" || name == "extensions" || name == "assets" || name == "project";
+    return name == "cache" || name == "savestates" || name == "extensions" || name == "assets" || name == "project";
 }
 
 std::string Unzip::sanitizeGroupName(const std::string &name) {
@@ -756,6 +759,9 @@ bool Unzip::moveProject(const std::string &oldPath, const std::string &newPath, 
         error = "failed";
         return false;
     }
+#ifdef ENABLE_DOWNLOAD
+    InstallIndex::rename(oldPath, newPath);
+#endif
 
     const auto settingsFor = [&](const std::string &path) {
         return root + (path.size() >= 4 ? path.substr(0, path.size() - 4) : path) + ".sb3.json";
@@ -971,6 +977,15 @@ Unzip::ExtractStatus Unzip::extractProjectStep(const std::string &zipPath, const
     return ExtractStatus::Failed;
 }
 #endif
+
+bool Unzip::unpacksByDefault() {
+    // TODO: maybe add more platforms?
+#if defined(__PC__) || defined(__SWITCH__) || defined(__WIIU__) || defined(__PS4__) || defined(__PLAYDATE__)
+    return true;
+#else
+    return false;
+#endif
+}
 
 std::string Unzip::unpackedFolderFor(const std::string &projectPath) {
     std::string name = projectPath.size() >= 4 ? projectPath.substr(0, projectPath.size() - 4) : projectPath;

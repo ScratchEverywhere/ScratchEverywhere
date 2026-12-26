@@ -1,6 +1,6 @@
 #pragma once
-#include <se_export.hpp>
 #include "speech_manager.hpp"
+#include <se_export.hpp>
 
 class SE_EXPORT SpeechManagerXbox : public SpeechManager {
   public:

@@ -2,11 +2,11 @@
 #ifdef ENABLE_INSPECTOR
 
 #include <blockExecutor.hpp>
+#include <bytecode_disassembler.hpp>
 #include <cerrno>
 #include <climits>
-#include <cstdlib>
-#include <bytecode_disassembler.hpp>
 #include <collision.hpp>
+#include <cstdlib>
 #include <input.hpp>
 #include <iostream>
 #include <queue>

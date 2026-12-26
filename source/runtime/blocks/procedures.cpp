@@ -5,6 +5,8 @@
 SCRATCH_BLOCK(procedures, call) {
     BlockState *state = thread->getState(block);
 
+    if (state->completedSteps == -2 && state->myBlockThread == nullptr) state->completedSteps = 0;
+
     if (state->completedSteps == -2) {
     executeBlock:
         BlockResult result = BlockExecutor::runThread(*state->myBlockThread, *sprite);
@@ -123,7 +125,8 @@ SCRATCH_BYTECODE_BLOCK(procedures, call) {
         compiler.chunk().constants.push_back(Value());
         compiler.emit(BytecodeOp::PushConstValue, idx);
     }
-    for (size_t i = declaredArgs; i < block->procedure().argumentIDs.size(); i++) compiler.emit(BytecodeOp::PopValue);
+    for (size_t i = declaredArgs; i < block->procedure().argumentIDs.size(); i++)
+        compiler.emit(BytecodeOp::PopValue);
 
     BytecodeIndex argCount = static_cast<BytecodeIndex>(declaredArgs);
     const BytecodeIndex callPc = compiler.emit(compiler.inStatementContext() ? BytecodeOp::CallProcedure : BytecodeOp::CallProcedureValue, procSlot, argCount);

@@ -12,5 +12,5 @@ inline std::string windowingName(std::string name) {
     if (name == "NV2A" || name == "SDL3") return "Xbox";
     return name;
 }
-}
+} // namespace XboxBackend
 #endif

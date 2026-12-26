@@ -58,22 +58,20 @@ void GroupPickerMenu::build(UI::Builder &b) {
                   if (!error.empty())
                       b.text({.text = error, .fontId = 1, .scale = 0.8, .color = UI::Theme::palette.textError, .hAlign = UI::Align::Center});
 
-                  b.element({
-                                .flags = UI::Flag::ScrollY,
-                                .w = UI::Size::grow(),
-                                .h = UI::Size::grow(),
-                                .childDirection = UI::ChildDir::UpDown,
-                                .childGap = 10,
-                                .hAlign = UI::Align::Start,
-                                .id = 0xF023},
+                  b.element({.flags = UI::Flag::ScrollY,
+                             .w = UI::Size::grow(),
+                             .h = UI::Size::grow(),
+                             .childDirection = UI::ChildDir::UpDown,
+                             .childGap = 10,
+                             .hAlign = UI::Align::Start,
+                             .id = 0xF023},
                             [&] {
-                                button(b, "ui.groups.new", [this] {
-                                    Input::requestText(TranslationManager::getTranslation("ui.groups.enterName"), [this](const std::string &answer) {
-                                        const std::string name = Unzip::sanitizeGroupName(answer);
-                                        if (name.empty()) return;
-                                        if (name == currentGroup) return;
-                                        moveTo(name);
-                                    }); }, true);
+                                button(b, "ui.groups.new", [this] { Input::requestText(TranslationManager::getTranslation("ui.groups.enterName"), [this](const std::string &answer) {
+                                                                        const std::string name = Unzip::sanitizeGroupName(answer);
+                                                                        if (name.empty()) return;
+                                                                        if (name == currentGroup) return;
+                                                                        moveTo(name);
+                                                                    }); }, true);
 
                                 if (!currentGroup.empty()) button(b, "ui.groups.none", [this] { moveTo(""); }, true);
 

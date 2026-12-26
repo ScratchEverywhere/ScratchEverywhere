@@ -691,7 +691,7 @@ double Math::roundTrig(double value) {
     const double error = std::fma(magnitude, 1e10, -scaled);
     double digits = std::floor(scaled);
     const double half = (scaled - digits) - 0.5;
-    if (half > 0.0 || (half == 0.0 && error >= 0.0)) digits += 1.0;
+    digits += static_cast<int>(half > 0.0) | (static_cast<int>(half == 0.0) & static_cast<int>(error >= 0.0));
     return std::copysign(digits / 1e10, value);
 }
 
