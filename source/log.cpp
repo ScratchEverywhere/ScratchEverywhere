@@ -156,10 +156,14 @@ static void xbox_append_log(const char *prefix, const std::string &msg) {
         log_cs_inited = true;
     }
     EnterCriticalSection(&log_cs);
+    // Screen logging is for bring-up only: the GPU owns presentation afterward.
+    const bool startupScreen = xodk::graphics::gpu::GetFrontBuffer() == nullptr;
     if (prefix && strlen(prefix) > 0) {
         xodk::debug::output::Print("%s %s\n", prefix, msg.c_str());
+        if (startupScreen) xodk::debug::screen::Print("%s %s\n", prefix, msg.c_str());
     } else {
         xodk::debug::output::Print("%s\n", msg.c_str());
+        if (startupScreen) xodk::debug::screen::Print("%s\n", msg.c_str());
     }
 #if SE_XBOX_LOG_TO_DISK
     _mkdir("E:\\ScratchEverywhere");

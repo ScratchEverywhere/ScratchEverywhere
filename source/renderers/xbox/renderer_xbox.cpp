@@ -506,6 +506,9 @@ static bool s_hasPenTexture = false;
 // Keep the pen object outside the SDK's reserved handles and within its 4 KiB RAMHT.
 static constexpr uint32_t PEN_DMA_HANDLE = 0x100;
 static s_CtxDma s_penDmaCtx;
+// The NV2A backend uses this report slot only for the startup emulator notice.
+static constexpr uint32_t STARTUP_REPORT_SLOT = xodk::graphics::gpu::REPORT_SLOTS - 1;
+static unsigned s_startupReportChecks = 0;
 static float s_penScaleY = 1.0f;
 static std::vector<NV2AVertex> s_penVerts;
 static bool s_lastCapValid = false;
@@ -589,6 +592,7 @@ static void traceEffectCache();
 #endif
 
 Renderer_Xbox::Renderer_Xbox() {
+    Log::log("Initializing Xbox renderer: selecting video mode...");
     initVideo();
     int windowWidth = s_nv2aVideoSettings.width;
     int windowHeight = s_nv2aVideoSettings.height;
@@ -596,15 +600,18 @@ Renderer_Xbox::Renderer_Xbox() {
     window = createWindow(windowWidth, windowHeight, "Scratch Everywhere!", WindowingBackends::Xbox);
     if (!window || window->error.has_value()) {
         error = "Failed to create NV2A window";
+        Log::logError(error.value());
         return;
     }
 
     pb_size(1024 * 1024);
     pb_set_color_format(NV097_SET_SURFACE_FORMAT_COLOR_LE_A8R8G8B8, false);
 
+    Log::log("Initializing NV2A GPU and framebuffers...");
     int pb_res = pb_init();
     if (pb_res < 0 && pb_res != -8) {
         error = "pb_init failed: " + std::to_string(pb_res);
+        Log::logError(error.value());
         return;
     }
 
@@ -688,6 +695,15 @@ Renderer_Xbox::Renderer_Xbox() {
         __asm__ __volatile__("pause");
     }
     pb_wait_until_gr_not_busy();
+
+    xodk::graphics::gpu::ClearReport(STARTUP_REPORT_SLOT);
+    uint32_t *startup = pb_begin();
+    startup = pb_push1(startup, NV097_GET_REPORT,
+                      (NV097_GET_REPORT_TYPE_ZPASS_PIXEL_CNT << 24) |
+                          xodk::graphics::gpu::ReportOffset(STARTUP_REPORT_SLOT));
+    startup = pb_push1(startup, NV097_SET_CONTEXT_DMA_REPORT, xodk::graphics::gpu::REPORT_HANDLE);
+    pb_end(startup);
+    s_startupReportChecks = 60;
 
     Log::log("Renderer_Xbox hardware initialized: " + std::to_string(windowWidth) + "x" + std::to_string(windowHeight));
 }
@@ -1667,6 +1683,15 @@ void Renderer_Xbox::endFrame(bool shouldFlush) {
     s_prof.tEndExit = tGpuDone;
 #endif
 
+    if (s_startupReportChecks > 0) {
+        --s_startupReportChecks;
+        if (xodk::graphics::gpu::IsReportWritten(STARTUP_REPORT_SLOT)) {
+            s_startupReportChecks = 0;
+            if (xodk::graphics::gpu::ReadReportTime(STARTUP_REPORT_SLOT) == xodk::graphics::gpu::XEMU_REPORT_TIME) {
+                Log::logWarning("Likely running under XEMU (GPU report signature). RNG seeding is currently broken in XEMU; TLS/HTTPS and cloud connections may be unavailable.");
+            }
+        }
+    }
     hasFrameBegan = false;
 
 #ifdef SE_XBOX_TRACE_RENDERER

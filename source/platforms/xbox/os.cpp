@@ -16,10 +16,42 @@ bool loadedSettings = false;
 std::string *customProjectsPath = nullptr;
 
 bool init() {
+    // Provide the SDK's text screen before networking and the renderer start.
+    if (xodk::graphics::video::SetMode(640, 480, 32, 0)) {
+        xodk::debug::screen::Clear();
+    } else {
+        Log::logWarning("Could not initialize the Xbox startup text screen.");
+    }
+    Log::log("Initializing Xbox platform...");
     xodk::console::storage::MountHardDiskDrives();
+
     std::error_code error;
     std::filesystem::create_directories(getConfigFolderLocation(), error);
-    return !error;
+    if (error) {
+        Log::logError("Failed to create Xbox configuration directory: " + error.message());
+        return false;
+    }
+
+    MemoryStats memory;
+    if (getMemoryStats(memory)) {
+        constexpr size_t mib = 1024 * 1024;
+        Log::log("Detected RAM: " + std::to_string(memory.totalBytes / mib) +
+                 " MiB; available: " + std::to_string(memory.availableBytes / mib) +
+                 " MiB; configuration: " + (isEnhancedPlatform() ? "expanded" : "standard 64 MiB"));
+    } else {
+        Log::logWarning("Xbox memory statistics are unavailable.");
+    }
+
+#ifdef USE_BUNDLE
+    Log::log("Assets: embedded ROMFS.");
+#else
+    Log::log("Assets: disk-backed, rooted at " + getRomFSLocation());
+#endif
+
+    // Networking failure must not prevent local projects from running.
+    initWifi();
+    Log::log("Xbox platform initialized.");
+    return true;
 }
 
 void deinit() {
@@ -76,8 +108,20 @@ bool isOnline() {
 }
 
 bool initWifi() {
-    if (xodk::network::Initialize(nullptr) != xodk::network::InitializeResult::SUCCESS) return false;
+    Log::log("Initializing Xbox network...");
+    const auto result = xodk::network::Initialize(nullptr);
+    if (result != xodk::network::InitializeResult::SUCCESS) {
+        Log::logWarning(std::string("Xbox network initialization failed: ") +
+                        xodk::network::DescribeInitializeResult(result));
+        return false;
+    }
+
     Log::initNetworkTrace();
+    const auto addresses = xodk::network::GetAddresses();
+    Log::log("IP address.. " + xodk::network::FormatAddress(addresses.address));
+    Log::log("Netmask..... " + xodk::network::FormatAddress(addresses.subnetMask));
+    Log::log("Gateway..... " + xodk::network::FormatAddress(addresses.gateway));
+    Log::log("Xbox network initialized successfully.");
     return true;
 }
 
