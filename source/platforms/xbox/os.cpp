@@ -165,6 +165,10 @@ std::string OS::getUsername() {
     return "Player";
 }
 
+float OS::getDeviceBatteryLevel() {
+    return -1.0f;
+}
+
 // Patches to fopen and mkdir to support xbox paths
 // without these, many functions would fail for silly reasons
 

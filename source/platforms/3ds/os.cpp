@@ -59,11 +59,13 @@ std::string *customProjectsPath = nullptr;
 
 bool OS::init() {
     romfsInit();
+    mcuHwcInit();
     return true;
 }
 
 void OS::deinit() {
     romfsExit();
+    mcuHwcExit();
 }
 
 std::string OS::getPlatform() {
@@ -158,6 +160,15 @@ std::string OS::getUsername() {
         username.resize(static_cast<size_t>(length));
         return username;
     }
+}
+
+float OS::getDeviceBatteryLevel() {
+    u8 batteryLevel;
+    if (R_FAILED(MCUHWC_GetBatteryLevel(&batteryLevel))) {
+        return -1.0f;
+    }
+
+    return static_cast<float>(batteryLevel) / 100.0f;
 }
 
 extern "C" u32 __ctru_heap_size;

@@ -7,6 +7,7 @@
 #include <pspnet_apctl.h>
 #include <pspnet_inet.h>
 #include <pspnet_resolver.h>
+#include <psppower.h>
 #include <pspsysmem.h>
 #include <psputility.h>
 #include <string>
@@ -190,6 +191,15 @@ void OS::deInitWifi() {
 std::string OS::getUsername() {
     // TODO: implement
     return "Player";
+}
+
+float OS::getDeviceBatteryLevel() {
+    int battery_level = scePowerGetBatteryLifePercent();
+    if (battery_level < 0 || scePowerIsBatteryExist() != 1) {
+        return -1.0f;
+    }
+
+    return static_cast<float>(battery_level) / 100.0f;
 }
 
 bool OS::getMemoryStats(MemoryStats &out) {
