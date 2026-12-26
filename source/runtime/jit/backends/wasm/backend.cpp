@@ -36,6 +36,13 @@ EM_JS(void, se_wasm_jit_compile, (int slot, const uint8_t *bytes, int length, in
     const jit = Module.seJit;
     const copy = HEAPU8.slice(bytes, bytes + length);
     jit.generation[slot] = generation;
+    try {
+    	// try to compile synchronously
+        const instance = new WebAssembly.Instance(new WebAssembly.Module(copy), {env: {memory: wasmMemory, table: wasmTable}});
+        wasmTable.set(slot, instance.exports.f);
+        jit.installed++;
+        return;
+    } catch (error) {}
     jit.pending++;
     WebAssembly.instantiate(copy, {env: {memory: wasmMemory, table: wasmTable}}).then(function(result) {
         jit.pending--;
