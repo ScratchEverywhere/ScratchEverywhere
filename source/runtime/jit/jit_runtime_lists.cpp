@@ -173,7 +173,7 @@ static const Value *entryValue(Context *ctx, const ValueEntry &entry, uint32_t p
             const ValueEntry &arg = callState.values[at];
             if (arg.kind == ValueEntry::Constant) return &ctx->chunk->constants[arg.constant];
             if ((arg.kind == ValueEntry::Number || arg.kind == ValueEntry::Temp || arg.kind == ValueEntry::Argument || arg.kind == ValueEntry::VarValue) && !argumentBoxed(frame, entry.constant)) return nullptr;
-            index = static_cast<size_t>(frame.stringAndValueBase >> 32) + at;
+            index = static_cast<size_t>(frame.valueBase) + at;
         } else {
             if (thread.callStack.empty()) return nullptr;
             const BytecodeCallFrame &frame = thread.callStack.back();

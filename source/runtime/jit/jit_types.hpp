@@ -243,7 +243,7 @@ struct alignas(64) Context {
     uint32_t lazyDepth = 0;
     uint32_t tempHigh = 0;
     uint64_t shadowUsed[promotedWords] = {};
-    uint64_t warp = 0;
+    uint32_t warp = 0;
     int64_t dirty[maxPromoted];
     double slots[maxSlots];
     List *const *lists = nullptr;

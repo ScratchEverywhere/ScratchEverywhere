@@ -45,17 +45,20 @@ alignas(64) inline Value shadowValues[maxPromoted];
 inline std::vector<double> saveStack;
 struct alignas(64) NativeFrame {
     const CallDescriptor *call;
-    uint64_t numberAndBooleanBase;
-    uint64_t stringAndValueBase;
-    uint64_t flags;
+    uint32_t numberBase;
+    uint32_t booleanBase;
+    uint32_t stringBase;
+    uint32_t valueBase;
+    uint32_t flags;
+    uint32_t saveTop;
     uint32_t argNumbers;
 };
 inline constexpr int frameShift = 6;
 static_assert(sizeof(NativeFrame) == (size_t(1) << frameShift));
-inline constexpr uint64_t lazyFlag = 1, previousWarpFlag = 2;
+inline constexpr uint32_t lazyFlag = 1, previousWarpFlag = 2;
 inline constexpr uint32_t maxTypedArguments = 30;
 [[gnu::noinline]] Value typedNumberValue(double number);
-inline uint64_t frameTyped(const NativeFrame &frame) { return (frame.flags >> 2) & 0x3FFFFFFF; }
+inline uint32_t frameTyped(const NativeFrame &frame) { return frame.flags >> 2; }
 bool argumentBoxed(const NativeFrame &frame, uint32_t index);
 inline NativeFrame frames[MAX_CALL_DEPTH + 1];
 inline constexpr uint32_t maxStrs = 64;

@@ -171,11 +171,11 @@ Value materializeEntrySlow(Context *ctx, const ValueEntry &entry, uint32_t posit
             const ValueEntry &arg = callState.values[at];
             if ((arg.kind == ValueEntry::Number || arg.kind == ValueEntry::Temp || arg.kind == ValueEntry::Argument || arg.kind == ValueEntry::VarValue) && !argumentBoxed(frame, entry.constant)) {
                 const double number = ctx->slots[ctx->code->slotValues + entry.constant];
-                if (const uint64_t typedBits = frameTyped(frame); typedBits != 0 && ((typedBits >> entry.constant) & 1) != 0) return typedNumberValue(number);
+                if (const uint32_t typedBits = frameTyped(frame); typedBits != 0 && ((typedBits >> entry.constant) & 1) != 0) return typedNumberValue(number);
                 return Value(number);
             }
             if (arg.kind == ValueEntry::Constant) return ctx->chunk->constants[arg.constant];
-            const size_t index = static_cast<size_t>(frame.stringAndValueBase >> 32) + at;
+            const size_t index = static_cast<size_t>(frame.valueBase) + at;
             return index < thread.valueStack.size() ? thread.valueStack[index] : Value();
         }
         if (thread.callStack.empty()) return Value();
@@ -206,7 +206,7 @@ const Value *peekArgumentInPlace(Context *ctx, const ValueEntry &entry) {
         const ValueEntry &arg = callState.values[at];
         if ((arg.kind == ValueEntry::Number || arg.kind == ValueEntry::Temp || arg.kind == ValueEntry::Argument || arg.kind == ValueEntry::VarValue) && !argumentBoxed(frame, entry.constant)) return nullptr;
         if (arg.kind == ValueEntry::Constant) return &ctx->chunk->constants[arg.constant];
-        const size_t index = static_cast<size_t>(frame.stringAndValueBase >> 32) + at;
+        const size_t index = static_cast<size_t>(frame.valueBase) + at;
         return index < thread.valueStack.size() ? &thread.valueStack[index] : nullptr;
     }
     if (thread.callStack.empty()) return nullptr;
@@ -397,9 +397,9 @@ void materializeLazyFrames(Context *ctx) {
         const CallDescriptor *call = frame.call;
         const ExitDescriptor &state = *call->state;
         const uint32_t n = state.numbers, b = state.booleans, v = static_cast<uint32_t>(state.values.size());
-        const uint32_t numberBase = static_cast<uint32_t>(frame.numberAndBooleanBase), booleanBase = static_cast<uint32_t>(frame.numberAndBooleanBase >> 32);
-        const uint32_t valueBase = static_cast<uint32_t>(frame.stringAndValueBase >> 32);
-        const double *save = saveStack.data() + (frame.flags >> 32);
+        const uint32_t numberBase = frame.numberBase, booleanBase = frame.booleanBase;
+        const uint32_t valueBase = frame.valueBase;
+        const double *save = saveStack.data() + frame.saveTop;
 
         if (thread.numberStack.size() < numberBase + n) thread.numberStack.resize(numberBase + n);
         for (uint32_t i = 0; i < n; i++)
@@ -495,7 +495,7 @@ int argumentNumberKind(Context *ctx, uint32_t index) {
         if (index >= argc || callState.values.size() < argc) return -1;
         const ValueEntry &arg = callState.values[callState.values.size() - argc + index];
         if (argumentBoxed(frame, index)) {
-            const size_t at = static_cast<size_t>(frame.stringAndValueBase >> 32) + callState.values.size() - argc + index;
+            const size_t at = static_cast<size_t>(frame.valueBase) + callState.values.size() - argc + index;
             return at < thread.valueStack.size() ? numberKindOf(thread.valueStack[at]) : -1;
         }
         if (arg.kind == ValueEntry::Number) return 0;
@@ -551,7 +551,7 @@ bool lazyCall(Context *ctx, const CallDescriptor *call) {
     if (thread.stringStack.size() != ctx->stringBase) return false;
 
     const uint32_t kept = v - argc;
-    uint64_t typed = 0;
+    uint32_t typed = 0;
     uint32_t boxed = call->argBoxed;
     if (!call->checks.empty()) {
         const auto &values = thread.valueStack;
@@ -583,7 +583,7 @@ bool lazyCall(Context *ctx, const CallDescriptor *call) {
             }
             if (how == 1) {
                 if (i < kept) return false;
-                typed |= uint64_t(1) << (i - kept);
+                typed |= 1u << (i - kept);
             }
         }
     }
@@ -620,9 +620,12 @@ bool lazyCall(Context *ctx, const CallDescriptor *call) {
 
     NativeFrame &frame = frames[ctx->nativeDepth];
     frame.call = call;
-    frame.numberAndBooleanBase = static_cast<uint64_t>(ctx->numberBase) | (static_cast<uint64_t>(ctx->booleanBase) << 32);
-    frame.stringAndValueBase = static_cast<uint64_t>(ctx->stringBase) | (static_cast<uint64_t>(ctx->valueBase) << 32);
-    frame.flags = lazyFlag | (thread.withoutScreenRefresh ? previousWarpFlag : 0) | (typed << 2) | (static_cast<uint64_t>(ctx->saveTop) << 32);
+    frame.numberBase = ctx->numberBase;
+    frame.booleanBase = ctx->booleanBase;
+    frame.stringBase = ctx->stringBase;
+    frame.valueBase = ctx->valueBase;
+    frame.flags = lazyFlag | (thread.withoutScreenRefresh ? previousWarpFlag : 0) | (typed << 2);
+    frame.saveTop = ctx->saveTop;
     frame.argNumbers = call->argNumbers & ~boxed;
     ctx->saveTop += static_cast<uint32_t>(need);
     ctx->nativeDepth++;
@@ -713,7 +716,7 @@ BytecodeJitLir::Word lazyReturn(Context *ctx, const ReturnDescriptor *ret) {
     }
 
     const bool previousWarp = (frame.flags & previousWarpFlag) != 0;
-    const uint32_t saveStart = static_cast<uint32_t>(frame.flags >> 32);
+    const uint32_t saveStart = frame.saveTop;
     ctx->nativeDepth--;
     ctx->lazyDepth--;
     ctx->saveTop = saveStart;
@@ -729,10 +732,10 @@ BytecodeJitLir::Word lazyReturn(Context *ctx, const ReturnDescriptor *ret) {
     double *valueSlots = ctx->slots + code.slotValues;
     for (uint32_t i = 0; i < kept; i++)
         valueSlots[i] = src[i];
-    ctx->numberBase = static_cast<uint32_t>(frame.numberAndBooleanBase);
-    ctx->booleanBase = static_cast<uint32_t>(frame.numberAndBooleanBase >> 32);
-    ctx->stringBase = static_cast<uint32_t>(frame.stringAndValueBase);
-    ctx->valueBase = static_cast<uint32_t>(frame.stringAndValueBase >> 32);
+    ctx->numberBase = frame.numberBase;
+    ctx->booleanBase = frame.booleanBase;
+    ctx->stringBase = frame.stringBase;
+    ctx->valueBase = frame.valueBase;
     ctx->warp = previousWarp ? 1 : 0;
 
     const int32_t entryId = call->continuation;
