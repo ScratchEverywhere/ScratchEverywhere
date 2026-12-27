@@ -23,6 +23,7 @@
 #include <istream>
 #include <log.hpp>
 #include <menuManager.hpp>
+#include <memory_monitor.hpp>
 #include <popupMenu.hpp>
 #include <random>
 #include <settings.hpp>
@@ -466,14 +467,18 @@ bool Unzip::load() {
         if (Unzip::projectOpened != 1) {
             return false;
         }
+        MemoryMonitor::logStats("before loadInitialImages");
         loadInitialImages();
+        MemoryMonitor::logStats("after loadInitialImages");
     } else {
         mainThreadServesPrompts = false;
         Unzip::openScratchProject(nullptr);
         if (Unzip::projectOpened != 1) {
             return false;
         }
+        MemoryMonitor::logStats("before loadInitialImages");
         loadInitialImages();
+        MemoryMonitor::logStats("after loadInitialImages");
     }
 
 #else
@@ -496,7 +501,7 @@ bool Unzip::load() {
 }
 
 void Unzip::openScratchProject(void *arg) {
-    setLoadingState(TranslationManager::getTranslation("ui.loading.opening"));
+     setLoadingState(TranslationManager::getTranslation("ui.loading.opening"));
     Unzip::UnpackedInSD = false;
     std::istream *file = nullptr;
 
@@ -515,12 +520,15 @@ void Unzip::openScratchProject(void *arg) {
         Unzip::threadFinished = true;
         return;
     }
+    
     setLoadingState(TranslationManager::getTranslation("ui.loading.unzipping"));
     Unzip::loader = createProjectLoader(format);
     Log::log("Project loader created; reading archive...");
+    MemoryMonitor::logStats("before loader->load");
     bool loaded = Unzip::loader->load(file);
     delete file;
     file = nullptr;
+    MemoryMonitor::logStats("after loader->load");
     if (!loaded) {
         Log::logCritical("Failed to load Scratch project.", false);
         Unzip::projectOpened = -2;
@@ -533,6 +541,7 @@ void Unzip::openScratchProject(void *arg) {
         Log::log("Precaching project textures...");
         Image_Xbox::precacheProjectTextures();
         Log::log("Project texture precache finished.");
+        MemoryMonitor::logStats("after precacheProjectTextures");
     }
 #endif
 

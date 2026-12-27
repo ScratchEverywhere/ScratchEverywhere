@@ -35,7 +35,7 @@
 #include "dxt_layout.hpp"
 
 // Ring buffer arena size for direct vertex streaming (3 partitions for triple-buffering)
-static constexpr size_t ARENA_PER_FRAME_SIZE = 1024 * 1024;
+static constexpr size_t ARENA_PER_FRAME_SIZE = 256 * 1024;
 static constexpr size_t VERTEX_ARENA_SIZE = ARENA_PER_FRAME_SIZE * 3;
 // Must be a multiple of 6 so triangles (3) and quads (6) are never split across flushes
 static constexpr size_t PEN_FLUSH_THRESHOLD = 4092;
@@ -162,6 +162,11 @@ void Renderer_Xbox::initVideo() {
 
 #ifdef SE_XBOX_FORCE_480P
     can720p = false;
+#else
+    if (!OS::isEnhancedPlatform()) { // 64 MiB retail Xbox
+        Log::logWarning("Forcing 480P resolution to save memory; please upgrade your Xbox to use higher resolutions");
+        can720p = false;
+    }
 #endif
     s_nv2aVideoSettings.width = can720p ? 1280 : 640;
     s_nv2aVideoSettings.height = can720p ? 720 : 480;
@@ -510,7 +515,7 @@ Renderer_Xbox::Renderer_Xbox() {
         return;
     }
 
-    pb_size(1024 * 1024);
+    pb_size(256 * 1024); // was 1024 * 1024
     pb_set_color_format(NV097_SET_SURFACE_FORMAT_COLOR_LE_A8R8G8B8, false);
 
     Log::log("Initializing NV2A GPU and framebuffers...");

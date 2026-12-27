@@ -105,6 +105,10 @@ static bool onlyReadsVariable(BytecodeOp op) {
 
 bool Emitter::emit() {
     const size_t count = chunk_.instructions.size();
+#ifdef __XBOX__
+    constexpr size_t maxJitInstructions = 2000; // FIXME: tune for Xbox RAM constraints
+    if (count > maxJitInstructions) return giveUp("chunk too large for JIT: " + std::to_string(count));
+#endif
     prepareHir();
     computeInlinable();
 
