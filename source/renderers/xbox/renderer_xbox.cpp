@@ -482,6 +482,7 @@ static void traceEffectCache();
 
 Renderer_Xbox::Renderer_Xbox() {
     Log::log("Initializing Xbox renderer: selecting video mode...");
+    Log::log("NV2A presentation: synchronized frame pacing.");
     initVideo();
     int windowWidth = s_nv2aVideoSettings.width;
     int windowHeight = s_nv2aVideoSettings.height;

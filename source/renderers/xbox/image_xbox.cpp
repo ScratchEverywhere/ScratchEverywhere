@@ -279,8 +279,45 @@ static bool textureModeFits(int w, int h, XboxTextureBudget::Format format, bool
 
 static void reclaimTextureUploadMemory(Renderer_Xbox *r, const Image *keep, bool evictHidden = false);
 
+// Decode only a bounded cache region, never the full original raster.
+static std::vector<uint8_t> decodeRawCacheRegion(const uint8_t *source, int sourceWidth,
+                                                uint32_t codec, int x0, int y0, int width, int height) {
+    const size_t bpp = rawCodecBytes(codec);
+    std::vector<uint8_t> rgba(size_t(width) * height * 4);
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            const uint8_t *pixel = source + (size_t(y0 + y) * sourceWidth + x0 + x) * bpp;
+            uint8_t *out = rgba.data() + (size_t(y) * width + x) * 4;
+            if (codec == CODEC_RGBA32) {
+                std::memcpy(out, pixel, 4);
+                continue;
+            }
+            const unsigned value = unsigned(pixel[0]) | (unsigned(pixel[1]) << 8);
+            if (codec == CODEC_RGB565) {
+                const unsigned r = (value >> 11) & 31, g = (value >> 5) & 63, b = value & 31;
+                out[0] = (r << 3) | (r >> 2);
+                out[1] = (g << 2) | (g >> 4);
+                out[2] = (b << 3) | (b >> 2);
+                out[3] = 255;
+            } else if (codec == CODEC_ARGB1555) {
+                const unsigned r = (value >> 10) & 31, g = (value >> 5) & 31, b = value & 31;
+                out[0] = (r << 3) | (r >> 2);
+                out[1] = (g << 3) | (g >> 2);
+                out[2] = (b << 3) | (b >> 2);
+                out[3] = (value & 0x8000) ? 255 : 0;
+            } else {
+                out[0] = ((value >> 8) & 15) * 17;
+                out[1] = ((value >> 4) & 15) * 17;
+                out[2] = (value & 15) * 17;
+                out[3] = ((value >> 12) & 15) * 17;
+            }
+        }
+    }
+    return rgba;
+}
+
 static NV2ATexture *createDXTTexture(Renderer_Xbox *r, int w, int h, uint32_t codec,
-                                     const uint8_t *data, const Image *keep = nullptr) {
+                                     const uint8_t *data, const Image *keep = nullptr, int sourcePitch = 0) {
     if (!r || !data || !isDXTCodec(codec) || expectedCacheDataSize(w, h, codec) == 0) return nullptr;
     const uint32_t fmt = (codec == CODEC_DXT5) ? XGU_TEXTURE_FORMAT_DXT5 : XGU_TEXTURE_FORMAT_DXT1;
     NV2ATexture *t = r->createTexture(w, h, fmt, false);
@@ -290,7 +327,7 @@ static NV2ATexture *createDXTTexture(Renderer_Xbox *r, int w, int h, uint32_t co
     }
     if (!t) return nullptr;
 
-    if (!r->updateTexture(t, data, dxtPitch(w, codec))) {
+    if (!r->updateTexture(t, data, sourcePitch > 0 ? sourcePitch : dxtPitch(w, codec))) {
         r->destroyTexture(t);
         return nullptr;
     }
@@ -1231,8 +1268,15 @@ static void evictAllEffectCacheEntries(Renderer_Xbox *r) {
 }
 
 static void reclaimTextureUploadMemory(Renderer_Xbox *r, const Image *keep, bool evictHidden) {
-    Scratch::freeUnusedCostumeImages(keep, evictHidden);
+    // Release deferred GPU storage first; costume enumeration needs CPU heap space.
     evictAllEffectCacheEntries(r);
+    if (r) r->reclaimRetiredTextures();
+    try {
+        Scratch::freeUnusedCostumeImages(keep, evictHidden);
+    } catch (const std::bad_alloc &) {
+        // Enumeration may still fail. The bounded caller can retry compact storage
+        // using whatever the allocation-free reclamation above recovered.
+    }
     if (r) r->reclaimRetiredTextures();
 }
 
@@ -1248,25 +1292,25 @@ static void trimEffectCache(Renderer_Xbox *r, uint32_t now, const EffectKey *kee
     }
     if (s_effectCacheBytes <= budget) return;
 
-    std::vector<std::pair<uint32_t, EffectKey>> order;
-    order.reserve(s_effectCache.size());
-    for (const auto &kv : s_effectCache)
-        order.emplace_back(kv.second.lastUsed, kv.first);
-    std::sort(order.begin(), order.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
-
-    const size_t target = budget - budget / 8;
-    for (const auto &o : order) {
-        if (s_effectCacheBytes <= target) break;
-        if (o.first == now || (keep && o.second == *keep)) continue;
-        auto it = s_effectCache.find(o.second);
-        if (it != s_effectCache.end()) evictEffectEntry(r, it, EffectEvictionReason::Budget);
-    }
-    for (const auto &o : order) {
-        if (s_effectCacheBytes <= budget * 2) break;
-        if (keep && o.second == *keep) continue;
-        auto it = s_effectCache.find(o.second);
-        if (it != s_effectCache.end()) evictEffectEntry(r, it, EffectEvictionReason::Budget);
-    }
+    // Reclamation must not allocate another container under memory pressure.
+    const auto evictOldest = [&](size_t target, bool protectCurrentFrame) {
+        while (s_effectCacheBytes > target) {
+            auto oldest = s_effectCache.end();
+            uint32_t oldestAge = 0;
+            for (auto it = s_effectCache.begin(); it != s_effectCache.end(); ++it) {
+                if ((keep && it->first == *keep) || (protectCurrentFrame && it->second.lastUsed == now)) continue;
+                const uint32_t age = now - it->second.lastUsed;
+                if (oldest == s_effectCache.end() || age > oldestAge) {
+                    oldest = it;
+                    oldestAge = age;
+                }
+            }
+            if (oldest == s_effectCache.end()) break;
+            evictEffectEntry(r, oldest, EffectEvictionReason::Budget);
+        }
+    };
+    evictOldest(budget - budget / 8, true);
+    evictOldest(budget * 2, false);
 }
 
 static void purgeEffectOwner(Renderer_Xbox *r, const void *owner) {
@@ -3032,9 +3076,13 @@ nonstd::expected<void, std::string> Image_Xbox::loadTextureWithRetry() {
     std::string failure = "Texture upload failed";
     for (unsigned attempt = 0; attempt < 4; ++attempt) {
         try {
-            const auto result = setInitialTexture();
-            if (result.has_value()) return {};
-            failure = result.error();
+            if (!cachedNative && !imgData.pixels && reloadInfo.valid && !reloadSourcePixels()) {
+                failure = "Could not reload texture source pixels";
+            } else {
+                const auto result = setInitialTexture();
+                if (result.has_value()) return {};
+                failure = result.error();
+            }
         } catch (const std::bad_alloc &) {
             failure = "No memory while preparing texture";
         }
@@ -3043,8 +3091,10 @@ nonstd::expected<void, std::string> Image_Xbox::loadTextureWithRetry() {
         if (attempt == 3) break;
         reclaimTextureUploadMemory(nv2aRenderer, this, attempt > 0);
         compactUpload = true;
-        if (cachedNative && !dropCachedTexture(false)) break;
-        if (!imgData.pixels) break;
+        // Allocation failure does not invalidate a cache. Retry its payload after
+        // reclamation instead of forcing a much larger source-image decode.
+        if (cachedNative) continue;
+        if (!imgData.pixels) continue;
         if (attempt > 0) {
             if (imgData.width <= 1 && imgData.height <= 1) break;
             int width, height;
@@ -3081,7 +3131,8 @@ nonstd::expected<void, std::string> Image_Xbox::setInitialTexture() {
         const auto loaded = uploadCachedPayload(corrupt);
         if (loaded.has_value()) return {};
         NV2A_LOG("Texture cache not used for " + cachedAssetPath + ": " + loaded.error());
-        if (!dropCachedTexture(corrupt)) return nonstd::make_unexpected("Unusable cached texture, and the image failed to decode");
+        if (!corrupt) return nonstd::make_unexpected("Native texture allocation failed: " + loaded.error());
+        if (!dropCachedTexture(true)) return nonstd::make_unexpected("Unusable cached texture, and the image failed to decode");
     }
 
     if (!imgData.pixels || imgData.width <= 0 || imgData.height <= 0)
@@ -3288,7 +3339,7 @@ nonstd::expected<void, std::string> Image_Xbox::uploadCachedPayload(bool &corrup
             for (Tile &tile : tiles) renderer->destroyTexture(tile.texture);
         }
     } guard{nv2aRenderer, loadedTexture, loadedTiles};
-    loadedTiles.reserve(info.isTiled ? info.numTiles : 0);
+    loadedTiles.reserve(size_t((width + TILE_SIZE - 1) / TILE_SIZE) * ((height + TILE_SIZE - 1) / TILE_SIZE));
     auto fail = [&](bool isCorrupt, const char *why) -> nonstd::expected<void, std::string> {
         corrupt = isCorrupt;
         return nonstd::make_unexpected(why);
@@ -3308,8 +3359,39 @@ nonstd::expected<void, std::string> Image_Xbox::uploadCachedPayload(bool &corrup
         const size_t expectedSize = expectedCacheDataSize(expectedW, expectedH, th.codec);
         if (expectedSize == 0 || th.dataSize != expectedSize || th.dataSize > left) return fail(true, "bad tile size");
 
-        if ((th.codec == CODEC_RGBA32 && !allowRGBA32) ||
-            (isRawCodec(th.codec) && th.codec != CODEC_RGBA32 && !allowRaw16)) return fail(false, "not enough memory for its format");
+        const bool compactRaw = (th.codec == CODEC_RGBA32 && !allowRGBA32) ||
+                                (isRawCodec(th.codec) && th.codec != CODEC_RGBA32 && !allowRaw16);
+        const bool splitDXT = isDXTCodec(th.codec) && compactUpload &&
+                              (th.w > TILE_SIZE || th.h > TILE_SIZE);
+        if (compactRaw || splitDXT) {
+            for (int y = 0; y < th.h; y += TILE_SIZE) {
+                for (int x = 0; x < th.w; x += TILE_SIZE) {
+                    const int w = std::min(TILE_SIZE, th.w - x);
+                    const int h = std::min(TILE_SIZE, th.h - y);
+                    NV2ATexture *t = nullptr;
+                    if (splitDXT) {
+                        const int pitch = dxtPitch(th.w, th.codec);
+                        const uint8_t *blocks = p + size_t(y / 4) * pitch + (x / 4) * dxtBlockBytes(th.codec);
+                        t = createDXTTexture(nv2aRenderer, w, h, th.codec, blocks, this, pitch);
+                    } else {
+                        auto rgba = decodeRawCacheRegion(p, th.w, th.codec, x, y, w, h);
+                        bool opaque = true, binary = true;
+                        for (size_t i = 3; i < rgba.size(); i += 4) {
+                            if (rgba[i] != 255) opaque = false;
+                            if (rgba[i] != 0 && rgba[i] != 255) binary = false;
+                        }
+                        const uint32_t codec = binary ? CODEC_DXT1 : CODEC_DXT5;
+                        auto packed = encodeRegionDXT(rgba.data(), w * 4, w, h, 0, 0, w, h, codec, opaque, false);
+                        if (!packed.empty()) t = createDXTTexture(nv2aRenderer, w, h, codec, packed.data(), this);
+                    }
+                    if (!t) return fail(false, "compact cached tile allocation failed");
+                    loadedTiles.push_back(Tile{t, th.x + x, th.y + y, w, h});
+                }
+            }
+            p += th.dataSize;
+            left -= th.dataSize;
+            continue;
+        }
 
         NV2ATexture *t = isDXTCodec(th.codec)
                              ? createDXTTexture(nv2aRenderer, th.w, th.h, th.codec, p, this)
@@ -3435,7 +3517,7 @@ nonstd::expected<void, std::string> Image_Xbox::refreshTexture() {
     }
 
     // An image from the cache has no CPU pixels left: decode the asset again.
-    if (!imgData.pixels && !reloadSourcePixels()) return nonstd::make_unexpected("Failed to reload " + cachedAssetPath);
+    // loadTextureWithRetry also owns source decoding after reclamation.
     alphaMask.clear(); // describes the old pixels; getAlphaAt() reads the new ones
     alphaMaskPitch = 0;
     return loadTextureWithRetry();

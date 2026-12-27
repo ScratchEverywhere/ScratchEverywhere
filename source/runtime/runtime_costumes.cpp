@@ -50,6 +50,7 @@ void Scratch::switchCostume(Sprite *sprite, double costumeIndex) {
 }
 
 void Scratch::loadCurrentCostumeImage(Sprite *sprite) {
+    static const std::string missingCostumeName = "SE__Missingno";
     Costume &costume = sprite->costumes[sprite->currentCostume];
     const std::string &costumeName = costume.fullName;
 
@@ -60,6 +61,15 @@ void Scratch::loadCurrentCostumeImage(Sprite *sprite) {
     const int screenHeight = Render::renderMode == Render::BOTH_SCREENS ? 480 : Render::getHeight();
 
     auto it = costumeImages.find(costumeName);
+    const auto missing = costumeImages.find(missingCostumeName);
+    if (costumeName != missingCostumeName && it != costumeImages.end() && missing != costumeImages.end() &&
+        it->second == missing->second && failedCostumeImages.count(costumeName) == 0) {
+        // A temporary allocation failure must not turn its placeholder into a
+        // successful cache hit on the next explicit costume-load request.
+        costumeImages.erase(it);
+        costumeImagesGeneration++;
+        it = costumeImages.end();
+    }
     if (it != costumeImages.end()) {
         float cachedScale = (sprite->size / 100);
         cachedScale *= std::min(static_cast<float>(screenWidth) / Scratch::projectWidth, static_cast<float>(screenHeight) / Scratch::projectHeight);
@@ -79,7 +89,7 @@ void Scratch::loadCurrentCostumeImage(Sprite *sprite) {
     }
 
     if (failedCostumeImages.count(costumeName) != 0) {
-        const std::string missingName = "SE__Missingno";
+        const std::string &missingName = missingCostumeName;
         const auto missingIt = costumeImages.find(missingName);
         if (missingIt != costumeImages.end()) {
             costumeImages[costumeName] = missingIt->second;
@@ -104,12 +114,13 @@ void Scratch::loadCurrentCostumeImage(Sprite *sprite) {
 #endif
 
     auto onErr = [&](std::string error) -> bool {
-        const std::string missingName = "SE__Missingno";
+        const std::string &missingName = missingCostumeName;
         // Allocation failures surface under several wordings ("Failed to allocate SVG pixels buffer",
         // "LunaSVG failed to render SVG to bitmap" when plutovg cannot get its surface, ...). All of them are memory
         // pressure, not a broken asset, so they must not blacklist the costume forever in failedCostumeImages.
         const bool transient = error.find("emory") != std::string::npos || error.find("outofmem") != std::string::npos ||
-                               error.find("llocate") != std::string::npos || error.find("failed to render SVG") != std::string::npos;
+                               error.find("llocate") != std::string::npos || error.find("llocation") != std::string::npos ||
+                               error.find("failed to render SVG") != std::string::npos;
         if (failedCostumeImages.count(costumeName) == 0) {
             Log::logWarning("Failed to load image: " + costumeName + ": " + error);
             if (!transient) failedCostumeImages.insert(costumeName);
