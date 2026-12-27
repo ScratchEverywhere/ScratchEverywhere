@@ -273,5 +273,9 @@
   "ui.settings.saveStateProjectMissing": "Оригинальный файл проекта не найден",
   "ui.settings.saveStateProjectChanged": "Содержимое проекта было изменено. Сохранение не может быть загружено.",
   "ui.settings.saveStateUnverified": "Устаревшее сохранение: не удаётся проверить версию проекта.",
-  "ui.settings.confirmDeleteSaveState": "Подтвердить"
+  "ui.settings.confirmDeleteSaveState": "Подтвердить",
+  "ui.menu.prereleaseNotice": "Это пре-релизная версия, она может быть нестабильной",
+  "version.stage.alpha": "Альфа",
+  "version.stage.beta": "Бета",
+  "version.stage.releaseCandidate": "Кандидат на релиз"
 }
