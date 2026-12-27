@@ -1,5 +1,6 @@
 #pragma once
 #include "nonstd/expected.hpp"
+#include <algorithm>
 #include <cmath>
 #include <functional>
 #include <input.hpp>
@@ -33,6 +34,12 @@ inline const std::vector<std::pair<double, double>> &penCircleUnitTable(unsigned
         table.emplace_back(std::cos(angle), std::sin(angle));
     }
     return tables.emplace(segments, std::move(table)).first->second;
+}
+
+inline unsigned int penCapSegments(double radiusPixels, double base, double penSize) {
+    if (radiusPixels <= 1.5) return 4;
+    if (radiusPixels <= 4.0) return 6;
+    return std::max(base, base * (penSize / 150.0));
 }
 } // namespace Render
 

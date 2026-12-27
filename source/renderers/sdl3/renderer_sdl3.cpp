@@ -254,7 +254,7 @@ void Renderer_SDL3::penMoveAccurate(double x1, double y1, double x2, double y2, 
         penTriangle(v1, v3, v2);
     }
 
-    const unsigned int circleSegments = std::max(8.0, 8.0f * (sprite->penData.size / 150.0f));
+    const unsigned int circleSegments = Render::penCapSegments(drawWidth, 8.0, sprite->penData.size);
     const auto &unit = Render::penCircleUnitTable(circleSegments);
 
     const SDL_Vertex c1 = flatVertex(sx1, sy1, c);
@@ -291,7 +291,7 @@ void Renderer_SDL3::penDotAccurate(Sprite *sprite) {
 
     const SDL_FColor c = {rgbColor.r / 255.0f, rgbColor.g / 255.0f, rgbColor.b / 255.0f, alpha};
 
-    const unsigned int circleSegments = std::max(16.0, 16.0f * (sprite->penData.size / 150.0f));
+    const unsigned int circleSegments = Render::penCapSegments(radius, 16.0, sprite->penData.size);
     const auto &unit = Render::penCircleUnitTable(circleSegments);
 
     const SDL_Vertex center = flatVertex(sx, sy, c);
