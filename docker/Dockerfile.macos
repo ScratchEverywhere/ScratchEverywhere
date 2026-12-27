@@ -6,7 +6,7 @@ FROM alpine:latest AS base
 ENV CATALOG_NON_INTERACTIVE=1
 WORKDIR /app
 
-RUN apk add --no-cache clang lld musl-dev fts cmake make git bash python3 py3-jinja2 wget patch hfsprogs g++ zlib-dev bzip2-dev libbz2
+RUN apk add --no-cache tar clang lld musl-dev fts cmake make git bash python3 py3-jinja2 wget patch hfsprogs g++ zlib-dev bzip2-dev libbz2
 
 ARG RC_VERSION=0.29.0
 RUN set -e; \
