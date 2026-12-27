@@ -12,3 +12,7 @@ foreach(asset gfx extensions project project.sb3 project.sb3.json)
         file(COPY "${SE_ROMFS_DIR}/${asset}" DESTINATION "${SE_ISO_ROOT}")
     endif()
 endforeach()
+
+if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/../gfx/certs/cacert.pem")
+    file(COPY "${CMAKE_CURRENT_LIST_DIR}/../gfx/certs/cacert.pem" DESTINATION "${SE_ISO_ROOT}/gfx/certs")
+endif()
