@@ -271,5 +271,12 @@
   "ui.pause.saveState": "Estado-Salvo",
   "ui.pause.loadState": "Carregar Estado",
   "ui.settings.saveStateManager": "Ver Estados-Salvos",
-  "ui.settings.noManagedSaveStates": "Nenhum Estado-Salvo encontrado"
+  "ui.settings.noManagedSaveStates": "Nenhum Estado-Salvo encontrado",
+  "ui.settings.saveStateProjectMissing": "O ficheiro de projeto original não pôde ser encontrado",
+  "ui.settings.saveStateProjectChanged": "Os conteúdos do projeto mudaram. Este save não pôde ser carregado.",
+  "ui.settings.saveStateUnverified": "Save legado: versão de projeto não foi verificada.",
+  "ui.settings.confirmDeleteSaveState": "Confirmar",
+  "version.stage.alpha": "Alfa",
+  "version.stage.beta": "Beta",
+  "version.stage.releaseCandidate": "Candidato a Lançamento"
 }
