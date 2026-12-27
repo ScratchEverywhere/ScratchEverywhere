@@ -90,13 +90,14 @@ SCRATCH_BLOCK(looks, thinkforsecs) {
         state->waitDuration = seconds * 1000; // convert to milliseconds
         state->waitTimer.start();
 
-        if (speechManager) speechManager->showSpeech(sprite, message, state->waitDuration, "think");
+        if (speechManager) speechManager->showSpeech(sprite, message, seconds, "think");
         state->completedSteps = 1;
         return BlockResult::REPEAT;
     }
 
     if (state->waitTimer.hasElapsed(state->waitDuration)) {
         thread->eraseState(block);
+        if (speechManager) speechManager->showSpeech(sprite, "", 0.01, "think");
         return BlockResult::CONTINUE;
     }
 
