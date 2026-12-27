@@ -6,6 +6,8 @@ class SE_EXPORT ControlsMenu : public SettingsMenu {
   private:
     std::vector<std::string> controls;
     sejson::Mut &json;
+    sejson::Mut originalControls;
+    bool hadOriginalControls = false;
     std::string listeningControl;
     std::string projectPath;
     void loadControls();
