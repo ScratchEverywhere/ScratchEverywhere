@@ -26,7 +26,7 @@ bool TlsStream::handshake(const std::string &host, int ms) {
         return false;
     };
 
-    const std::string caBundle = Net::loadCaBundle();
+    const std::vector<unsigned char> caBundle = loadCaBundle();
     if (caBundle.empty()) {
         lastError = "CA bundle unavailable";
         return false;
