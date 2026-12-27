@@ -1308,7 +1308,13 @@ size_t Image_Xbox::gpuBytes() const {
 
 static size_t effectCacheBudget() {
     if (s_effectBudgetOverride) return s_effectBudgetOverride;
-    return OS::isEnhancedPlatform() ? (12u * 1024u * 1024u) : (4u * 1024u * 1024u);
+    const size_t freeBytes = getAvailablePhysicalMemory();
+    if (OS::isEnhancedPlatform()) {
+        return freeBytes >= 24u * 1024u * 1024u ? (12u * 1024u * 1024u) : (6u * 1024u * 1024u);
+    }
+    if (freeBytes >= 14u * 1024u * 1024u) return 4u * 1024u * 1024u;
+    if (freeBytes >= 8u * 1024u * 1024u) return 2u * 1024u * 1024u;
+    return 1u * 1024u * 1024u;
 }
 
 enum class EffectEvictionReason {
@@ -1768,10 +1774,14 @@ NV2ATexture *Image_Xbox::acquireEffectTexture(const ImageRenderParams &params, b
     int pixW = 0, pixH = 0;
     const bool hasPixelGrid = (std::abs(params.pixelateEffect) > 0.001f) &&
                               computePixelateDims(params, srcW, srcH, imgData.scale, pixW, pixH);
+    const bool hasMeshEffect = (std::abs(params.whirlEffect) > 0.001f) ||
+                               (std::abs(params.fisheyeEffect) > 0.001f) ||
+                               (std::abs(params.mosaicEffect) > 0.001f);
+
     if (hasPixelGrid) {
         effW = pixW;
         effH = pixH;
-    } else if (!hasColor) {
+    } else if (!hasColor && (!hasMeshEffect || texture != nullptr)) {
         return texture;
     } else {
         const float isc = (imgData.scale > 0.0f) ? imgData.scale : 1.0f;
@@ -2652,10 +2662,14 @@ void Image_Xbox::renderDeformedMesh(ImageRenderParams &params, NV2ATexture *acti
     static float s_cachedWhirl = -99999.0f;
     static float s_cachedFisheye = -99999.0f;
     static float s_cachedMosaic = -99999.0f;
+    static bool s_cachedHasWhirl = false;
+    static bool s_cachedDoFisheye = false;
+    static bool s_cachedHasMosaic = false;
     static float s_cachedU[M + 1][M + 1];
     static float s_cachedV[M + 1][M + 1];
 
-    if (whirl != s_cachedWhirl || fisheye != s_cachedFisheye || mosaic != s_cachedMosaic) {
+    if (whirl != s_cachedWhirl || fisheye != s_cachedFisheye || mosaic != s_cachedMosaic ||
+        hasWhirl != s_cachedHasWhirl || doFisheye != s_cachedDoFisheye || hasMosaic != s_cachedHasMosaic) {
         for (int j = 0; j <= M; ++j) {
             float gy = static_cast<float>(j) * invM;
             for (int i = 0; i <= M; ++i) {
@@ -2708,6 +2722,9 @@ void Image_Xbox::renderDeformedMesh(ImageRenderParams &params, NV2ATexture *acti
         s_cachedWhirl = whirl;
         s_cachedFisheye = fisheye;
         s_cachedMosaic = mosaic;
+        s_cachedHasWhirl = hasWhirl;
+        s_cachedDoFisheye = doFisheye;
+        s_cachedHasMosaic = hasMosaic;
     }
 
     float stepUx = (renderW * invM) * cosA;
@@ -2907,6 +2924,21 @@ void Image_Xbox::render(ImageRenderParams &params) {
                             needsPixelateTexture &&
                             !hasMeshEffects &&
                             effTex != texture;
+        }
+    }
+
+    // Tiled images have texture == nullptr. If whirl/fisheye/mosaic is active and we don't
+    // already have an effect texture, bake a bounded single-texture composite via
+    // acquireEffectTexture() so renderDeformedMesh() / renderMosaic() can actually run.
+    if (!activeTex && !tiles.empty() && (hasMeshEffects || hasPixelate)) {
+        ImageRenderParams bakeParams = params;
+        // Force acquireEffectTexture() past its !hasColor early-out by ensuring a valid bake size.
+        if (!hasColor && !needsPixelateTexture) {
+            bakeParams.pixelateEffect = 1.0f;
+        }
+        NV2ATexture *effTex = acquireEffectTexture(bakeParams);
+        if (effTex && effTex != texture) {
+            activeTex = effTex;
         }
     }
 

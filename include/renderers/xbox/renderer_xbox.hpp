@@ -41,6 +41,11 @@
 #define NV097_BREAK_VERTEX_BUFFER_CACHE 0x00001710
 #endif
 
+// Enable hybrid hue by default
+#ifndef SE_XBOX_NV2A_HYBRID_HUE
+#define SE_XBOX_NV2A_HYBRID_HUE 1
+#endif
+
 enum class NV2AScaleMode {
     Nearest,
     Linear,
