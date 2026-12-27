@@ -294,7 +294,8 @@ static inline bool qualityAllows16Bit(size_t area) {
 
 static inline bool qualityPrefers32Bit(size_t area) {
     if (Scratch::textureQuality >= 2) {
-        return OS::isEnhancedPlatform() || area <= 256u * 256u;
+        // textureModeFits() still gates actual allocation against available RAM.
+        return OS::isEnhancedPlatform() || area <= 512u * 512u;
     }
     if (Scratch::textureQuality == 1) {
         return area <= SMALL_SPRITE_RAW_PIXELS || OS::isEnhancedPlatform();
@@ -1038,11 +1039,35 @@ static void decodeRawPixel(
 // ---------------------------------------------------------------------------
 // Shared, write-once effect-texture cache (color + pixelate)
 // ---------------------------------------------------------------------------
-// Release-safe resolution ceiling: this 128px tier is the previously stable path.
-// Keep pixelation at the same cap; the higher 256px color bake is deferred.
-static constexpr int COLOR_EFFECT_MAX_DIM = 128;
-static constexpr int PIXELATE_MAX_DIM = 128;
+// Backing scratch buffer ceiling (256px). The actual per-bake dimension limit is
+// chosen dynamically below from Scratch::textureQuality and real-time free RAM.
+static constexpr int COLOR_EFFECT_MAX_DIM = 256;
+static constexpr int PIXELATE_MAX_DIM = 256;
 static constexpr int PIXELATE_MESH_MAX_CELLS = 256;
+
+static int getEffectiveColorMaxDim(size_t freeBytes) {
+    if (Scratch::textureQuality >= 2) {
+        if (OS::isEnhancedPlatform() || freeBytes >= 10u * 1024u * 1024u) return COLOR_EFFECT_MAX_DIM;
+        if (freeBytes >= 5u * 1024u * 1024u) return 192;
+        return 128;
+    }
+    if (Scratch::textureQuality == 1) {
+        return freeBytes >= 4u * 1024u * 1024u ? 128 : 64;
+    }
+    return 64;
+}
+
+static int getEffectivePixelateMaxDim(size_t freeBytes) {
+    if (Scratch::textureQuality >= 2) {
+        if (OS::isEnhancedPlatform() || freeBytes >= 10u * 1024u * 1024u) return PIXELATE_MAX_DIM;
+        if (freeBytes >= 5u * 1024u * 1024u) return 192;
+        return 128;
+    }
+    if (Scratch::textureQuality == 1) {
+        return freeBytes >= 4u * 1024u * 1024u ? 128 : 64;
+    }
+    return 64;
+}
 
 static inline uint32_t div255(uint32_t x) {
     x += 128;
@@ -1132,10 +1157,11 @@ static bool computePixelateDims(const ImageRenderParams &params, int srcW, int s
     const float amount = (std::abs(params.pixelateEffect) / 10.0f) / scaleFactor;
     if (amount <= 1.0f) return false;
 
+    const int maxDim = getEffectivePixelateMaxDim(getAvailablePhysicalMemory());
     effW = std::min(std::max(2, static_cast<int>(std::round(srcW / amount))), srcW);
     effH = std::min(std::max(2, static_cast<int>(std::round(srcH / amount))), srcH);
-    if (effW > PIXELATE_MAX_DIM || effH > PIXELATE_MAX_DIM) {
-        const float g = std::min(static_cast<float>(PIXELATE_MAX_DIM) / effW, static_cast<float>(PIXELATE_MAX_DIM) / effH);
+    if (effW > maxDim || effH > maxDim) {
+        const float g = std::min(static_cast<float>(maxDim) / effW, static_cast<float>(maxDim) / effH);
         effW = std::max(2, static_cast<int>(std::round(effW * g)));
         effH = std::max(2, static_cast<int>(std::round(effH * g)));
     }
@@ -1737,6 +1763,7 @@ NV2ATexture *Image_Xbox::acquireEffectTexture(const ImageRenderParams &params, b
     const bool hasColor = (step != EFFECT_NO_HUE);
     const uint32_t shift = hasColor ? static_cast<uint32_t>(step) * (1536u / EFFECT_HUE_STEPS) : 0;
 
+    const size_t freeBytesNow = getAvailablePhysicalMemory();
     int effW = 0, effH = 0;
     int pixW = 0, pixH = 0;
     const bool hasPixelGrid = (std::abs(params.pixelateEffect) > 0.001f) &&
@@ -1750,7 +1777,7 @@ NV2ATexture *Image_Xbox::acquireEffectTexture(const ImageRenderParams &params, b
         const float isc = (imgData.scale > 0.0f) ? imgData.scale : 1.0f;
         const float dispMax = std::max((srcW / isc) * params.scale, (srcH / isc) * params.scale);
         int tier = toPowerOfTwo(std::max(1, static_cast<int>(std::ceil(dispMax))));
-        tier = std::clamp(tier, 16, COLOR_EFFECT_MAX_DIM);
+        tier = std::clamp(tier, 16, getEffectiveColorMaxDim(freeBytesNow));
         const int srcMax = std::max(srcW, srcH);
         if (tier >= srcMax) {
             effW = srcW;
@@ -1778,7 +1805,7 @@ NV2ATexture *Image_Xbox::acquireEffectTexture(const ImageRenderParams &params, b
         const EffectKey fullKey{this, step, static_cast<uint16_t>(srcW), static_cast<uint16_t>(srcH)};
         const bool cached = s_effectCache.find(fullKey) != s_effectCache.end();
         if (textureBytes <= effectCacheBudget() / 4 &&
-            (cached || getAvailablePhysicalMemory() >= 12u * 1024u * 1024u)) {
+            (cached || freeBytesNow >= 12u * 1024u * 1024u)) {
             effW = srcW;
             effH = srcH;
             sourceQuality = true;
@@ -1931,7 +1958,8 @@ NV2ATexture *Image_Xbox::acquireEffectTexture(const ImageRenderParams &params, b
 #endif
     const int capW = linearQuality ? ((effW + 15) & ~15) : toPowerOfTwo(effW);
     const int capH = linearQuality ? effH : toPowerOfTwo(effH);
-    const bool compactColor = hasColor && !OS::isEnhancedPlatform()
+    const bool compactColor = hasColor && !OS::isEnhancedPlatform() &&
+                              (Scratch::textureQuality < 2 || getAvailablePhysicalMemory() < 8u * 1024u * 1024u)
 #ifdef SE_XBOX_NV2A_HYBRID_HUE
                               && !sourceQuality
 #endif
