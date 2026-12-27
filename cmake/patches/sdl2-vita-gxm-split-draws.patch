@@ -1,0 +1,27 @@
+--- a/src/render/vitagxm/SDL_render_vita_gxm.c
++++ b/src/render/vitagxm/SDL_render_vita_gxm.c
+@@ -1081,7 +1081,23 @@
+                     op = SCE_GXM_PRIMITIVE_LINES;
+                 }
+ 
+-                sceGxmDraw(data->gxm_context, op, SCE_GXM_INDEX_FORMAT_U16, data->linearIndices, count);
++                const size_t max_count = 6000;
++                const size_t stride = thistexture ? sizeof(texture_vertex) : sizeof(color_vertex);
++                size_t first = 0;
++
++                for (;;) {
++                    sceGxmDraw(data->gxm_context, op, SCE_GXM_INDEX_FORMAT_U16, data->linearIndices, SDL_min(count - first, max_count));
++                    first += max_count;
++                    if (first >= count) {
++                        break;
++                    }
++
++                    sceGxmEndScene(data->gxm_context, NULL, NULL);
++                    data->drawing = SDL_FALSE;
++                    StartDrawing(renderer);
++                    SetDrawState(data, cmd);
++                    sceGxmSetVertexStream(data->gxm_context, 0, (const Uint8 *)cmd->data.draw.first + first * stride);
++                }
+ 
+                 if (thiscmdtype == SDL_RENDERCMD_DRAW_POINTS || thiscmdtype == SDL_RENDERCMD_DRAW_LINES) {
+                     sceGxmSetFrontPolygonMode(data->gxm_context, SCE_GXM_POLYGON_MODE_TRIANGLE_FILL);
