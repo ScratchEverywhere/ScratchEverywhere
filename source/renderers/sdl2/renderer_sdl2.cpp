@@ -411,7 +411,7 @@ void Renderer_SDL2::penMoveAccurate(double x1, double y1, double x2, double y2, 
 
     penColorCache.drew(std::min(sx1, sx2) - drawWidth, std::min(sy1, sy2) - drawWidth, std::max(sx1, sx2) + drawWidth, std::max(sy1, sy2) + drawWidth);
 
-    const unsigned int circleSegments = std::max(8.0, 8.0f * (sprite->penData.size / 150.0f));
+    const unsigned int circleSegments = Render::penCapSegments(drawWidth, 8.0, sprite->penData.size);
     const bool startDrawn = lastPenCap.valid && lastPenCap.x == sx1 && lastPenCap.y == sy1 && lastPenCap.radius == drawWidth &&
                             std::memcmp(&lastPenCap.color, &sdlColor, sizeof sdlColor) == 0;
     SDL_Vertex *out = appendPenVerts((length > 0 ? 6 : 0) + (startDrawn ? 3 : 6) * static_cast<size_t>(circleSegments));
@@ -468,7 +468,7 @@ void Renderer_SDL2::penDotAccurate(Sprite *sprite) {
 
     penColorCache.drew(sx - radius, sy - radius, sx + radius, sy + radius);
 
-    const unsigned int circleSegments = std::max(16.0, 16.0f * (sprite->penData.size / 150.0f));
+    const unsigned int circleSegments = Render::penCapSegments(radius, 16.0, sprite->penData.size);
     writePenCircle(appendPenVerts(3 * static_cast<size_t>(circleSegments)), sx, sy, radius, circleSegments, sdlColor);
     lastPenCap.valid = false;
 #if SDL_HAS_GEOMETRY

@@ -509,6 +509,10 @@ else()
     list(FILTER GFXFILES EXCLUDE REGEX ".*/gfx/menu/RedditSansFudge-(Bold|Regular)-small\\.ttf$")
 endif()
 
+if((SE_DOWNLOAD OR SE_CLOUDVARS) AND NOT EMSCRIPTEN AND SE_TLS_BACKEND MATCHES "^(mbedtls|openssl)$")
+    list(APPEND GFXFILES "${CMAKE_CURRENT_SOURCE_DIR}/gfx/certs/cacert.pem")
+endif()
+
 foreach(file IN LISTS GFXFILES)
     file(RELATIVE_PATH REL_PATH "${CMAKE_CURRENT_SOURCE_DIR}/gfx" "${file}")
 

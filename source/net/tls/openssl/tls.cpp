@@ -1,7 +1,9 @@
+#include <net/ca_bundle.hpp>
 #include <net/tls.hpp>
 #include <openssl/bio.h>
 #include <openssl/err.h>
 #include <openssl/ssl.h>
+#include <openssl/x509v3.h>
 
 struct BioCtx {
     SE_Socket &socket;
@@ -44,6 +46,26 @@ static long bioCtrl(BIO *, int cmd, long, void *) {
     return cmd == BIO_CTRL_FLUSH ? 1 : 0;
 }
 
+static X509_STORE *trustStore() {
+    static X509_STORE *store = [] {
+        X509_STORE *result = X509_STORE_new();
+        if (!result) return result;
+        X509_STORE_set_default_paths(result);
+        const auto pem = loadCaBundle();
+        BIO *bio = !pem.empty() ? BIO_new_mem_buf(pem.data(), -1) : nullptr;
+        if (bio) {
+            while (X509 *cert = PEM_read_bio_X509(bio, nullptr, nullptr, nullptr)) {
+                X509_STORE_add_cert(result, cert);
+                X509_free(cert);
+            }
+            BIO_free(bio);
+        }
+        ERR_clear_error();
+        return result;
+    }();
+    return store;
+}
+
 TlsStream::TlsStream(SE_Socket &socket) : impl(new Impl(socket)) {}
 
 TlsStream::~TlsStream() {
@@ -56,7 +78,11 @@ TlsStream::~TlsStream() {
 bool TlsStream::handshake(const std::string &hostname, int timeoutMs) {
     impl->ctx = SSL_CTX_new(TLS_client_method());
     if (!impl->ctx) return false;
-    SSL_CTX_set_verify(impl->ctx, SSL_VERIFY_NONE, nullptr);
+    X509_STORE *store = trustStore();
+    if (!store) return false;
+    X509_STORE_up_ref(store);
+    SSL_CTX_set_cert_store(impl->ctx, store);
+    SSL_CTX_set_verify(impl->ctx, SSL_VERIFY_PEER, nullptr);
     SSL_CTX_set_min_proto_version(impl->ctx, TLS1_2_VERSION);
 
     impl->method = BIO_meth_new(BIO_TYPE_SOURCE_SINK | BIO_get_new_index(), "SE_Socket");
@@ -77,12 +103,20 @@ bool TlsStream::handshake(const std::string &hostname, int timeoutMs) {
     }
     SSL_set_bio(impl->ssl, bio, bio);
     SSL_set_tlsext_host_name(impl->ssl, hostname.c_str());
+    if (X509_VERIFY_PARAM_set1_ip_asc(SSL_get0_param(impl->ssl), hostname.c_str()) != 1) {
+        ERR_clear_error();
+        if (SSL_set1_host(impl->ssl, hostname.c_str()) != 1) return false;
+    }
 
     impl->bio.timeoutMs = timeoutMs;
     impl->bio.timedOut = false;
     bool ok = SSL_connect(impl->ssl) == 1;
     impl->bio.timeoutMs = 30000;
-    if (!ok) ERR_clear_error();
+    if (!ok) {
+        const long result = SSL_get_verify_result(impl->ssl);
+        if (result != X509_V_OK) lastError = X509_verify_cert_error_string(result);
+        ERR_clear_error();
+    }
     return ok;
 }
 

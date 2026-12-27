@@ -561,23 +561,27 @@ bool Render::appShouldRun() {
     return true; // probably
 }
 
+static bool penInvisible(const Sprite *sprite) {
+    return sprite->penData.color.transparency >= 100;
+}
+
 void Render::penMoveFast(double x1, double y1, double x2, double y2, Sprite *sprite) {
-    if (globalRenderer)
+    if (globalRenderer && !penInvisible(sprite))
         globalRenderer->penMoveFast(x1, y1, x2, y2, sprite);
 }
 
 void Render::penMoveAccurate(double x1, double y1, double x2, double y2, Sprite *sprite) {
-    if (globalRenderer)
+    if (globalRenderer && !penInvisible(sprite))
         globalRenderer->penMoveAccurate(x1, y1, x2, y2, sprite);
 }
 
 void Render::penDotFast(Sprite *sprite) {
-    if (globalRenderer)
+    if (globalRenderer && !penInvisible(sprite))
         globalRenderer->penDotFast(sprite);
 }
 
 void Render::penDotAccurate(Sprite *sprite) {
-    if (globalRenderer)
+    if (globalRenderer && !penInvisible(sprite))
         globalRenderer->penDotAccurate(sprite);
 }
 

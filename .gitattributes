@@ -1,2 +1,8 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# Vendor stuff
+gfx/cacert.pem linguist-vendored linguist-generated
+external-include/ linguist-vendored
+cmake/cl-boostrap.cmake linguist-vendored
+source/platforms/wiiu/stdout-wiiu.cpp linguist-vendored
