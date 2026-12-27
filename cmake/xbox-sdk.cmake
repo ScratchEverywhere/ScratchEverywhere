@@ -1,3 +1,5 @@
+set(XODK_VERSION "v0.1.15" CACHE STRING "Preferred published XODK release")
+
 # Local SDK acquisition runs before project(), so it cannot depend on Catalog targets.
 function(xbox_download url destination)
     file(DOWNLOAD "${url}" "${destination}.part"
@@ -82,7 +84,7 @@ function(xbox_setup_sdk)
     if(NOT XODK_ROOT)
         set(patch "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/patches/xbox-tls-timeout.patch")
         file(SHA256 "${patch}" patch_hash)
-        xbox_download("https://api.github.com/repos/kooscode/xodk/releases/latest" "${cache}/release.json")
+        xbox_download("https://api.github.com/repos/kooscode/xodk/releases/tags/${XODK_VERSION}" "${cache}/release.json")
         file(READ "${cache}/release.json" release)
         string(JSON tag GET "${release}" tag_name)
         string(JSON count LENGTH "${release}" assets)

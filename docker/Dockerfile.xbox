@@ -4,8 +4,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential cmake ninja-build git curl unzip ca-certificates python3 binutils patch \
     clang-21 lld-21 llvm-21 pkg-config && rm -rf /var/lib/apt/lists/*
 ENV XODK_ROOT=/opt/xodk XODK_LLVM=/usr/lib/llvm-21
-# Resolve the current published SDK release; no preinstalled SDK or source checkout is needed.
-ADD https://api.github.com/repos/kooscode/xodk/releases/latest /tmp/xodk-release.json
+# Use the preferred published SDK release without a preinstalled SDK or checkout.
+ARG XODK_VERSION=v0.1.15
+ADD https://api.github.com/repos/kooscode/xodk/releases/tags/${XODK_VERSION} /tmp/xodk-release.json
 COPY cmake/patches/xbox-tls-timeout.patch /tmp/xbox-tls-timeout.patch
 RUN <<'SH'
 set -eu
