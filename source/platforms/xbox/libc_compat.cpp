@@ -1,19 +1,8 @@
 #include <atomic>
 #include <cerrno>
-#include <chrono>
 #include <cstring>
 #include <filesystem>
 #include <platforms/xbox/libc_compat.h>
-extern "C" int utime(const char *path, const struct utimbuf *times) {
-    std::error_code error;
-    auto stamp = times ? std::chrono::system_clock::from_time_t(times->modtime) : std::chrono::system_clock::now();
-    std::filesystem::last_write_time(path, std::chrono::file_clock::from_sys(stamp), error);
-    if (error) {
-        errno = error.value();
-        return -1;
-    }
-    return 0;
-}
 extern "C" char *_mktemp(char *name) {
     size_t n = std::strlen(name);
     if (n < 6 || std::strcmp(name + n - 6, "XXXXXX")) {
