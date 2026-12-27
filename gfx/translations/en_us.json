@@ -18,6 +18,7 @@
   "ui.news.loading": "Loading...",
   "ui.news.failed": "Couldn't load this post.",
   "ui.menu.updateAvailable": "Update available:",
+  "ui.menu.prereleaseNotice": "This is a pre-release and may be unstable",
   "ui.action.apply": "Apply",
   "ui.action.back": "Back",
   "ui.action.cancel": "Cancel",
@@ -268,10 +269,10 @@
   "ui.memory.pool.secondary": "Separate memory",
   "ui.memory.usage": "{used} of {total} used ({percent}), {available} free",
   "ui.popup.lowMemory": "Memory is almost full. The project may crash or run poorly.",
-  "version.prefix.beta": "Beta Build",
-  "version.prefix.alpha": "Alpha Build",
+  "version.stage.alpha": "Alpha",
+  "version.stage.beta": "Beta",
+  "version.stage.releaseCandidate": "Release Candidate",
   "version.prefix.release": "Release",
-  "version.prefix.releaseCanidate": "Release Candidate",
   "version.prefix.nightly": "Nightly",
   "version.prefix.dev": "Dev Build"
 }

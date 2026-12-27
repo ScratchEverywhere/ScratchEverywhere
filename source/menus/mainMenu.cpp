@@ -13,6 +13,13 @@
 #include <unzip.hpp>
 #include <version_config.h>
 
+static std::string getPrereleaseVersion(const std::string &stageKey) {
+    const std::string number = SE_VERSION_PRERELEASE_NUMBER;
+    std::string versionStr = std::string(SE_VERSION_DISPLAY) + " " + TranslationManager::getTranslation(stageKey);
+    if (!number.empty()) versionStr += " " + number;
+    return versionStr;
+}
+
 static std::string getVersion() {
     std::string versionStr;
     switch (SE_VERSION_TYPE) {
@@ -20,13 +27,13 @@ static std::string getVersion() {
         versionStr = TranslationManager::getTranslation("version.prefix.release") + " " + SE_VERSION_DISPLAY;
         break;
     case SE_VERSION_TYPE_BETA:
-        versionStr = TranslationManager::getTranslation("version.prefix.beta") + " " + SE_VERSION_DISPLAY;
+        versionStr = getPrereleaseVersion("version.stage.beta");
         break;
     case SE_VERSION_TYPE_ALPHA:
-        versionStr = TranslationManager::getTranslation("version.prefix.alpha") + " " + SE_VERSION_DISPLAY;
+        versionStr = getPrereleaseVersion("version.stage.alpha");
         break;
     case SE_VERSION_TYPE_RELEASE_CANDIDATE:
-        versionStr = TranslationManager::getTranslation("version.prefix.releaseCanidate") + " " + SE_VERSION_DISPLAY;
+        versionStr = getPrereleaseVersion("version.stage.releaseCandidate");
         break;
     case SE_VERSION_TYPE_NIGHTLY:
         versionStr = TranslationManager::getTranslation("version.prefix.nightly") + " " + SE_VERSION_DISPLAY;
