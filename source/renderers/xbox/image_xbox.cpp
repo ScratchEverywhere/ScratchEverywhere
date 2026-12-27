@@ -1178,8 +1178,10 @@ struct EffectKey {
     uint16_t step;
     uint16_t effW;
     uint16_t effH;
+    uint8_t isPixelated;
     bool operator==(const EffectKey &o) const {
-        return owner == o.owner && step == o.step && effW == o.effW && effH == o.effH;
+        return owner == o.owner && step == o.step && effW == o.effW && effH == o.effH &&
+               isPixelated == o.isPixelated;
     }
 };
 struct EffectKeyHash {
@@ -1188,6 +1190,7 @@ struct EffectKeyHash {
         h = h * 0x9E3779B1ull + k.step;
         h = h * 0x9E3779B1ull + k.effW;
         h = h * 0x9E3779B1ull + k.effH;
+        h = h * 0x9E3779B1ull + k.isPixelated;
         return static_cast<size_t>(h ^ (h >> 29));
     }
 };
@@ -1812,7 +1815,7 @@ NV2ATexture *Image_Xbox::acquireEffectTexture(const ImageRenderParams &params, b
         const int qualityW = (srcW + 15) & ~15, qualityH = srcH;
         const size_t count = static_cast<size_t>(qualityW) * qualityH;
         const size_t textureBytes = count * 4u;
-        const EffectKey fullKey{this, step, static_cast<uint16_t>(srcW), static_cast<uint16_t>(srcH)};
+        const EffectKey fullKey{this, step, static_cast<uint16_t>(srcW), static_cast<uint16_t>(srcH), 0};
         const bool cached = s_effectCache.find(fullKey) != s_effectCache.end();
         if (textureBytes <= effectCacheBudget() / 4 &&
             (cached || freeBytesNow >= 12u * 1024u * 1024u)) {
@@ -1844,7 +1847,7 @@ NV2ATexture *Image_Xbox::acquireEffectTexture(const ImageRenderParams &params, b
 #endif
     effectSlots[0].lastUsedFrame = currentFrame;
 
-    const EffectKey key{this, step, static_cast<uint16_t>(effW), static_cast<uint16_t>(effH)};
+    const EffectKey key{this, step, static_cast<uint16_t>(effW), static_cast<uint16_t>(effH), static_cast<uint8_t>(hasPixelGrid ? 1u : 0u)};
 #ifdef SE_XBOX_NV2A_HYBRID_HUE
     s_hueBudget.begin(currentFrame);
     const bool fullResolution = effW >= srcW && effH >= srcH;
@@ -2932,9 +2935,8 @@ void Image_Xbox::render(ImageRenderParams &params) {
     // acquireEffectTexture() so renderDeformedMesh() / renderMosaic() can actually run.
     if (!activeTex && !tiles.empty() && (hasMeshEffects || hasPixelate)) {
         ImageRenderParams bakeParams = params;
-        // Force acquireEffectTexture() past its !hasColor early-out by ensuring a valid bake size.
         if (!hasColor && !needsPixelateTexture) {
-            bakeParams.pixelateEffect = 1.0f;
+            bakeParams.pixelateEffect = 0.0f;
         }
         NV2ATexture *effTex = acquireEffectTexture(bakeParams);
         if (effTex && effTex != texture) {
