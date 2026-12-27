@@ -39,6 +39,14 @@
 #include <utility>
 #include <vector>
 
+#if defined(__XBOX__)
+#include <malloc.h>
+#ifdef RENDERER_XBOX
+#include "renderer_xbox.hpp"
+#include "image_xbox.hpp"
+#endif
+#endif
+
 #ifdef ENABLE_MENU
 #include <popupMenu.hpp>
 #endif
@@ -323,11 +331,16 @@ bool Scratch::startScratchProject() {
 }
 
 void Scratch::cleanupScratchProject() {
+    MemoryMonitor::logStats("cleanup:start");
+
     Replay::end();
     Render::setWindowTitle("Scratch Everywhere!");
 #ifdef SE_JIT
     BytecodeJit::shutdownBackground();
 #endif
+    BytecodeExecutor::stopAllThreads();
+    MemoryMonitor::logStats("cleanup:after_bytecode_jit");
+
 #ifdef ENABLE_CUSTOM_EXTENSIONS
     extensions::cleanup();
 #endif
@@ -344,8 +357,11 @@ void Scratch::cleanupScratchProject() {
     costumeImages.clear();
     costumeImagesGeneration++;
     failedCostumeImages.clear();
+    MemoryMonitor::logStats("cleanup:after_sprites_images");
+
     Mixer::cleanupAudio();
     Render::monitors.clear();
+    MemoryMonitor::logStats("cleanup:after_audio_monitors");
 
     TextObject::cleanupText();
     Render::penClear();
@@ -362,6 +378,7 @@ void Scratch::cleanupScratchProject() {
     Unzip::loader.reset();
 
     DownloadManager::deinit();
+    MemoryMonitor::logStats("cleanup:after_archive_download");
 
     // Reset Runtime
 
@@ -442,6 +459,30 @@ void Scratch::cleanupScratchProject() {
     Unzip::filePath.clear();
     TouchControls::cleanup();
 
+#if defined(__XBOX__) && defined(RENDERER_XBOX)
+    if (auto *r = static_cast<Renderer_Xbox *>(Render::getGlobalRenderer())) {
+        r->reclaimRetiredTextures();
+    }
+#endif
+#if defined(__XBOX__)
+    malloc_trim(0);
+#endif
+    Log::log("[leak check] sprites=" + std::to_string(Scratch::sprites.size()) +
+             " costumeImages=" + std::to_string(Scratch::costumeImages.size()) +
+             " blocks=" + std::to_string(Scratch::blocks.size()) +
+             " bytecodeThreads=" + std::to_string(BytecodeExecutor::threads.size()) +
+             " legacyThreads=" + std::to_string(BlockExecutor::threads.size()) +
+             " monitors=" + std::to_string(Render::monitors.size()));
+    MemoryMonitor::logStats("cleanup:end");
+#ifdef SE_JIT
+    Log::log("[leak check] jitCode=" + std::to_string(BytecodeJit::codeBytes()) +
+         " jitAnalysis=" + std::to_string(BytecodeJit::analysisBytes()));
+#endif
+#if defined(__XBOX__) && defined(RENDERER_XBOX)
+    const auto fx = Image_Xbox::getEffectCacheStats();
+    Log::log("[leak check] fxBytes=" + std::to_string(fx.bytes) +
+            " fxEntries=" + std::to_string(fx.entries));
+#endif
     Log::log("Cleaned up Scratch project.");
 }
 
