@@ -3,6 +3,7 @@
 #include <mbedtls/entropy.h>
 #include <mbedtls/ssl.h>
 #include <mbedtls/version.h>
+#include <net/ca_bundle.hpp>
 #include <net/tls.hpp>
 #include <timer.hpp>
 #if defined(__XBOX360__)
@@ -108,6 +109,16 @@ static int entropySource(void *, unsigned char *out, size_t len, size_t *olen) {
 #endif
 }
 
+static mbedtls_x509_crt *caChain() {
+    static mbedtls_x509_crt chain;
+    static const bool loaded = [] {
+        mbedtls_x509_crt_init(&chain);
+        const auto pem = loadCaBundle();
+        return !pem.empty() && mbedtls_x509_crt_parse(&chain, pem.data(), pem.size()) >= 0;
+    }();
+    return loaded ? &chain : nullptr;
+}
+
 TlsStream::TlsStream(SE_Socket &socket) : impl(new Impl(socket)) {}
 
 TlsStream::~TlsStream() {
@@ -126,7 +137,13 @@ bool TlsStream::handshake(const std::string &hostname, int timeoutMs) {
     if ((ret = mbedtls_ctr_drbg_seed(&impl->drbg, mbedtls_entropy_func, &impl->entropy, nullptr, 0)) != 0) return fail("drbg seed", ret);
 
     if ((ret = mbedtls_ssl_config_defaults(&impl->conf, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT)) != 0) return fail("ssl config", ret);
-    mbedtls_ssl_conf_authmode(&impl->conf, MBEDTLS_SSL_VERIFY_NONE);
+    mbedtls_x509_crt *ca = caChain();
+    if (!ca) {
+        lastError = "Failed to load CA certificates";
+        return false;
+    }
+    mbedtls_ssl_conf_authmode(&impl->conf, MBEDTLS_SSL_VERIFY_REQUIRED);
+    mbedtls_ssl_conf_ca_chain(&impl->conf, ca, nullptr);
     mbedtls_ssl_conf_rng(&impl->conf, mbedtls_ctr_drbg_random, &impl->drbg);
 #if defined(MBEDTLS_SSL_PROTO_TLS1_3)
     mbedtls_ssl_conf_max_tls_version(&impl->conf, MBEDTLS_SSL_VERSION_TLS1_2);
@@ -142,6 +159,13 @@ bool TlsStream::handshake(const std::string &hostname, int timeoutMs) {
         if (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE) {
             if (impl->bio.timedOut) return fail("handshake timed out", r);
             continue;
+        }
+        const uint32_t flags = mbedtls_ssl_get_verify_result(&impl->ssl);
+        if (flags != 0 && flags != (uint32_t)-1) {
+            char hex[16];
+            snprintf(hex, sizeof(hex), "0x%08X", (unsigned)flags);
+            lastError = std::string("certificate verification failed ") + hex;
+            return false;
         }
         return fail("handshake", r);
     }

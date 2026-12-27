@@ -67,14 +67,12 @@ bool TlsStream::handshake(const std::string &hostname, int timeoutMs) {
     if (SSLSetPeerDomainName(impl->ctx, hostname.c_str(), hostname.size()) != noErr) return false;
     SSLSetProtocolVersionMin(impl->ctx, kTLSProtocol12);
 
-    if (SSLSetSessionOption(impl->ctx, kSSLSessionOptionBreakOnServerAuth, true) != noErr) return false;
-
     impl->bio.timeoutMs = timeoutMs;
     impl->bio.timedOut = false;
     OSStatus status;
     do {
         status = SSLHandshake(impl->ctx);
-    } while (status == errSSLServerAuthCompleted || (status == errSSLWouldBlock && !impl->bio.timedOut));
+    } while (status == errSSLWouldBlock && !impl->bio.timedOut);
     impl->bio.timeoutMs = 30000;
     return status == noErr;
 }
