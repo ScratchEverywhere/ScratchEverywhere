@@ -161,7 +161,7 @@ class SE_EXPORT Value {
     static constexpr uint8_t FLAG_HAS_DOT = 1 << 2;
     static constexpr uint8_t FLAG_STRING_TYPED = 1 << 3;
 
-    union Storage {
+    union alignas(8) Storage {
         double d;
         uint32_t stringId;
         bool b;
