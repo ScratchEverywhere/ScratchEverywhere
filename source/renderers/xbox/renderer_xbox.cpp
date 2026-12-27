@@ -38,7 +38,7 @@
 static constexpr size_t ARENA_PER_FRAME_SIZE = 256 * 1024;
 static constexpr size_t VERTEX_ARENA_SIZE = ARENA_PER_FRAME_SIZE * 3;
 // Must be a multiple of 6 so triangles (3) and quads (6) are never split across flushes
-static constexpr size_t PEN_FLUSH_THRESHOLD = 4092;
+static constexpr size_t PEN_FLUSH_THRESHOLD = 8190;
 
 static uint8_t *s_vertexArena = nullptr;
 static uint32_t s_vertexArenaPhys = 0;
@@ -461,6 +461,7 @@ static inline void textureCombinerApply() {
 // Pen & RenderTarget State
 static NV2ATexture s_penTexture;
 static bool s_hasPenTexture = false;
+static bool s_penTargetDirty = false;
 // Keep the pen object outside the SDK's reserved handles and within its 4 KiB RAMHT.
 static constexpr uint32_t PEN_DMA_HANDLE = 0x100;
 static s_CtxDma s_penDmaCtx;
@@ -492,9 +493,8 @@ static const CirclePoint *getCircleTable(unsigned int segments) {
     return table.data();
 }
 
-static unsigned int circleSegmentsFor(double base, double penSize) {
-    const double wanted = std::max(8.0, base * (penSize / 150.0));
-    return std::min(static_cast<unsigned int>(wanted), 128u);
+static unsigned int circleSegmentsFor(double radiusPixels, double base, double penSize) {
+    return std::min(Render::penCapSegments(radiusPixels, base, penSize), 128u);
 }
 
 #ifdef SE_XBOX_TRACE_RENDERER
@@ -1316,13 +1316,16 @@ static void ensureMainTarget() {
     if (!s_penTargetActive) return;
     s_penTargetActive = false;
 
-    uint32_t *pWait = pb_begin();
-    pWait = pb_push1(pWait, NV097_WAIT_FOR_IDLE, 0);
-    pb_end(pWait);
-    while (pb_busy()) {
-        __asm__ __volatile__("pause");
+    if (s_penTargetDirty) {
+        uint32_t *pWait = pb_begin();
+        pWait = pb_push1(pWait, NV097_WAIT_FOR_IDLE, 0);
+        pb_end(pWait);
+        while (pb_busy()) {
+            __asm__ __volatile__("pause");
+        }
+        pb_wait_until_gr_not_busy();
+        s_penTargetDirty = false;
     }
-    pb_wait_until_gr_not_busy();
 
     pb_target_back_buffer();
 
@@ -1383,7 +1386,15 @@ static void flushPenVerts(Renderer_Xbox *r) {
     ensurePenTarget();
     r->unbindTexture();
     r->setBlendMode(NV2ABlendMode::Blend);
-    r->drawTriangles(s_penVerts.data(), s_penVerts.size());
+    const size_t count = s_penVerts.size();
+    NV2AVertex *dst = r->beginDirectVertices(count);
+    if (dst) {
+        memcpy(dst, s_penVerts.data(), count * sizeof(NV2AVertex));
+        r->endDirectVertices(count);
+    } else {
+        r->drawTriangles(s_penVerts.data(), count);
+    }
+    s_penTargetDirty = true;
     s_penVerts.clear();
 }
 
@@ -1462,6 +1473,8 @@ void Renderer_Xbox::cleanupPen() {
         s_lastCapValid = false;
     }
     s_penTargetActive = false;
+    s_penTargetDirty = false;
+    
     s_penVerts.clear();
     s_penVerts.shrink_to_fit();
 }
@@ -1772,7 +1785,7 @@ void Renderer_Xbox::penMoveAccurate(double x1, double y1, double x2, double y2, 
     }
 
     float radius = static_cast<float>(drawW);
-    unsigned int segments = circleSegmentsFor(8.0, sprite->penData.size);
+    unsigned int segments = circleSegmentsFor(radius, 8.0, sprite->penData.size);
     const CirclePoint *table = getCircleTable(segments);
 
     auto addCircle = [&](float cx, float cy) {
@@ -1840,8 +1853,8 @@ void Renderer_Xbox::penDotAccurate(Sprite *sprite) {
     float sx = static_cast<float>(sprite->xPosition * scale + s_penTexture.texWidth / 2.0);
     float sy = static_cast<float>(-sprite->yPosition * scale + s_penTexture.texHeight / 2.0);
     float radius = static_cast<float>((sprite->penData.size / 2.0) * scale);
-
-    unsigned int segments = circleSegmentsFor(16.0, sprite->penData.size);
+    unsigned int segments = circleSegmentsFor(radius, 16.0, sprite->penData.size);
+    
     const CirclePoint *table = getCircleTable(segments);
 
     for (unsigned int i = 0; i < segments; ++i) {
@@ -1897,6 +1910,7 @@ void Renderer_Xbox::penStamp(Sprite *sprite) {
     params.pixelateEffect = sprite->pixelateEffect;
     params.mosaicEffect = sprite->mosaicEffect;
 
+    s_penTargetDirty = true;
     image->render(params);
 }
 
@@ -1911,6 +1925,7 @@ void Renderer_Xbox::penClear() {
         __asm__ __volatile__("pause");
     }
     pb_wait_until_gr_not_busy();
+    s_penTargetDirty = false;
 }
 
 void Renderer_Xbox::preparePenColorQuery(float minX, float minY, float maxX, float maxY) {
