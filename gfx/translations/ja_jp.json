@@ -274,5 +274,6 @@
   "ui.settings.saveStateProjectMissing": "元のプロジェクトファイルが見つかりませんでした",
   "ui.settings.saveStateProjectChanged": "プロジェクトの内容が変わりました。このセーブは読み込めません。",
   "ui.settings.saveStateUnverified": "レガシーなセーブ: プロジェクトのバージョンが検証できません。",
-  "ui.settings.confirmDeleteSaveState": "承諾"
+  "ui.settings.confirmDeleteSaveState": "承諾",
+  "ui.menu.prereleaseNotice": "これはプレリリース版であり、動作が不安定かもしれません"
 }
