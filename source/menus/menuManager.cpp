@@ -491,7 +491,8 @@ static void stepProjectLoad();
 
 void MenuManager::render() {
     tickMenuMusic();
-    Menu *menu = loadedMenus[currentMenu].get();
+    Menu *menu = loaded(currentMenu);
+    if (!menu) return;
 
     if (builder.shouldRebuild()) {
         builder.begin(elements.get());
@@ -699,6 +700,7 @@ bool MenuManager::loadProject() {
     if (!Unzip::load()) {
         Log::logError("Could not load project: " + Unzip::filePath + ".");
         isProjectLoaded = false;
+        initMainMenu();
         return false;
     }
     isProjectLoaded = true;
