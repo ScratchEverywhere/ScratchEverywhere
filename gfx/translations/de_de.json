@@ -66,7 +66,7 @@
   "ui.settings.runtime": "Runtime-Modus",
   "ui.settings.onScreenControls": "Steuerung auf dem Bildschirm",
   "ui.settings.auto": "AUTOMATIK",
-  "ui.settings.username": "Benutzername",
+  "ui.settings.username": "Eigener Benutzername",
   "ui.settings.name": "Name ändern",
   "ui.settings.path": "Eigener Projekt-Pfad",
   "ui.settings.changePath": "Projekt-Pfad ändern",
@@ -274,5 +274,9 @@
   "ui.loading.audio": "Konvertiere Audio",
   "ui.popup.jsOpenUrl": "{project} möchte diese URL in deinem Browser öffnen: \"{url}\". Erlaube das nur wenn du dieser Adresse vertraust.",
   "ui.popup.thisProject": "Dieses Projekt",
-  "ui.memory.category.bytecodeData": "Bytecode-Daten"
+  "ui.memory.category.bytecodeData": "Bytecode-Daten",
+  "ui.menu.prereleaseNotice": "Dies ist eine Vorabversion und könnte instabil sein",
+  "version.stage.alpha": "Alpha",
+  "version.stage.beta": "Beta",
+  "version.stage.releaseCandidate": "Release Candidate"
 }
