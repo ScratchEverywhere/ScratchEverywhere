@@ -1,6 +1,6 @@
 #include <ctime>
 #include <net/tls.hpp>
-#include <xbox_ca_bundle.hpp>
+#include <net/ca_bundle.hpp>
 #include <xodk/debug/output.hpp>
 #include <xodk/network/tls.hpp>
 namespace tls = xodk::network::tls;
@@ -25,12 +25,23 @@ bool TlsStream::handshake(const std::string &host, int ms) {
         lastError = tls::DescribeResult(result);
         return false;
     };
-    auto result = tls::AddCertificateAuthorities(impl->authorities, std::as_bytes(std::span(xboxCaBundle)));
+
+    const std::string caBundle = Net::loadCaBundle();
+    if (caBundle.empty()) {
+        lastError = "CA bundle unavailable";
+        return false;
+    }
+
+    auto result = tls::AddCertificateAuthorities(
+        impl->authorities,
+        std::as_bytes(std::span(caBundle.data(), caBundle.size())));
     if (result != tls::Result::SUCCESS) return fail(result);
+
     tls::ClientSettings settings;
     settings.authorities = &impl->authorities;
     settings.timeout = std::chrono::milliseconds(ms);
     settings.validityDates = tls::ValidityDates::ALWAYS_CHECK;
+
     result = tls::Secure(impl->connection, impl->socket.releaseNativeHandle(), host.c_str(), settings);
     if (result != tls::Result::SUCCESS) {
         if (result == tls::Result::CERTIFICATE_EXPIRED) {
