@@ -189,6 +189,7 @@ WindowGLFW::WindowGLFW(int w, int h, const std::string &title) {
 #endif
 
     glfwGetFramebufferSize(window, &width, &height);
+    calculatePixelDensity();
 
 #if defined(_WIN32) || defined(_WIN64)
     widget_set_owner(std::to_string((unsigned long long)(void *)glfwGetWin32Window(window)).c_str());
@@ -219,6 +220,7 @@ void WindowGLFW::swapBuffers() {
 void WindowGLFW::resize(int width, int height) {
     this->width = width;
     this->height = height;
+    calculatePixelDensity();
 
     Render::setRenderScale();
     Render::resizeSVGs();
@@ -252,8 +254,15 @@ void WindowGLFW::setTitle(const std::string &title) {
     if (window) glfwSetWindowTitle(window, title.c_str());
 }
 
+void WindowGLFW::calculatePixelDensity() {
+    int logicalW = 0, pixelW = 0;
+    glfwGetWindowSize(window, &logicalW, nullptr);
+    glfwGetFramebufferSize(window, &pixelW, nullptr);
+    if (logicalW > 0 && pixelW > 0) pixelDensity = static_cast<float>(pixelW) / logicalW;
+}
+
 float WindowGLFW::getPixelDensity() const {
-    return 1.0f;
+    return pixelDensity;
 }
 
 float WindowGLFW::getRefreshRate() const {

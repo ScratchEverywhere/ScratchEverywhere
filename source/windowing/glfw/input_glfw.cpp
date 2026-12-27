@@ -57,6 +57,8 @@ static GLFWwindow *inputWindow() {
 std::array<int, 2> InputDevice_GLFW::getTouchPosition() {
     double x, y;
     glfwGetCursorPos(inputWindow(), &x, &y);
+    x *= Render::getPixelDensity();
+    y *= Render::getPixelDensity();
 
     Input::mousePointer.rawX = x;
     Input::mousePointer.rawY = y;
