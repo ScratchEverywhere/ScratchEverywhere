@@ -29,14 +29,14 @@ SCRATCH_BLOCK(sensing, askandwait) {
 
         Input::startTextInput(message);
 
-        speechManager->showSpeech(sprite, message, -1, "say");
+        if (speechManager) speechManager->showSpeech(sprite, message, -1, "say");
         state->completedSteps = 1;
         return BlockResult::REPEAT;
     }
 
     if (!Input::isTextInputActive()) {
         thread->eraseState(block);
-        speechManager->showSpeech(sprite, "", 0.01, "say");
+        if (speechManager) speechManager->showSpeech(sprite, "", 0.01, "say");
         Scratch::answer = Input::inputText;
         Input::inputText.clear();
         return BlockResult::CONTINUE;
