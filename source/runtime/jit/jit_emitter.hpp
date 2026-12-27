@@ -116,7 +116,6 @@ class Emitter {
     static_assert(lir::savedRegisters >= 6, "the JIT keeps the context, poll counter, repeat counter, shadow and list base and limit in saved registers");
     static_assert(offsetof(Context, slots) % 8 == 0, "number slots must be naturally aligned");
 
-    static constexpr bool nativeFrames = wide;
     static constexpr uint32_t minSpanInstructions = 4;
     std::deque<Region> regions_;
     std::vector<int32_t> regionOf_;
@@ -145,7 +144,7 @@ class Emitter {
     static constexpr lir::Word slotsOffset() { return static_cast<lir::Word>(offsetof(Context, slots)); }
     static lir::Word slotOffset(uint32_t slot) { return slotsOffset() + static_cast<lir::Word>(slot) * 8; }
     static lir::Word dirtyOffset(uint32_t k) { return lowWord(static_cast<lir::Word>(offsetof(Context, dirty)) + static_cast<lir::Word>(k) * 8); }
-    static constexpr lir::Word warpOffset() { return lowWord(static_cast<lir::Word>(offsetof(Context, warp))); }
+    static constexpr lir::Word warpOffset() { return static_cast<lir::Word>(offsetof(Context, warp)); }
 
     uint32_t numberSlot(uint32_t depth) const { return depth; }
     uint32_t booleanSlot(uint32_t depth) const { return code_.slotBooleans + depth; }
