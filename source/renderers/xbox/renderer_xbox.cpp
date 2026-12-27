@@ -45,6 +45,22 @@ static uint32_t s_vertexArenaPhys = 0;
 static size_t s_arenaBase = 0;
 static size_t s_arenaOffset = 0;
 static uint32_t s_frameIndex = 0;
+static uint32_t s_arenaPartitionFence[3] = {0, 0, 0};
+static uint32_t s_lastVertexPushStarts = 0;
+static bool s_vertexArenaDirtySinceKick = false;
+
+static inline void alignVertexArenaForPendingDma() {
+    // xemu caches 4 KiB guest RAM pages while DMA-reading vertex arrays and can miss
+    // later CPU writes into the same 4 KiB page once the GPU has been kicked on the
+    // pushbuffer (see xodk::graphics::gpu::detail::CountPushStarts). When a kick has
+    // occurred since the previous vertex write, advance to the next 4 KiB page boundary.
+    const uint32_t pushStarts = xodk::graphics::gpu::detail::CountPushStarts();
+    if (s_vertexArenaDirtySinceKick && pushStarts != s_lastVertexPushStarts) {
+        s_arenaOffset = (s_arenaOffset + 0xFFFu) & ~size_t(0xFFFu);
+        s_vertexArenaDirtySinceKick = false;
+    }
+    s_lastVertexPushStarts = pushStarts;
+}
 
 static void flushRetiredTextures(bool syncGpu); // deferred texture frees, defined below
 
@@ -519,6 +535,9 @@ Renderer_Xbox::Renderer_Xbox() {
     s_arenaBase = 0;
     s_arenaOffset = 0;
     s_frameIndex = 0;
+    s_arenaPartitionFence[0] = s_arenaPartitionFence[1] = s_arenaPartitionFence[2] = 0;
+    s_lastVertexPushStarts = xodk::graphics::gpu::detail::CountPushStarts();
+    s_vertexArenaDirtySinceKick = false;
 
     const float m_identity[16] = {
         1.0f, 0.0f, 0.0f, 0.0f,
@@ -627,7 +646,11 @@ Renderer_Xbox::~Renderer_Xbox() {
 // released at the start of the next frame (the GPU is already idle there), or immediately - with a full sync -
 // if an allocation fails or the list grows large.
 // ---------------------------------------------------------------------------
-static std::vector<NV2ATexture *> s_retiredTextures;
+struct RetiredTexture {
+    NV2ATexture *texture = nullptr;
+    uint32_t fence = 0;
+};
+static std::vector<RetiredTexture> s_retiredTextures;
 
 static void freeTextureStorage(NV2ATexture *t) {
     if (t->data) {
@@ -641,7 +664,6 @@ static void flushRetiredTextures(bool syncGpu) {
     if (s_retiredTextures.empty() && !syncGpu) return;
 
     if (syncGpu) {
-
         uint32_t *p = pb_begin();
         p = pb_push1(p, NV097_WAIT_FOR_IDLE, 0);
         pb_end(p);
@@ -649,10 +671,22 @@ static void flushRetiredTextures(bool syncGpu) {
             __asm__ __volatile__("pause");
         }
         pb_wait_until_gr_not_busy();
+        for (const RetiredTexture &entry : s_retiredTextures)
+            freeTextureStorage(entry.texture);
+        s_retiredTextures.clear();
+        return;
     }
-    for (NV2ATexture *t : s_retiredTextures)
-        freeTextureStorage(t);
-    s_retiredTextures.clear();
+
+    size_t write = 0;
+    for (size_t i = 0; i < s_retiredTextures.size(); ++i) {
+        const RetiredTexture &entry = s_retiredTextures[i];
+        if (entry.fence != 0 && xodk::graphics::gpu::HasPassed(entry.fence)) {
+            freeTextureStorage(entry.texture);
+        } else {
+            s_retiredTextures[write++] = entry;
+        }
+    }
+    s_retiredTextures.resize(write);
 }
 
 NV2ATexture *Renderer_Xbox::createTexture(int width, int height, uint32_t format, bool swizzled, bool clearStorage) {
@@ -754,7 +788,7 @@ void Renderer_Xbox::destroyTexture(NV2ATexture *&texture) {
     // The GPU may still be reading this texture from commands already queued this frame: retire it instead of
     // freeing now. (The struct stays allocated until the flush, so the pointer can't be recycled under us.)
     try {
-        s_retiredTextures.push_back(texture);
+        s_retiredTextures.push_back({texture, 0});
     } catch (const std::bad_alloc &) {
         // Retirement itself must work when the heap is exhausted. Drain queued
         // draws before releasing storage, including when the retire list is empty.
@@ -1146,6 +1180,7 @@ void Renderer_Xbox::drawTriangles(const NV2AVertex *vertices, size_t count) {
     size_t byteSize = count * sizeof(NV2AVertex);
     byteSize = (byteSize + 63) & ~63;
 
+    alignVertexArenaForPendingDma();
     if (s_arenaOffset + byteSize > s_arenaBase + ARENA_PER_FRAME_SIZE) {
         uint32_t *p = pb_begin();
         p = pb_push1(p, NV097_WAIT_FOR_IDLE, 0);
@@ -1156,12 +1191,15 @@ void Renderer_Xbox::drawTriangles(const NV2AVertex *vertices, size_t count) {
         }
         pb_wait_until_gr_not_busy();
         s_arenaOffset = s_arenaBase;
+        s_lastVertexPushStarts = xodk::graphics::gpu::detail::CountPushStarts();
+        s_vertexArenaDirtySinceKick = false;
     }
 
     const size_t vertOffset = s_arenaOffset;
     auto *dstVerts = reinterpret_cast<NV2AVertex *>(s_vertexArena + vertOffset);
     memcpy(dstVerts, vertices, count * sizeof(NV2AVertex));
     s_arenaOffset += byteSize;
+    s_vertexArenaDirtySinceKick = true;
 
     nv2a_cache_flush();
     const uint32_t memMask = OS::isEnhancedPlatform() ? 0x07FFFFFF : 0x03FFFFFF;
@@ -1207,6 +1245,7 @@ NV2AVertex *Renderer_Xbox::beginDirectVertices(size_t maxCount) {
     size_t byteSize = maxCount * sizeof(NV2AVertex);
     byteSize = (byteSize + 63) & ~63;
 
+    alignVertexArenaForPendingDma();
     if (s_arenaOffset + byteSize > s_arenaBase + ARENA_PER_FRAME_SIZE) {
         uint32_t *p = pb_begin();
         p = pb_push1(p, NV097_WAIT_FOR_IDLE, 0);
@@ -1217,6 +1256,8 @@ NV2AVertex *Renderer_Xbox::beginDirectVertices(size_t maxCount) {
         }
         pb_wait_until_gr_not_busy();
         s_arenaOffset = s_arenaBase;
+        s_lastVertexPushStarts = xodk::graphics::gpu::detail::CountPushStarts();
+        s_vertexArenaDirtySinceKick = false;
     }
 
     return reinterpret_cast<NV2AVertex *>(s_vertexArena + s_arenaOffset);
@@ -1230,6 +1271,7 @@ void Renderer_Xbox::endDirectVertices(size_t actualCount) {
     size_t byteSize = actualCount * sizeof(NV2AVertex);
     byteSize = (byteSize + 63) & ~63;
     s_arenaOffset += byteSize;
+    s_vertexArenaDirtySinceKick = true;
 
     nv2a_cache_flush();
     const uint32_t memMask = OS::isEnhancedPlatform() ? 0x07FFFFFF : 0x03FFFFFF;
@@ -1479,28 +1521,21 @@ void Renderer_Xbox::beginFrame(int screen, int colorR, int colorG, int colorB) {
         ++s_frameCounter;
 
         NV2A_PROF(const uint64_t tVbl0 = nv2aTsc());
-        pb_wait_for_vbl();
-
+        s_frameIndex = (s_frameIndex + 1) % 3;
+        const uint32_t partitionFence = s_arenaPartitionFence[s_frameIndex];
+        if (partitionFence != 0 && !xodk::graphics::gpu::HasPassed(partitionFence)) {
+            if (!xodk::graphics::gpu::WaitForFence(partitionFence, 500)) {
+                pb_wait_until_gr_not_busy();
+            }
+        }
         NV2A_PROF(const uint64_t tVbl1 = nv2aTsc(); s_prof.vbl += tVbl1 - tVbl0);
 
-        // Wait for prior pushbuffer DMA and graphics pipeline to be completely idle before resetting pushbuffer head
-        while (pb_busy()) {
-            __asm__ __volatile__("pause");
-        }
-        pb_wait_until_gr_not_busy();
+        flushRetiredTextures(false); // Release retired textures whose frame fence has passed
 
-        flushRetiredTextures(false); // GPU is idle here: safe to release textures retired last frame
-
-        pb_reset();
         pb_target_back_buffer();
-        pb_erase_depth_stencil_buffer(0, 0, pb_back_buffer_width(), pb_back_buffer_height());
 
-        uint32_t clearColor = (static_cast<uint32_t>(colorR) << 16) |
-                              (static_cast<uint32_t>(colorG) << 8) |
-                              (static_cast<uint32_t>(colorB)) |
-                              0xFF000000;
-        pb_fill(0, 0, pb_back_buffer_width(), pb_back_buffer_height(), clearColor);
-
+        // Reset viewport and full-screen scissor BEFORE pb_fill / pb_erase_depth_stencil_buffer,
+        // because NV097_CLEAR_SURFACE is clipped by NV097_SET_WINDOW_CLIP_*.
         uint32_t *p = pb_begin();
         p = pb_push1(p, NV097_BREAK_VERTEX_BUFFER_CACHE, 0);
         p = xgu_set_viewport_scale(p, 1.0f, 1.0f, 1.0f, 1.0f);
@@ -1508,11 +1543,13 @@ void Renderer_Xbox::beginFrame(int screen, int colorR, int colorG, int colorB) {
         p = xgu_set_scissor_rect(p, false, 0, 0, pb_back_buffer_width(), pb_back_buffer_height());
         pb_end(p);
 
-        // Wait for 2D clear operations to complete before 3D vertex processing begins
-        while (pb_busy()) {
-            __asm__ __volatile__("pause");
-        }
-        pb_wait_until_gr_not_busy();
+        pb_erase_depth_stencil_buffer(0, 0, pb_back_buffer_width(), pb_back_buffer_height());
+
+        uint32_t clearColor = (static_cast<uint32_t>(colorR) << 16) |
+                              (static_cast<uint32_t>(colorG) << 8) |
+                              (static_cast<uint32_t>(colorB)) |
+                              0xFF000000;
+        pb_fill(0, 0, pb_back_buffer_width(), pb_back_buffer_height(), clearColor);
 
         s_activeTexture = nullptr;
         s_activeShader = -1;
@@ -1522,9 +1559,10 @@ void Renderer_Xbox::beginFrame(int screen, int colorR, int colorG, int colorB) {
         s_appliedFlatColor = false;
         s_activeWrap = false;
         s_activeScaleMode = NV2AScaleMode::Nearest;
-        s_frameIndex = (s_frameIndex + 1) % 3;
         s_arenaBase = s_frameIndex * ARENA_PER_FRAME_SIZE;
         s_arenaOffset = s_arenaBase;
+        s_lastVertexPushStarts = xodk::graphics::gpu::detail::CountPushStarts();
+        s_vertexArenaDirtySinceKick = false;
 
         NV2A_PROF(s_prof.idle += nv2aTsc() - tVbl1; s_prof.tBuildStart = nv2aTsc());
 
@@ -1539,23 +1577,20 @@ void Renderer_Xbox::endFrame(bool shouldFlush) {
     NV2A_PROF(const uint64_t tEnd0 = nv2aTsc(); s_prof.build += tEnd0 - s_prof.tBuildStart);
     ensureMainTarget();
 
-    uint32_t *p = pb_begin();
-    p = pb_push1(p, NV097_WAIT_FOR_IDLE, 0);
-    pb_end(p);
-
-    while (pb_busy()) {
-        __asm__ __volatile__("pause");
+    // Stamp a fence for this frame's vertex arena partition and any textures retired during the frame.
+    const uint32_t frameFence = xodk::graphics::gpu::InsertFence();
+    s_arenaPartitionFence[s_frameIndex] = frameFence;
+    for (RetiredTexture &entry : s_retiredTextures) {
+        if (entry.fence == 0) entry.fence = frameFence;
     }
-    pb_wait_until_gr_not_busy();
 
+    // Queue the back buffer for presentation at the next vertical blank and target the next buffer.
+    // Block on the kernel VBlank event only when both triple-buffered back buffers are already queued,
+    // allowing 30 FPS Scratch projects to return immediately without burning up to 16.7 ms on VBlank,
+    // while naturally pacing uncapped 60 Hz menu rendering via triple-buffered backpressure.
     while (pb_finished()) {
-        __asm__ __volatile__("pause");
+        pb_wait_for_vbl();
     }
-
-    while (pb_busy()) {
-        __asm__ __volatile__("pause");
-    }
-    pb_wait_until_gr_not_busy();
 
 #ifdef SE_NV2A_PROFILE
     const uint64_t tGpuDone = nv2aTsc();
