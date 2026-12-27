@@ -36,30 +36,50 @@ bool refreshedOnce = false;
 std::string cacheFile() { return OS::getScratchFolderLocation() + "assets/news.json"; }
 #endif
 
-std::vector<int> parseVersion(const std::string &text) {
-    std::vector<int> parts;
+constexpr int stableStage = 3;
+
+std::vector<int> parseVersion(const std::string &text, bool exact) {
+    const auto isDigit = [&](size_t i) { return i < text.size() && std::isdigit(static_cast<unsigned char>(text[i])); };
     size_t i = 0;
-    while (i < text.size() && !std::isdigit(static_cast<unsigned char>(text[i])))
-        i++;
-    while (i < text.size() && std::isdigit(static_cast<unsigned char>(text[i]))) {
+    const auto readNumber = [&] {
         int n = 0;
-        while (i < text.size() && std::isdigit(static_cast<unsigned char>(text[i])))
+        while (isDigit(i))
             n = n * 10 + (text[i++] - '0');
-        parts.push_back(n);
-        if (i + 1 < text.size() && text[i] == '.' && std::isdigit(static_cast<unsigned char>(text[i + 1]))) i++;
+        return n;
+    };
+
+    if (!exact) {
+        while (i < text.size() && !isDigit(i))
+            i++;
+    } else if (!text.empty() && text[0] == 'v') i++;
+
+    std::vector<int> parts;
+    while (isDigit(i)) {
+        parts.push_back(readNumber());
+        if (i < text.size() && text[i] == '.' && isDigit(i + 1)) i++;
         else break;
     }
-    return parts;
-}
+    if (parts.empty()) return parts;
+    parts.resize(3);
 
-bool isNewer(const std::vector<int> &a, const std::vector<int> &b) {
-    if (a.empty()) return false;
-    for (size_t i = 0; i < std::max(a.size(), b.size()); i++) {
-        const int x = i < a.size() ? a[i] : 0;
-        const int y = i < b.size() ? b[i] : 0;
-        if (x != y) return x > y;
+    int stage = stableStage, number = 0;
+    if (exact && i < text.size()) {
+        if (text[i++] != '-') return {};
+        const char *const stages[] = {"alpha", "beta", "rc"};
+        for (int s = 0; s < stableStage && stage == stableStage; s++) {
+            const std::string name = stages[s];
+            if (text.compare(i, name.size(), name) != 0) continue;
+            stage = s;
+            i += name.size();
+        }
+        if (stage == stableStage) return {};
+        if (i < text.size() && text[i] == '.') i++;
+        number = readNumber();
+        if (i != text.size()) return {};
     }
-    return false;
+    parts.push_back(stage);
+    parts.push_back(number);
+    return parts;
 }
 
 std::string releaseTag(const std::string &githubUrl) {
@@ -73,7 +93,10 @@ bool load(const std::string &path) {
 
     std::vector<News::Item> parsed;
     int newest = -1;
-    std::vector<int> newestVersion = {SE_VERSION_MAJOR, SE_VERSION_MINOR, SE_VERSION_PATCH};
+    const bool runningPrerelease = sizeof(SE_VERSION_PRERELEASE) > 1;
+    std::string current = std::to_string(SE_VERSION_MAJOR) + "." + std::to_string(SE_VERSION_MINOR) + "." + std::to_string(SE_VERSION_PATCH);
+    if (runningPrerelease) current += "-" SE_VERSION_PRERELEASE;
+    std::vector<int> newestVersion = parseVersion(current, true);
     for (const sejson::Value entry : doc.root()) {
         News::Item item;
         item.id = static_cast<int>(entry["id"].integer());
@@ -87,17 +110,23 @@ bool load(const std::string &path) {
             if (tag.str() == "Update") update = true;
             if (tag.str() == "Pre-Release") prerelease = true;
         }
-        item.isUpdate = update && !prerelease;
+        item.isUpdate = update;
 
         if (item.isUpdate) {
-            const std::string tag = releaseTag(std::string(entry["githubUrl"].str()));
-            const bool stableTag = !tag.empty() && tag.find_first_not_of("0123456789.v") == std::string::npos;
+            std::string tag = releaseTag(std::string(entry["githubUrl"].str()));
             std::vector<int> version;
-            if (stableTag) version = parseVersion(tag);
-            else if (tag.empty()) version = parseVersion(item.title);
-            for (size_t i = 0; i < version.size(); i++)
-                item.version += (i ? "." : "") + std::to_string(version[i]);
-            if (isNewer(version, newestVersion)) {
+            if (!tag.empty()) version = parseVersion(tag, true);
+            else if (!prerelease) version = parseVersion(item.title, false);
+
+            item.isPrerelease = prerelease || (!version.empty() && version[3] != stableStage);
+            if (prerelease && !version.empty() && version[3] == stableStage) version.clear();
+
+            if (!version.empty()) {
+                if (!tag.empty()) item.version = tag.substr(tag[0] == 'v' ? 1 : 0);
+                else item.version = std::to_string(version[0]) + "." + std::to_string(version[1]) + (version[2] ? "." + std::to_string(version[2]) : "");
+            }
+
+            if ((runningPrerelease || !item.isPrerelease) && version > newestVersion) {
                 newest = static_cast<int>(parsed.size());
                 newestVersion = version;
             }
