@@ -7,6 +7,8 @@
 
 ControlsMenu::ControlsMenu(const std::string &projectPath, sejson::Mut &json) : json(json), projectPath(projectPath) {
     MenuManager::canChangeTabs = false;
+    hadOriginalControls = json.contains("controls");
+    if (hadOriginalControls) originalControls = json["controls"];
     loadControls();
 }
 
@@ -119,6 +121,14 @@ void ControlsMenu::buildControls(UI::Builder &b) {
 
                   button(b, "ui.action.apply", [&] {
                       listeningControl.clear();
+                      MenuManager::changeMenu(MenuId::ProjectSettingsMenu);
+                      MenuManager::canChangeTabs = true;
+                      MenuManager::toUnload = MenuId::ControlsMenu;
+                  });
+                  button(b, "ui.action.cancel", [this] {
+                      listeningControl.clear();
+                      if (hadOriginalControls) json["controls"] = originalControls;
+                      else json.erase("controls");
                       MenuManager::changeMenu(MenuId::ProjectSettingsMenu);
                       MenuManager::canChangeTabs = true;
                       MenuManager::toUnload = MenuId::ControlsMenu;
