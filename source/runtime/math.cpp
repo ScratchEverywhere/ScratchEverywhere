@@ -190,7 +190,7 @@ nonstd::expected<double, std::string> Math::parseNumber(std::string_view str) {
                     value = value * 10 + static_cast<uint64_t>(data[i] - '0');
                 return static_cast<double>(value);
             }
-            if (significant >= 310) return nonstd::make_unexpected("Invalid Argument");
+            if (significant >= 310) return std::numeric_limits<double>::infinity();
 #if defined(__cpp_lib_to_chars) && (__cpp_lib_to_chars >= 201611L)
             uint64_t leading = 0;
             for (size_t i = first; i < first + 19; i++)
@@ -271,28 +271,17 @@ nonstd::expected<double, std::string> Math::parseNumber(std::string_view str) {
     }
 
     if (ec == std::errc::result_out_of_range) {
-        if (str.size() >= 128) return nonstd::make_unexpected("Invalid Argument");
-        char stack_buf[128];
-        std::memcpy(stack_buf, str.data(), str.size());
-        stack_buf[str.size()] = '\0';
-        conversion = std::strtod(stack_buf, nullptr);
+        conversion = std::strtod(std::string(str).c_str(), nullptr);
     } else if (std::isinf(conversion) || std::isnan(conversion)) {
         return nonstd::make_unexpected("Invalid Argument");
     }
 #else
-    char stack_buf[128];
-    if (str.size() >= sizeof(stack_buf)) {
-        return nonstd::make_unexpected("Invalid Argument");
-    }
-
-    std::memcpy(stack_buf, str.data(), str.size());
-    stack_buf[str.size()] = '\0';
-
+    const std::string text(str);
     char *endptr = nullptr;
     errno = 0;
-    conversion = std::strtod(stack_buf, &endptr);
+    conversion = std::strtod(text.c_str(), &endptr);
 
-    if (endptr != stack_buf + str.size()) {
+    if (endptr != text.c_str() + text.size()) {
         return nonstd::make_unexpected("Invalid Argument");
     }
     if ((std::isinf(conversion) || std::isnan(conversion)) && errno != ERANGE) {
