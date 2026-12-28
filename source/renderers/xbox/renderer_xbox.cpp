@@ -1419,15 +1419,21 @@ static inline void pushPenQuad(Renderer_Xbox *r, const NV2AVertex &v0, const NV2
     s_penVerts.push_back(v2);
 }
 
+// The pen layer covers the stage: at project resolution, or at the size the stage is drawn when high quality pen is on.
+static void getPenLayerSize(int screenWidth, int screenHeight, int &penW, int &penH) {
+    penW = Scratch::projectWidth > 0 ? Scratch::projectWidth : 480;
+    penH = Scratch::projectHeight > 0 ? Scratch::projectHeight : 360;
+    if (!Scratch::hqpen) return;
+    const float scale = std::min(static_cast<float>(screenWidth) / penW, static_cast<float>(screenHeight) / penH);
+    penW = static_cast<int>(std::lround(penW * scale));
+    penH = static_cast<int>(std::lround(penH * scale));
+}
+
 bool Renderer_Xbox::initPen() {
     if (s_hasPenTexture) return true;
 
-    int penW = Scratch::projectWidth > 0 ? Scratch::projectWidth : 480;
-    int penH = Scratch::projectHeight > 0 ? Scratch::projectHeight : 360;
-    if (Scratch::hqpen) {
-        penW = getWidth();
-        penH = getHeight();
-    }
+    int penW, penH;
+    getPenLayerSize(getWidth(), getHeight(), penW, penH);
 
     s_penTexture.texWidth = penW;
     s_penTexture.texHeight = penH;
@@ -2012,8 +2018,8 @@ static void drawBlackBarsNV2A(Renderer_Xbox *r, int screenWidth, int screenHeigh
 }
 
 void Renderer_Xbox::renderSprites() {
-    int expectedPenW = Scratch::hqpen ? getWidth() : Scratch::projectWidth;
-    int expectedPenH = Scratch::hqpen ? getHeight() : Scratch::projectHeight;
+    int expectedPenW, expectedPenH;
+    getPenLayerSize(getWidth(), getHeight(), expectedPenW, expectedPenH);
     if (s_hasPenTexture && (s_penTexture.texWidth != expectedPenW || s_penTexture.texHeight != expectedPenH)) {
         cleanupPen();
         initPen();
