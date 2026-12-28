@@ -19,6 +19,7 @@
 #include <iostream>
 #include <log.hpp>
 #include <memory_monitor.hpp>
+#include <optional>
 #include <os.hpp>
 #include <overlay.hpp>
 #include <renderer.hpp>
@@ -34,6 +35,7 @@
 #include <pauseMenu.hpp>
 #endif
 #ifdef __XBOX360__
+#include <platforms/xbox360/frame_times.hpp>
 #include <windowing/xbox360/window_xbox360.hpp>
 #endif
 
@@ -176,6 +178,9 @@ std::pair<bool, bool> Scratch::stepScratchProject(ScriptThread &monitorDisplayTh
         static const bool diagStall = std::getenv("SE_DIAG_STALL") != nullptr;
         Timer diagTimer(false);
         if (diagStall) diagTimer.start();
+#ifdef __XBOX360__
+        std::optional<Xbox360FrameTimeScope> scriptTime(xbox360FrameTimes.scriptsUs);
+#endif
         Timer work(false);
         const bool morePasses = checkFPS && !forcedStep && Scratch::FPS > 0;
         const double workMs = morePasses ? 0.75 * 1000.0 / Scratch::FPS : 0.0;
@@ -197,6 +202,9 @@ std::pair<bool, bool> Scratch::stepScratchProject(ScriptThread &monitorDisplayTh
                 passes++;
             }
         }
+#ifdef __XBOX360__
+        scriptTime.reset();
+#endif
         Overlay::setPasses(passes);
         BytecodeExecutor::fastPassTimer = nullptr;
         Replay::recordFrameEnd();

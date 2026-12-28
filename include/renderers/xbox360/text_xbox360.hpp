@@ -18,6 +18,13 @@ class TextObjectXbox360 final : public TextObjectBase {
     float layoutScale_ = -1;
     int originX_ = 0, originY_ = 0, width_ = 0, height_ = 0;
 
+    // Failed text is retried on every render, and each log line is flushed to storage.
+    static void logFailure(const std::string &message) {
+        static unsigned logs = 0;
+        if (logs >= 8) return;
+        Log::logError(message);
+        ++logs;
+    }
     void syncLayout() {
         if (scale != layoutScale_) {
             relayout();
@@ -41,7 +48,7 @@ class TextObjectXbox360 final : public TextObjectBase {
         const int width = int(std::ceil(maxX)) - originX_ + 1;
         const int height = int(std::ceil(maxY)) - originY_ + 1;
         if (width <= 0 || height <= 0 || width > XSDK_TEXTURE_MAX_SIZE || height > XSDK_TEXTURE_MAX_SIZE) {
-            Log::logError("Xbox 360 text exceeds native texture bounds");
+            logFailure("Xbox 360 text exceeds native texture bounds");
             return;
         }
         const uint32_t rgbaColor = uint32_t(color);
@@ -86,7 +93,7 @@ class TextObjectXbox360 final : public TextObjectBase {
         data.pixels = rgba.data();
         auto replacement = TexturedQuadXbox360::create(data, true);
         if (!replacement) {
-            Log::logError("Xbox 360 text texture failed: " + replacement.error());
+            logFailure("Xbox 360 text texture failed: " + replacement.error());
             return;
         }
         texture_ = std::move(*replacement);

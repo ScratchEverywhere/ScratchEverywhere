@@ -5,6 +5,9 @@
 #include <runtime.hpp>
 #include <settings.hpp>
 #include <timer.hpp>
+#ifdef __XBOX360__
+#include <platforms/xbox360/frame_times.hpp>
+#endif
 
 namespace Overlay {
 
@@ -40,6 +43,9 @@ Options currentOptions;
 Memory sampled;
 Timer memoryClock(false, true);
 bool memorySampledOnce = false;
+bool countingMemory = false;
+// Counting a big project all at once would drop a frame.
+constexpr double MEMORY_COUNT_BUDGET_MS = 0.5;
 
 constexpr size_t FPS_SAMPLES = 240;
 constexpr double FPS_WINDOW_MS = 2000.0;
@@ -229,7 +235,14 @@ void beginRender() {
 static void sampleMemory() {
     if (!memoryNeeded()) {
         memorySampledOnce = false;
+        Scratch::stopProjectMemoryCount();
         return;
+    }
+    if (!currentOptions.memoryBar) {
+        Scratch::stopProjectMemoryCount();
+    } else if (countingMemory && Scratch::stepProjectMemoryCount(MEMORY_COUNT_BUDGET_MS)) {
+        countingMemory = false;
+        sampled.breakdown = MemoryMonitor::breakdown(MemoryMonitor::lastStats());
     }
     if (memorySampledOnce && !memoryClock.hasElapsed(500)) return;
     memorySampledOnce = true;
@@ -238,10 +251,13 @@ static void sampleMemory() {
     sampled.valid = true;
     sampled.processBytes = stats.processBytes;
     sampled.availableBytes = stats.availableBytes;
-    if (currentOptions.memoryBar) sampled.breakdown = MemoryMonitor::breakdown(stats);
+    countingMemory = true;
 }
 
 void endRender() {
+#ifdef __XBOX360__
+    const Xbox360FrameTimeScope overlayTime(xbox360FrameTimes.overlayUs);
+#endif
     sampleMemory();
     if (!haveFrame) return;
     shown.renderMs = renderClock.getTimeMsDouble();

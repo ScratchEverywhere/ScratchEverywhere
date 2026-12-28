@@ -1,6 +1,7 @@
 #pragma once
 #include "nonstd/expected.hpp"
 #include "ui_geometry_xbox360.hpp"
+#include <platforms/xbox360/frame_times.hpp>
 #include <renderer.hpp>
 #include <se_export.hpp>
 
@@ -49,17 +50,19 @@ class SE_EXPORT Renderer_Xbox360 final : public Renderer {
     XsdkShader penTexVert_{}, penTexFrag_{};
     XsdkSamplerState penSampler_{};
     XsdkSamplerState penPointSampler_{};
-    XsdkBlendState penBlend_{}, penBlendOpaque_{};
+    XsdkBlendState penBlend_{}, penBlendOpaque_{}, penBlendComposite_{};
     XsdkDepthStencilState penDepth_{};
     XsdkRasterState penRaster_{};
     static constexpr size_t kPenQuadSlots = 16;
+    static constexpr size_t kPenDrawSlots = 4;
     volatile uint32_t *penQuadVerts_ = nullptr;
     volatile uint32_t *penDrawVerts_ = nullptr;
     uint32_t penQuadFences_[kPenQuadSlots]{};
     bool penQuadUsed_[kPenQuadSlots]{};
     size_t penQuadSlot_ = 0;
-    uint32_t penDrawFence_ = 0;
-    bool penDrawUsed_ = false;
+    uint32_t penDrawFences_[kPenDrawSlots]{};
+    bool penDrawUsed_[kPenDrawSlots]{};
+    size_t penDrawSlot_ = 0;
     bool penTargetActive_ = false;
     std::vector<PenVertex> penVerts_;
     std::vector<uint8_t> penReadback_;
@@ -79,7 +82,14 @@ class SE_EXPORT Renderer_Xbox360 final : public Renderer {
     uint64_t lastXsdkDwords_ = 0;
     uint32_t lastXsdkKicks_ = 0;
 
+    struct FrameMark {
+        uint64_t endUs = 0, prepUs = 0, waitUs = 0, uploads = 0;
+        Xbox360FrameTimes times;
+    } lastFrame_;
+    unsigned slowFrameLogs_ = 0;
+
     void harvestGpuFrameClocks();
+    void reportSlowFrame(uint64_t presentUs);
     void logGpuStatsSummary(const char *reason);
     void releasePen();
     void flushPen();

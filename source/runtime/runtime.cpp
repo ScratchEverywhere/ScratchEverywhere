@@ -139,16 +139,18 @@ std::set<std::string> Scratch::failedCostumeImages;
 
 namespace {
 template <class F>
-void forEachImage(F &&visit) {
+void forEachImage(F &&visit, bool includeMasks = true) {
     std::unordered_set<const Image *> seen;
     auto add = [&](const Image *image) {
         if (image && seen.insert(image).second) visit(*image);
     };
     for (const auto &[name, image] : Scratch::costumeImages)
         add(image.get());
-    for (const Sprite *sprite : Scratch::sprites) {
-        for (const Costume &costume : sprite->costumes) {
-            if (costume.collisionMask) add(costume.collisionMask->image.get());
+    if (includeMasks) {
+        for (const Sprite *sprite : Scratch::sprites) {
+            for (const Costume &costume : sprite->costumes) {
+                if (costume.collisionMask) add(costume.collisionMask->image.get());
+            }
         }
     }
 #ifdef ENABLE_MENU
@@ -165,7 +167,9 @@ void registerMemoryReporters() {
     MemoryMonitor::registerReporter(Category::Images, [] {
         size_t bytes = 0;
         const bool gpu = gpuIsInProcess();
-        forEachImage([&](const Image &image) { bytes += image.cpuBytes() + (gpu ? image.gpuBytes() : 0); });
+        const Scratch::ImageMemory *counted = Scratch::countedMaskImageMemory();
+        forEachImage([&](const Image &image) { bytes += image.cpuBytes() + (gpu ? image.gpuBytes() : 0); }, counted == nullptr);
+        if (counted) bytes += counted->cpuBytes + (gpu ? counted->gpuBytes : 0);
         return bytes;
     });
     MemoryMonitor::registerReporter(Category::Graphics, [] {

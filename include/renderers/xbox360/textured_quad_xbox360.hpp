@@ -15,24 +15,19 @@ class TexturedQuadXbox360 {
     XsdkBlendState blendOpaque_{};
     XsdkDepthStencilState depth_{};
     XsdkRasterState raster_{};
-    volatile uint32_t *vertices_ = nullptr;
-    static constexpr uint32_t vertexSlots_ = 512;
-    static constexpr uint32_t fenceBatchSize_ = 64;
-    static constexpr uint32_t fenceBatchCount_ = vertexSlots_ / fenceBatchSize_;
-    uint32_t vertexSlot_ = 0;
     int texWidth_ = 0, texHeight_ = 0;
     bool blendEnabled_ = true;
     float opacity_ = 1, brightness_ = 0, colorEffect_ = 0;
     float mosaicEffect_ = 0, pixelateEffect_ = 0, whirlEffect_ = 0, fisheyeEffect_ = 0;
-    uint32_t batchFences_[fenceBatchCount_]{};
-    bool batchUsed_[fenceBatchCount_]{};
     bool shadersAcquired_ = false;
     nonstd::expected<void, std::string> init(const ImageData &image, bool linear);
-    void release();
-    void render();
+    void render(volatile uint32_t *vertices);
 
   public:
-    size_t gpuBytes() const { return static_cast<size_t>(texWidth_) * texHeight_ * 4; }
+    /// Physical memory held by the texture; xsdk_gpu_alloc hands out whole 64 KB pages.
+    size_t gpuBytes() const { return texture_.texels ? (static_cast<size_t>(texture_.size_bytes) + 0xFFFF) & ~static_cast<size_t>(0xFFFF) : 0; }
+    /// Frees destroyed quads' textures once the GPU is done with them. With wait, blocks until all are freed.
+    static void collectRetired(bool wait);
     void setSmooth(bool linear);
     void renderRegion(const ImageRenderParams &params, float width, float height, int screenWidth, int screenHeight, float u0, float v0, float u1, float v1);
     TexturedQuadXbox360() = default;

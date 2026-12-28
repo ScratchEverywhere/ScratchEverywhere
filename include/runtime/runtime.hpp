@@ -123,7 +123,17 @@ class SE_EXPORT Scratch {
     static void reclaimMemory(bool hard);
 
     static bool releaseProjectArchive();
+    struct ImageMemory {
+        size_t cpuBytes = 0, gpuBytes = 0;
+    };
+    /** Counts the project's memory, or returns the last finished background count while one is kept up to date */
     static size_t projectMemoryBytes();
+    /** Counts for about budgetMs, resuming where the last call stopped. True when that finished a count */
+    static bool stepProjectMemoryCount(double budgetMs);
+    /** Drops the background count, for when nothing keeps it up to date or its project goes away */
+    static void stopProjectMemoryCount();
+    /** Images only collision masks hold, from the background count. Null without a finished one */
+    static const ImageMemory *countedMaskImageMemory();
 
     static bool hasNativeExtensions;
 

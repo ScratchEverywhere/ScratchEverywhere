@@ -13,8 +13,24 @@
 #include <string_view>
 #include <unordered_set>
 #include <vector>
+#ifdef RENDERER_XBOX360
+#include <os.hpp>
+#include <platforms/xbox360/frame_times.hpp>
+#include <textured_quad_xbox360.hpp>
+#endif
 
 namespace {
+#ifdef RENDERER_XBOX360
+// The memory monitor only runs between frames, but one script can stamp through hundreds of
+// costumes without yielding. Leave room for decoding, the texture upload and the heap.
+constexpr size_t kCostumeLoadHeadroom = 48 * 1024 * 1024;
+
+void makeRoomForCostume() {
+    OS::MemoryStats stats;
+    if (OS::getMemoryStats(stats) && stats.availableBytes < kCostumeLoadHeadroom) Scratch::freeUnusedCostumeImages();
+}
+#endif
+
 void applyImageGeometry(Sprite *sprite, Costume &costume, Image &image) {
     sprite->spriteWidth = image.getWidth();
     sprite->spriteHeight = image.getHeight();
@@ -112,6 +128,11 @@ void Scratch::loadCurrentCostumeImage(Sprite *sprite) {
         freeUnusedCostumeImages();
     }
 #endif
+#ifdef RENDERER_XBOX360
+    const Xbox360FrameTimeScope loadTime(xbox360FrameTimes.costumesUs);
+    ++xbox360FrameTimes.costumes;
+    makeRoomForCostume();
+#endif
 
     auto onErr = [&](std::string error) -> bool {
         const std::string &missingName = missingCostumeName;
@@ -158,7 +179,7 @@ void Scratch::loadCurrentCostumeImage(Sprite *sprite) {
 
     if (projectType == ProjectType::UNZIPPED) {
         auto imageOrErr = createImageFromFile(costumeName, true, shouldDownscale, scale);
-#ifdef __XBOX__
+#if defined(__XBOX__) || defined(__XBOX360__)
         if (!imageOrErr.has_value()) {
             freeUnusedCostumeImages();
             imageOrErr = createImageFromFile(costumeName, true, shouldDownscale, scale);
@@ -178,6 +199,12 @@ void Scratch::loadCurrentCostumeImage(Sprite *sprite) {
         }
 #else
         auto imageOrErr = createImageFromZip(costumeName, Scratch::sb3InRam ? Unzip::zipArchive.get() : nullptr, shouldDownscale, scale);
+#ifdef __XBOX360__
+        if (!imageOrErr.has_value()) {
+            freeUnusedCostumeImages();
+            imageOrErr = createImageFromZip(costumeName, Scratch::sb3InRam ? Unzip::zipArchive.get() : nullptr, shouldDownscale, scale);
+        }
+#endif
 #endif
         if (!imageOrErr.has_value()) {
             if (!onErr(imageOrErr.error()))
@@ -290,6 +317,10 @@ void Scratch::freeUnusedCostumeImages(const Image *keep, bool evictHidden) {
     }
 #ifdef __XBOX__
     s_costumeCacheDirty = false;
+#endif
+#ifdef RENDERER_XBOX360
+    // Callers free costumes because they need the memory now, not once the frame ends.
+    if (!toDelete.empty()) TexturedQuadXbox360::collectRetired(true);
 #endif
 }
 

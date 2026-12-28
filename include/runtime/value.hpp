@@ -3,6 +3,7 @@
 #include "compiler_hints.hpp"
 #include "conversions.hpp"
 #include "math.hpp"
+#include <algorithm>
 #include <array>
 #include <cassert>
 #include <cstddef>
@@ -79,16 +80,19 @@ class SE_EXPORT StringPool {
             chunks_[chunk][size_ & (chunkSize - 1)] = std::move(e);
             ++size_;
         }
-        size_t memoryBytes() const {
-            size_t bytes = chunks_.capacity() * sizeof(chunks_[0]) + chunks_.size() * chunkSize * sizeof(Entry);
-            for (size_t i = 0; i < size_; ++i) {
+        /// Adds one chunk's memory to bytes and moves on to the next. Returns whether any are left.
+        bool memoryBytes(size_t &nextChunk, size_t &bytes) const {
+            if (nextChunk == 0) bytes += chunks_.capacity() * sizeof(chunks_[0]) + chunks_.size() * chunkSize * sizeof(Entry);
+            const size_t end = std::min(size_, (nextChunk + 1) << chunkBits);
+            for (size_t i = nextChunk << chunkBits; i < end; ++i) {
                 const Entry &e = chunks_[i >> chunkBits][i & (chunkSize - 1)];
                 const char *object = reinterpret_cast<const char *>(&e.data);
                 const bool inlineText = e.data.data() >= object && e.data.data() < object + sizeof(e.data);
                 if (!inlineText) bytes += e.data.capacity() + 1;
                 bytes += e.utf16Offsets.capacity() * sizeof(uint32_t);
             }
-            return bytes;
+            ++nextChunk;
+            return end < size_;
         }
 
         void clear() {
@@ -123,6 +127,8 @@ class SE_EXPORT StringPool {
     static void resetAll();
 
     static size_t memoryBytes();
+    /// Counts one part of the pool per call, starting with nextChunk = 0. Returns whether any are left.
+    static bool memoryBytes(size_t &nextChunk, size_t &bytes);
 
     static void ensureConstructed();
 };

@@ -977,6 +977,30 @@ std::string hostOfUrl(const std::string &url) {
     return slash == std::string::npos ? host : host.substr(0, slash);
 }
 
+#ifdef ENABLE_DOWNLOAD
+// Projects often take a dozen extensions from one host. When it can't be reached, each one would
+// otherwise sit through the full connection timeout, so stop asking after two failures in a row.
+class HostBackoff {
+    static constexpr unsigned maxFailures = 2;
+    static constexpr uint64_t retryMs = 60000;
+    std::string host;
+    unsigned failures = 0;
+    Timer lastFailure;
+
+  public:
+    bool shouldSkip(const std::string &name) {
+        return name == host && failures >= maxFailures && lastFailure.getTimeMs() < retryMs;
+    }
+    void record(const std::string &name, bool reached) {
+        if (reached || name != host) failures = 0;
+        host = name;
+        if (reached) return;
+        ++failures;
+        lastFailure.start();
+    }
+};
+#endif
+
 } // namespace
 
 bool jsext::loadFromUrl(const std::string &extensionId, const std::string &url) {
@@ -1007,7 +1031,13 @@ bool jsext::loadFromUrl(const std::string &extensionId, const std::string &url) 
         HttpResponse response;
         HttpOptions options;
         options.timeoutMs = 20000;
-        if (Http::get(url, body, response, options) && response.status >= 200 && response.status < 300 && !body.empty()) {
+        static HostBackoff backoff;
+        const std::string host = hostOfUrl(url);
+        const bool skip = backoff.shouldSkip(host);
+        const bool received = !skip && Http::get(url, body, response, options);
+        if (skip) response.error = host + " is not responding, skipped";
+        else backoff.record(host, response.status != 0);
+        if (received && response.status >= 200 && response.status < 300 && !body.empty()) {
             source = std::move(body);
             const auto err = FileSystem::createDirectory(OS::getScratchFolderLocation() + "extensions/cache/");
             if (!err.has_value()) {

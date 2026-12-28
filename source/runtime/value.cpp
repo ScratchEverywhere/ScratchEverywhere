@@ -239,9 +239,20 @@ const std::string &StringPool::get(uint32_t id) {
 }
 
 size_t StringPool::memoryBytes() {
-    const auto &lookup = lookupRef();
-    const size_t index = lookup.bucket_count() * sizeof(void *) + lookup.size() * (sizeof(std::pair<const Key, uint32_t>) + 2 * sizeof(void *));
-    return storageRef().memoryBytes() + index + freeListRef().capacity() * sizeof(uint32_t);
+    size_t bytes = 0;
+    size_t chunk = 0;
+    while (memoryBytes(chunk, bytes)) {
+    }
+    return bytes;
+}
+
+bool StringPool::memoryBytes(size_t &nextChunk, size_t &bytes) {
+    if (nextChunk == 0) {
+        const auto &lookup = lookupRef();
+        bytes += lookup.bucket_count() * sizeof(void *) + lookup.size() * (sizeof(std::pair<const Key, uint32_t>) + 2 * sizeof(void *));
+        bytes += freeListRef().capacity() * sizeof(uint32_t);
+    }
+    return storageRef().memoryBytes(nextChunk, bytes);
 }
 
 void StringPool::resetAll() {

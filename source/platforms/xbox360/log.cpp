@@ -1,13 +1,19 @@
 #include <cerrno>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <log.hpp>
+#include <mutex>
+#include <new>
 #include <os.hpp>
 #include <platforms/xbox360/diagnostics.hpp>
 #include <runtime/udp_trace.hpp>
 #include <stdexcept>
+#include <string>
+#include <thread>
 #include <xsdk/log.h>
+#include <xsdk/thread.h>
 
 #ifdef SE_TRACE_LOG_HOST
 #include <time.h>
@@ -25,6 +31,22 @@ int diagnosticError = 0;
 uint32_t diagnosticLines = 0;
 char diagnosticOpenErrors[192] = {};
 char diagnosticLastMessage[160] = {};
+
+// A write to the console's disk can stall its caller for a third of a second (xsdk docs/HARDWARE.md,
+// "The log's file grows a unit at a time"), so a thread of its own writes the lines the game logs.
+constexpr uint32_t kWriterHardwareThread = 5;
+constexpr size_t kMaxPendingBytes = 256 * 1024;
+std::mutex logMutex;  // Guards the queue.
+std::mutex fileMutex; // Guards the files and the diagnostic state. Never taken while holding logMutex.
+std::condition_variable logQueued;
+std::condition_variable logWritten;
+std::string pendingLines; // Lines separated by '\0'.
+uint64_t queuedLines = 0;
+uint64_t writtenLines = 0;
+uint32_t droppedLines = 0;
+bool writerRunning = false;
+bool writerStopping = false;
+std::thread *writer = nullptr; // Leaked if the title exits without closing the log: destroying a running one aborts.
 
 #ifdef SE_TRACE_LOG_HOST
 #ifndef SE_TRACE_LOG_PORT
@@ -109,26 +131,108 @@ void loadOptionalUdpOverride() {
 }
 #endif
 
-void writeDiagnostic(const char *level,
-                     const std::string &message,
-                     se::telemetry::UdpTraceLevel udpLevel = se::telemetry::UdpTraceLevel::Log) {
-    snprintf(diagnosticLastMessage, sizeof diagnosticLastMessage, "%s: %s", level, message.c_str());
-    xsdk_log_write("%s: %s", level, message.c_str());
-#ifdef SE_TRACE_LOG_HOST
-    g_udpTraceClient.sendLog(udpLevel, telemetryMonotonicMs(), message.c_str());
-#else
-    (void)udpLevel;
-#endif
-    if (!diagnosticFile) return;
+/// Writes a batch of '\0'-terminated lines to both logs, flushing once at the end.
+void writeLines(const std::string &lines) {
+    const std::lock_guard<std::mutex> lock(fileMutex);
     errno = 0;
-    const bool written = fprintf(diagnosticFile, "%s: %s\n", level, message.c_str()) >= 0;
-    if (!written || fflush(diagnosticFile) != 0) {
+    bool ok = true;
+    uint32_t count = 0;
+    for (size_t at = 0; at < lines.size(); at += std::strlen(lines.c_str() + at) + 1) {
+        const char *line = lines.c_str() + at;
+        xsdk_log_write("%s", line);
+        if (diagnosticFile && ok) ok = fprintf(diagnosticFile, "%s\n", line) >= 0;
+        ++count;
+    }
+    if (!diagnosticFile) return;
+    if (!ok || fflush(diagnosticFile) != 0) {
         diagnosticError = errno ? errno : EIO;
         fclose(diagnosticFile);
         diagnosticFile = nullptr;
         return;
     }
-    ++diagnosticLines;
+    diagnosticLines += count;
+}
+
+void writerLoop() {
+    xsdk_thread_move(kWriterHardwareThread);
+    std::unique_lock<std::mutex> lock(logMutex);
+    std::string batch;
+    for (;;) {
+        logQueued.wait(lock, [] { return !pendingLines.empty() || writerStopping; });
+        if (pendingLines.empty()) return;
+        batch.clear();
+        batch.swap(pendingLines);
+        const uint64_t last = queuedLines;
+        if (droppedLines) {
+            batch += "SE WARNING: " + std::to_string(droppedLines) + " log lines dropped, the disk fell behind";
+            batch += '\0';
+            droppedLines = 0;
+        }
+        lock.unlock();
+        writeLines(batch);
+        lock.lock();
+        writtenLines = last;
+        logWritten.notify_all();
+    }
+}
+
+/// Queues a line for the writer, or writes it at once while there is none. With wait, returns once it is written.
+void queueLine(std::string line, bool wait) {
+    line += '\0';
+    std::unique_lock<std::mutex> lock(logMutex);
+    if (!writerRunning) {
+        lock.unlock();
+        writeLines(line);
+        return;
+    }
+    if (!wait && pendingLines.size() + line.size() > kMaxPendingBytes) {
+        ++droppedLines;
+        return;
+    }
+    pendingLines += line;
+    const uint64_t mine = ++queuedLines;
+    logQueued.notify_one();
+    if (wait) logWritten.wait(lock, [mine] { return writtenLines >= mine; });
+}
+
+void writeDiagnostic(const char *level,
+                     const std::string &message,
+                     se::telemetry::UdpTraceLevel udpLevel = se::telemetry::UdpTraceLevel::Log) {
+    {
+        const std::lock_guard<std::mutex> lock(logMutex);
+        snprintf(diagnosticLastMessage, sizeof diagnosticLastMessage, "%s: %s", level, message.c_str());
+    }
+#ifdef SE_TRACE_LOG_HOST
+    g_udpTraceClient.sendLog(udpLevel, telemetryMonotonicMs(), message.c_str());
+#else
+    (void)udpLevel;
+#endif
+    // Errors may be the last thing a title logs, so they reach the disk before the caller goes on.
+    const bool wait = udpLevel == se::telemetry::UdpTraceLevel::Error || udpLevel == se::telemetry::UdpTraceLevel::Critical ||
+                      udpLevel == se::telemetry::UdpTraceLevel::Fatal;
+    queueLine(std::string(level) + ": " + message, wait);
+}
+
+void startWriter() {
+    const std::lock_guard<std::mutex> lock(logMutex);
+    if (writerRunning) return;
+    pendingLines.reserve(16 * 1024);
+    writerStopping = false;
+    writer = new (std::nothrow) std::thread(writerLoop);
+    writerRunning = writer != nullptr;
+}
+void stopWriter() {
+    {
+        const std::lock_guard<std::mutex> lock(logMutex);
+        if (!writerRunning) return;
+        writerStopping = true;
+        logQueued.notify_one();
+    }
+    writer->join();
+    delete writer;
+    writer = nullptr;
+    const std::lock_guard<std::mutex> lock(logMutex);
+    writerRunning = false;
 }
 } // namespace
 
@@ -152,7 +256,10 @@ void Xbox360Diagnostics::open() {
             diagnosticPath = path;
             diagnosticError = 0;
             Log::log(std::string("Diagnostic file opened: ") + path);
-            if (diagnosticFile) return; // The first line must also flush successfully.
+            if (diagnosticFile) { // The first line must also flush successfully.
+                startWriter();
+                return;
+            }
         } else diagnosticError = errno ? errno : EIO;
         diagnosticPath = nullptr;
         const size_t used = strlen(diagnosticOpenErrors);
@@ -160,8 +267,11 @@ void Xbox360Diagnostics::open() {
                  static_cast<int>(strchr(path, ':') - path), path, diagnosticError);
     }
     Log::logWarning(std::string("No engine diagnostic file: ") + diagnosticOpenErrors);
+    startWriter();
 }
 void Xbox360Diagnostics::close() {
+    stopWriter();
+    const std::lock_guard<std::mutex> lock(fileMutex);
     if (diagnosticFile) {
         if (fclose(diagnosticFile) != 0) diagnosticError = errno ? errno : EIO;
         diagnosticFile = nullptr;
