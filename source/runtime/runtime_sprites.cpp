@@ -13,8 +13,10 @@
 #include <input.hpp>
 #include <limits>
 #include <log.hpp>
+#include <memory>
 #include <renderer.hpp>
 #include <speech_manager.hpp>
+#include <timer.hpp>
 #include <utility>
 
 std::pair<float, float> Scratch::screenToScratchCoords(float screenX, float screenY, int windowWidth, int windowHeight) {
@@ -65,6 +67,7 @@ std::pair<float, float> Scratch::screenToScratchCoords(float screenX, float scre
 }
 
 void Scratch::cleanupSprites() {
+    stopProjectMemoryCount();
     SpeechManager *speechManager = Render::getSpeechManager();
     for (Sprite *sprite : Scratch::sprites) {
         if (sprite) {
@@ -80,8 +83,8 @@ void Scratch::cleanupSprites() {
 
 bool Scratch::isColliding(const std::string &collisionType, Sprite *currentSprite, Sprite *targetSprite, const std::string &targetName) {
     if (collisionType == "mouse") {
-        if (accurateCollision) return collision::pointInSprite(currentSprite, Input::mousePointer.x, Input::mousePointer.y);
-        else return collision::pointInSpriteFast(currentSprite, Input::mousePointer.x, Input::mousePointer.y);
+        if (accurateCollision) return collision::pointInSprite(currentSprite, Input::mouseTouchX(), Input::mouseTouchY());
+        else return collision::pointInSpriteFast(currentSprite, Input::mouseTouchX(), Input::mouseTouchY());
     } else if (collisionType == "edge") {
         if (accurateCollision) return collision::spriteOnEdge(currentSprite);
         else return collision::spriteOnEdgeFast(currentSprite);
@@ -116,11 +119,11 @@ void Scratch::gotoXY(Sprite *sprite, double x, double y) {
     sprite->xPosition = x;
     sprite->yPosition = y;
 
-    if (sprite->penData.down && (oldX != sprite->xPosition || oldY != sprite->yPosition)) {
+    if (sprite->penData.down) {
         if (accuratePen) Render::penMoveAccurate(oldX, oldY, sprite->xPosition, sprite->yPosition, sprite);
         else Render::penMoveFast(oldX, oldY, sprite->xPosition, sprite->yPosition, sprite);
     }
-    if (sprite->visible) Scratch::forceRedraw = true;
+    if (sprite->visible || sprite->penData.down) Scratch::forceRedraw = true;
 }
 
 void Scratch::fenceSpriteWithinBounds(Sprite *sprite, double &x, double &y) {
@@ -129,7 +132,9 @@ void Scratch::fenceSpriteWithinBounds(Sprite *sprite, double &x, double &y) {
 
     if (sprite->spriteWidth == 0 || sprite->spriteHeight == 0) loadCurrentCostumeImage(sprite);
 
-    const collision::AABB bounds = collision::getFenceBounds(sprite);
+    const double drawnX = std::floor(sprite->xPosition + 0.5);
+    const double drawnY = std::floor(sprite->yPosition + 0.5);
+    const collision::ExactBounds bounds = collision::getFenceBounds(sprite, drawnX, drawnY);
     constexpr double fenceWidth = 15.0;
 
     const double width = bounds.right - bounds.left;
@@ -139,19 +144,19 @@ void Scratch::fenceSpriteWithinBounds(Sprite *sprite, double &x, double &y) {
     const double sx = (Scratch::projectWidth * 0.5) - std::min(fenceWidth, inset);
     const double sy = (Scratch::projectHeight * 0.5) - std::min(fenceWidth, inset);
 
-    const double dx = x - sprite->xPosition;
-    const double dy = y - sprite->yPosition;
+    const double dx = x - drawnX;
+    const double dy = y - drawnY;
 
     if (bounds.right + dx < -sx) {
-        x = std::ceil(sprite->xPosition - (sx + bounds.right));
+        x = std::ceil(drawnX - (sx + bounds.right));
     } else if (bounds.left + dx > sx) {
-        x = std::floor(sprite->xPosition + (sx - bounds.left));
+        x = std::floor(drawnX + (sx - bounds.left));
     }
 
     if (bounds.top + dy < -sy) {
-        y = std::ceil(sprite->yPosition - (sy + bounds.top));
+        y = std::ceil(drawnY - (sy + bounds.top));
     } else if (bounds.bottom + dy > sy) {
-        y = std::floor(sprite->yPosition + (sy - bounds.bottom));
+        y = std::floor(drawnY + (sy - bounds.bottom));
     }
 }
 
@@ -224,14 +229,9 @@ void Scratch::setSize(Sprite *sprite, double requestedPercent) {
         const Costume &costume = sprite->costumes[sprite->currentCostume];
         const double exactWidth = sprite->spriteWidthExact;
         const double exactHeight = sprite->spriteHeightExact;
-#ifdef __XBOX__
         const bool isHalved = Scratch::bitmapHalfQuality && !costume.isSVG && costume.bitmapResolution == 2;
         const double sprWidth = isHalved ? exactWidth : exactWidth / costume.bitmapResolution;
         const double sprHeight = isHalved ? exactHeight : exactHeight / costume.bitmapResolution;
-#else
-        const double sprWidth = exactWidth / costume.bitmapResolution;
-        const double sprHeight = exactHeight / costume.bitmapResolution;
-#endif
         minScale = std::min(1.0, std::max(5.0 / sprWidth, 5.0 / sprHeight));
         maxScale = std::min((1.5 * Scratch::projectWidth) / sprWidth, (1.5 * Scratch::projectHeight) / sprHeight);
     }
@@ -288,6 +288,7 @@ Sprite *Scratch::createClone(Sprite *original) {
     spriteToClone->broadcasts = original->broadcasts;
     spriteToClone->renderInfo.forceUpdate = true;
     spriteToClone->hats = original->hats;
+    spriteToClone->edgeHatValues = original->edgeHatValues;
     spriteToClone->currentCostumeImage = original->currentCostumeImage;
 
     Sprite *trueOriginal = original->isClone ? original->cloneOriginal : original;
@@ -444,12 +445,61 @@ size_t blockBytes(Block *root, std::unordered_set<const Block *> &seen) {
 }
 } // namespace
 
-size_t Scratch::projectMemoryBytes() {
-    size_t bytes = vectorBytes(sprites);
+namespace {
+/// Walks everything a project keeps in memory, in steps short enough to run between frames.
+class ProjectMemoryCounter {
+  public:
+    ProjectMemoryCounter() { start(); }
+
+    /// Begins a new count. Scripts don't change while a project runs, so they are only ever counted once.
+    void start() {
+        nextSprite = nextStringChunk = 0;
+        maskImages = {};
+        seenShared.clear();
+        masks.clear();
+        images.clear();
+        bytes = vectorBytes(Scratch::sprites) + Unzip::zipBuffer.capacity();
+        for (const auto &[name, image] : Scratch::costumeImages)
+            images.insert(image.get());
+    }
+
+    /// Counts for about budgetMs, or to the end if it's negative. Returns whether everything has been counted.
+    bool step(double budgetMs) {
+        Timer timer(true, true);
+        const auto spent = [&] { return budgetMs >= 0 && timer.getTimeMsDouble() >= budgetMs; };
+        while (nextSprite < Scratch::sprites.size()) {
+            countSprite(Scratch::sprites[nextSprite++]);
+            if (spent()) return false;
+        }
+        while (!scripts.empty()) {
+            Block *script = scripts.back();
+            scripts.pop_back();
+            scriptBytes += blockBytes(script, seenBlocks);
+            if (spent()) return false;
+        }
+        while (StringPool::memoryBytes(nextStringChunk, bytes)) {
+            if (spent()) return false;
+        }
+        bytes += scriptBytes;
+        return true;
+    }
+
+    size_t bytes = 0;
+    Scratch::ImageMemory maskImages;
+
+  private:
+    size_t nextSprite = 0;
+    size_t nextStringChunk = 0;
+    size_t scriptBytes = 0;
+    std::vector<Block *> scripts; // Owned by the project, so they outlive any clone.
+    // Sprites and images can be deleted between steps: these are only compared, never followed.
     std::unordered_set<const Block *> seenBlocks;
     std::unordered_set<const void *> seenShared;
     std::unordered_set<const CollisionMask *> masks;
-    for (const Sprite *sprite : sprites) {
+    std::unordered_set<const Image *> images;
+
+    void countSprite(const Sprite *sprite) {
+        if (!seenShared.insert(sprite).second) return; // A clone made since the last step moved it back in the list.
         bytes += sizeof(Sprite) + heapBytes(sprite->name);
         bytes += vectorBytes(sprite->collisionPoints);
 
@@ -457,7 +507,12 @@ size_t Scratch::projectMemoryBytes() {
         for (const Costume &costume : sprite->costumes) {
             bytes += heapBytes(costume.id) + heapBytes(costume.name) + heapBytes(costume.fullName) + heapBytes(costume.dataFormat);
             const CollisionMask *mask = costume.collisionMask.get();
-            if (mask && masks.insert(mask).second) bytes += sizeof(CollisionMask) + mask->alphaPixels.capacity();
+            if (!mask || !masks.insert(mask).second) continue;
+            bytes += sizeof(CollisionMask) + mask->alphaPixels.capacity() / 8;
+            if (mask->image && images.insert(mask->image.get()).second) {
+                maskImages.cpuBytes += mask->image->cpuBytes();
+                maskImages.gpuBytes += mask->image->gpuBytes();
+            }
         }
         if (seenShared.insert(sprite->sounds.storage()).second) {
             bytes += sharedBytes(sprite->sounds);
@@ -499,18 +554,45 @@ size_t Scratch::projectMemoryBytes() {
             bytes += heapBytes(key);
 
         if (countHats) {
-            for (const auto &[opcode, hats] : sprite->hats) {
-                for (Block *hat : hats)
-                    bytes += blockBytes(hat, seenBlocks);
-            }
+            for (const auto &[opcode, hats] : sprite->hats)
+                scripts.insert(scripts.end(), hats.begin(), hats.end());
         }
         for (const auto &[code, hat] : sprite->customHatBlock)
-            bytes += blockBytes(hat, seenBlocks);
+            scripts.push_back(hat);
 
         if (sprite->bytecode) bytes += chunkBytes(*sprite->bytecode);
         if (sprite->bytecodeLink) bytes += linkBytes(*sprite->bytecodeLink, seenShared);
     }
-    bytes += StringPool::memoryBytes();
-    bytes += Unzip::zipBuffer.capacity();
-    return bytes;
+};
+
+std::unique_ptr<ProjectMemoryCounter> memoryCounter;
+bool memoryCounted = false;
+size_t countedProjectBytes = 0;
+Scratch::ImageMemory countedMaskImages;
+} // namespace
+
+size_t Scratch::projectMemoryBytes() {
+    if (memoryCounted) return countedProjectBytes;
+    ProjectMemoryCounter counter;
+    counter.step(-1);
+    return counter.bytes;
+}
+
+bool Scratch::stepProjectMemoryCount(double budgetMs) {
+    if (!memoryCounter) memoryCounter = std::make_unique<ProjectMemoryCounter>();
+    if (!memoryCounter->step(budgetMs)) return false;
+    countedProjectBytes = memoryCounter->bytes;
+    countedMaskImages = memoryCounter->maskImages;
+    memoryCounted = true;
+    memoryCounter->start();
+    return true;
+}
+
+void Scratch::stopProjectMemoryCount() {
+    memoryCounter.reset();
+    memoryCounted = false;
+}
+
+const Scratch::ImageMemory *Scratch::countedMaskImageMemory() {
+    return memoryCounted ? &countedMaskImages : nullptr;
 }

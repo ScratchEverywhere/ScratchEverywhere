@@ -13,8 +13,24 @@
 #include <string_view>
 #include <unordered_set>
 #include <vector>
+#ifdef RENDERER_XBOX360
+#include <os.hpp>
+#include <platforms/xbox360/frame_times.hpp>
+#include <textured_quad_xbox360.hpp>
+#endif
 
 namespace {
+#ifdef RENDERER_XBOX360
+// The memory monitor only runs between frames, but one script can stamp through hundreds of
+// costumes without yielding. Leave room for decoding, the texture upload and the heap.
+constexpr size_t kCostumeLoadHeadroom = 48 * 1024 * 1024;
+
+void makeRoomForCostume() {
+    OS::MemoryStats stats;
+    if (OS::getMemoryStats(stats) && stats.availableBytes < kCostumeLoadHeadroom) Scratch::freeUnusedCostumeImages();
+}
+#endif
+
 void applyImageGeometry(Sprite *sprite, Costume &costume, Image &image) {
     sprite->spriteWidth = image.getWidth();
     sprite->spriteHeight = image.getHeight();
@@ -50,6 +66,7 @@ void Scratch::switchCostume(Sprite *sprite, double costumeIndex) {
 }
 
 void Scratch::loadCurrentCostumeImage(Sprite *sprite) {
+    static const std::string missingCostumeName = "SE__Missingno";
     Costume &costume = sprite->costumes[sprite->currentCostume];
     const std::string &costumeName = costume.fullName;
 
@@ -60,6 +77,15 @@ void Scratch::loadCurrentCostumeImage(Sprite *sprite) {
     const int screenHeight = Render::renderMode == Render::BOTH_SCREENS ? 480 : Render::getHeight();
 
     auto it = costumeImages.find(costumeName);
+    const auto missing = costumeImages.find(missingCostumeName);
+    if (costumeName != missingCostumeName && it != costumeImages.end() && missing != costumeImages.end() &&
+        it->second == missing->second && failedCostumeImages.count(costumeName) == 0) {
+        // A temporary allocation failure must not turn its placeholder into a
+        // successful cache hit on the next explicit costume-load request.
+        costumeImages.erase(it);
+        costumeImagesGeneration++;
+        it = costumeImages.end();
+    }
     if (it != costumeImages.end()) {
         float cachedScale = (sprite->size / 100);
         cachedScale *= std::min(static_cast<float>(screenWidth) / Scratch::projectWidth, static_cast<float>(screenHeight) / Scratch::projectHeight);
@@ -79,10 +105,11 @@ void Scratch::loadCurrentCostumeImage(Sprite *sprite) {
     }
 
     if (failedCostumeImages.count(costumeName) != 0) {
-        const std::string missingName = "SE__Missingno";
+        const std::string &missingName = missingCostumeName;
         const auto missingIt = costumeImages.find(missingName);
         if (missingIt != costumeImages.end()) {
             costumeImages[costumeName] = missingIt->second;
+            costumeImagesGeneration++;
             sprite->spriteWidth = missingIt->second->getWidth();
             sprite->spriteHeight = missingIt->second->getHeight();
             sprite->spriteWidthExact = missingIt->second->getExactWidth();
@@ -101,14 +128,20 @@ void Scratch::loadCurrentCostumeImage(Sprite *sprite) {
         freeUnusedCostumeImages();
     }
 #endif
+#ifdef RENDERER_XBOX360
+    const Xbox360FrameTimeScope loadTime(xbox360FrameTimes.costumesUs);
+    ++xbox360FrameTimes.costumes;
+    makeRoomForCostume();
+#endif
 
     auto onErr = [&](std::string error) -> bool {
-        const std::string missingName = "SE__Missingno";
+        const std::string &missingName = missingCostumeName;
         // Allocation failures surface under several wordings ("Failed to allocate SVG pixels buffer",
         // "LunaSVG failed to render SVG to bitmap" when plutovg cannot get its surface, ...). All of them are memory
         // pressure, not a broken asset, so they must not blacklist the costume forever in failedCostumeImages.
         const bool transient = error.find("emory") != std::string::npos || error.find("outofmem") != std::string::npos ||
-                               error.find("llocate") != std::string::npos || error.find("failed to render SVG") != std::string::npos;
+                               error.find("llocate") != std::string::npos || error.find("llocation") != std::string::npos ||
+                               error.find("failed to render SVG") != std::string::npos;
         if (failedCostumeImages.count(costumeName) == 0) {
             Log::logWarning("Failed to load image: " + costumeName + ": " + error);
             if (!transient) failedCostumeImages.insert(costumeName);
@@ -124,6 +157,7 @@ void Scratch::loadCurrentCostumeImage(Sprite *sprite) {
         auto img = createImageFromFile("gfx/ingame/missing.png", false, false, 1.0);
         if (img.has_value()) {
             costumeImages[missingName] = img.value();
+            costumeImagesGeneration++;
             image = img.value();
             sprite->currentCostumeImage = image.get();
             return true;
@@ -145,7 +179,7 @@ void Scratch::loadCurrentCostumeImage(Sprite *sprite) {
 
     if (projectType == ProjectType::UNZIPPED) {
         auto imageOrErr = createImageFromFile(costumeName, true, shouldDownscale, scale);
-#ifdef __XBOX__
+#if defined(__XBOX__) || defined(__XBOX360__)
         if (!imageOrErr.has_value()) {
             freeUnusedCostumeImages();
             imageOrErr = createImageFromFile(costumeName, true, shouldDownscale, scale);
@@ -165,6 +199,12 @@ void Scratch::loadCurrentCostumeImage(Sprite *sprite) {
         }
 #else
         auto imageOrErr = createImageFromZip(costumeName, Scratch::sb3InRam ? Unzip::zipArchive.get() : nullptr, shouldDownscale, scale);
+#ifdef __XBOX360__
+        if (!imageOrErr.has_value()) {
+            freeUnusedCostumeImages();
+            imageOrErr = createImageFromZip(costumeName, Scratch::sb3InRam ? Unzip::zipArchive.get() : nullptr, shouldDownscale, scale);
+        }
+#endif
 #endif
         if (!imageOrErr.has_value()) {
             if (!onErr(imageOrErr.error()))
@@ -177,6 +217,7 @@ void Scratch::loadCurrentCostumeImage(Sprite *sprite) {
         applyImageGeometry(sprite, costume, *image);
 
         costumeImages[costumeName] = image;
+        costumeImagesGeneration++;
 #ifdef __XBOX__
         s_costumeCacheDirty = true;
 #endif
@@ -190,6 +231,8 @@ void Scratch::loadCurrentCostumeImage(Sprite *sprite) {
 }
 
 void Scratch::flushCostumeImages() {
+    Render::freeUnusedPenColor();
+
     static std::vector<std::string_view> activeCostumes;
     activeCostumes.clear();
     activeCostumes.reserve(sprites.size());
@@ -222,6 +265,7 @@ void Scratch::flushCostumeImages() {
 
     for (const std::string &id : toDelete) {
         costumeImages.erase(id);
+        costumeImagesGeneration++;
     }
 }
 
@@ -269,9 +313,14 @@ void Scratch::freeUnusedCostumeImages(const Image *keep, bool evictHidden) {
 
     for (const std::string &id : toDelete) {
         costumeImages.erase(id);
+        costumeImagesGeneration++;
     }
 #ifdef __XBOX__
     s_costumeCacheDirty = false;
+#endif
+#ifdef RENDERER_XBOX360
+    // Callers free costumes because they need the memory now, not once the frame ends.
+    if (!toDelete.empty()) TexturedQuadXbox360::collectRetired(true);
 #endif
 }
 

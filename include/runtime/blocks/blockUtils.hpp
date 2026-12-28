@@ -311,6 +311,22 @@
     static void block_##category##_##id##_pos_(Sprite *sprite, const std::string &str)
 
 /**
+ * @brief For a SCRATCH_BLOCK_BLOCKING_SIGNATURE block that does all its work at once and then only waits for the next tick: (Sprite*, Number) -> whether to wait.
+ * @param sprite The sprite this statement runs on.
+ * @param num The block's numeric input.
+ */
+#define SCRATCH_BLOCK_POSITIONAL_N_YIELD(category, id)                                                                                                           \
+    static bool block_##category##_##id##_pos_(Sprite *sprite, double num);                                                                                      \
+    static uint8_t block_##category##_##id##_pos_reg_ = (BlockExecutor::getPositionalHandlers()[#category "_" #id].n_yield = block_##category##_##id##_pos_, 0); \
+    static bool block_##category##_##id##_pos_(Sprite *sprite, double num)
+
+/** @brief Same as SCRATCH_BLOCK_POSITIONAL_N_YIELD, but (Sprite*, Number, String) -> whether to wait. @param str The block's string input. */
+#define SCRATCH_BLOCK_POSITIONAL_NS_YIELD(category, id)                                                                                                           \
+    static bool block_##category##_##id##_pos_(Sprite *sprite, double num, const std::string &str);                                                               \
+    static uint8_t block_##category##_##id##_pos_reg_ = (BlockExecutor::getPositionalHandlers()[#category "_" #id].ns_yield = block_##category##_##id##_pos_, 0); \
+    static bool block_##category##_##id##_pos_(Sprite *sprite, double num, const std::string &str)
+
+/**
  * @brief Same as SCRATCH_BLOCK_POSITIONAL_S_N, but takes the calling Sprite too: (Sprite*, String) -> Number.
  * For a reporter computed relative to the calling sprite (e.g. distance/touching checks), not a pure function of the input alone.
  * @param sprite The sprite this reporter runs on.

@@ -42,8 +42,17 @@ uint64_t BlockExecutor::startHat(Sprite *sprite, Block *hat, bool shouldRestart)
     return 0;
 }
 
+namespace {
+std::string broadcastKey(const std::string &name) {
+    std::string key = Math::toLowerCaseJs(name);
+    for (size_t at = key.find("\xC3\x9F"); at != std::string::npos; at = key.find("\xC3\x9F", at + 2))
+        key.replace(at, 2, "ss");
+    return key;
+}
+} // namespace
+
 std::vector<uint64_t> BlockExecutor::startBroadcastHats(std::string broadcast) {
-    broadcast = Math::toLowerCaseJs(broadcast);
+    broadcast = broadcastKey(broadcast);
 
     static const std::string receivedOpcode = "event_whenbroadcastreceived";
     static const std::string optionField = "BROADCAST_OPTION";
@@ -63,7 +72,7 @@ std::vector<uint64_t> BlockExecutor::startBroadcastHats(std::string broadcast) {
             LoweredOption &option = loweredOptions[hat];
             if (option.lower.empty() || option.raw != raw) {
                 option.raw = raw;
-                option.lower = Math::toLowerCaseJs(raw);
+                option.lower = broadcastKey(raw);
             }
             if (option.lower == broadcast) startedThreads.push_back(startHat(spr, hat));
         }
@@ -72,14 +81,13 @@ std::vector<uint64_t> BlockExecutor::startBroadcastHats(std::string broadcast) {
 }
 
 ScriptThread *BlockExecutor::startThread(Sprite *sprite, Block *block, bool shouldRestart) {
-    if (sprite->name == "Benchmark") fprintf(stderr, "[STARTTHREAD] sprite=Benchmark block=%p shouldRestart=%d\n", (void *)block, shouldRestart);
     size_t restartThreadIndex = -1;
     for (size_t i = 0; i < threads.size(); i++) {
         if (threads[i]->blockHat == block && sprite == threads[i]->sprite) {
             if (shouldRestart) {
                 restartThreadIndex = i;
                 break;
-            } else return nullptr;
+            } else if (!threads[i]->finished) return nullptr;
         }
     }
 
@@ -100,6 +108,7 @@ ScriptThread *BlockExecutor::startThread(Sprite *sprite, Block *block, bool shou
     newThread->nextBlock = block;
     newThread->parentThread = nullptr;
     newThread->finished = false;
+    newThread->checkEdge = false;
     newThread->id = nextThreadId();
     newThread->originId = newThread->id;
     newThread->sprite = sprite;
@@ -110,8 +119,7 @@ ScriptThread *BlockExecutor::startThread(Sprite *sprite, Block *block, bool shou
         auto &originalThread = threads[restartThreadIndex];
         originalThread->clear();
         Pools::threads.push_back(originalThread);
-        threads.erase(threads.begin() + restartThreadIndex);
-        threads.push_back(newThread);
+        threads[restartThreadIndex] = newThread;
     }
 
     return newThread;
@@ -123,18 +131,26 @@ void BlockExecutor::runThreads() {
         ScriptThread *thread = threads[i];
         BlockResult var;
 
-        if (thread->finished) {
-            thread->clear();
-            Pools::threads.push_back(thread);
-            threads.erase(threads.begin() + i);
-            continue;
+        if (!thread->finished && thread->checkEdge) {
+            thread->checkEdge = false;
+            if (!edgeHatFires(thread->sprite, thread->blockHat)) thread->finished = true;
         }
 
-        var = runThread(*thread, *thread->sprite);
-
-        if (Scratch::shouldStop) return;
+        if (!thread->finished) {
+            var = runThread(*thread, *thread->sprite);
+            if (Scratch::shouldStop) return;
+        }
         i++;
     }
+
+    threads.erase(std::remove_if(threads.begin(), threads.end(),
+                                 [](ScriptThread *thread) {
+                                     if (!thread->finished) return false;
+                                     thread->clear();
+                                     Pools::threads.push_back(thread);
+                                     return true;
+                                 }),
+                  threads.end());
 
     cleanupSprites();
     if (stopClicked) {

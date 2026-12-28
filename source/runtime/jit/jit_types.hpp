@@ -243,7 +243,7 @@ struct alignas(64) Context {
     uint32_t lazyDepth = 0;
     uint32_t tempHigh = 0;
     uint64_t shadowUsed[promotedWords] = {};
-    uint64_t warp = 0;
+    uint32_t warp = 0;
     int64_t dirty[maxPromoted];
     double slots[maxSlots];
     List *const *lists = nullptr;
@@ -288,6 +288,12 @@ struct Code {
     std::vector<int32_t> entryIdAt;
     std::vector<void *> entryTable;
     std::vector<uint32_t> promoted;
+    std::vector<uint32_t> storedVariables;
+    struct TextValue {
+        std::shared_ptr<const std::string> text;
+        Value value;
+    };
+    mutable std::vector<TextValue> textValues;
     std::vector<uint8_t> strictNaN;
     std::vector<double> pool;
     uint32_t slotBooleans = 0;

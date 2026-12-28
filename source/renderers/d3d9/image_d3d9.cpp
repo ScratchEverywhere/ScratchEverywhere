@@ -6,6 +6,34 @@
 #include <stdexcept>
 #include <string>
 
+namespace {
+void setSpriteConstants(float opacity, float brightness, float colorEffect, float fisheyeEffect, float whirlEffect,
+                        float pixelateEffect, float mosaicEffect, float premult, float texW, float texH) {
+    FLOAT size[2] = {texW, texH};
+    ID3DXConstantTable_SetFloat(pPixelShaderConstantTable, pDev, ID3DXConstantTable_GetConstantByName(pPixelShaderConstantTable, nullptr, "u_opacity"), opacity);
+    ID3DXConstantTable_SetFloat(pPixelShaderConstantTable, pDev, ID3DXConstantTable_GetConstantByName(pPixelShaderConstantTable, nullptr, "u_brightness"), brightness);
+    ID3DXConstantTable_SetFloat(pPixelShaderConstantTable, pDev, ID3DXConstantTable_GetConstantByName(pPixelShaderConstantTable, nullptr, "u_color"), colorEffect);
+    ID3DXConstantTable_SetFloat(pPixelShaderConstantTable, pDev, ID3DXConstantTable_GetConstantByName(pPixelShaderConstantTable, nullptr, "u_fisheye"), fisheyeEffect);
+    ID3DXConstantTable_SetFloat(pPixelShaderConstantTable, pDev, ID3DXConstantTable_GetConstantByName(pPixelShaderConstantTable, nullptr, "u_whirl"), whirlEffect);
+    ID3DXConstantTable_SetFloat(pPixelShaderConstantTable, pDev, ID3DXConstantTable_GetConstantByName(pPixelShaderConstantTable, nullptr, "u_pixelate"), pixelateEffect);
+    ID3DXConstantTable_SetFloat(pPixelShaderConstantTable, pDev, ID3DXConstantTable_GetConstantByName(pPixelShaderConstantTable, nullptr, "u_mosaic"), mosaicEffect);
+    ID3DXConstantTable_SetFloat(pPixelShaderConstantTable, pDev, ID3DXConstantTable_GetConstantByName(pPixelShaderConstantTable, nullptr, "u_premult"), premult);
+    ID3DXConstantTable_SetFloatArray(pPixelShaderConstantTable, pDev, ID3DXConstantTable_GetConstantByName(pPixelShaderConstantTable, nullptr, "u_tex_size"), size, 2);
+}
+
+IDirect3DPixelShader9 *bindSpriteShader() {
+    IDirect3DPixelShader9 *previous = nullptr;
+    IDirect3DDevice9_GetPixelShader(pDev, &previous);
+    IDirect3DDevice9_SetPixelShader(pDev, getSpritePixelShader());
+    return previous;
+}
+
+void restoreShader(IDirect3DPixelShader9 *previous) {
+    IDirect3DDevice9_SetPixelShader(pDev, previous);
+    if (previous) IDirect3DPixelShader9_Release(previous);
+}
+} // namespace
+
 void Image_D3D9::render(ImageRenderParams &params) {
     TEXVERTEX v[4];
     int i;
@@ -20,21 +48,13 @@ void Image_D3D9::render(ImageRenderParams &params) {
     const float whirlEffect = params.whirlEffect;
     const float pixelateEffect = params.pixelateEffect;
     const float mosaicEffect = params.mosaicEffect;
-    FLOAT size[2];
 
     if (this->pTex == nullptr) return;
 
-    size[0] = this->getWidth();
-    size[1] = this->getHeight();
-
-    ID3DXConstantTable_SetFloat(pPixelShaderConstantTable, pDev, ID3DXConstantTable_GetConstantByName(pPixelShaderConstantTable, nullptr, "u_opacity"), opacity);
-    ID3DXConstantTable_SetFloat(pPixelShaderConstantTable, pDev, ID3DXConstantTable_GetConstantByName(pPixelShaderConstantTable, nullptr, "u_brightness"), (float)brightness);
-    ID3DXConstantTable_SetFloat(pPixelShaderConstantTable, pDev, ID3DXConstantTable_GetConstantByName(pPixelShaderConstantTable, nullptr, "u_color"), colorEffect);
-    ID3DXConstantTable_SetFloat(pPixelShaderConstantTable, pDev, ID3DXConstantTable_GetConstantByName(pPixelShaderConstantTable, nullptr, "u_fisheye"), fisheyeEffect);
-    ID3DXConstantTable_SetFloat(pPixelShaderConstantTable, pDev, ID3DXConstantTable_GetConstantByName(pPixelShaderConstantTable, nullptr, "u_whirl"), whirlEffect);
-    ID3DXConstantTable_SetFloat(pPixelShaderConstantTable, pDev, ID3DXConstantTable_GetConstantByName(pPixelShaderConstantTable, nullptr, "u_pixelate"), pixelateEffect);
-    ID3DXConstantTable_SetFloat(pPixelShaderConstantTable, pDev, ID3DXConstantTable_GetConstantByName(pPixelShaderConstantTable, nullptr, "u_mosaic"), mosaicEffect);
-    ID3DXConstantTable_SetFloatArray(pPixelShaderConstantTable, pDev, ID3DXConstantTable_GetConstantByName(pPixelShaderConstantTable, nullptr, "u_tex_size"), size, 2);
+    IDirect3DPixelShader9 *previousShader = nullptr;
+    if (premultiplied) previousShader = bindSpriteShader();
+    setSpriteConstants(opacity, (float)brightness, colorEffect, fisheyeEffect, whirlEffect, pixelateEffect, mosaicEffect,
+                       premultiplied ? 1.0f : 0.0f, (float)this->getWidth(), (float)this->getHeight());
 
     float px = params.x;
     float py = params.y;
@@ -109,13 +129,16 @@ void Image_D3D9::render(ImageRenderParams &params) {
     if (smoothScaling) {
         IDirect3DDevice9_SetSamplerState(pDev, 0, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
         IDirect3DDevice9_SetSamplerState(pDev, 0, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
+        if (mipmapped) IDirect3DDevice9_SetSamplerState(pDev, 0, D3DSAMP_MIPFILTER, D3DTEXF_LINEAR);
     }
     IDirect3DDevice9_DrawPrimitiveUP(pDev, D3DPT_TRIANGLEFAN, 2, v, sizeof(TEXVERTEX));
     if (smoothScaling) {
         IDirect3DDevice9_SetSamplerState(pDev, 0, D3DSAMP_MINFILTER, D3DTEXF_POINT);
         IDirect3DDevice9_SetSamplerState(pDev, 0, D3DSAMP_MAGFILTER, D3DTEXF_POINT);
+        if (mipmapped) IDirect3DDevice9_SetSamplerState(pDev, 0, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
     }
     IDirect3DDevice9_SetTexture(pDev, 0, nullptr);
+    if (premultiplied) restoreShader(previousShader);
 
     this->freeTimer = this->maxFreeTimer;
 }
@@ -130,6 +153,12 @@ void Image_D3D9::renderNineslice(double xPos, double yPos, double width, double 
     TEXVERTEX v[4];
 
     if (this->pTex == nullptr) return;
+
+    IDirect3DPixelShader9 *previousShader = nullptr;
+    if (premultiplied) {
+        previousShader = bindSpriteShader();
+        setSpriteConstants(1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, (float)this->getWidth(), (float)this->getHeight());
+    }
 
     v[0].z = v[1].z = v[2].z = v[3].z = 0;
     v[0].rhw = v[1].rhw = v[2].rhw = v[3].rhw = 1;
@@ -194,6 +223,7 @@ void Image_D3D9::renderNineslice(double xPos, double yPos, double width, double 
         ySrc += h;
     }
 
+    if (premultiplied) restoreShader(previousShader);
     this->freeTimer = this->maxFreeTimer;
 }
 
@@ -213,9 +243,20 @@ void Image_D3D9::setInitialTexture() {
         d3dFormat = D3DFMT_R5G6B5;
     }
 
-    const HRESULT hr = IDirect3DDevice9_CreateTexture(
-        pDev, this->imgData.width, this->imgData.height, 1, 0,
-        d3dFormat, D3DPOOL_MANAGED, &this->pTex, nullptr);
+    premultiplied = this->imgData.format == ImageFormat::RGBA8 && !isOpaque;
+    mipmapped = false;
+    HRESULT hr = E_FAIL;
+    if (isSVGImage && this->imgData.format == ImageFormat::RGBA8) {
+        hr = IDirect3DDevice9_CreateTexture(
+            pDev, this->imgData.width, this->imgData.height, 0, D3DUSAGE_AUTOGENMIPMAP,
+            d3dFormat, D3DPOOL_MANAGED, &this->pTex, nullptr);
+        mipmapped = SUCCEEDED(hr) && this->pTex;
+    }
+    if (!mipmapped) {
+        hr = IDirect3DDevice9_CreateTexture(
+            pDev, this->imgData.width, this->imgData.height, 1, 0,
+            d3dFormat, D3DPOOL_MANAGED, &this->pTex, nullptr);
+    }
     if (FAILED(hr) || !this->pTex) {
         this->pTex = nullptr;
         error = "Failed to create D3D9 texture";
@@ -251,10 +292,18 @@ void Image_D3D9::setInitialTexture() {
             std::memcpy(dstRow, srcRow, static_cast<size_t>(this->imgData.width) * sizeof(uint16_t));
         } else {
             for (int x = 0; x < this->imgData.width; x++) {
-                dstRow[x * 4 + 0] = srcRow[x * 4 + 2];
-                dstRow[x * 4 + 1] = srcRow[x * 4 + 1];
-                dstRow[x * 4 + 2] = srcRow[x * 4 + 0];
-                dstRow[x * 4 + 3] = srcRow[x * 4 + 3];
+                if (premultiplied) {
+                    const uint32_t a = srcRow[x * 4 + 3];
+                    dstRow[x * 4 + 0] = static_cast<uint8_t>((srcRow[x * 4 + 2] * a + 127) / 255);
+                    dstRow[x * 4 + 1] = static_cast<uint8_t>((srcRow[x * 4 + 1] * a + 127) / 255);
+                    dstRow[x * 4 + 2] = static_cast<uint8_t>((srcRow[x * 4 + 0] * a + 127) / 255);
+                    dstRow[x * 4 + 3] = static_cast<uint8_t>(a);
+                } else {
+                    dstRow[x * 4 + 0] = srcRow[x * 4 + 2];
+                    dstRow[x * 4 + 1] = srcRow[x * 4 + 1];
+                    dstRow[x * 4 + 2] = srcRow[x * 4 + 0];
+                    dstRow[x * 4 + 3] = srcRow[x * 4 + 3];
+                }
             }
         }
     }

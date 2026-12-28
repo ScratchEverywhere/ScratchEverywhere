@@ -5,9 +5,10 @@
 #include <algorithm>
 #include <cmath>
 #include <log.hpp>
+#include <penColorCache.hpp>
+#include <penLine.hpp>
 #include <replay.hpp>
 #include <runtime.hpp>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 #include <window.hpp>
@@ -40,6 +41,7 @@ const SpriteUniforms &getSpriteUniforms() {
         cache.pixelate = glGetUniformLocation(spriteProgram, "u_pixelate");
         cache.mosaic = glGetUniformLocation(spriteProgram, "u_mosaic");
         cache.texSize = glGetUniformLocation(spriteProgram, "u_tex_size");
+        cache.premult = glGetUniformLocation(spriteProgram, "u_premult");
         glUniform1i(cache.tex, 0); // the program is bound by the caller
         cachedProgram = spriteProgram;
     }
@@ -57,13 +59,15 @@ static int penHeight = 0;
 static GLuint penMSFBO = 0;
 static GLuint penMSColorRB = 0;
 static bool penNeedsResolve = false;
-static uint64_t penGeneration = 0;
+static PenColorCache penColorCache;
 static constexpr GLsizei kPenSamples = 4;
 
 static GLuint dynamicVAO = 0, dynamicVBO = 0;
 
-static std::vector<float> penBatchVerts;
-static constexpr size_t kPenBatchFlushThreshold = 60000 * 6; // ~60k vertices
+static GLuint penLineProgram = 0;
+static GLuint penVAO = 0, penVBO = 0;
+static std::vector<PenLine> penBatch;
+static constexpr size_t kPenBatchFlushLines = 4096;
 
 static void buildOrtho(float out[16], float l, float r, float b, float t) {
     for (int i = 0; i < 16; ++i)
@@ -90,38 +94,49 @@ static void ensureDynamicBuffers() {
     }
 }
 
-static void flushPenBatch() {
-    if (penBatchVerts.empty()) return;
+static void ensurePenBuffers() {
+    if (penVAO != 0) return;
+    glGenVertexArrays(1, &penVAO);
+    glGenBuffers(1, &penVBO);
+    glBindVertexArray(penVAO);
+    glBindBuffer(GL_ARRAY_BUFFER, penVBO);
+    const GLint sizes[] = {4, 1, 4};
+    size_t offset = 0;
+    for (GLuint i = 0; i < 3; ++i) {
+        glEnableVertexAttribArray(i);
+        glVertexAttribPointer(i, sizes[i], GL_FLOAT, GL_FALSE, sizeof(PenLine), reinterpret_cast<void *>(offset));
+        glVertexAttribDivisor(i, 1);
+        offset += sizes[i] * sizeof(float);
+    }
+    glBindVertexArray(0);
+}
 
-    ensureDynamicBuffers();
+static void flushPenBatch() {
+    if (penBatch.empty()) return;
+
+    ensurePenBuffers();
 
     float proj[16];
     buildOrtho(proj, 0.0f, (float)penWidth, (float)penHeight, 0.0f);
 
     glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
 
-    glUseProgram(solidProgram);
-    glUniformMatrix4fv(glGetUniformLocation(solidProgram, "u_projection"), 1, GL_FALSE, proj);
+    glUseProgram(penLineProgram);
+    glUniformMatrix4fv(glGetUniformLocation(penLineProgram, "u_projection"), 1, GL_FALSE, proj);
 
-    glBindVertexArray(dynamicVAO);
-    glBindBuffer(GL_ARRAY_BUFFER, dynamicVBO);
-    glBufferData(GL_ARRAY_BUFFER, penBatchVerts.size() * sizeof(float), penBatchVerts.data(), GL_STREAM_DRAW);
+    glBindVertexArray(penVAO);
+    glBindBuffer(GL_ARRAY_BUFFER, penVBO);
+    glBufferData(GL_ARRAY_BUFFER, penBatch.size() * sizeof(PenLine), penBatch.data(), GL_STREAM_DRAW);
 
-    glDrawArrays(GL_TRIANGLES, 0, (GLsizei)(penBatchVerts.size() / 6));
+    glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, (GLsizei)penBatch.size());
     glBindVertexArray(0);
 
-    penBatchVerts.clear();
+    penBatch.clear();
 }
 
 static void discardPenBatch() {
-    penBatchVerts.clear();
-}
-
-static void flushPenBatchIfLarge() {
-    if (penBatchVerts.size() < kPenBatchFlushThreshold) return;
-    Replay::DrawScope drawTime;
-    flushPenBatch();
+    penBatch.clear();
 }
 
 static GLuint compileShader(GLenum type, const char *src) {
@@ -201,6 +216,7 @@ uniform float u_fisheye;
 uniform float u_whirl;
 uniform float u_pixelate;
 uniform float u_mosaic;
+uniform float u_premult;
 uniform vec2  u_tex_size;
 
 const float epsilon = 1e-3;
@@ -262,12 +278,16 @@ void main() {
 
     uv = centered + kCenter;
 
+    vec2 uvDx = dFdx(uv);
+    vec2 uvDy = dFdy(uv);
+
     if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
         discard;
     }
 
-    vec4 color = texture(u_tex, uv);
+    vec4 color = textureGrad(u_tex, uv, uvDx, uvDy);
     if (color.a < 0.001) discard;
+    if (u_premult > 0.5) color.rgb = clamp(color.rgb / color.a, 0.0, 1.0);
 
     if (abs(u_color) > 0.001) {
         vec3 hsv = rgb2hsv(color.rgb);
@@ -289,6 +309,55 @@ void main() {
     color.a *= u_opacity;
 
     frag_color = color;
+}
+)glsl";
+
+static const char *kPenLineVert =
+    SE_GL_SHADER_VERSION
+    R"glsl(
+layout(location = 0) in vec4 a_ends;
+layout(location = 1) in float a_radius;
+layout(location = 2) in vec4 a_color;
+
+out vec2 v_pos;
+flat out vec4 v_ends;
+flat out float v_radius;
+flat out vec4 v_color;
+
+uniform mat4 u_projection;
+
+void main() {
+    float reach = a_radius + 1.0;
+    vec2 dir = a_ends.zw - a_ends.xy;
+    float len = length(dir);
+    vec2 along = len > 0.0 ? dir / len : vec2(1.0, 0.0);
+    vec2 across = vec2(-along.y, along.x);
+    vec2 p = (gl_VertexID & 1) != 0 ? a_ends.zw + along * reach : a_ends.xy - along * reach;
+    p += across * ((gl_VertexID & 2) != 0 ? reach : -reach);
+    gl_Position = u_projection * vec4(p, 0.0, 1.0);
+    v_pos = p;
+    v_ends = a_ends;
+    v_radius = a_radius;
+    v_color = a_color;
+}
+)glsl";
+
+static const char *kPenLineFrag =
+    SE_GL_SHADER_VERSION SE_GL_FRAG_PRECISION
+    R"glsl(
+in vec2 v_pos;
+flat in vec4 v_ends;
+flat in float v_radius;
+flat in vec4 v_color;
+out vec4 frag_color;
+
+void main() {
+    vec2 ab = v_ends.zw - v_ends.xy;
+    vec2 ap = v_pos - v_ends.xy;
+    float h = clamp(dot(ap, ab) / max(dot(ab, ab), 1e-6), 0.0, 1.0);
+    float cover = clamp(v_radius + 0.5 - length(ap - ab * h), 0.0, 1.0);
+    if (cover <= 0.0) discard;
+    frag_color = vec4(v_color.rgb, v_color.a * cover);
 }
 )glsl";
 
@@ -396,90 +465,6 @@ static void drawSolidFan(const std::vector<float> &verts, const float proj[16]) 
 
     glDrawArrays(GL_TRIANGLE_FAN, 0, static_cast<GLsizei>(verts.size() / 6));
     glBindVertexArray(0);
-}
-
-static int segmentsForRadius(float radius, int maxSegments) {
-    constexpr int kMinSegments = 6;
-    int segments = static_cast<int>(std::ceil(radius * 1.5f));
-    return std::clamp(segments, kMinSegments, maxSegments);
-}
-
-static void appendSolidCircleTris(std::vector<float> &out, float cx, float cy, float radius,
-                                  float r, float g, float b, float a, int segments = -1) {
-    if (segments <= 0) segments = segmentsForRadius(radius, 24);
-    const float twoPi = 2.0f * (float)M_PI;
-    float prevX = cx + radius, prevY = cy;
-    out.reserve(out.size() + segments * 3 * 6);
-    static std::unordered_map<int, std::vector<std::pair<float, float>>> unitTables;
-    auto unitIt = unitTables.find(segments);
-    if (unitIt == unitTables.end()) {
-        std::vector<std::pair<float, float>> table(segments + 1);
-        for (int i = 1; i <= segments; ++i) {
-            float angle = i * twoPi / segments;
-            table[i] = {std::cos(angle), std::sin(angle)};
-        }
-        unitIt = unitTables.emplace(segments, std::move(table)).first;
-    }
-    const auto &unit = unitIt->second;
-    for (int i = 1; i <= segments; ++i) {
-        float curX = cx + unit[i].first * radius;
-        float curY = cy + unit[i].second * radius;
-        out.insert(out.end(), {cx, cy, r, g, b, a,
-                               prevX, prevY, r, g, b, a,
-                               curX, curY, r, g, b, a});
-        prevX = curX;
-        prevY = curY;
-    }
-}
-
-static void appendSolidCapsuleTris(std::vector<float> &out, float x1, float y1, float x2, float y2,
-                                   float radius, float r, float g, float b, float a, int capSegments = -1) {
-    if (capSegments <= 0) capSegments = segmentsForRadius(radius, 12);
-
-    float dx = x2 - x1, dy = y2 - y1;
-    float length = std::sqrt(dx * dx + dy * dy);
-
-    if (length <= 0.001f) {
-        appendSolidCircleTris(out, x1, y1, radius, r, g, b, a, capSegments * 2);
-        return;
-    }
-
-    if (radius <= 0.75f) {
-        const float ux = dx / length * radius, uy = dy / length * radius;
-        const float ax = x1 - ux - uy, ay = y1 - uy + ux, bx = x1 - ux + uy, by = y1 - uy - ux;
-        const float cx = x2 + ux + uy, cy = y2 + uy - ux, ex = x2 + ux - uy, ey = y2 + uy + ux;
-        out.insert(out.end(), {ax, ay, r, g, b, a, bx, by, r, g, b, a, ex, ey, r, g, b, a,
-                               ax, ay, r, g, b, a, ex, ey, r, g, b, a, cx, cy, r, g, b, a});
-        return;
-    }
-
-    float phi = std::atan2(dy, dx);
-    std::vector<float> ring;
-    ring.reserve(((capSegments + 1) * 2 + 1) * 2);
-
-    float startAngle2 = phi - (float)M_PI_2;
-    for (int i = 0; i <= capSegments; ++i) {
-        float angle = startAngle2 + (i * (float)M_PI / capSegments);
-        ring.push_back(x2 + std::cos(angle) * radius);
-        ring.push_back(y2 + std::sin(angle) * radius);
-    }
-
-    float startAngle1 = phi + (float)M_PI_2;
-    for (int i = 0; i <= capSegments; ++i) {
-        float angle = startAngle1 + (i * (float)M_PI / capSegments);
-        ring.push_back(x1 + std::cos(angle) * radius);
-        ring.push_back(y1 + std::sin(angle) * radius);
-    }
-
-    const float centerX = (x1 + x2) * 0.5f, centerY = (y1 + y2) * 0.5f;
-    const size_t ringCount = ring.size() / 2;
-    out.reserve(out.size() + ringCount * 3 * 6);
-    for (size_t i = 0; i < ringCount; ++i) {
-        size_t next = (i + 1) % ringCount;
-        out.insert(out.end(), {centerX, centerY, r, g, b, a,
-                               ring[i * 2], ring[i * 2 + 1], r, g, b, a,
-                               ring[next * 2], ring[next * 2 + 1], r, g, b, a});
-    }
 }
 
 static GLuint overrideFBO = 0;
@@ -600,6 +585,7 @@ static void destroyPenFBO() {
     }
     penWidth = penHeight = 0;
     penNeedsResolve = false;
+    penColorCache.release();
 }
 
 static void resolvePenFBOIfNeeded() {
@@ -622,14 +608,14 @@ static void flushPenFBO() {
     penFBOBound = false;
 }
 
-static void penBegin() {
+static void penBegin(float minX, float minY, float maxX, float maxY) {
     penNeedsResolve = true;
-    penGeneration++;
+    penColorCache.drew(minX, penHeight - maxY, maxX, penHeight - minY);
     if (penFBOBound) return;
     glBindFramebuffer(GL_FRAMEBUFFER, penMSFBO);
     glViewport(0, 0, penWidth, penHeight);
     glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     penFBOBound = true;
 }
 
@@ -708,8 +694,9 @@ Renderer_GLCore::Renderer_GLCore() {
 
     spriteProgram = linkProgram(kSpriteVert, kSpriteFrag);
     solidProgram = linkProgram(kSolidVert, kSolidFrag);
+    penLineProgram = linkProgram(kPenLineVert, kPenLineFrag);
 
-    if (!spriteProgram || !solidProgram) {
+    if (!spriteProgram || !solidProgram || !penLineProgram) {
         Log::logError("[GL Core] Failed to compile/link shaders");
         window->cleanup();
         delete window;
@@ -732,6 +719,15 @@ Renderer_GLCore::~Renderer_GLCore() {
     if (solidProgram) {
         glDeleteProgram(solidProgram);
         solidProgram = 0;
+    }
+    if (penLineProgram) {
+        glDeleteProgram(penLineProgram);
+        penLineProgram = 0;
+    }
+    if (penVAO) {
+        glDeleteVertexArrays(1, &penVAO);
+        glDeleteBuffers(1, &penVBO);
+        penVAO = penVBO = 0;
     }
     if (quadVAO) {
         glDeleteVertexArrays(1, &quadVAO);
@@ -814,7 +810,7 @@ void Renderer_GLCore::penClear() {
     glBindFramebuffer(GL_FRAMEBUFFER, getMainFBO());
     penFBOBound = false;
     penNeedsResolve = true;
-    penGeneration++;
+    penColorCache.invalidate();
 }
 
 void Renderer_GLCore::cleanupPen() {
@@ -822,71 +818,52 @@ void Renderer_GLCore::cleanupPen() {
     destroyPenFBO();
 }
 
-static std::vector<uint8_t> penColorPixels;
-static int penColorX = 0;
-static int penColorRow = 0;
-static int penColorW = 0;
-static int penColorH = 0;
+size_t Renderer_GLCore::penColorBytes() const { return penColorCache.bytes(); }
+void Renderer_GLCore::releasePenColor() { penColorCache.release(); }
 
 void Renderer_GLCore::preparePenColorQuery(float minX, float minY, float maxX, float maxY) {
-    if (penFBO == 0) {
-        penColorPixels.clear();
-        penColorW = penColorH = 0;
-        return;
-    }
+    if (penFBO == 0) return;
 
     const double scale = penHeight / static_cast<double>(Scratch::projectHeight);
-    int x0 = std::clamp(static_cast<int>(std::floor(minX * scale + penWidth / 2.0)) - 1, 0, penWidth);
-    int x1 = std::clamp(static_cast<int>(std::ceil(maxX * scale + penWidth / 2.0)) + 2, 0, penWidth);
-    int rowLo = std::clamp(penHeight - 1 - static_cast<int>(std::ceil(-minY * scale + penHeight / 2.0)) - 2, 0, penHeight);
-    int rowHi = std::clamp(penHeight - 1 - static_cast<int>(std::floor(-maxY * scale + penHeight / 2.0)) + 2, 0, penHeight);
-    if (x1 <= x0 || rowHi <= rowLo) {
-        penColorPixels.clear();
-        penColorW = penColorH = 0;
-        return;
-    }
+    const int x0 = std::clamp(static_cast<int>(std::floor(minX * scale + penWidth / 2.0)) - 1, 0, penWidth);
+    const int x1 = std::clamp(static_cast<int>(std::ceil(maxX * scale + penWidth / 2.0)) + 2, 0, penWidth);
+    const int rowLo = std::clamp(penHeight - 1 - static_cast<int>(std::ceil(-minY * scale + penHeight / 2.0)) - 2, 0, penHeight);
+    const int rowHi = std::clamp(penHeight - 1 - static_cast<int>(std::floor(-maxY * scale + penHeight / 2.0)) + 2, 0, penHeight);
 
-    static uint64_t cachedGeneration = ~uint64_t(0);
-    if (cachedGeneration == penGeneration && !penColorPixels.empty()) {
-        if (x0 >= penColorX && x1 <= penColorX + penColorW && rowLo >= penColorRow && rowHi <= penColorRow + penColorH) return;
-        x0 = 0;
-        x1 = penWidth;
-        rowLo = 0;
-        rowHi = penHeight;
-    }
+    penColorCache.require(penWidth, penHeight, x0, rowLo, x1, rowHi, [](const PenColorCache::Rect &area, uint8_t *pixels) {
+        flushPenFBO();
+        resolvePenFBOIfNeeded();
 
-    flushPenFBO();
-    resolvePenFBOIfNeeded();
-
-    penColorX = x0;
-    penColorRow = rowLo;
-    penColorW = x1 - x0;
-    penColorH = rowHi - rowLo;
-    penColorPixels.resize(static_cast<size_t>(penColorW) * penColorH * 4);
-
-    GLint previousAlignment = 4;
-    glGetIntegerv(GL_PACK_ALIGNMENT, &previousAlignment);
-    glPixelStorei(GL_PACK_ALIGNMENT, 1);
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, penFBO);
-    glReadPixels(penColorX, penColorRow, penColorW, penColorH, GL_RGBA, GL_UNSIGNED_BYTE, penColorPixels.data());
-    glBindFramebuffer(GL_FRAMEBUFFER, getMainFBO());
-    glPixelStorei(GL_PACK_ALIGNMENT, previousAlignment);
-    cachedGeneration = penGeneration;
+        GLint previousAlignment = 4;
+        glGetIntegerv(GL_PACK_ALIGNMENT, &previousAlignment);
+        glPixelStorei(GL_PACK_ALIGNMENT, 1);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, penFBO);
+        glReadPixels(area.x, area.y, area.w, area.h, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+        glBindFramebuffer(GL_FRAMEBUFFER, getMainFBO());
+        glPixelStorei(GL_PACK_ALIGNMENT, previousAlignment);
+        return true;
+    });
 }
 
 bool Renderer_GLCore::samplePenColor(float x, float y, uint8_t &r, uint8_t &g, uint8_t &b, uint8_t &a) {
-    if (penColorPixels.empty()) return false;
+    if (penFBO == 0) return false;
     const double scale = penHeight / static_cast<double>(Scratch::projectHeight);
-    const int px = static_cast<int>(std::floor(x * scale + penWidth / 2.0)) - penColorX;
-    const int row = penHeight - 1 - static_cast<int>(std::floor(-y * scale + penHeight / 2.0)) - penColorRow;
-    if (px < 0 || row < 0 || px >= penColorW || row >= penColorH) return false;
-
-    const uint8_t *pixel = &penColorPixels[(static_cast<size_t>(row) * penColorW + px) * 4];
+    const int px = static_cast<int>(std::floor(x * scale + penWidth / 2.0));
+    const int row = penHeight - 1 - static_cast<int>(std::floor(-y * scale + penHeight / 2.0));
+    const uint8_t *pixel = penColorCache.pixel(px, row);
+    if (pixel == nullptr) return false;
     r = pixel[0];
     g = pixel[1];
     b = pixel[2];
-    a = static_cast<uint8_t>(std::lround(std::sqrt(pixel[3] / 255.0) * 255.0));
+    a = pixel[3];
     return a != 0;
+}
+
+static void appendPenLine(const PenLine &line) {
+    penBatch.push_back(line);
+    if (penBatch.size() < kPenBatchFlushLines) return;
+    Replay::DrawScope drawTime;
+    flushPenBatch();
 }
 
 void Renderer_GLCore::penMoveFast(double x1, double y1, double x2, double y2, Sprite *sprite) {
@@ -902,23 +879,24 @@ void Renderer_GLCore::penMoveAccurate(double x1, double y1, double x2, double y2
     if (penFBO == 0) return;
 
     const double scale = penHeight / static_cast<double>(Scratch::projectHeight);
-    float px1 = (float)((x1 + penOffset) * scale + penWidth / 2.0);
-    float py1 = (float)(-(y1 + penOffset) * scale + penHeight / 2.0);
-    float px2 = (float)((x2 + penOffset) * scale + penWidth / 2.0);
-    float py2 = (float)(-(y2 + penOffset) * scale + penHeight / 2.0);
-    float radius = (float)((sprite->penData.size / 2.0) * scale);
+    double dx1 = (x1 + penOffset) * scale + penWidth / 2.0;
+    double dy1 = -(y1 + penOffset) * scale + penHeight / 2.0;
+    double dx2 = (x2 + penOffset) * scale + penWidth / 2.0;
+    double dy2 = -(y2 + penOffset) * scale + penHeight / 2.0;
+    const double dRadius = (sprite->penData.size / 2.0) * scale;
+    const float radius = (float)dRadius;
 
-    if (!rectOverlapsPenCanvas(std::min(px1, px2) - radius, std::min(py1, py2) - radius,
-                               std::max(px1, px2) + radius, std::max(py1, py2) + radius))
+    const double margin = dRadius + 1.0;
+    if (!clipSegmentToRect(dx1, dy1, dx2, dy2, -margin, -margin, penWidth + margin, penHeight + margin))
         return;
+    const float px1 = (float)dx1, py1 = (float)dy1, px2 = (float)dx2, py2 = (float)dy2;
 
-    const ColorRGBA rgbColor = CSBT2RGBA(sprite->penData.color);
+    const ColorRGBA rgbColor = sprite->penData.color.rgb();
     float alpha = (100.0f - (float)sprite->penData.color.transparency) / 100.0f;
     float r = rgbColor.r / 255.0f, g = rgbColor.g / 255.0f, b = rgbColor.b / 255.0f;
 
-    penBegin();
-    appendSolidCapsuleTris(penBatchVerts, px1, py1, px2, py2, radius, r, g, b, alpha);
-    flushPenBatchIfLarge();
+    penBegin(std::min(px1, px2) - radius, std::min(py1, py2) - radius, std::max(px1, px2) + radius, std::max(py1, py2) + radius);
+    appendPenLine({px1, py1, px2, py2, radius, r, g, b, alpha});
 }
 
 void Renderer_GLCore::penDotAccurate(Sprite *sprite) {
@@ -930,15 +908,14 @@ void Renderer_GLCore::penDotAccurate(Sprite *sprite) {
     float py = (float)(-(sprite->yPosition + penOffset) * scale + penHeight / 2.0);
     float radius = (float)((sprite->penData.size / 2.0) * scale);
 
-    if (!rectOverlapsPenCanvas(px - radius, py - radius, px + radius, py + radius)) return;
+    if (!rectOverlapsPenCanvas(px - radius - 1.0f, py - radius - 1.0f, px + radius + 1.0f, py + radius + 1.0f)) return;
 
-    const ColorRGBA rgbColor = CSBT2RGBA(sprite->penData.color);
+    const ColorRGBA rgbColor = sprite->penData.color.rgb();
     float alpha = (100.0f - (float)sprite->penData.color.transparency) / 100.0f;
     float r = rgbColor.r / 255.0f, g = rgbColor.g / 255.0f, b = rgbColor.b / 255.0f;
 
-    penBegin();
-    appendSolidCircleTris(penBatchVerts, px, py, radius, r, g, b, alpha);
-    flushPenBatchIfLarge();
+    penBegin(px - radius, py - radius, px + radius, py + radius);
+    appendPenLine({px, py, px, py, radius, r, g, b, alpha});
 }
 
 void Renderer_GLCore::penStamp(Sprite *sprite) {
@@ -973,11 +950,11 @@ void Renderer_GLCore::penStamp(Sprite *sprite) {
     params.scale = renderScale;
     params.rotation = sprite->renderInfo.renderRotation;
     params.flip = (sprite->rotationStyle == sprite->LEFT_RIGHT && sprite->rotation < 0);
-    params.opacity = 1.0f - std::clamp(sprite->ghostEffect, 0.0f, 100.0f) * 0.01f;
+    params.opacity = 1.0f - std::clamp(sprite->ghostEffect, 0.0, 100.0) * 0.01f;
     params.brightness = sprite->brightnessEffect;
     params.blend = true;
 
-    penBegin();
+    penBegin(-INFINITY, -INFINITY, INFINITY, INFINITY);
     flushPenBatch();
     image->render(params);
 }
@@ -1113,6 +1090,7 @@ void Renderer_GLCore::renderPenLayer() {
     glUniform1f(su.pixelate, 0.0f);
     glUniform1f(su.mosaic, 0.0f);
     glUniform2f(su.texSize, (float)penWidth, (float)penHeight);
+    glUniform1f(su.premult, 0.0f);
 
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, penTexture);
@@ -1156,7 +1134,7 @@ void Renderer_GLCore::renderSprites() {
             params.stretchX = std::abs(currentSprite->stretchX) * 0.01f;
             params.stretchY = std::abs(currentSprite->stretchY) * 0.01f;
             params.flip = (currentSprite->rotationStyle == currentSprite->LEFT_RIGHT && currentSprite->rotation < 0);
-            params.opacity = 1.0f - std::clamp(currentSprite->ghostEffect, 0.0f, 100.0f) * 0.01f;
+            params.opacity = 1.0f - std::clamp(currentSprite->ghostEffect, 0.0, 100.0) * 0.01f;
             params.brightness = currentSprite->brightnessEffect;
             params.colorEffect = currentSprite->colorEffect;
             params.fisheyeEffect = currentSprite->fisheyeEffect;

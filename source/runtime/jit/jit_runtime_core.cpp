@@ -85,17 +85,15 @@ const ListLayout &listLayout() {
         probe.items.push_back(Value(-1.25));
         probe.items.push_back(Value(true));
         const char *base = reinterpret_cast<const char *>(&probe) + l.items;
-        const char *begin = *reinterpret_cast<const char *const *>(base);
-        const char *end = *reinterpret_cast<const char *const *>(base + sizeof(void *));
-        const char *capacity = *reinterpret_cast<const char *const *>(base + 2 * sizeof(void *));
+        const char *pointers[3];
+        std::memcpy(pointers, base, sizeof pointers);
+        const char *begin = pointers[0], *end = pointers[1], *capacity = pointers[2];
         const char *second = begin + l.valueSize;
         const char *third = begin + 2 * l.valueSize;
         const bool pointerLayout = end == begin + 3 * l.valueSize && capacity == begin + 8 * l.valueSize;
-        const bool sizeLayout = reinterpret_cast<uintptr_t>(end) == 3 && reinterpret_cast<uintptr_t>(capacity) == 8;
-        l.sizeBased = !pointerLayout && sizeLayout;
         while ((static_cast<BytecodeJitLir::Word>(1) << l.valueShift) < l.valueSize)
             l.valueShift++;
-        l.ok = begin == reinterpret_cast<const char *>(probe.items.data()) && (pointerLayout || sizeLayout) && (static_cast<BytecodeJitLir::Word>(1) << l.valueShift) == l.valueSize &&
+        l.ok = begin == reinterpret_cast<const char *>(&probe.items.get(0)) && pointerLayout && (static_cast<BytecodeJitLir::Word>(1) << l.valueShift) == l.valueSize &&
                static_cast<uint8_t>(begin[l.tag]) == l.numberTag && *reinterpret_cast<const double *>(begin + l.number) == 3.5 &&
                static_cast<uint8_t>(second[l.tag]) == l.numberTag && *reinterpret_cast<const double *>(second + l.number) == -1.25 &&
                static_cast<uint8_t>(third[l.tag]) == l.booleanTag && *reinterpret_cast<const bool *>(third + l.number) == true && l.typedFlags != 0;
@@ -114,11 +112,14 @@ const Value *untouchedTextValue(Context *ctx, uint32_t k) {
     if (var == nullptr) return nullptr;
     const auto *text = std::get_if<std::shared_ptr<const std::string>>(&var->value);
     if (text == nullptr) return nullptr;
-    if (untouchedText[k] != *text) {
-        untouchedText[k] = *text;
-        untouchedValue[k] = Value(*text);
+    std::vector<Code::TextValue> &cache = ctx->code->textValues;
+    if (cache.size() <= k) cache.resize(ctx->code->promoted.size());
+    Code::TextValue &cached = cache[k];
+    if (cached.text != *text) {
+        cached.text = *text;
+        cached.value = Value(*text);
     }
-    return &untouchedValue[k];
+    return &cached.value;
 }
 
 Value materializeVariableSlow(Context *ctx, uint32_t k) {
@@ -170,11 +171,11 @@ Value materializeEntrySlow(Context *ctx, const ValueEntry &entry, uint32_t posit
             const ValueEntry &arg = callState.values[at];
             if ((arg.kind == ValueEntry::Number || arg.kind == ValueEntry::Temp || arg.kind == ValueEntry::Argument || arg.kind == ValueEntry::VarValue) && !argumentBoxed(frame, entry.constant)) {
                 const double number = ctx->slots[ctx->code->slotValues + entry.constant];
-                if (const uint64_t typedBits = frameTyped(frame); typedBits != 0 && ((typedBits >> entry.constant) & 1) != 0) return typedNumberValue(number);
+                if (const uint32_t typedBits = frameTyped(frame); typedBits != 0 && ((typedBits >> entry.constant) & 1) != 0) return typedNumberValue(number);
                 return Value(number);
             }
             if (arg.kind == ValueEntry::Constant) return ctx->chunk->constants[arg.constant];
-            const size_t index = static_cast<size_t>(frame.stringAndValueBase >> 32) + at;
+            const size_t index = static_cast<size_t>(frame.valueBase) + at;
             return index < thread.valueStack.size() ? thread.valueStack[index] : Value();
         }
         if (thread.callStack.empty()) return Value();
@@ -205,7 +206,7 @@ const Value *peekArgumentInPlace(Context *ctx, const ValueEntry &entry) {
         const ValueEntry &arg = callState.values[at];
         if ((arg.kind == ValueEntry::Number || arg.kind == ValueEntry::Temp || arg.kind == ValueEntry::Argument || arg.kind == ValueEntry::VarValue) && !argumentBoxed(frame, entry.constant)) return nullptr;
         if (arg.kind == ValueEntry::Constant) return &ctx->chunk->constants[arg.constant];
-        const size_t index = static_cast<size_t>(frame.stringAndValueBase >> 32) + at;
+        const size_t index = static_cast<size_t>(frame.valueBase) + at;
         return index < thread.valueStack.size() ? &thread.valueStack[index] : nullptr;
     }
     if (thread.callStack.empty()) return nullptr;
@@ -271,7 +272,22 @@ BytecodeJitLir::Word LIR_FUNC jitEnter(Context *ctx, BytecodeJitLir::Word entryI
     std::memset(ctx->numericTagged, 0, code.promoted.size());
     for (uint32_t k : entry.loadVariables) {
         const Variable *var = variableAt(thread, code.promoted[k]);
-        const double number = rawVariableNumber(var);
+        if (var != nullptr && var->value.index() == 0) {
+            const Value &value = *std::get_if<Value>(&var->value);
+            if (value.isRealNumber()) {
+                const double plain = value.numberRaw();
+                if (plain == plain) {
+                    ctx->slots[code.slotVariables + k] = plain;
+                    ctx->numericTagged[k] = 1;
+                    ctx->dirty[k] = Dirty::ValueNumber;
+                    ctx->plainLoaded[k] = 1;
+                    ctx->loadedNumber[k] = plain;
+                    continue;
+                }
+            }
+        }
+        const Value *textValue = var != nullptr && var->value.index() == 2 ? untouchedTextValue(ctx, k) : nullptr;
+        const double number = textValue != nullptr ? textValue->numberRaw() : rawVariableNumber(var);
         if (number != number) {
             ctx->slots[code.slotVariables + k] = 0.0;
             if (var == nullptr || var->value.index() == 2) continue;
@@ -357,7 +373,7 @@ void commitVariables(Context *ctx, bool keepStrings) {
     BytecodeThread &thread = *ctx->thread;
     const Code &code = *ctx->code;
 
-    for (uint32_t k = 0; k < code.promoted.size(); k++) {
+    for (const uint32_t k : code.storedVariables) {
         const int64_t kind = ctx->dirty[k];
         if (kind == Dirty::Untouched) continue;
         const double value = ctx->slots[code.slotVariables + k];
@@ -381,9 +397,9 @@ void materializeLazyFrames(Context *ctx) {
         const CallDescriptor *call = frame.call;
         const ExitDescriptor &state = *call->state;
         const uint32_t n = state.numbers, b = state.booleans, v = static_cast<uint32_t>(state.values.size());
-        const uint32_t numberBase = static_cast<uint32_t>(frame.numberAndBooleanBase), booleanBase = static_cast<uint32_t>(frame.numberAndBooleanBase >> 32);
-        const uint32_t valueBase = static_cast<uint32_t>(frame.stringAndValueBase >> 32);
-        const double *save = saveStack.data() + (frame.flags >> 32);
+        const uint32_t numberBase = frame.numberBase, booleanBase = frame.booleanBase;
+        const uint32_t valueBase = frame.valueBase;
+        const double *save = saveStack.data() + frame.saveTop;
 
         if (thread.numberStack.size() < numberBase + n) thread.numberStack.resize(numberBase + n);
         for (uint32_t i = 0; i < n; i++)
@@ -479,7 +495,7 @@ int argumentNumberKind(Context *ctx, uint32_t index) {
         if (index >= argc || callState.values.size() < argc) return -1;
         const ValueEntry &arg = callState.values[callState.values.size() - argc + index];
         if (argumentBoxed(frame, index)) {
-            const size_t at = static_cast<size_t>(frame.stringAndValueBase >> 32) + callState.values.size() - argc + index;
+            const size_t at = static_cast<size_t>(frame.valueBase) + callState.values.size() - argc + index;
             return at < thread.valueStack.size() ? numberKindOf(thread.valueStack[at]) : -1;
         }
         if (arg.kind == ValueEntry::Number) return 0;
@@ -535,7 +551,7 @@ bool lazyCall(Context *ctx, const CallDescriptor *call) {
     if (thread.stringStack.size() != ctx->stringBase) return false;
 
     const uint32_t kept = v - argc;
-    uint64_t typed = 0;
+    uint32_t typed = 0;
     uint32_t boxed = call->argBoxed;
     if (!call->checks.empty()) {
         const auto &values = thread.valueStack;
@@ -567,7 +583,7 @@ bool lazyCall(Context *ctx, const CallDescriptor *call) {
             }
             if (how == 1) {
                 if (i < kept) return false;
-                typed |= uint64_t(1) << (i - kept);
+                typed |= 1u << (i - kept);
             }
         }
     }
@@ -604,9 +620,12 @@ bool lazyCall(Context *ctx, const CallDescriptor *call) {
 
     NativeFrame &frame = frames[ctx->nativeDepth];
     frame.call = call;
-    frame.numberAndBooleanBase = static_cast<uint64_t>(ctx->numberBase) | (static_cast<uint64_t>(ctx->booleanBase) << 32);
-    frame.stringAndValueBase = static_cast<uint64_t>(ctx->stringBase) | (static_cast<uint64_t>(ctx->valueBase) << 32);
-    frame.flags = lazyFlag | (thread.withoutScreenRefresh ? previousWarpFlag : 0) | (typed << 2) | (static_cast<uint64_t>(ctx->saveTop) << 32);
+    frame.numberBase = ctx->numberBase;
+    frame.booleanBase = ctx->booleanBase;
+    frame.stringBase = ctx->stringBase;
+    frame.valueBase = ctx->valueBase;
+    frame.flags = lazyFlag | (thread.withoutScreenRefresh ? previousWarpFlag : 0) | (typed << 2);
+    frame.saveTop = ctx->saveTop;
     frame.argNumbers = call->argNumbers & ~boxed;
     ctx->saveTop += static_cast<uint32_t>(need);
     ctx->nativeDepth++;
@@ -697,7 +716,7 @@ BytecodeJitLir::Word lazyReturn(Context *ctx, const ReturnDescriptor *ret) {
     }
 
     const bool previousWarp = (frame.flags & previousWarpFlag) != 0;
-    const uint32_t saveStart = static_cast<uint32_t>(frame.flags >> 32);
+    const uint32_t saveStart = frame.saveTop;
     ctx->nativeDepth--;
     ctx->lazyDepth--;
     ctx->saveTop = saveStart;
@@ -713,10 +732,10 @@ BytecodeJitLir::Word lazyReturn(Context *ctx, const ReturnDescriptor *ret) {
     double *valueSlots = ctx->slots + code.slotValues;
     for (uint32_t i = 0; i < kept; i++)
         valueSlots[i] = src[i];
-    ctx->numberBase = static_cast<uint32_t>(frame.numberAndBooleanBase);
-    ctx->booleanBase = static_cast<uint32_t>(frame.numberAndBooleanBase >> 32);
-    ctx->stringBase = static_cast<uint32_t>(frame.stringAndValueBase);
-    ctx->valueBase = static_cast<uint32_t>(frame.stringAndValueBase >> 32);
+    ctx->numberBase = frame.numberBase;
+    ctx->booleanBase = frame.booleanBase;
+    ctx->stringBase = frame.stringBase;
+    ctx->valueBase = frame.valueBase;
     ctx->warp = previousWarp ? 1 : 0;
 
     const int32_t entryId = call->continuation;
@@ -885,7 +904,7 @@ double LIR_FUNC jitRandomValues(Context *ctx, const ValueCallDescriptor *call) {
     if (a == b) return a;
     const double from = std::min(a, b);
     const double to = std::max(a, b);
-    if (fromValue.isScratchInt() && toValue.isScratchInt()) return from + static_cast<double>(fastRandomBelow(static_cast<uint64_t>(to + 1 - from)));
+    if (fromValue.isScratchInt() && toValue.isScratchInt()) return fastRandomIntBetween(from, to);
     return from + fastRandomDouble() * (to - from);
 }
 
@@ -932,7 +951,7 @@ double LIR_FUNC jitRandomInt(double a, double b) {
     if (a == b) return a;
     const double from = std::min(a, b);
     const double to = std::max(a, b);
-    return from + static_cast<double>(fastRandomBelow(static_cast<uint64_t>(to + 1.0 - from)));
+    return fastRandomIntBetween(from, to);
 }
 
 BytecodeJitLir::Word LIR_FUNC jitYieldPass(Context *ctx) {

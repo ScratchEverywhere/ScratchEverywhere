@@ -12,6 +12,8 @@ class SE_EXPORT Image_D3D9 : public Image {
     void setInitialTexture();
 
     IDirect3DTexture9 *pTex;
+    bool premultiplied = false;
+    bool mipmapped = false;
 
   public:
     Image_D3D9(std::string filePath, bool fromScratchProject = true, bool bitmapHalfQuality = false, float scale = 1);

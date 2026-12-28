@@ -1,13 +1,17 @@
-cmake_minimum_required(VERSION 3.16)
+cmake_minimum_required(VERSION 3.21)
 
-# keep this here; allows us to automatically build nxdk during the build process
-# instead of failing due to missing libs
+# Runtime-aware package probes for console toolchains
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake/modules")
 if(XBOX)
     set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
 endif()
 
-project(ScratchEverywhere VERSION 1.3.0 LANGUAGES CXX C)
+project(ScratchEverywhere VERSION 2.0.0 LANGUAGES CXX C)
+
+get_property(SE_MULTI_CONFIG GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+if(NOT SE_MULTI_CONFIG AND NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
 
 # The SDK toolchain may be selected directly as well as through our wrapper.
 if(XSDK)
@@ -21,7 +25,9 @@ endif()
 
 # error C7555: use of designated initializers requires at least '/std:c++20'
 # tldr: MSVC strictly enforces the standard as designated initializers were a compiler extension until C++20
-if(MSVC)
+if(XBOX)
+    set(CMAKE_CXX_STANDARD 23)
+elseif(MSVC)
     set(CMAKE_CXX_STANDARD 20)
 else()
     set(CMAKE_CXX_STANDARD 17)
@@ -68,7 +74,19 @@ endif()
 set(SE_APP_NAME "Scratch Everywhere!" CACHE STRING "Name of the outputed app.")
 set(SE_APP_DESCRIPTION "Play Scratch games on anything!" CACHE STRING "Description of the outputed app.")
 set(SE_APP_AUTHOR "Scratch Everywhere! Contributors" CACHE STRING "Author of the outputed app.")
-set(SE_APP_VERSION "${PROJECT_VERSION}" CACHE STRING "Version of the outputed app.")
+set(SE_VERSION_PRERELEASE "alpha.1" CACHE STRING "Pre-release suffix of the version, empty for stable releases.")
+if(SE_VERSION_PRERELEASE AND NOT SE_VERSION_PRERELEASE MATCHES "^(alpha|beta|rc)(\\.?[0-9]+)?$")
+	message(FATAL_ERROR "Invalid SE_VERSION_PRERELEASE '${SE_VERSION_PRERELEASE}', expected something like 'alpha.1'")
+endif()
+
+set(SE_APP_VERSION "" CACHE STRING "Version of the outputed app. Defaults to the project version.")
+if(NOT SE_APP_VERSION)
+	set(SE_APP_VERSION "${PROJECT_VERSION}")
+	if(SE_VERSION_PRERELEASE)
+		string(APPEND SE_APP_VERSION "-${SE_VERSION_PRERELEASE}")
+	endif()
+endif()
+string(REGEX REPLACE "[-+].*$" "" SE_APP_VERSION_NUMERIC "${SE_APP_VERSION}")
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/version.cmake")
 
@@ -113,9 +131,6 @@ elseif(WEBOS)
 elseif(XBOX360 OR XSDK)
     include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/platforms/xbox360.cmake")
 elseif(XBOX)
-    # I give up, putting this here seems to be the only fix for it to properly patch on builds
-    cl_add_dep(nxdk)
-    unset(CMAKE_TRY_COMPILE_TARGET_TYPE)
     include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/platforms/xbox.cmake")
 endif()
 
@@ -494,6 +509,10 @@ else()
     list(FILTER GFXFILES EXCLUDE REGEX ".*/gfx/menu/RedditSansFudge-(Bold|Regular)-small\\.ttf$")
 endif()
 
+if((SE_DOWNLOAD OR SE_CLOUDVARS) AND NOT EMSCRIPTEN AND SE_TLS_BACKEND MATCHES "^(mbedtls|openssl)$")
+    list(APPEND GFXFILES "${CMAKE_CURRENT_SOURCE_DIR}/gfx/certs/cacert.pem")
+endif()
+
 foreach(file IN LISTS GFXFILES)
     file(RELATIVE_PATH REL_PATH "${CMAKE_CURRENT_SOURCE_DIR}/gfx" "${file}")
 
@@ -596,8 +615,12 @@ if(XBOX360)
     list(FILTER SOURCE_FILES EXCLUDE REGEX ".*/source/log\\.cpp$")
 endif()
 
-if(WIN32)
+if(WIN32 AND NOT XBOX)
     list(APPEND SOURCE_FILES "${CMAKE_CURRENT_BINARY_DIR}/resource.rc")
+endif()
+
+if(XBOX)
+    list(FILTER SOURCE_FILES EXCLUDE REGEX ".*/source/filesystem\\.cpp$")
 endif()
 
 if(SE_LIBRARY)
@@ -611,6 +634,9 @@ add_library(se-interface INTERFACE)
 target_compile_options(se-interface INTERFACE
   $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-fno-exceptions -fno-rtti>
   $<$<CXX_COMPILER_ID:MSVC>:/EHs-c- /GR->
+)
+target_compile_options(se-interface INTERFACE
+  $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-ffp-contract=off> # JavaScript doesn't use fused add/multiply and if we do it we can introduce parity issues at large numbers
 )
 target_compile_definitions(se-interface INTERFACE nsel_CONFIG_NO_EXCEPTIONS=1)
 
@@ -950,7 +976,7 @@ if(SE_JS_EXTENSIONS)
         set(CMAKE_DL_LIBS "")
     endif()
     if(XBOX)
-        set(CL_quickjs-ng_PATCHES "${CMAKE_CURRENT_SOURCE_DIR}/cmake/patches/quickjs-nxdk.patch")
+        set(CL_quickjs-ng_PATCHES "${CMAKE_CURRENT_SOURCE_DIR}/cmake/patches/quickjs-xbox.patch")
     endif()
     set(QJS_ENABLE_INSTALL OFF CACHE BOOL "Enable quickjs installation" FORCE)
     cl_add_dep(se-interface quickjs-ng OPTIONS QJS_BUILD_LIBC OFF)
@@ -971,10 +997,23 @@ endif()
 if(SE_CUSTOM_EXTENSIONS)
     cl_add_dep(se-interface lua51) # No idea why i fucking need this, it should be handled by sol2.cmake but it wasn't working with the system deps so...
     cl_add_dep(se-interface sol2)
+
+    if(SE_LUA_INCLUDE_DIR)
+        set(_se_lua_shim_dir "${CMAKE_BINARY_DIR}/_lua_shim")
+        file(MAKE_DIRECTORY "${_se_lua_shim_dir}/lua")
+        foreach(_se_lua_hdr lua.h lauxlib.h lualib.h lua.hpp luaconf.h luajit.h)
+            if(EXISTS "${SE_LUA_INCLUDE_DIR}/${_se_lua_hdr}")
+                file(WRITE "${_se_lua_shim_dir}/${_se_lua_hdr}" "#include \"${SE_LUA_INCLUDE_DIR}/${_se_lua_hdr}\"\n")
+                file(WRITE "${_se_lua_shim_dir}/lua/${_se_lua_hdr}" "#include \"${SE_LUA_INCLUDE_DIR}/${_se_lua_hdr}\"\n")
+            endif()
+        endforeach()
+        target_include_directories(se-interface BEFORE INTERFACE "${_se_lua_shim_dir}")
+    endif()
 endif()
 
 if(SE_SVG)
     cl_add_dep(se-interface lunasvg)
+    cl_add_dep(se-interface plutovg)
 endif()
 
 if(SE_BITMAP)

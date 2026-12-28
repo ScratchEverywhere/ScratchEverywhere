@@ -9,6 +9,7 @@
 #include <cmath>
 #include <log.hpp>
 #include <memory>
+#include <memory_monitor.hpp>
 #include <pixel_snap.hpp>
 #include <touch_controls.hpp>
 
@@ -73,6 +74,22 @@ float renderScale = 1.0f;
 double penAlignOffset(const Sprite *sprite) {
     const double size = sprite->penData.size;
     return (size == 1.0 || size == 3.0) ? 0.5 : 0.0;
+}
+
+size_t penColorBudget() {
+    if (MemoryMonitor::pressure() != MemoryMonitor::Pressure::Ok) return 0;
+#if defined(__NDS__) || defined(__3DS__) || defined(WII) || defined(GAMECUBE) || defined(PSP) || defined(__PSP__) || defined(__XBOX__) || defined(__PLAYDATE__)
+    return 128 * 1024;
+#elif defined(VITA)
+    return 1024 * 1024;
+#else
+    return 8 * 1024 * 1024;
+#endif
+}
+
+void freeUnusedPenColor() {
+    constexpr int maxIdleFrames = 120;
+    if (globalRenderer && ++globalRenderer->penColorIdleFrames == maxIdleFrames) globalRenderer->releasePenColor();
 }
 
 void updateVsync() {
@@ -544,23 +561,27 @@ bool Render::appShouldRun() {
     return true; // probably
 }
 
+static bool penInvisible(const Sprite *sprite) {
+    return sprite->penData.color.transparency >= 100;
+}
+
 void Render::penMoveFast(double x1, double y1, double x2, double y2, Sprite *sprite) {
-    if (globalRenderer)
+    if (globalRenderer && !penInvisible(sprite))
         globalRenderer->penMoveFast(x1, y1, x2, y2, sprite);
 }
 
 void Render::penMoveAccurate(double x1, double y1, double x2, double y2, Sprite *sprite) {
-    if (globalRenderer)
+    if (globalRenderer && !penInvisible(sprite))
         globalRenderer->penMoveAccurate(x1, y1, x2, y2, sprite);
 }
 
 void Render::penDotFast(Sprite *sprite) {
-    if (globalRenderer)
+    if (globalRenderer && !penInvisible(sprite))
         globalRenderer->penDotFast(sprite);
 }
 
 void Render::penDotAccurate(Sprite *sprite) {
-    if (globalRenderer)
+    if (globalRenderer && !penInvisible(sprite))
         globalRenderer->penDotAccurate(sprite);
 }
 

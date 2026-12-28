@@ -16,8 +16,7 @@ constexpr double PI = 3.14159265358979323846;
 
 struct Borrowed {
     Sprite *sprite;
-    double x, y, rotation, size;
-    float ghost;
+    double x, y, rotation, size, ghost;
 };
 
 bool active = false;

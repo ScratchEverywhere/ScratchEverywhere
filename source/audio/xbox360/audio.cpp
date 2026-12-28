@@ -19,7 +19,15 @@ void SoundDevice_Xbox360::audioLoop() {
         float *frame = nullptr;
         const NTSTATUS status = xsdk_audio_next_frame(100, &frame);
         if (status == STATUS_IO_TIMEOUT) continue;
-        if (!NT_SUCCESS(status) || !frame) break;
+        if (!NT_SUCCESS(status) || !frame) {
+            // Closing the device also ends the wait with an error; only report the unexpected case.
+            if (running_.load(std::memory_order_acquire)) {
+                char buf[96];
+                snprintf(buf, sizeof buf, "Xbox 360 audio stopped: 0x%08X", static_cast<unsigned>(status));
+                Log::logError(buf);
+            }
+            break;
+        }
         if (!running_.load(std::memory_order_acquire)) break;
 
         Mixer::requestSound(pcm.data(), XSDK_AUDIO_FRAME_SAMPLES);

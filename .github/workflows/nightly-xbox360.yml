@@ -58,6 +58,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-tags: true
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
       - name: Build and Export
@@ -66,8 +68,9 @@ jobs:
           context: .
           file: docker/Dockerfile.xbox360
           target: exporter
-          cache-from: type=gha,scope=xbox360-xsdk-9e6de98-gcc15.3.0
-          cache-to: type=gha,mode=max,scope=xbox360-xsdk-9e6de98-gcc15.3.0
+          build-args: JOBS=4 # every core of the runner
+          cache-from: type=gha,scope=xbox360-xsdk
+          cache-to: type=gha,mode=max,scope=xbox360-xsdk
           outputs: type=local,dest=dist-xbox360
       - name: Upload Artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

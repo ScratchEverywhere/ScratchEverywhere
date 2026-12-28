@@ -1,7 +1,9 @@
 #pragma once
 #include "menuManager.hpp"
 #include "settingsMenu.hpp"
+#include <cstdint>
 #include <replay.hpp>
+#include <string>
 #include <timer.hpp>
 
 class SE_EXPORT PauseMenu : public SettingsMenu {
@@ -14,8 +16,14 @@ class SE_EXPORT PauseMenu : public SettingsMenu {
     bool slideStarted = false;
     bool slideDone = false;
     bool stepped = false;
+    bool showingSaveStates = false;
+    uint32_t confirmDeleteSlot = 0;
+    std::string saveStateStatus;
     void replayControls(UI::Builder &b, const Replay::Status &status);
     void pauseToggle(UI::Builder &b, const std::string &name, bool &value);
+    void loadSaveState(uint32_t slot);
+    void renameSaveState(uint32_t slot);
+    void deleteSaveState(uint32_t slot);
 
   public:
     bool shouldUnpause = false;

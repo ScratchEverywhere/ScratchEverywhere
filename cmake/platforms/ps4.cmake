@@ -37,7 +37,7 @@ macro(package_platform)
 		DESTINATION "${CMAKE_CURRENT_SOURCE_DIR}/sce_sys")
 
 	# Format version in a way it is acceptable by the PS4
-	string(REPLACE "." ";" VERSION_LIST "${SE_APP_VERSION}")
+	string(REPLACE "." ";" VERSION_LIST "${SE_APP_VERSION_NUMERIC}")
 	list(LENGTH VERSION_LIST VERSION_LENGTH)
 	list(GET VERSION_LIST 0 VERSION_MAJOR)
 	list(GET VERSION_LIST 1	VERSION_MINOR)

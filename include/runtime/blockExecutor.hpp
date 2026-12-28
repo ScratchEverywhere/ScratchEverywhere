@@ -65,8 +65,10 @@ class SE_EXPORT BlockExecutor {
     static void linkPointers(Sprite *sprite);
 
     static void executeKeyHats();
-    static void executeWhenGreaterThanHats();
-    static void resetWhenGreaterThanHats();
+    static void executeEdgeHats();
+
+    static bool edgeHatFires(Sprite *sprite, Block *hat);
+    static void resetEdgeHats();
     static void doSpriteClicking();
 
     /**
@@ -114,6 +116,7 @@ class SE_EXPORT BlockExecutor {
     static void runAllBlocksByOpcodeInSprite(const std::string &opcode, Sprite *sprite, std::vector<ScriptThread *> *out = nullptr);
 
     static Variable *getVariable(const std::string &variableId, Sprite *sprite);
+    static Variable &createVariable(const std::string &variableId, Sprite *sprite);
 
     /**
      * Gets the Value of the specified Scratch variable.
@@ -171,7 +174,11 @@ class SE_EXPORT BlockExecutor {
 #endif
 
     // For the `Timer` Scratch block.
-    static Timer timer;
+    static Timer clock;
+    static double frameClockMs;
+    static double timerStartMs;
+    static void tickFrameClock();
+    static void resetTimer();
     static double timerSeconds();
 
     static int dragPositionOffsetX;

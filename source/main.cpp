@@ -73,6 +73,9 @@ static bool initApp() {
 }
 
 static void quitApp() {
+#ifdef __EMSCRIPTEN__
+    emscripten_cancel_main_loop();
+#endif
     exitApp();
 #ifdef __PLAYDATE__
     Playdate::appRunning = false;

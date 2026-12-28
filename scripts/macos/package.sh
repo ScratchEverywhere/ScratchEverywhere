@@ -69,7 +69,7 @@ printf 'APPL????' > "${APP_DIR}/Contents/PkgInfo"
 sed \
     -e "s|@SE_APP_NAME@|$(esc "$DISPLAY_NAME")|g" \
     -e "s|@SE_BUNDLE_ID@|$(esc "$BUNDLE_ID")|g" \
-    -e "s|@SE_APP_VERSION@|$(esc "$VERSION")|g" \
+    -e "s|@SE_APP_VERSION@|$(esc "${VERSION%%[-+]*}")|g" \
     -e "s|@SE_EXECUTABLE_NAME@|$(esc "$EXEC_NAME")|g" \
     -e "s|@SE_MIN_MACOS@|$(esc "$MIN_MACOS")|g" \
     "${GFX_DIR}/Info.plist.in" > "${APP_DIR}/Contents/Info.plist"

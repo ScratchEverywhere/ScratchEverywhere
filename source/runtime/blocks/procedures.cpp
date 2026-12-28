@@ -5,6 +5,8 @@
 SCRATCH_BLOCK(procedures, call) {
     BlockState *state = thread->getState(block);
 
+    if (state->completedSteps == -2 && state->myBlockThread == nullptr) state->completedSteps = 0;
+
     if (state->completedSteps == -2) {
     executeBlock:
         BlockResult result = BlockExecutor::runThread(*state->myBlockThread, *sprite);
@@ -18,6 +20,7 @@ SCRATCH_BLOCK(procedures, call) {
             state->myBlockThread = nullptr;
 
             thread->eraseState(block);
+            if (result == BlockResult::CONTINUE_IMMEDIATELY) return BlockResult::CONTINUE_IMMEDIATELY;
             return BlockResult::CONTINUE;
         }
         return BlockResult::REPEAT;
@@ -152,7 +155,7 @@ SCRATCH_BLOCK(procedures, prototype) {
                                                      : Value();
         }
     }
-    return BlockResult::CONTINUE_IMMEDIATELY;
+    return BlockResult::CONTINUE;
 }
 
 BlockResult block_procedures_return_(Block *block, ScriptThread *thread, Sprite *sprite, Value *outValue);

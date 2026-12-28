@@ -37,6 +37,8 @@ SE_EXPORT bool isSupported();
 
 SE_EXPORT Pressure refresh();
 
+SE_EXPORT Pressure pressure();
+
 SE_EXPORT const OS::MemoryStats &lastStats();
 
 SE_EXPORT std::string formatBytes(size_t bytes);

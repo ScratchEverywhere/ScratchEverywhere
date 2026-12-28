@@ -267,7 +267,7 @@ void jsext::vm::registerNatives(js::Context &context) {
         if (stringArg(args, 2) == "list") {
             List *found = findList(sprite, id);
             if (!found) return false;
-            std::vector<Value> *values = &found->items;
+            ValueList *values = &found->items;
             const sejson::Doc itemsDoc = sejson::Doc::parse(text(args[3]));
             if (!itemsDoc.root().is_array()) return false;
             values->clear();
@@ -515,6 +515,6 @@ void jsext::vm::registerNatives(js::Context &context) {
         return std::find(Input::inputKeys.begin(), Input::inputKeys.end(), key) != Input::inputKeys.end();
     });
     context.defineNative("__se.vm.mouse", [](const std::vector<Scalar> &) -> Scalar {
-        return sejson::Mut::object({{"x", Input::mousePointer.x}, {"y", Input::mousePointer.y}, {"down", Input::mousePointer.isPressed}}).dump();
+        return sejson::Mut::object({{"x", Input::mouseX()}, {"y", Input::mouseY()}, {"down", Input::mousePointer.isPressed}}).dump();
     });
 }

@@ -3,6 +3,7 @@
 #include "math.hpp"
 #include "runtime.hpp"
 #include <algorithm>
+#include <bytecode.hpp>
 #include <cmath>
 #include <cstddef>
 #include <image.hpp>
@@ -21,7 +22,7 @@ SCRATCH_BLOCK(looks, say) {
 
     SpeechManager *speechManager = Render::getSpeechManager();
 
-    speechManager->showSpeech(sprite, message, -1, "say");
+    if (speechManager) speechManager->showSpeech(sprite, message, -1, "say");
 
     return BlockResult::CONTINUE;
 }
@@ -29,7 +30,7 @@ SCRATCH_BLOCK_SIGNATURE(looks, say, {"MESSAGE", BytecodeStackKind::String});
 SCRATCH_BLOCK_POSITIONAL_S_VOID(looks, say) {
     if (!Render::createSpeechManager()) return;
     SpeechManager *speechManager = Render::getSpeechManager();
-    speechManager->showSpeech(sprite, str, -1, "say");
+    if (speechManager) speechManager->showSpeech(sprite, str, -1, "say");
 }
 
 SCRATCH_BLOCK(looks, sayforsecs) {
@@ -44,15 +45,15 @@ SCRATCH_BLOCK(looks, sayforsecs) {
 
         state->waitDuration = seconds * 1000; // convert to milliseconds
         state->waitTimer.start();
-        speechManager->showSpeech(sprite, message, seconds, "say");
+        if (speechManager) speechManager->showSpeech(sprite, message, seconds, "say");
         state->completedSteps = 1;
         return BlockResult::REPEAT;
     }
 
     if (state->waitTimer.getTimeMs() >= state->waitDuration) {
         thread->eraseState(block);
-        speechManager->showSpeech(sprite, "", 0.01, "say");
-        return BlockResult::CONTINUE;
+        if (speechManager) speechManager->showSpeech(sprite, "", 0.01, "say");
+        return BlockResult::CONTINUE_IMMEDIATELY;
     }
     return BlockResult::REPEAT;
 }
@@ -65,7 +66,7 @@ SCRATCH_BLOCK(looks, think) {
     std::string message;
     if (!Scratch::getInputValueAs(block, "MESSAGE", thread, sprite, message)) return BlockResult::REPEAT;
 
-    speechManager->showSpeech(sprite, message, -1, "think");
+    if (speechManager) speechManager->showSpeech(sprite, message, -1, "think");
 
     return BlockResult::CONTINUE;
 }
@@ -73,7 +74,7 @@ SCRATCH_BLOCK_SIGNATURE(looks, think, {"MESSAGE", BytecodeStackKind::String});
 SCRATCH_BLOCK_POSITIONAL_S_VOID(looks, think) {
     if (!Render::createSpeechManager()) return;
     SpeechManager *speechManager = Render::getSpeechManager();
-    speechManager->showSpeech(sprite, str, -1, "think");
+    if (speechManager) speechManager->showSpeech(sprite, str, -1, "think");
 }
 
 SCRATCH_BLOCK(looks, thinkforsecs) {
@@ -89,14 +90,15 @@ SCRATCH_BLOCK(looks, thinkforsecs) {
         state->waitDuration = seconds * 1000; // convert to milliseconds
         state->waitTimer.start();
 
-        speechManager->showSpeech(sprite, message, state->waitDuration, "think");
+        if (speechManager) speechManager->showSpeech(sprite, message, seconds, "think");
         state->completedSteps = 1;
         return BlockResult::REPEAT;
     }
 
     if (state->waitTimer.hasElapsed(state->waitDuration)) {
         thread->eraseState(block);
-        return BlockResult::CONTINUE;
+        if (speechManager) speechManager->showSpeech(sprite, "", 0.01, "think");
+        return BlockResult::CONTINUE_IMMEDIATELY;
     }
 
     return BlockResult::REPEAT;
@@ -214,7 +216,7 @@ SCRATCH_BLOCK_POSITIONAL_V_VOID(looks, switchbackdropto) {
         goto end;
     } else if (backdropString == "random backdrop") {
         if (Scratch::stageSprite->costumes.size() == 1) goto end;
-        int randomIndex = std::rand() % (Scratch::stageSprite->costumes.size() - 1);
+        int randomIndex = static_cast<int>(fastRandomIntBetween(0, Scratch::stageSprite->costumes.size() - 2));
         if (randomIndex >= Scratch::stageSprite->currentCostume) randomIndex++;
         Scratch::switchCostume(Scratch::stageSprite, randomIndex);
         goto end;
@@ -268,7 +270,7 @@ SCRATCH_BLOCK(looks, switchbackdroptoandwait) {
                     found = true;
                 } else if (backdropString == "random backdrop") {
                     if (Scratch::stageSprite->costumes.size() > 1) {
-                        int randomIndex = std::rand() % (Scratch::stageSprite->costumes.size() - 1);
+                        int randomIndex = static_cast<int>(fastRandomIntBetween(0, Scratch::stageSprite->costumes.size() - 2));
                         if (randomIndex >= Scratch::stageSprite->currentCostume) randomIndex++;
                         Scratch::switchCostume(Scratch::stageSprite, randomIndex);
                         found = true;
@@ -473,10 +475,10 @@ SCRATCH_BLOCK(looks, changeeffectby) {
         sprite->mosaicEffect += amount;
     } else if (effect == "BRIGHTNESS") {
         sprite->brightnessEffect += amount;
-        sprite->brightnessEffect = std::clamp(sprite->brightnessEffect, -100.0f, 100.0f);
+        sprite->brightnessEffect = std::clamp(sprite->brightnessEffect, -100.0, 100.0);
     } else if (effect == "GHOST") {
         sprite->ghostEffect += amount;
-        sprite->ghostEffect = std::clamp(sprite->ghostEffect, 0.0f, 100.0f);
+        sprite->ghostEffect = std::clamp(sprite->ghostEffect, 0.0, 100.0);
     }
 
     if (sprite->visible) Scratch::forceRedraw = true;

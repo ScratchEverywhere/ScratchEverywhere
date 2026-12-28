@@ -1,3 +1,16 @@
+diff --git a/sljit_src/sljitLir.c b/sljit_src/sljitLir.c
+index e8c77f8..17b5b01 100644
+--- a/sljit_src/sljitLir.c
++++ b/sljit_src/sljitLir.c
+@@ -26,7 +26,7 @@
+ 
+ #include "sljitLir.h"
+ 
+-#ifdef _WIN32
++#if defined(_WIN32) && !defined(__XBOX__)
+ 
+ #include <windows.h>
+ 
 diff --git a/sljit_src/sljitLir.h b/sljit_src/sljitLir.h
 index 5f61187..bc3b1fc 100644
 --- a/sljit_src/sljitLir.h

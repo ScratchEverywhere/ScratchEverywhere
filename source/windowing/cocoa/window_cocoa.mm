@@ -131,8 +131,18 @@ static const char *keyNameForCode(unsigned short code) {
         return "escape";
     case 76:
         return "enter";
+    case 114:
+        return "insert";
+    case 115:
+        return "home";
+    case 116:
+        return "page up";
     case 117:
         return "delete";
+    case 119:
+        return "end";
+    case 121:
+        return "page down";
     case 123:
         return "left arrow";
     case 124:
@@ -389,6 +399,10 @@ static bool textKeyForCode(unsigned short code, TextKey &out) {
     case 61:
         mask = NSEventModifierFlagOption;
         name = "alt";
+        break;
+    case 57:
+        mask = NSEventModifierFlagCapsLock;
+        name = "caps lock";
         break;
     default:
         return;

@@ -49,13 +49,15 @@ void Emitter::findRegions() {
     const size_t count = chunk_.instructions.size();
     regionOf_.assign(count, -1);
 
-    std::map<BytecodeIndex, BytecodeIndex> tails;
+    std::set<std::pair<BytecodeIndex, int64_t>> loops; // by head, then longest first
     for (BytecodeIndex pc = 0; pc < count; pc++) {
         const BytecodeInstruction &instr = chunk_.instructions[pc];
-        if (plan_.supported[pc] && isJump(instr.op) && instr.a <= pc && instr.a < count) tails[instr.a] = std::max(tails[instr.a], pc);
+        if (plan_.supported[pc] && isJump(instr.op) && instr.a <= pc && instr.a < count) loops.insert({instr.a, -static_cast<int64_t>(pc)});
     }
 
-    for (const auto &[head, tail] : tails) {
+    for (const auto &[head, negativeTail] : loops) {
+        if (regionOf_[head] >= 0) continue;
+        const BytecodeIndex tail = static_cast<BytecodeIndex>(-negativeTail);
         bool ok = true;
         int hotCalls = 0;
         std::map<uint32_t, int> uses;

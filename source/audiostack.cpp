@@ -13,6 +13,9 @@
 #ifdef USE_BUNDLE
 #include <bundle_archives.hpp>
 #endif
+#ifdef __XBOX360__
+#include <platforms/xbox360/frame_times.hpp>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -419,6 +422,10 @@ SoundStream::SoundStream(std::string name, int (*callback)(SoundStream *strm, fl
 
 nonstd::expected<void, std::string> SoundStream::init(ZipArchive *zip, std::string path) {
 #ifdef ENABLE_AUDIO
+#ifdef __XBOX360__
+    const Xbox360FrameTimeScope loadTime(xbox360FrameTimes.soundsUs);
+    ++xbox360FrameTimes.sounds;
+#endif
     this->buffer = nullptr;
     this->buffer_size = 0;
 
@@ -1078,6 +1085,40 @@ void Mixer::setSoundVolume(std::string name, float volume) {
     FIND(PRESERVE(volume));
     e->second->config.volume = volume;
     END;
+#endif
+}
+
+#ifdef ENABLE_AUDIO
+static void configureSounds(const SharedVector<Sound> &sounds, float SoundConfig::*field, float value) {
+    if (sounds.empty()) return;
+    Mixer::drainRetiredStreams();
+    Mixer::mutex.lock();
+    for (const Sound &sound : sounds) {
+        if (sound.config.entry == nullptr) sound.config.entry = &Mixer::configs[sound.fullName];
+        sound.config.entry->*field = value;
+        if (Mixer::streams.empty()) continue;
+        const auto stream = Mixer::streams.find(sound.fullName);
+        if (stream != Mixer::streams.end()) stream->second->config.*field = value;
+    }
+    Mixer::mutex.unlock();
+}
+#endif
+
+void Mixer::setPitch(const SharedVector<Sound> &sounds, float pitch) {
+#ifdef ENABLE_AUDIO
+    configureSounds(sounds, &SoundConfig::pitch, static_cast<float>(pow(2, pitch / 120.0)));
+#endif
+}
+
+void Mixer::setPan(const SharedVector<Sound> &sounds, float pan) {
+#ifdef ENABLE_AUDIO
+    configureSounds(sounds, &SoundConfig::pan, pan);
+#endif
+}
+
+void Mixer::setSoundVolume(const SharedVector<Sound> &sounds, float volume) {
+#ifdef ENABLE_AUDIO
+    configureSounds(sounds, &SoundConfig::volume, volume);
 #endif
 }
 

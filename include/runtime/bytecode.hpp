@@ -15,7 +15,7 @@
 using BytecodeIndex = uint32_t;
 inline constexpr BytecodeIndex invalidBytecodeIndex = std::numeric_limits<BytecodeIndex>::max();
 
-inline constexpr uint16_t bytecodeCacheVersion = 13;
+inline constexpr uint16_t bytecodeCacheVersion = 14;
 
 inline constexpr std::size_t MAX_CALL_DEPTH = 10000;
 inline constexpr unsigned int BYTECODE_MAX_LIST_ITEMS = 200000;
@@ -223,6 +223,8 @@ struct SE_EXPORT BytecodeChunk {
     mutable std::shared_ptr<BytecodeJitCode> jit;
     mutable std::vector<std::shared_ptr<BytecodeJitCode>> jitRegions;
     mutable std::vector<int32_t> jitEntryAt;
+    mutable std::vector<int8_t> pollScore;
+    mutable std::vector<uint8_t> pureNatives;
 #endif
 
     BytecodeIndex internString(const std::string &s) {
@@ -252,6 +254,9 @@ using BytecodePositionalFnS_Void = void (*)(Sprite *, const std::string &);
 using BytecodePositionalFnSN_Void = void (*)(Sprite *, const std::string &, double);
 using BytecodePositionalFnC_Void = void (*)(Sprite *, Color);
 
+using BytecodePositionalFnN_Yield = bool (*)(Sprite *, double);
+using BytecodePositionalFnNS_Yield = bool (*)(Sprite *, double, const std::string &);
+
 using BytecodePositionalFnSpriteS_N = double (*)(Sprite *, const std::string &);
 using BytecodePositionalFnSpriteS_B = bool (*)(Sprite *, const std::string &);
 
@@ -280,6 +285,9 @@ struct SE_EXPORT BytecodePositionalFn {
     BytecodePositionalFnS_Void s_void = nullptr;
     BytecodePositionalFnSN_Void sn_void = nullptr;
     BytecodePositionalFnC_Void c_void = nullptr;
+
+    BytecodePositionalFnN_Yield n_yield = nullptr;
+    BytecodePositionalFnNS_Yield ns_yield = nullptr;
 
     BytecodePositionalFnSpriteS_N spriteS_n = nullptr;
     BytecodePositionalFnSpriteS_B spriteS_b = nullptr;
@@ -408,6 +416,7 @@ struct SE_EXPORT BytecodeThread {
     int finished = true;
     bool withoutScreenRefresh = false;
     bool jitSuppressOnce = false;
+    bool checkEdge = false;
 
     std::vector<double> numberStack;
     std::vector<std::string> stringStack;
@@ -418,14 +427,16 @@ struct SE_EXPORT BytecodeThread {
     std::vector<BytecodeCallFrame> callStack;
     BytecodeIndex pendingRecursiveCallPc = invalidBytecodeIndex;
 
-    Timer waitTimer;
+    double waitStartMs = 0.0;
     double sleepTimer = 0.0;
     bool isSleeping = false;
+    double heldFrameMs = -1.0;
 
     std::vector<uint64_t> waitHandle;
     bool isWaitingForBroadcast = false;
     bool isWaitingForSound = false;
     std::string soundName;
+    uint32_t soundStart = 0;
 
     std::shared_ptr<Block> blockingBlock;
 
@@ -448,6 +459,8 @@ struct SE_EXPORT BytecodeThread {
 uint64_t fastRandomBelow(uint64_t bound);
 void fastRandomSeed(uint64_t seed);
 void fastRandomSeedSfc32(uint32_t seed);
+void fastRandomSaveState(uint64_t &state0, uint64_t &state1, uint32_t &a, uint32_t &b, uint32_t &c, uint32_t &d, bool &sfcActive);
+void fastRandomRestoreState(uint64_t state0, uint64_t state1, uint32_t a, uint32_t b, uint32_t c, uint32_t d, bool sfcActive);
 Variable *sensingOfVariable(const std::string &object, const std::string &value, Sprite *&target);
 Value sensingOfVariableValue(const Variable &variable);
 
@@ -458,3 +471,4 @@ void bytecodeSetMonitorVisible(BytecodeThread &thread, bool list, BytecodeIndex 
 Value bytecodeListValue(BytecodeThread &thread, BytecodeIndex slot);
 double bytecodeCurrentDateTime(uint32_t which);
 double fastRandomDouble();
+double fastRandomIntBetween(double from, double to);

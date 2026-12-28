@@ -560,8 +560,9 @@ void IngameMenu::overlay(UI::Builder &b) {
     // custom scaling logic
     const float savedScale = b.scale;
     const float menuScale = UI::Scaling::forViewport(Render::getWidth(), Render::getHeight());
-    b.scale = menuScale > 1.0f ? menuScale
-                               : std::clamp(std::min(Render::getWidth() / 900.0f, Render::getHeight() / 600.0f), 0.5f, 1.0f);
+    const float density = Render::getPixelDensity() > 0.0f ? Render::getPixelDensity() : 1.0f;
+    b.scale = menuScale > density ? menuScale
+                                  : std::clamp(std::min(Render::getWidth() / (900.0f * density), Render::getHeight() / (600.0f * density)), 0.5f, 1.0f) * density;
 
     overlayScale = b.scale;
 

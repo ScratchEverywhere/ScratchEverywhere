@@ -1,4 +1,5 @@
 #include "window_xbox.hpp"
+#include "widescreen_signal.hpp"
 #include "input_xbox.hpp"
 #include "renderer_xbox.hpp"
 #include <input.hpp>
@@ -6,11 +7,7 @@
 #include <os.hpp>
 #include <renderer.hpp>
 
-#ifdef __XBOX__
-#include <hal/video.h>
-#include <usbh_lib.h>
-#include <windows.h>
-#endif
+#include <platforms/xbox/compat.hpp>
 
 WindowXbox::WindowXbox(int width, int height, const std::string &title) {
     (void)title;
@@ -21,7 +18,6 @@ WindowXbox::WindowXbox(int width, int height, const std::string &title) {
     this->height = vds.height > 0 ? vds.height : height;
     this->pixelDensity = 1.0f;
 
-#ifdef __XBOX__
     if (!XVideoSetMode(this->width, this->height, vds.bpp, REFRESH_DEFAULT)) {
         this->width = 640;
         this->height = 480;
@@ -30,14 +26,15 @@ WindowXbox::WindowXbox(int width, int height, const std::string &title) {
             return;
         }
     }
+    if (vds.isWidescreen) signalWidescreenToTV();
     VIDEO_MODE vm = XVideoGetMode();
-    this->width = vm.width;
+    this->width = Renderer_Xbox::getLogicalWidth(vm.width, vm.height);
     this->height = vm.height;
-#endif
 
     Input::setGlobalInputDevice(new InputDevice_Xbox);
 
-    Log::log("WindowXbox initialized: " + std::to_string(this->width) + "x" + std::to_string(this->height));
+    Log::log("WindowXbox initialized: " + std::to_string(this->width) + "x" + std::to_string(this->height) +
+             " in a " + std::to_string(vm.width) + "x" + std::to_string(vm.height) + " video mode");
 }
 
 void WindowXbox::cleanup() {
@@ -49,9 +46,7 @@ bool WindowXbox::shouldClose() {
 }
 
 void WindowXbox::pollEvents() {
-#ifdef __XBOX__
-    usbh_pooling_hubs();
-#endif
+    xodk::input::usb::PollHubs();
 }
 
 void WindowXbox::swapBuffers() {

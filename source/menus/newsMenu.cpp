@@ -15,6 +15,7 @@ void NewsUI::updateBanner(UI::Builder &b) {
               [&] {
                   b.text({.text = TranslationManager::getTranslation("ui.menu.updateAvailable") + " " + update->version, .fontId = 1, .color = UI::Theme::palette.textOnCard, .hAlign = UI::Align::Center});
                   b.text({.text = update->title, .fontId = 1, .scale = 0.75f, .color = UI::Theme::palette.textOnCardSecondary, .hAlign = UI::Align::Center});
+                  if (update->isPrerelease) b.text({.translation = "ui.menu.prereleaseNotice", .fontId = 1, .scale = 0.7f, .color = UI::Theme::palette.textOnCardMuted, .hAlign = UI::Align::Center});
               });
 }
 

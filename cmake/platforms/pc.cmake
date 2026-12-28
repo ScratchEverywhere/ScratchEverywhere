@@ -145,6 +145,7 @@ macro(package_platform)
 			target_link_libraries(scratch-everywhere PRIVATE dbus-1)
 		endif()
 
+		install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/gfx/certs/" DESTINATION "gfx/certs")
 		install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/gfx/ingame/" DESTINATION "gfx/ingame")
 		install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/gfx/menu/" DESTINATION "gfx/menu")
 		install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/gfx/translations/" DESTINATION "gfx/translations")

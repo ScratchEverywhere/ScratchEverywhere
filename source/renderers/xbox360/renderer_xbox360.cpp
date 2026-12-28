@@ -7,6 +7,7 @@
 #include "pen_layout_xbox360.hpp"
 #include "pen_shaders_xbox360.hpp"
 #include "texture_shaders_xbox360.hpp"
+#include "textured_quad_xbox360.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -14,6 +15,7 @@
 #include <cstring>
 #include <input.hpp>
 #include <log.hpp>
+#include <memory_monitor.hpp>
 #include <new>
 #include <os.hpp>
 #include <renderer_xbox360.hpp>
@@ -28,6 +30,8 @@ namespace {
 constexpr size_t kMaxPenBatchVerts = 4096;
 constexpr float kPi = 3.14159265358979323846f;
 constexpr uint64_t kStatsReportIntervalFrames = 300;
+constexpr uint64_t kSlowFrameUs = 50000;
+constexpr unsigned kMaxSlowFrameLogs = 500;
 constexpr double kGpuClockTicksPerUs = 498.75;
 
 uint64_t monotonicUs() {
@@ -84,6 +88,7 @@ Renderer_Xbox360::~Renderer_Xbox360() {
     destroySpeechManager();
     releasePen();
     releaseUi();
+    TexturedQuadXbox360::collectRetired(true);
     xbox360GpuStateCache().reset();
     if (frameClocks_) {
         if (NT_SUCCESS(timedGpuWait(xsdk_gpu_fence(), 5000))) {
@@ -157,7 +162,30 @@ void Renderer_Xbox360::logGpuStatsSummary(const char *reason) {
              static_cast<unsigned>(gpu.waits - lastXsdkWaits_),
              static_cast<unsigned long long>(gpu.waited_us - lastXsdkWaitedUs_));
     Log::log(line);
+    MemoryMonitor::logStats(reason);
     lastReportedFrames_ = s.frames;
+}
+/// Logs where a frame that took too long spent its time. "other" is everything outside drawing and presenting, and the
+/// times after it say how much of it was scripts, the costumes and sounds they loaded, and the stats overlay.
+void Renderer_Xbox360::reportSlowFrame(uint64_t presentUs) {
+    const auto &s = xbox360GpuStats();
+    const FrameMark now{monotonicUs(), s.cpuPrepUs, s.gpuWaitUs, s.textureUploads, xbox360FrameTimes};
+    const FrameMark last = lastFrame_;
+    lastFrame_ = now;
+    if (last.endUs == 0 || now.endUs - last.endUs < kSlowFrameUs || slowFrameLogs_ >= kMaxSlowFrameLogs) return;
+    ++slowFrameLogs_;
+    const uint64_t total = now.endUs - last.endUs;
+    const uint64_t prep = now.prepUs - last.prepUs, wait = now.waitUs - last.waitUs;
+    const uint64_t known = prep + wait + presentUs;
+    const auto ms = [](uint64_t us) { return static_cast<double>(us) / 1000.0; };
+    const auto &t = now.times, &u = last.times;
+    char line[320];
+    snprintf(line, sizeof line, "[SlowFrame] frame=%llu total=%.1fms draw=%.1f gpuWait=%.1f present=%.1f other=%.1f uploads=%llu scripts=%.1f costumes=%.1f/%llu sounds=%.1f/%llu overlay=%.1f",
+             static_cast<unsigned long long>(s.frames), ms(total), ms(prep), ms(wait), ms(presentUs),
+             ms(total > known ? total - known : 0), static_cast<unsigned long long>(now.uploads - last.uploads),
+             ms(t.scriptsUs - u.scriptsUs), ms(t.costumesUs - u.costumesUs), static_cast<unsigned long long>(t.costumes - u.costumes),
+             ms(t.soundsUs - u.soundsUs), static_cast<unsigned long long>(t.sounds - u.sounds), ms(t.overlayUs - u.overlayUs));
+    Log::log(line);
 }
 void Renderer_Xbox360::beginFrame(int, int r, int g, int b) {
     // Menus submit both logical screens before endFrame on single-display backends.
@@ -211,7 +239,10 @@ void Renderer_Xbox360::endFrame(bool) {
     }
     xsdk_gpu_resolve(surface_->frameAddress(), getWidth(), getHeight(), background_);
     ++xbox360GpuStats().resolves;
+    const uint64_t presentStartUs = monotonicUs();
     surface_->swapBuffers();
+    const uint64_t presentUs = monotonicUs() - presentStartUs;
+    TexturedQuadXbox360::collectRetired(false);
     xbox360GpuStateCache().invalidateAll();
     if (recordEndClock) {
         XsdkGpuStats gpu{};
@@ -229,6 +260,7 @@ void Renderer_Xbox360::endFrame(bool) {
 #endif
         logGpuStatsSummary("interval");
     }
+    reportSlowFrame(presentUs);
     hasFrameBegan = false;
 }
 void Renderer_Xbox360::fillRect(int x, int y, int w, int h, uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
@@ -421,7 +453,9 @@ void Renderer_Xbox360::releasePen() {
     for (bool &used : penQuadUsed_)
         used = false;
     penQuadSlot_ = 0;
-    penDrawUsed_ = false;
+    for (bool &used : penDrawUsed_)
+        used = false;
+    penDrawSlot_ = 0;
 }
 
 bool Renderer_Xbox360::initPen() {
@@ -505,6 +539,11 @@ bool Renderer_Xbox360::initPen() {
     blendOpaque.write_mask = XSDK_WRITE_ALL;
     xsdk_gpu_blend_state(&penBlendOpaque_, &blendOpaque);
 
+    // Drawing into the transparent pen texture leaves its colour multiplied by alpha already.
+    XsdkBlend blendComposite = blend;
+    blendComposite.color_source = XSDK_BLEND_ONE;
+    xsdk_gpu_blend_state(&penBlendComposite_, &blendComposite);
+
     XsdkDepthStencil depth{};
     xsdk_gpu_depth_stencil_state(&penDepth_, &depth);
     XsdkRaster raster{};
@@ -512,7 +551,7 @@ bool Renderer_Xbox360::initPen() {
     xsdk_gpu_raster_state(&penRaster_, &raster);
 
     penQuadVerts_ = xsdk_gpu_alloc(kPenQuadSlots * 6 * 6 * sizeof(float));
-    penDrawVerts_ = xsdk_gpu_alloc(kMaxPenBatchVerts * sizeof(PenVertex));
+    penDrawVerts_ = xsdk_gpu_alloc(kPenDrawSlots * kMaxPenBatchVerts * sizeof(PenVertex));
     if (!penQuadVerts_ || !penDrawVerts_) {
         releasePen();
         return false;
@@ -639,13 +678,22 @@ void Renderer_Xbox360::renderSprites() {
         Sprite *sprite = *it;
         if (!sprite || !sprite->visible) continue;
         if (sprite->currentCostume < 0 || size_t(sprite->currentCostume) >= sprite->costumes.size()) {
-            Log::logError("Invalid Sprite costume index");
+            static unsigned indexLogs = 0;
+            if (indexLogs < 8) {
+                Log::logError("Invalid Sprite costume index");
+                ++indexLogs;
+            }
             continue;
         }
         const auto &costume = sprite->costumes[sprite->currentCostume];
         auto found = Scratch::costumeImages.find(costume.fullName);
         if (found == Scratch::costumeImages.end() || !found->second) {
-            Log::logError("Missing Sprite costume: " + costume.fullName);
+            // Each line is flushed to storage, so never report this every frame.
+            static unsigned missingLogs = 0;
+            if (missingLogs < 8) {
+                Log::logError("Missing Sprite costume: " + costume.fullName);
+                ++missingLogs;
+            }
             continue;
         }
         auto &image = *found->second;
@@ -662,7 +710,7 @@ void Renderer_Xbox360::renderSprites() {
         p.stretchY = std::abs(sprite->stretchY) * 0.01f;
         p.rotation = sprite->renderInfo.renderRotation;
         p.flip = sprite->rotationStyle == Sprite::LEFT_RIGHT && sprite->rotation < 0;
-        p.opacity = 1 - std::clamp(sprite->ghostEffect, 0.0f, 100.0f) * 0.01f;
+        p.opacity = 1 - std::clamp(sprite->ghostEffect, 0.0, 100.0) * 0.01f;
         p.brightness = sprite->brightnessEffect;
         p.colorEffect = sprite->colorEffect;
         p.fisheyeEffect = sprite->fisheyeEffect;
@@ -734,7 +782,7 @@ void Renderer_Xbox360::drawPenQuad(float x, float y, float w, float h, int sw, i
     cache.uploadLiterals(&costume_fast_frag);
     const float effects[4] = {1.0f, 0.0f, 0.0f, 0.0f};
     cache.uploadPixelPush(COSTUME_FAST_FRAG_PUSH, effects, COSTUME_FAST_FRAG_PUSH_REGISTERS);
-    cache.bindBlend(opaque ? &penBlendOpaque_ : &penBlend_);
+    cache.bindBlend(opaque ? &penBlendOpaque_ : &penBlendComposite_);
     cache.bindDepthStencil(&penDepth_);
     cache.bindRaster(&penRaster_);
     cache.bindTexture0(&penTexture_, opaque ? &penPointSampler_ : &penSampler_);
@@ -764,16 +812,17 @@ void Renderer_Xbox360::flushPen() {
     size_t offset = 0;
     while (offset < penVerts_.size()) {
         const size_t count = std::min(kMaxPenBatchVerts, penVerts_.size() - offset);
-        if (penDrawUsed_ && !xsdk_gpu_fence_done(penDrawFence_)) {
-            timedGpuWait(penDrawFence_, 5000);
+        if (penDrawUsed_[penDrawSlot_] && !xsdk_gpu_fence_done(penDrawFences_[penDrawSlot_])) {
+            timedGpuWait(penDrawFences_[penDrawSlot_], 5000);
         }
+        volatile uint32_t *const slot = penDrawVerts_ + penDrawSlot_ * kMaxPenBatchVerts * (sizeof(PenVertex) / 4);
         const size_t bytes = count * sizeof(PenVertex);
         const uint32_t *words = reinterpret_cast<const uint32_t *>(penVerts_.data() + offset);
         for (size_t i = 0; i < bytes / 4; ++i) {
-            penDrawVerts_[i] = words[i];
+            slot[i] = words[i];
         }
         __asm__ volatile("sync" ::: "memory");
-        xsdk_gpu_invalidate(xsdk_gpu_address(penDrawVerts_), bytes);
+        xsdk_gpu_invalidate(xsdk_gpu_address(slot), bytes);
 
         auto &stats = xbox360GpuStats();
         auto &cache = xbox360GpuStateCache();
@@ -781,12 +830,13 @@ void Renderer_Xbox360::flushPen() {
         cache.bindBlend(&penBlend_);
         cache.bindDepthStencil(&penDepth_);
         cache.bindRaster(&penRaster_);
-        xsdk_gpu_set_vertices(0, xsdk_gpu_address(penDrawVerts_), uint32_t(bytes));
+        xsdk_gpu_set_vertices(0, xsdk_gpu_address(slot), uint32_t(bytes));
         xsdk_gpu_draw(XSDK_PRIMITIVE_TRIANGLE_LIST, uint32_t(count));
         ++stats.penBatchDraws;
         ++stats.drawCalls;
-        penDrawFence_ = xsdk_gpu_fence();
-        penDrawUsed_ = true;
+        penDrawFences_[penDrawSlot_] = xsdk_gpu_fence();
+        penDrawUsed_[penDrawSlot_] = true;
+        penDrawSlot_ = (penDrawSlot_ + 1) % kPenDrawSlots;
         offset += count;
     }
 
@@ -834,8 +884,8 @@ void Renderer_Xbox360::renderPenLayer() {
 
 void Renderer_Xbox360::penMoveFast(double x1, double y1, double x2, double y2, Sprite *sprite) {
     if (!penInitialized_ && !initPen()) return;
-    const ColorRGBA col = CSBT2RGBA(sprite->penData.color);
-    const float a = std::clamp((100.0f - sprite->penData.color.transparency) / 100.0f, 0.0f, 1.0f);
+    const ColorRGBA col = sprite->penData.color.rgb();
+    const float a = std::clamp((100.0f - static_cast<float>(sprite->penData.color.transparency)) / 100.0f, 0.0f, 1.0f);
     const float r = std::clamp(col.r, 0.0f, 255.0f) / 255.0f;
     const float g = std::clamp(col.g, 0.0f, 255.0f) / 255.0f;
     const float b = std::clamp(col.b, 0.0f, 255.0f) / 255.0f;
@@ -858,8 +908,8 @@ void Renderer_Xbox360::penMoveFast(double x1, double y1, double x2, double y2, S
 void Renderer_Xbox360::penMoveAccurate(double x1, double y1, double x2, double y2, Sprite *sprite) {
     if (!penInitialized_ && !initPen()) return;
     penMoveFast(x1, y1, x2, y2, sprite);
-    const ColorRGBA col = CSBT2RGBA(sprite->penData.color);
-    const float a = std::clamp((100.0f - sprite->penData.color.transparency) / 100.0f, 0.0f, 1.0f);
+    const ColorRGBA col = sprite->penData.color.rgb();
+    const float a = std::clamp((100.0f - static_cast<float>(sprite->penData.color.transparency)) / 100.0f, 0.0f, 1.0f);
     const float r = std::clamp(col.r, 0.0f, 255.0f) / 255.0f;
     const float g = std::clamp(col.g, 0.0f, 255.0f) / 255.0f;
     const float b = std::clamp(col.b, 0.0f, 255.0f) / 255.0f;
@@ -874,8 +924,8 @@ void Renderer_Xbox360::penMoveAccurate(double x1, double y1, double x2, double y
 
 void Renderer_Xbox360::penDotFast(Sprite *sprite) {
     if (!penInitialized_ && !initPen()) return;
-    const ColorRGBA col = CSBT2RGBA(sprite->penData.color);
-    const float a = std::clamp((100.0f - sprite->penData.color.transparency) / 100.0f, 0.0f, 1.0f);
+    const ColorRGBA col = sprite->penData.color.rgb();
+    const float a = std::clamp((100.0f - static_cast<float>(sprite->penData.color.transparency)) / 100.0f, 0.0f, 1.0f);
     const float r = std::clamp(col.r, 0.0f, 255.0f) / 255.0f;
     const float g = std::clamp(col.g, 0.0f, 255.0f) / 255.0f;
     const float b = std::clamp(col.b, 0.0f, 255.0f) / 255.0f;
@@ -890,8 +940,8 @@ void Renderer_Xbox360::penDotFast(Sprite *sprite) {
 
 void Renderer_Xbox360::penDotAccurate(Sprite *sprite) {
     if (!penInitialized_ && !initPen()) return;
-    const ColorRGBA col = CSBT2RGBA(sprite->penData.color);
-    const float a = std::clamp((100.0f - sprite->penData.color.transparency) / 100.0f, 0.0f, 1.0f);
+    const ColorRGBA col = sprite->penData.color.rgb();
+    const float a = std::clamp((100.0f - static_cast<float>(sprite->penData.color.transparency)) / 100.0f, 0.0f, 1.0f);
     const float r = std::clamp(col.r, 0.0f, 255.0f) / 255.0f;
     const float g = std::clamp(col.g, 0.0f, 255.0f) / 255.0f;
     const float b = std::clamp(col.b, 0.0f, 255.0f) / 255.0f;
@@ -956,7 +1006,7 @@ void Renderer_Xbox360::penStamp(Sprite *sprite) {
     p.stretchY = std::abs(sprite->stretchY) * 0.01f;
     p.rotation = sprite->renderInfo.renderRotation;
     p.flip = sprite->rotationStyle == Sprite::LEFT_RIGHT && sprite->rotation < 0;
-    p.opacity = 1.0f - std::clamp(sprite->ghostEffect, 0.0f, 100.0f) * 0.01f;
+    p.opacity = 1.0f - std::clamp(sprite->ghostEffect, 0.0, 100.0) * 0.01f;
     p.brightness = sprite->brightnessEffect;
     p.colorEffect = sprite->colorEffect;
     p.fisheyeEffect = sprite->fisheyeEffect;
@@ -980,7 +1030,6 @@ void Renderer_Xbox360::penStamp(Sprite *sprite) {
 void Renderer_Xbox360::penClear() {
     penVerts_.clear();
     if (!penInitialized_) return;
-    Log::log("Renderer_Xbox360::penClear");
     xsdk_gpu_set_target(penW_, penH_);
     xsdk_gpu_resolve_texture(&penTexture_, 0x00000000);
     xsdk_gpu_resolve_texture(&penTexture_, 0x00000000);

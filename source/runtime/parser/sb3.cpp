@@ -392,6 +392,7 @@ Sprite *Parser::loadSpriteSb3(const sejson::Value &target, bool useBytecodeCache
             setSubstackSb3(newBlock);
         }
 
+        std::unordered_set<std::string> definedProcedures;
         for (const std::string &id : procedureCallBlocks) {
             const auto data = blockIndex[id];
 
@@ -420,6 +421,8 @@ Sprite *Parser::loadSpriteSb3(const sejson::Value &target, bool useBytecodeCache
                 continue;
             }
             std::string proccode = prototype["mutation"]["proccode"];
+
+            if (!definedProcedures.insert(proccode).second) continue;
 
             if (newSprite->customHatBlock.find(proccode) == newSprite->customHatBlock.end()) {
                 newSprite->customHatBlock[proccode] = new Block();
@@ -740,21 +743,16 @@ void Parser::loadAdvancedProjectSettingsSb3(const sejson::Value &json) {
     } else Scratch::accurateCollision = accurateCollision.get<bool>();
 
     auto textureQuality = Unzip::getSetting("textureQuality");
-    if (textureQuality.is_null()) {
+    const std::string quality = textureQuality.is_null() ? Scratch::defaultTextureQuality : textureQuality.get<std::string>();
+    if (quality == "Low") {
         Scratch::textureQuality = 0;
         Scratch::bitmapHalfQuality = true;
+    } else if (quality == "Medium") {
+        Scratch::textureQuality = 1;
+        Scratch::bitmapHalfQuality = false;
     } else {
-        const std::string str = textureQuality.get<std::string>();
-        if (str == "Low") {
-            Scratch::textureQuality = 0;
-            Scratch::bitmapHalfQuality = true;
-        } else if (str == "Medium") {
-            Scratch::textureQuality = 1;
-            Scratch::bitmapHalfQuality = false;
-        } else {
-            Scratch::textureQuality = 2;
-            Scratch::bitmapHalfQuality = false;
-        }
+        Scratch::textureQuality = 2;
+        Scratch::bitmapHalfQuality = false;
     }
 
     auto imageCache = Unzip::getSetting("imageCache");

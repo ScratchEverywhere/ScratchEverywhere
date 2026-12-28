@@ -60,6 +60,8 @@ static GLFWwindow *inputWindow() {
 std::array<int, 2> InputDevice_GLFW::getTouchPosition() {
     double x, y;
     glfwGetCursorPos(inputWindow(), &x, &y);
+    x *= Render::getPixelDensity();
+    y *= Render::getPixelDensity();
 
     Input::mousePointer.rawX = x;
     Input::mousePointer.rawY = y;
@@ -111,6 +113,7 @@ void InputDevice_GLFW::getInput() {
     checkKey(GLFW_KEY_PAGE_UP, "page up");
     checkKey(GLFW_KEY_PAGE_DOWN, "page down");
     checkKey(GLFW_KEY_CAPS_LOCK, "caps lock");
+    checkKey(GLFW_KEY_SCROLL_LOCK, "scroll lock");
     checkKey(GLFW_KEY_LEFT_SHIFT, "shift");
     checkKey(GLFW_KEY_RIGHT_SHIFT, "shift");
     checkKey(GLFW_KEY_LEFT_CONTROL, "control");

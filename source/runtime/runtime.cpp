@@ -39,6 +39,14 @@
 #include <utility>
 #include <vector>
 
+#if defined(__XBOX__)
+#include <malloc.h>
+#ifdef RENDERER_XBOX
+#include "renderer_xbox.hpp"
+#include "image_xbox.hpp"
+#endif
+#endif
+
 #ifdef ENABLE_MENU
 #include <popupMenu.hpp>
 #endif
@@ -126,20 +134,23 @@ bool Scratch::useCustomUsername = false;
 std::string Scratch::customUsername;
 
 std::unordered_map<std::string, std::shared_ptr<Image>> Scratch::costumeImages;
+uint64_t Scratch::costumeImagesGeneration = 1;
 std::set<std::string> Scratch::failedCostumeImages;
 
 namespace {
 template <class F>
-void forEachImage(F &&visit) {
+void forEachImage(F &&visit, bool includeMasks = true) {
     std::unordered_set<const Image *> seen;
     auto add = [&](const Image *image) {
         if (image && seen.insert(image).second) visit(*image);
     };
     for (const auto &[name, image] : Scratch::costumeImages)
         add(image.get());
-    for (const Sprite *sprite : Scratch::sprites) {
-        for (const Costume &costume : sprite->costumes) {
-            if (costume.collisionMask) add(costume.collisionMask->image.get());
+    if (includeMasks) {
+        for (const Sprite *sprite : Scratch::sprites) {
+            for (const Costume &costume : sprite->costumes) {
+                if (costume.collisionMask) add(costume.collisionMask->image.get());
+            }
         }
     }
 #ifdef ENABLE_MENU
@@ -156,17 +167,18 @@ void registerMemoryReporters() {
     MemoryMonitor::registerReporter(Category::Images, [] {
         size_t bytes = 0;
         const bool gpu = gpuIsInProcess();
-        forEachImage([&](const Image &image) { bytes += image.cpuBytes() + (gpu ? image.gpuBytes() : 0); });
+        const Scratch::ImageMemory *counted = Scratch::countedMaskImageMemory();
+        forEachImage([&](const Image &image) { bytes += image.cpuBytes() + (gpu ? image.gpuBytes() : 0); }, counted == nullptr);
+        if (counted) bytes += counted->cpuBytes + (gpu ? counted->gpuBytes : 0);
         return bytes;
     });
     MemoryMonitor::registerReporter(Category::Graphics, [] {
-        const size_t os = MemoryMonitor::lastStats().graphicsBytes;
-        if (os) {
-            size_t counted = FontManager::gpuBytes();
-            forEachImage([&](const Image &image) { counted += image.gpuBytes(); });
-            return os > counted ? os - counted : size_t(0);
-        }
-        return size_t(0);
+        const size_t penCopy = globalRenderer ? globalRenderer->penColorBytes() : size_t(0);
+        const OS::MemoryStats &stats = MemoryMonitor::lastStats();
+        if (stats.graphicsBytes == 0 || stats.secondaryTotal) return penCopy;
+        size_t counted = FontManager::gpuBytes();
+        forEachImage([&](const Image &image) { counted += image.gpuBytes(); });
+        return penCopy + (stats.graphicsBytes > counted ? stats.graphicsBytes - counted : size_t(0));
     });
     MemoryMonitor::registerReporter(Category::Audio, [] { return Mixer::memoryBytes(); });
     MemoryMonitor::registerReporter(Category::Fonts, [] { return FontManager::memoryBytes() + (gpuIsInProcess() ? FontManager::gpuBytes() : 0); });
@@ -207,6 +219,9 @@ bool Scratch::initializeRuntime() {
         if (level == MemoryMonitor::ReclaimLevel::Hard) Scratch::releaseProjectArchive();
     });
     MemoryMonitor::registerReclaimer("costume images", [](MemoryMonitor::ReclaimLevel level) { Scratch::reclaimMemory(level == MemoryMonitor::ReclaimLevel::Hard); });
+    MemoryMonitor::registerReclaimer("pen layer copy", [](MemoryMonitor::ReclaimLevel) {
+        if (globalRenderer) globalRenderer->releasePenColor();
+    });
 #ifdef ENABLE_AUDIO
     MemoryMonitor::registerReclaimer("sound file cache", [](MemoryMonitor::ReclaimLevel) { SoundStream::clearFileCache(); });
 #endif
@@ -320,11 +335,16 @@ bool Scratch::startScratchProject() {
 }
 
 void Scratch::cleanupScratchProject() {
+    MemoryMonitor::logStats("cleanup:start");
+
     Replay::end();
     Render::setWindowTitle("Scratch Everywhere!");
 #ifdef SE_JIT
     BytecodeJit::shutdownBackground();
 #endif
+    BytecodeExecutor::stopAllThreads();
+    MemoryMonitor::logStats("cleanup:after_bytecode_jit");
+
 #ifdef ENABLE_CUSTOM_EXTENSIONS
     extensions::cleanup();
 #endif
@@ -339,9 +359,13 @@ void Scratch::cleanupScratchProject() {
 
     Scratch::cleanupSprites();
     costumeImages.clear();
+    costumeImagesGeneration++;
     failedCostumeImages.clear();
+    MemoryMonitor::logStats("cleanup:after_sprites_images");
+
     Mixer::cleanupAudio();
     Render::monitors.clear();
+    MemoryMonitor::logStats("cleanup:after_audio_monitors");
 
     TextObject::cleanupText();
     Render::penClear();
@@ -358,6 +382,7 @@ void Scratch::cleanupScratchProject() {
     Unzip::loader.reset();
 
     DownloadManager::deinit();
+    MemoryMonitor::logStats("cleanup:after_archive_download");
 
     // Reset Runtime
 
@@ -438,6 +463,30 @@ void Scratch::cleanupScratchProject() {
     Unzip::filePath.clear();
     TouchControls::cleanup();
 
+#if defined(__XBOX__) && defined(RENDERER_XBOX)
+    if (auto *r = static_cast<Renderer_Xbox *>(Render::getGlobalRenderer())) {
+        r->reclaimRetiredTextures();
+    }
+#endif
+#if defined(__XBOX__)
+    malloc_trim(0);
+#endif
+    Log::log("[leak check] sprites=" + std::to_string(Scratch::sprites.size()) +
+             " costumeImages=" + std::to_string(Scratch::costumeImages.size()) +
+             " blocks=" + std::to_string(Scratch::blocks.size()) +
+             " bytecodeThreads=" + std::to_string(BytecodeExecutor::threads.size()) +
+             " legacyThreads=" + std::to_string(BlockExecutor::threads.size()) +
+             " monitors=" + std::to_string(Render::monitors.size()));
+    MemoryMonitor::logStats("cleanup:end");
+#ifdef SE_JIT
+    Log::log("[leak check] jitCode=" + std::to_string(BytecodeJit::codeBytes()) +
+         " jitAnalysis=" + std::to_string(BytecodeJit::analysisBytes()));
+#endif
+#if defined(__XBOX__) && defined(RENDERER_XBOX)
+    const auto fx = Image_Xbox::getEffectCacheStats();
+    Log::log("[leak check] fxBytes=" + std::to_string(fx.bytes) +
+            " fxEntries=" + std::to_string(fx.entries));
+#endif
     Log::log("Cleaned up Scratch project.");
 }
 

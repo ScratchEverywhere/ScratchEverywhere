@@ -12,6 +12,7 @@ class SE_EXPORT Image_GLCore : public Image {
 
   public:
     unsigned int textureID = 0;
+    bool premultiplied = false;
 
     Image_GLCore(std::string filePath, bool fromScratchProject = true, bool bitmapHalfQuality = false, float scale = 1);
     Image_GLCore(std::string filePath, ZipArchive *zip, bool bitmapHalfQuality = false, float scale = 1);

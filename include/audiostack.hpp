@@ -154,6 +154,10 @@ class SE_EXPORT SoundStream {
 #endif
 };
 
+struct Sound;
+template <typename T>
+class SharedVector;
+
 class SE_EXPORT Mixer {
   public:
 #ifdef __NDS__
@@ -186,6 +190,9 @@ class SE_EXPORT Mixer {
     static void setPitch(std::string name, float pitch);
     static void setPan(std::string name, float pan);
     static void setSoundVolume(std::string name, float volume);
+    static void setPitch(const SharedVector<Sound> &sounds, float pitch);
+    static void setPan(const SharedVector<Sound> &sounds, float pan);
+    static void setSoundVolume(const SharedVector<Sound> &sounds, float volume);
     static float getSoundVolume(std::string name);
     static double getSoundPosition(std::string name);
     static void setAutoClean(std::string name, bool toggle);

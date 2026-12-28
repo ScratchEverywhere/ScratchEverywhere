@@ -238,6 +238,10 @@ class SE_EXPORT Image {
 
     nonstd::expected<void, std::string> resizeSVG(float scale);
 
+    bool rasterizeSVGAlpha(unsigned int step, std::vector<bool> &out, unsigned int &outWidth, unsigned int &outHeight, float &outScale);
+
+    bool silhouetteAlpha(float scale, std::vector<bool> &out, unsigned int &outWidth, unsigned int &outHeight);
+
     virtual bool setSmooth(bool on) {
         (void)on;
         return false;

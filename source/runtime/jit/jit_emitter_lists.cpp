@@ -16,7 +16,8 @@ void Emitter::emitListItemAddress(uint32_t slot, const Operand &index, std::vect
     lir::emitFOp1(c_, lir::CONV_SW_FROM_F64, lir::R2, 0, lir::FR0, 0);
     lir::emitOp2(c_, lir::SUB, lir::R2, 0, lir::R2, 0, lir::IMM, 1);
     slow.push_back(lir::emitCmp(c_, lir::GREATER_EQUAL, lir::R2, 0, lir::IMM, static_cast<lir::Word>(BYTECODE_MAX_LIST_ITEMS)));
-    lir::emitOp2(c_, lir::MUL, lir::R2, 0, lir::R2, 0, lir::IMM, layout.valueSize);
+    if (static_cast<lir::Word>(layout.valueSize) == (static_cast<lir::Word>(1) << layout.valueShift)) lir::emitOp2(c_, lir::SHL, lir::R2, 0, lir::R2, 0, lir::IMM, layout.valueShift);
+    else lir::emitOp2(c_, lir::MUL, lir::R2, 0, lir::R2, 0, lir::IMM, layout.valueSize);
     if (active_ != nullptr && active_->hoistList == static_cast<int64_t>(slot)) {
         lir::emitOp2(c_, lir::ADD, lir::R1, 0, lir::R2, 0, lir::S4, 0);
         slow.push_back(lir::emitCmp(c_, lir::GREATER_EQUAL, lir::R1, 0, lir::S5, 0));
@@ -26,14 +27,6 @@ void Emitter::emitListItemAddress(uint32_t slot, const Operand &index, std::vect
     slow.push_back(lir::emitCmp(c_, lir::EQUAL, lir::R0, 0, lir::IMM, 0));
     lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::MEM1(lir::R0), static_cast<lir::Word>(slot) * static_cast<lir::Word>(sizeof(void *)));
     slow.push_back(lir::emitCmp(c_, lir::EQUAL, lir::R0, 0, lir::IMM, 0));
-    if (layout.sizeBased) {
-        lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::MEM1(lir::R0), layout.items + static_cast<lir::Word>(sizeof(void *)));
-        lir::emitOp2(c_, lir::SHL, lir::R1, 0, lir::R1, 0, lir::IMM, layout.valueShift);
-        slow.push_back(lir::emitCmp(c_, lir::GREATER_EQUAL, lir::R2, 0, lir::R1, 0));
-        lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::MEM1(lir::R0), layout.items);
-        lir::emitOp2(c_, lir::ADD, lir::R1, 0, lir::R1, 0, lir::R2, 0);
-        return;
-    }
     lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::MEM1(lir::R0), layout.items);
     lir::emitOp2(c_, lir::ADD, lir::R1, 0, lir::R1, 0, lir::R2, 0);
     slow.push_back(lir::emitCmp(c_, lir::GREATER_EQUAL, lir::R1, 0, lir::MEM1(lir::R0), layout.items + static_cast<lir::Word>(sizeof(void *))));
@@ -199,19 +192,11 @@ bool Emitter::emitInlineListAdd(const ListOpDescriptor &op, const AbsValue &item
     lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::MEM1(lir::R0), static_cast<lir::Word>(op.list) * static_cast<lir::Word>(sizeof(void *)));
     slow.push_back(lir::emitCmp(c_, lir::EQUAL, lir::R0, 0, lir::IMM, 0));
     const lir::Word pointer = static_cast<lir::Word>(sizeof(void *));
-    if (layout.sizeBased) {
-        lir::emitOp1(c_, lir::MOV, lir::R2, 0, lir::MEM1(lir::R0), layout.items + pointer);
-        slow.push_back(lir::emitCmp(c_, lir::GREATER_EQUAL, lir::R2, 0, lir::MEM1(lir::R0), layout.items + 2 * pointer));
-        slow.push_back(lir::emitCmp(c_, lir::GREATER_EQUAL, lir::R2, 0, lir::IMM, static_cast<lir::Word>(BYTECODE_MAX_LIST_ITEMS)));
-        lir::emitOp2(c_, lir::SHL, lir::R1, 0, lir::R2, 0, lir::IMM, layout.valueShift);
-        lir::emitOp2(c_, lir::ADD, lir::R1, 0, lir::R1, 0, lir::MEM1(lir::R0), layout.items);
-    } else {
-        lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::MEM1(lir::R0), layout.items + pointer);
-        slow.push_back(lir::emitCmp(c_, lir::GREATER_EQUAL, lir::R1, 0, lir::MEM1(lir::R0), layout.items + 2 * pointer));
-        lir::emitOp1(c_, lir::MOV, lir::R2, 0, lir::MEM1(lir::R0), layout.items);
-        lir::emitOp2(c_, lir::ADD, lir::R2, 0, lir::R2, 0, lir::IMM, static_cast<lir::Word>(BYTECODE_MAX_LIST_ITEMS) * layout.valueSize);
-        slow.push_back(lir::emitCmp(c_, lir::GREATER_EQUAL, lir::R1, 0, lir::R2, 0));
-    }
+    lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::MEM1(lir::R0), layout.items + pointer);
+    slow.push_back(lir::emitCmp(c_, lir::GREATER_EQUAL, lir::R1, 0, lir::MEM1(lir::R0), layout.items + 2 * pointer));
+    lir::emitOp1(c_, lir::MOV, lir::R2, 0, lir::MEM1(lir::R0), layout.items);
+    lir::emitOp2(c_, lir::ADD, lir::R2, 0, lir::R2, 0, lir::IMM, static_cast<lir::Word>(BYTECODE_MAX_LIST_ITEMS) * layout.valueSize);
+    slow.push_back(lir::emitCmp(c_, lir::GREATER_EQUAL, lir::R1, 0, lir::R2, 0));
 
     const uint16_t endianProbe = 1;
     const bool little = *reinterpret_cast<const uint8_t *>(&endianProbe) == 1;
@@ -246,12 +231,7 @@ bool Emitter::emitInlineListAdd(const ListOpDescriptor &op, const AbsValue &item
         }
         lir::emitFOp1(c_, lir::MOV_F64, lir::MEM1(lir::R1), layout.number, lir::FR2, 0);
     }
-    if (layout.sizeBased) {
-        lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::MEM1(lir::R0), layout.items + pointer);
-        lir::emitOp2(c_, lir::ADD, lir::R1, 0, lir::R1, 0, lir::IMM, 1);
-    } else {
-        lir::emitOp2(c_, lir::ADD, lir::R1, 0, lir::R1, 0, lir::IMM, layout.valueSize);
-    }
+    lir::emitOp2(c_, lir::ADD, lir::R1, 0, lir::R1, 0, lir::IMM, layout.valueSize);
     lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::R0), layout.items + pointer, lir::R1, 0);
     lir::Label *done = lir::emitLabel(c_);
 

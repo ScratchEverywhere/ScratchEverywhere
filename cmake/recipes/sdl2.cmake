@@ -95,6 +95,8 @@ function(_recipe_SDL2_source)
     set(SDL2_PATCHES PATCHES
       "${CMAKE_CURRENT_SOURCE_DIR}/cmake/patches/sdl2-ut-mir-destroywindow.patch"
       "${CMAKE_CURRENT_SOURCE_DIR}/cmake/patches/sdl2-ut-mir-singleconnection.patch")
+  elseif(VITA)
+    set(SDL2_PATCHES PATCHES "${CMAKE_CURRENT_SOURCE_DIR}/cmake/patches/sdl2-vita-gxm-split-draws.patch")
   endif()
 
   cl_import_source(

@@ -7,6 +7,8 @@
 #include <timer.hpp>
 #if defined(__GLIBC__)
 #include <malloc.h>
+#elif defined(__XBOX__)
+#include <malloc.h>
 #elif defined(__APPLE__)
 #include <malloc/malloc.h>
 #endif
@@ -128,7 +130,7 @@ void registerReclaimer(const char *name, ReclaimFn fn) {
 void reclaim(ReclaimLevel level) {
     for (size_t i = 0; i < reclaimerCount; i++)
         reclaimers[i].fn(level);
-#if defined(__GLIBC__)
+#if defined(__GLIBC__) || defined(__XBOX__)
     malloc_trim(0);
 #elif defined(__APPLE__)
     malloc_zone_pressure_relief(nullptr, 0);
@@ -193,6 +195,8 @@ void releaseReserve() {
     free(reserveBlock);
     reserveBlock = nullptr;
 }
+
+Pressure pressure() { return lastPressure; }
 
 Pressure update(bool canReclaim) {
     static Timer clock;
@@ -338,8 +342,6 @@ Breakdown breakdown(const OS::MemoryStats &polled, bool includeFreeHeap) {
     size_t known = 0;
     for (size_t i = 0; i < static_cast<size_t>(Category::FreeHeap); i++) {
         if (!reporters[i]) continue;
-        const Category category = static_cast<Category>(i);
-        if (stats.secondaryTotal && category == Category::Graphics) continue;
         const size_t bytes = reporters[i]();
         if (bytes == 0) continue;
         out.segments[out.count++] = {static_cast<Category>(i), bytes};

@@ -4,6 +4,7 @@
 #include "shared_map.hpp"
 #include "small_string_map.hpp"
 #include "value.hpp"
+#include "value_list.hpp"
 #include <functional>
 #include <memory>
 #include <se_export.hpp>
@@ -46,6 +47,7 @@ struct SE_EXPORT BlockState {
     int completedSteps = 0;
     double repeatTimes = -1;
     double waitDuration = 0;
+    double waitStartMs = 0;
     double glideStartX = 0, glideStartY = 0;
     double glideEndX = 0, glideEndY = 0;
     int musicChannel = 0;
@@ -69,6 +71,7 @@ struct SE_EXPORT ScriptThread {
     std::unordered_map<Block *, BlockState *> states;
     int finished = true;
     bool withoutScreenRefresh = false;
+    bool checkEdge = false;
 
     std::string waitingSoundName;
 
@@ -145,6 +148,7 @@ inline void BlockState::clear() {
     completedSteps = 0;
     repeatTimes = -1;
     waitDuration = 0;
+    waitStartMs = 0;
     glideStartX = glideStartY = glideEndX = glideEndY = 0;
     waitTimer = Timer();
     name = "";
@@ -164,7 +168,7 @@ struct SE_EXPORT Variable {
 struct SE_EXPORT List {
     std::string id;
     std::string name;
-    std::vector<Value> items;
+    ValueList items;
 };
 
 struct SE_EXPORT ParsedInput {
@@ -395,7 +399,7 @@ struct SE_EXPORT Block {
     SmallStringMap<ParsedInput *> inputMap;
     SmallStringMap<ParsedField *> fieldMap;
 
-    bool recalculateInputs = false;
+    bool recalculateInputs = true;
 
     const BlockProcedureData &procedure() const {
         static const BlockProcedureData none;
@@ -411,6 +415,19 @@ struct SE_EXPORT Block {
     std::unique_ptr<BlockProcedureData> procedureData_;
 };
 
+class SoundConfig;
+
+struct SoundConfigEntry {
+    SoundConfig *entry = nullptr;
+
+    SoundConfigEntry() = default;
+    SoundConfigEntry(const SoundConfigEntry &) {}
+    SoundConfigEntry &operator=(const SoundConfigEntry &) {
+        entry = nullptr;
+        return *this;
+    }
+};
+
 struct SE_EXPORT Sound {
     std::string id;
     std::string name;
@@ -418,6 +435,7 @@ struct SE_EXPORT Sound {
     std::string fullName;
     int sampleRate;
     int sampleCount;
+    mutable SoundConfigEntry config;
 };
 
 struct CollisionMask;
@@ -468,6 +486,7 @@ class SE_EXPORT Sprite {
     bool isClone;
     bool toDelete;
     bool shouldDoSpriteClick = false;
+    std::unordered_map<const Block *, bool> edgeHatValues;
     int currentCostume;
     Image *currentCostumeImage = nullptr;
     double xPosition;
@@ -483,13 +502,13 @@ class SE_EXPORT Sprite {
     int instrument = 1;
 
     /** Costume effects */
-    float ghostEffect;
-    float brightnessEffect;
-    float colorEffect = 0.0f;
-    float fisheyeEffect = 0.0f;
-    float whirlEffect = 0.0f;
-    float pixelateEffect = 0.0f;
-    float mosaicEffect = 0.0f;
+    double ghostEffect;
+    double brightnessEffect;
+    double colorEffect = 0.0;
+    double fisheyeEffect = 0.0;
+    double whirlEffect = 0.0;
+    double pixelateEffect = 0.0;
+    double mosaicEffect = 0.0;
 
     /** Audio effects */
     float volume = 100.0f;
@@ -512,7 +531,7 @@ class SE_EXPORT Sprite {
     struct {
         bool down = false;
         double size = 1;
-        Color color = {66.66, 100.0, 100.0, 0.0};
+        PenColor color;
         double shade = 50;
     } penData;
 

@@ -29,7 +29,6 @@ namespace BytecodeJitInternal::Runtime {
 
 struct ListLayout {
     bool ok = false;
-    bool sizeBased = false;
     int valueShift = 0;
     BytecodeJitLir::Word items = 0;
     BytecodeJitLir::Word valueSize = 0;
@@ -43,22 +42,23 @@ inline constexpr uint32_t maxTemps = 256;
 alignas(64) inline Value temps[maxTemps];
 inline uint8_t tempLazy[maxTemps];
 alignas(64) inline Value shadowValues[maxPromoted];
-inline std::shared_ptr<const std::string> untouchedText[maxPromoted];
-inline Value untouchedValue[maxPromoted];
 inline std::vector<double> saveStack;
 struct alignas(64) NativeFrame {
     const CallDescriptor *call;
-    uint64_t numberAndBooleanBase;
-    uint64_t stringAndValueBase;
-    uint64_t flags;
+    uint32_t numberBase;
+    uint32_t booleanBase;
+    uint32_t stringBase;
+    uint32_t valueBase;
+    uint32_t flags;
+    uint32_t saveTop;
     uint32_t argNumbers;
 };
 inline constexpr int frameShift = 6;
 static_assert(sizeof(NativeFrame) == (size_t(1) << frameShift));
-inline constexpr uint64_t lazyFlag = 1, previousWarpFlag = 2;
+inline constexpr uint32_t lazyFlag = 1, previousWarpFlag = 2;
 inline constexpr uint32_t maxTypedArguments = 30;
 [[gnu::noinline]] Value typedNumberValue(double number);
-inline uint64_t frameTyped(const NativeFrame &frame) { return (frame.flags >> 2) & 0x3FFFFFFF; }
+inline uint32_t frameTyped(const NativeFrame &frame) { return frame.flags >> 2; }
 bool argumentBoxed(const NativeFrame &frame, uint32_t index);
 inline NativeFrame frames[MAX_CALL_DEPTH + 1];
 inline constexpr uint32_t maxStrs = 64;
@@ -98,7 +98,7 @@ inline const Value *listItemValue(const BytecodeThread &thread, uint32_t list, d
     const List *source = listAt(thread, list);
     if (source == nullptr || source->items.empty()) return &empty;
     const size_t position = listPosition(index, source->items.size());
-    return position < source->items.size() ? &source->items[position] : &empty;
+    return position < source->items.size() ? &source->items.get(position) : &empty;
 }
 
 inline double fromBits(int64_t bits) {

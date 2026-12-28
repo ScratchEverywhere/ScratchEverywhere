@@ -26,7 +26,7 @@ void Emitter::emitNativeCall(const CallDescriptor &call, BytecodeIndex target, s
     lir::emitOp1(c_, lir::MOV_U8, lir::R0, 0, lir::MEM1(lir::R0), 0);
     slow.push_back(lir::emitCmp(c_, lir::EQUAL, lir::R0, 0, lir::IMM, 0));
     if (!call.procWarp) {
-        lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::MEM1(lir::S0), field(offsetof(Context, warp)));
+        load32(lir::R0, offsetof(Context, warp));
         slow.push_back(lir::emitCmp(c_, lir::EQUAL, lir::R0, 0, lir::IMM, 0));
     }
     load32(lir::R0, offsetof(Context, lazyDepth));
@@ -59,9 +59,8 @@ void Emitter::emitNativeCall(const CallDescriptor &call, BytecodeIndex target, s
         lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::MEM1(lir::R0), field(offsetof(Runtime::NativeFrame, call)));
         lir::emitOp1(c_, lir::MOV_U32, lir::R4, 0, lir::MEM1(lir::R0), field(offsetof(Runtime::NativeFrame, argNumbers)));
         lir::emitOp2(c_, lir::XOR, lir::R4, 0, lir::R4, 0, lir::IMM, -1);
-        lir::emitOp1(c_, lir::MOV, lir::R2, 0, lir::MEM1(lir::R0), field(offsetof(Runtime::NativeFrame, flags)));
+        lir::emitOp1(c_, lir::MOV_U32, lir::R2, 0, lir::MEM1(lir::R0), field(offsetof(Runtime::NativeFrame, flags)));
         lir::emitOp2(c_, lir::LSHR, lir::R2, 0, lir::R2, 0, lir::IMM, 2);
-        lir::emitOp2(c_, lir::AND, lir::R2, 0, lir::R2, 0, lir::IMM, 0x3FFFFFFF);
         lir::emitOp1(c_, lir::MOV_U32, lir::R0, 0, lir::MEM1(lir::R1), field(offsetof(CallDescriptor, argFromFrame)));
         lir::emitOp2(c_, lir::AND, lir::R2, 0, lir::R2, 0, lir::R0, 0);
         lir::emitOp1(c_, lir::MOV_U32, lir::R0, 0, lir::MEM1(lir::R1), field(offsetof(CallDescriptor, argConstTyped)));
@@ -161,19 +160,22 @@ void Emitter::emitNativeCall(const CallDescriptor &call, BytecodeIndex target, s
     lir::emitOp2(c_, lir::ADD, lir::R2, 0, lir::R2, 0, lir::IMM, reinterpret_cast<lir::Word>(Runtime::frames));
     lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::R2), field(offsetof(Runtime::NativeFrame, call)), lir::IMM, reinterpret_cast<lir::Word>(&call));
     lir::emitOp1(c_, lir::MOV32, lir::MEM1(lir::R2), field(offsetof(Runtime::NativeFrame, argNumbers)), lir::IMM, static_cast<lir::Word>(call.argNumbers));
-    lir::emitOp1(c_, lir::MOV, lir::R4, 0, lir::MEM1(lir::S0), field(offsetof(Context, numberBase)));
-    lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::R2), field(offsetof(Runtime::NativeFrame, numberAndBooleanBase)), lir::R4, 0);
-    lir::emitOp1(c_, lir::MOV, lir::R4, 0, lir::MEM1(lir::S0), field(offsetof(Context, stringBase)));
-    lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::R2), field(offsetof(Runtime::NativeFrame, stringAndValueBase)), lir::R4, 0);
-    lir::emitOp1(c_, lir::MOV, lir::R4, 0, lir::MEM1(lir::S0), field(offsetof(Context, warp)));
+    const auto saveBase = [&](size_t from, size_t to) {
+        load32(lir::R4, from);
+        lir::emitOp1(c_, lir::MOV32, lir::MEM1(lir::R2), field(to), lir::R4, 0);
+    };
+    saveBase(offsetof(Context, numberBase), offsetof(Runtime::NativeFrame, numberBase));
+    saveBase(offsetof(Context, booleanBase), offsetof(Runtime::NativeFrame, booleanBase));
+    saveBase(offsetof(Context, stringBase), offsetof(Runtime::NativeFrame, stringBase));
+    saveBase(offsetof(Context, valueBase), offsetof(Runtime::NativeFrame, valueBase));
+    load32(lir::R4, offsetof(Context, warp));
     lir::emitOp2(c_, lir::SHL, lir::R4, 0, lir::R4, 0, lir::IMM, 1);
     lir::emitOp2(c_, lir::OR, lir::R4, 0, lir::R4, 0, lir::IMM, Runtime::lazyFlag);
     lir::emitOp2(c_, lir::SHL, lir::R3, 0, lir::R3, 0, lir::IMM, 2);
     lir::emitOp2(c_, lir::OR, lir::R4, 0, lir::R4, 0, lir::R3, 0);
+    lir::emitOp1(c_, lir::MOV32, lir::MEM1(lir::R2), field(offsetof(Runtime::NativeFrame, flags)), lir::R4, 0);
     load32(lir::R1, offsetof(Context, saveTop));
-    lir::emitOp2(c_, lir::SHL, lir::R3, 0, lir::R1, 0, lir::IMM, 32);
-    lir::emitOp2(c_, lir::OR, lir::R4, 0, lir::R4, 0, lir::R3, 0);
-    lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::R2), field(offsetof(Runtime::NativeFrame, flags)), lir::R4, 0);
+    lir::emitOp1(c_, lir::MOV32, lir::MEM1(lir::R2), field(offsetof(Runtime::NativeFrame, saveTop)), lir::R1, 0);
 
     lir::emitOp2(c_, lir::ADD, lir::R1, 0, lir::R1, 0, lir::IMM, need);
     store32(offsetof(Context, saveTop), lir::R1);
@@ -197,7 +199,7 @@ void Emitter::emitNativeCall(const CallDescriptor &call, BytecodeIndex target, s
     if (call.procWarp) {
         lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::MEM1(lir::S0), field(offsetof(Context, threadWarp)));
         lir::emitOp1(c_, lir::MOV_U8, lir::MEM1(lir::R0), 0, lir::IMM, 1);
-        lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::S0), field(offsetof(Context, warp)), lir::IMM, 1);
+        lir::emitOp1(c_, lir::MOV32, lir::MEM1(lir::S0), field(offsetof(Context, warp)), lir::IMM, 1);
     }
     if (kept > 0) {
         for (uint32_t i = 0; i < argc; i++) {
@@ -231,10 +233,10 @@ void Emitter::emitNativeReturn(const ReturnDescriptor &ret, std::vector<lir::Jum
     if (ret.resultMode == 1) loadF(lir::FR1, valueSlot(ret.resultPosition));
     else lir::emitFSet64(c_, lir::FR1, 0.0);
 
-    lir::emitOp1(c_, lir::MOV, lir::R3, 0, lir::MEM1(lir::R4), field(offsetof(Runtime::NativeFrame, flags)));
+    lir::emitOp1(c_, lir::MOV_U32, lir::R3, 0, lir::MEM1(lir::R4), field(offsetof(Runtime::NativeFrame, flags)));
     lir::emitOp2(c_, lir::LSHR, lir::R0, 0, lir::R3, 0, lir::IMM, 1);
     lir::emitOp2(c_, lir::AND, lir::R0, 0, lir::R0, 0, lir::IMM, 1);
-    lir::emitOp2(c_, lir::LSHR, lir::R3, 0, lir::R3, 0, lir::IMM, 32);
+    lir::emitOp1(c_, lir::MOV_U32, lir::R3, 0, lir::MEM1(lir::R4), field(offsetof(Runtime::NativeFrame, saveTop)));
     load32(lir::R1, offsetof(Context, nativeDepth));
     lir::emitOp2(c_, lir::SUB, lir::R1, 0, lir::R1, 0, lir::IMM, 1);
     store32(offsetof(Context, nativeDepth), lir::R1);
@@ -244,11 +246,15 @@ void Emitter::emitNativeReturn(const ReturnDescriptor &ret, std::vector<lir::Jum
     store32(offsetof(Context, saveTop), lir::R3);
     lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::MEM1(lir::S0), field(offsetof(Context, threadWarp)));
     lir::emitOp1(c_, lir::MOV_U8, lir::MEM1(lir::R1), 0, lir::R0, 0);
-    lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::S0), field(offsetof(Context, warp)), lir::R0, 0);
-    lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::MEM1(lir::R4), field(offsetof(Runtime::NativeFrame, numberAndBooleanBase)));
-    lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::S0), field(offsetof(Context, numberBase)), lir::R1, 0);
-    lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::MEM1(lir::R4), field(offsetof(Runtime::NativeFrame, stringAndValueBase)));
-    lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::S0), field(offsetof(Context, stringBase)), lir::R1, 0);
+    store32(offsetof(Context, warp), lir::R0);
+    const auto restoreBase = [&](size_t from, size_t to) {
+        lir::emitOp1(c_, lir::MOV_U32, lir::R1, 0, lir::MEM1(lir::R4), field(from));
+        store32(to, lir::R1);
+    };
+    restoreBase(offsetof(Runtime::NativeFrame, numberBase), offsetof(Context, numberBase));
+    restoreBase(offsetof(Runtime::NativeFrame, booleanBase), offsetof(Context, booleanBase));
+    restoreBase(offsetof(Runtime::NativeFrame, stringBase), offsetof(Context, stringBase));
+    restoreBase(offsetof(Runtime::NativeFrame, valueBase), offsetof(Context, valueBase));
 
     lir::emitOp2(c_, lir::SHL, lir::R3, 0, lir::R3, 0, lir::IMM, 3);
     lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::MEM1(lir::S0), field(offsetof(Context, savePtr)));

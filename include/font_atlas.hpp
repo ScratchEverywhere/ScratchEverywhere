@@ -23,6 +23,8 @@ struct FontGeneration {
     float ascent = 0, descent = 0, lineGap = 0;
 
     bool dirty = true;
+    bool retryPending = false;
+    unsigned int retryFrames = 0;
 
     void *backendHandle = nullptr;
     uint8_t gpuBitsPerPixel = 0;
@@ -85,7 +87,10 @@ class FontAtlas {
     bool loaded = false;
 
     void bakeCodepoints(FontGeneration &gen, const std::vector<uint32_t> &newCodepoints);
-    void growAndRepackAll(FontGeneration &gen);
+    bool growAndRepackAll(FontGeneration &gen);
+    FontGeneration unavailableGeneration;
+    bool memoryWarningReported = false;
+    void reportMemoryFailure();
 };
 
 class FontManager {

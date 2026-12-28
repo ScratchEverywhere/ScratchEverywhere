@@ -3,6 +3,7 @@
 #include "compiler_hints.hpp"
 #include "conversions.hpp"
 #include "math.hpp"
+#include <algorithm>
 #include <array>
 #include <cassert>
 #include <cstddef>
@@ -32,6 +33,7 @@ class SE_EXPORT StringPool {
                                           INDEXED };
         Utf16State utf16State = Utf16State::NOT_BUILT;
         std::vector<uint32_t> utf16Offsets;
+        bool letterRead = false;
 
         enum class NumericState : uint8_t { NOT_COMPUTED,
                                             NUMERIC,
@@ -78,16 +80,19 @@ class SE_EXPORT StringPool {
             chunks_[chunk][size_ & (chunkSize - 1)] = std::move(e);
             ++size_;
         }
-        size_t memoryBytes() const {
-            size_t bytes = chunks_.capacity() * sizeof(chunks_[0]) + chunks_.size() * chunkSize * sizeof(Entry);
-            for (size_t i = 0; i < size_; ++i) {
+        /// Adds one chunk's memory to bytes and moves on to the next. Returns whether any are left.
+        bool memoryBytes(size_t &nextChunk, size_t &bytes) const {
+            if (nextChunk == 0) bytes += chunks_.capacity() * sizeof(chunks_[0]) + chunks_.size() * chunkSize * sizeof(Entry);
+            const size_t end = std::min(size_, (nextChunk + 1) << chunkBits);
+            for (size_t i = nextChunk << chunkBits; i < end; ++i) {
                 const Entry &e = chunks_[i >> chunkBits][i & (chunkSize - 1)];
                 const char *object = reinterpret_cast<const char *>(&e.data);
                 const bool inlineText = e.data.data() >= object && e.data.data() < object + sizeof(e.data);
                 if (!inlineText) bytes += e.data.capacity() + 1;
                 bytes += e.utf16Offsets.capacity() * sizeof(uint32_t);
             }
-            return bytes;
+            ++nextChunk;
+            return end < size_;
         }
 
         void clear() {
@@ -122,6 +127,8 @@ class SE_EXPORT StringPool {
     static void resetAll();
 
     static size_t memoryBytes();
+    /// Counts one part of the pool per call, starting with nextChunk = 0. Returns whether any are left.
+    static bool memoryBytes(size_t &nextChunk, size_t &bytes);
 
     static void ensureConstructed();
 };
@@ -160,7 +167,7 @@ class SE_EXPORT Value {
     static constexpr uint8_t FLAG_HAS_DOT = 1 << 2;
     static constexpr uint8_t FLAG_STRING_TYPED = 1 << 3;
 
-    union Storage {
+    union alignas(8) Storage {
         double d;
         uint32_t stringId;
         bool b;
@@ -491,18 +498,3 @@ class SE_EXPORT Value {
 
     static Value fromJson(const sejson::Value &jsonVal);
 };
-
-inline void insertValueAt(std::vector<Value> &values, size_t pos, Value &&value) {
-    values.emplace_back();
-    Value *data = values.data();
-    std::memmove(static_cast<void *>(data + pos + 1), static_cast<const void *>(data + pos), (values.size() - 1 - pos) * sizeof(Value));
-    ::new (static_cast<void *>(data + pos)) Value(std::move(value));
-}
-
-inline void eraseValueAt(std::vector<Value> &values, size_t pos) {
-    Value *data = values.data();
-    data[pos].~Value();
-    std::memmove(static_cast<void *>(data + pos), static_cast<const void *>(data + pos + 1), (values.size() - 1 - pos) * sizeof(Value));
-    ::new (static_cast<void *>(data + values.size() - 1)) Value();
-    values.pop_back();
-}

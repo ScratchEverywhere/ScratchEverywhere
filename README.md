@@ -48,9 +48,11 @@ Installation instructions for Scratch Everywhere! can be found on the
 [website](https://ScratchEverywhere.github.io/install).
 
 **Scratch Everywhere! does not come with any Scratch projects.** You will need
-to manually download them from the Scratch website and place them onto your
-console. [ScratchBox](https://scratchbox.dev) has many projects that work well
-with Scratch Everywhere!.
+to download them yourself (for example, from the Scratch website or a modded
+editor like TurboWarp) and place them onto your device. On platforms that can
+connect to the internet, Scratch Everywhere! also supports downloading projects
+from [ScratchBox](https://scratchbox.dev/), which has many projects designed for
+Scratch Everywhere!, as well as from the official Scratch website.
 
 ## Controls
 

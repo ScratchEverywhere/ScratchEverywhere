@@ -12,6 +12,7 @@ struct SE_EXPORT Item {
     std::string date;
     std::string version;
     bool isUpdate = false;
+    bool isPrerelease = false;
 };
 
 SE_EXPORT void refresh();

@@ -8,6 +8,65 @@
 #include <sol/forward.hpp>
 #include <sol/sol.hpp>
 
+namespace sol {
+template <>
+struct usertype_container<ValueList> {
+    static ValueList &self(lua_State *L) { return stack::get<ValueList &>(L, 1); }
+    static int get(lua_State *L) {
+        const ValueList &items = self(L);
+        const std::ptrdiff_t index = stack::get<std::ptrdiff_t>(L, 2) - 1;
+        if (index < 0 || static_cast<size_t>(index) >= items.size()) return stack::push(L, lua_nil);
+        return stack::push(L, items.get(static_cast<size_t>(index)));
+    }
+    static int at(lua_State *L) { return get(L); }
+    static int index_get(lua_State *L) { return get(L); }
+    static int set(lua_State *L) {
+        ValueList &items = self(L);
+        const std::ptrdiff_t index = stack::get<std::ptrdiff_t>(L, 2) - 1;
+        if (index >= 0 && static_cast<size_t>(index) < items.size()) items.set(static_cast<size_t>(index), stack::get<Value>(L, 3));
+        else if (static_cast<size_t>(index) == items.size()) items.push_back(stack::get<Value>(L, 3));
+        return 0;
+    }
+    static int index_set(lua_State *L) { return set(L); }
+    static int add(lua_State *L) {
+        self(L).push_back(stack::get<Value>(L, 2));
+        return 0;
+    }
+    static int insert(lua_State *L) {
+        ValueList &items = self(L);
+        const std::ptrdiff_t index = stack::get<std::ptrdiff_t>(L, 2) - 1;
+        if (index >= 0 && static_cast<size_t>(index) <= items.size()) items.insert(static_cast<size_t>(index), stack::get<Value>(L, 3));
+        return 0;
+    }
+    static int erase(lua_State *L) {
+        ValueList &items = self(L);
+        const std::ptrdiff_t index = stack::get<std::ptrdiff_t>(L, 2) - 1;
+        if (index >= 0 && static_cast<size_t>(index) < items.size()) items.erase(static_cast<size_t>(index));
+        return 0;
+    }
+    static int clear(lua_State *L) {
+        self(L).clear();
+        return 0;
+    }
+    static int size(lua_State *L) { return stack::push(L, self(L).size()); }
+    static int empty(lua_State *L) { return stack::push(L, self(L).empty()); }
+    static int next(lua_State *L) {
+        const ValueList &items = self(L);
+        const size_t index = static_cast<size_t>(stack::get<std::ptrdiff_t>(L, 2));
+        if (index >= items.size()) return stack::push(L, lua_nil);
+        const int pushed = stack::push(L, index + 1);
+        return pushed + stack::push(L, items.get(index));
+    }
+    static int pairs(lua_State *L) {
+        lua_pushcfunction(L, &next);
+        lua_pushvalue(L, 1);
+        lua_pushinteger(L, 0);
+        return 3;
+    }
+    static int ipairs(lua_State *L) { return pairs(L); }
+};
+} // namespace sol
+
 static ScriptThread *currentThread = nullptr;
 static Sprite *currentSprite = nullptr;
 static Block *currentBlock = nullptr;
@@ -84,7 +143,10 @@ void extensions::runtime::registerAPI(Extension *extension) {
     extension->luaState.new_usertype<List>("List",
                                            "id", &List::id,
                                            "name", &List::name,
-                                           "items", &List::items);
+                                           "items", sol::property([](List &l) -> ValueList & { return l.items; }, [](List &l, const std::vector<Value> &values) {
+                                               l.items.clear();
+                                               for (const Value &value : values)
+                                                   l.items.push_back(value); }));
 
     // i hate u
     extension->luaState.new_usertype<Block>("Block", "nextBlock", &Block::nextBlock, "argumentNames", sol::property([](const Block &b) -> const std::vector<std::string> & { return b.procedure().argumentNames; }, [](Block &b, std::vector<std::string> v) { b.mutableProcedure().argumentNames = std::move(v); }), "hasReturnValue", &Block::hasReturnValue, "shadow", &Block::shadow, "argumentIDs", sol::property([](const Block &b) -> const std::vector<std::string> & { return b.procedure().argumentIDs; }, [](Block &b, std::vector<std::string> v) { b.mutableProcedure().argumentIDs = std::move(v); }), "argumentDefaults", sol::property([](const Block &b) -> const std::vector<Value> & { return b.procedure().argumentDefaults; }, [](Block &b, std::vector<Value> v) { b.mutableProcedure().argumentDefaults = std::move(v); }), "MyBlockDefinitionID", &Block::MyBlockDefinitionID, "opcode", &Block::opcode, "MyBlockWithoutScreenRefresh", &Block::MyBlockWithoutScreenRefresh, "isEndBlock", &Block::isEndBlock, "getInput", [](Block &b, const std::string &key) -> sol::optional<ParsedInput> {const auto* i = Scratch::getInput(&b,key);if(i != nullptr) return *i;return sol::nullopt; }, "getField", [](Block &b, const std::string &key) -> sol::optional<ParsedField> {const auto* f = Scratch::getField(b,key); if(f != nullptr) return *f;return sol::nullopt; });

@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <limits>
 #include <log.hpp>
+#include <optional>
 
 #ifdef __XBOX__
 static inline float getEffectiveSpriteSize(const Sprite *sprite, const Costume &costume) {
@@ -21,13 +22,90 @@ static inline float getEffectiveSpriteSize(const Sprite *sprite, const Costume &
 }
 #endif
 
-std::shared_ptr<CollisionMask> collision::generateCollisionMask(Sprite *sprite, unsigned int scaleFactor) {
+#ifdef __PLAYDATE__
+static constexpr bool exactShapes = false;
+#else
+static constexpr bool exactShapes = bitmaskScaleFactor == 1;
+#endif
+
+static inline double drawnSize(const Sprite *sprite) {
+    if (sprite->isStage) return 100.0;
+    return std::abs(sprite->size) * std::max(std::abs(sprite->stretchX), std::abs(sprite->stretchY)) * 0.01;
+}
+
+static std::shared_ptr<CollisionMask> generateSilhouette(const Sprite *sprite, const Costume &costume, const std::shared_ptr<Image> &image, float atLeast) {
+    const double largestSide = std::ceil(std::max(image->getExactWidth(), image->getExactHeight()));
+    double limit = 1.0;
+    while (largestSide * limit * 2.0 <= 2048.0 && limit < 256.0)
+        limit *= 2.0;
+
+    double scale = 1.0 / 256.0;
+    while (scale < limit && (scale < atLeast || scale * 100.0 < drawnSize(sprite)))
+        scale *= 2.0;
+
+    auto mask = std::make_shared<CollisionMask>();
+    if (!image->silhouetteAlpha(static_cast<float>(scale), mask->alphaPixels, mask->width, mask->height)) return nullptr;
+    mask->silhouetteScale = static_cast<float>(scale);
+    mask->largestSize = scale < limit ? scale * 100.0 : std::numeric_limits<double>::infinity();
+    mask->scaleFactor = static_cast<float>(1.0 / scale);
+    mask->sourceScale = image->getScale();
+    mask->cachedImagePtr = image.get();
+    if (Render::currentRenderer != Renderers::Citro2D && Render::currentRenderer != Renderers::GL2D) mask->image = image;
+
+    const float centerX = costume.rotationCenterX * scale;
+    const float centerY = costume.rotationCenterY * scale;
+    float maxDistSq = -1;
+    for (int y = 0; y < (int)mask->height; y++) {
+        for (int x = 0; x < (int)mask->width; x++) {
+            if (!mask->alphaPixels[y * mask->width + x]) continue;
+            const float dx = x - centerX;
+            const float dy = y - centerY;
+            maxDistSq = std::max(maxDistSq, dx * dx + dy * dy);
+        }
+    }
+    if (maxDistSq >= 0) mask->maxRadius = (std::sqrt(maxDistSq) + 3.0f) * mask->scaleFactor;
+    return mask;
+}
+
+std::shared_ptr<CollisionMask> collision::generateCollisionMask(Sprite *sprite, unsigned int scaleFactor, float atLeast) {
     const auto &costume = sprite->costumes[sprite->currentCostume];
     auto imgFind = Scratch::costumeImages.find(costume.fullName);
     if (imgFind == Scratch::costumeImages.end()) {
         Log::logWarning("[Collision] Failed to find image for sprite: " + sprite->name);
         return nullptr;
     }
+
+    if (exactShapes && scaleFactor == 1 && costume.isSVG) {
+        auto silhouette = generateSilhouette(sprite, costume, imgFind->second, atLeast);
+        if (silhouette) return silhouette;
+    }
+
+#if !defined(__NDS__) && !defined(__PSP__) && !defined(GAMECUBE) && !defined(__XBOX__) && !defined(__PLAYDATE__)
+    {
+        auto mask = std::make_shared<CollisionMask>();
+        float rasterScale = 1.0f;
+        if (imgFind->second->rasterizeSVGAlpha(scaleFactor, mask->alphaPixels, mask->width, mask->height, rasterScale)) {
+            mask->scaleFactor = (float)scaleFactor / rasterScale;
+            mask->sourceScale = imgFind->second->getScale();
+            mask->cachedImagePtr = imgFind->second.get();
+            if (Render::currentRenderer != Renderers::Citro2D && Render::currentRenderer != Renderers::GL2D) mask->image = imgFind->second;
+
+            const float centerX = costume.rotationCenterX / mask->scaleFactor;
+            const float centerY = costume.rotationCenterY / mask->scaleFactor;
+            float maxDistSq = 0;
+            for (int y = 0; y < (int)mask->height; y++) {
+                for (int x = 0; x < (int)mask->width; x++) {
+                    if (!mask->alphaPixels[y * mask->width + x]) continue;
+                    const float dx = x - centerX;
+                    const float dy = y - centerY;
+                    maxDistSq = std::max(maxDistSq, dx * dx + dy * dy);
+                }
+            }
+            mask->maxRadius = std::sqrt(maxDistSq) * mask->scaleFactor;
+            return mask;
+        }
+    }
+#endif
 
 #ifdef __XBOX__
     constexpr bool alphaOnly = true;
@@ -104,7 +182,7 @@ std::shared_ptr<CollisionMask> collision::generateCollisionMask(Sprite *sprite, 
                 const uint8_t alpha = (px >> 24) & 0xFF;
 #endif
                 if (alpha > 0) {
-                    mask->alphaPixels[y * mask->width + x] = alpha;
+                    mask->alphaPixels[y * mask->width + x] = true;
 
                     const float dx = x - centerX;
                     const float dy = y - centerY;
@@ -121,13 +199,7 @@ std::shared_ptr<CollisionMask> collision::generateCollisionMask(Sprite *sprite, 
 
         for (int y = 0; y < (int)mask->height; y++) {
             for (int x = 0; x < (int)mask->width; x++) {
-                const uint32_t px = pixels[(y * scaleFactor) * imgData.width + (x * scaleFactor)];
-#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
-                const uint8_t alpha = px & 0xFF;
-#else
-                const uint8_t alpha = (px >> 24) & 0xFF;
-#endif
-                if (alpha > 0) {
+                if (imgFind->second->getAlphaAt(x * scaleFactor, y * scaleFactor) > 0) {
                     const float dx = x - centerX;
                     const float dy = y - centerY;
                     const float distSq = dx * dx + dy * dy;
@@ -141,55 +213,54 @@ std::shared_ptr<CollisionMask> collision::generateCollisionMask(Sprite *sprite, 
     return mask;
 }
 
-static bool isMaskStale(const CollisionMask &mask, const Costume &costume) {
-    const auto it = Scratch::costumeImages.find(costume.fullName);
-    if (it == Scratch::costumeImages.end()) return false;
-    return it->second.get() != mask.cachedImagePtr || it->second->getScale() != mask.sourceScale;
+static bool isMaskStale(const CollisionMask &mask, const Costume &costume, const Sprite *sprite, float atLeast) {
+    if (mask.checkedGeneration != Scratch::costumeImagesGeneration) {
+        const auto it = Scratch::costumeImages.find(costume.fullName);
+        mask.checkedImage = it == Scratch::costumeImages.end() ? nullptr : it->second.get();
+        mask.checkedGeneration = Scratch::costumeImagesGeneration;
+    }
+    if (mask.checkedImage == nullptr) return false;
+    if (mask.checkedImage != mask.cachedImagePtr) return true;
+    if (mask.silhouetteScale > 0) return mask.silhouetteScale < atLeast || drawnSize(sprite) > mask.largestSize;
+    return mask.checkedImage->getScale() != mask.sourceScale;
 }
 
-static std::shared_ptr<CollisionMask> getValidCollisionMask(Sprite *sprite, bool restoreColorData = false) {
+static const std::shared_ptr<CollisionMask> &getValidCollisionMask(Sprite *sprite, bool restoreColorData = false, float atLeast = 0.0f) {
+    static const std::shared_ptr<CollisionMask> none;
     auto &costume = sprite->costumes[sprite->currentCostume];
-    std::shared_ptr<CollisionMask> mask = costume.collisionMask;
-    if (mask && isMaskStale(*mask, costume)) mask = nullptr;
 
     Costume *shared = nullptr;
     if (sprite->isClone && sprite->cloneOriginal && static_cast<size_t>(sprite->currentCostume) < sprite->cloneOriginal->costumes.size()) {
         Costume &originalCostume = sprite->cloneOriginal->costumes[sprite->currentCostume];
         if (originalCostume.fullName == costume.fullName) shared = &originalCostume;
     }
-    if (mask == nullptr && shared && shared->collisionMask && !isMaskStale(*shared->collisionMask, costume)) mask = shared->collisionMask;
 
-    if (mask == nullptr) {
-        if (restoreColorData) {
-            auto image = Scratch::costumeImages.find(costume.fullName);
-            if (image != Scratch::costumeImages.end()) image->second->ensureColorData();
-        }
-        mask = collision::generateCollisionMask(sprite);
-        if (mask == nullptr) return nullptr;
-        if (shared && (!shared->collisionMask || isMaskStale(*shared->collisionMask, *shared))) shared->collisionMask = mask;
+    if (shared && shared->collisionMask && shared->collisionMask != costume.collisionMask &&
+        (!costume.collisionMask || shared->collisionMask->silhouetteScale > costume.collisionMask->silhouetteScale ||
+         isMaskStale(*costume.collisionMask, costume, sprite, atLeast))) costume.collisionMask = shared->collisionMask;
+    if (costume.collisionMask && !isMaskStale(*costume.collisionMask, costume, sprite, atLeast)) return costume.collisionMask;
+
+    if (costume.collisionMask) atLeast = std::max(atLeast, costume.collisionMask->silhouetteScale);
+    if (restoreColorData) {
+        auto image = Scratch::costumeImages.find(costume.fullName);
+        if (image != Scratch::costumeImages.end()) image->second->ensureColorData();
     }
+    std::shared_ptr<CollisionMask> mask = collision::generateCollisionMask(sprite, bitmaskScaleFactor, atLeast);
+    if (mask == nullptr) return none;
+    if (shared) shared->collisionMask = mask;
     costume.collisionMask = mask;
-    return mask;
+    return costume.collisionMask;
 }
 
-static Sprite *getSpriteAbove(Sprite *sprite) {
-    if (Scratch::sprites.size() <= 1) {
-        return nullptr;
-    }
+static inline float drawnCoord(double position) { return static_cast<float>(std::floor(position + 0.5)); }
 
-    if (sprite->isStage) {
-        return Scratch::sprites[Scratch::sprites.size() - 2];
-    }
-
-    const int currentIndex = (Scratch::sprites.size() - 1) - sprite->layer;
-
-    if (currentIndex == 0) {
-        return nullptr;
-    }
-
-    Sprite *aboveSprite = Scratch::sprites[currentIndex - 1];
-
-    return aboveSprite;
+static void clipToStage(float &minX, float &maxX, float &minY, float &maxY) {
+    const float halfWidth = Scratch::projectWidth / 2.0f;
+    const float halfHeight = Scratch::projectHeight / 2.0f;
+    minX = std::max(minX, -halfWidth);
+    maxX = std::min(maxX, halfWidth);
+    minY = std::max(minY, -halfHeight);
+    maxY = std::min(maxY, halfHeight);
 }
 
 static inline float stretchXOf(const Sprite *sprite) { return std::max(std::abs(sprite->stretchX) * 0.01f, 1e-4f); }
@@ -272,11 +343,34 @@ static bool silhouettePixel(const CollisionMask &mask, const Sprite *sprite, flo
 
     const float u = (localX + static_cast<float>(costume.rotationCenterX)) / width;
     const float v = (localY + static_cast<float>(costume.rotationCenterY)) / height;
-    if (u < 0.0f || u > 1.0f || v < 0.0f || v > 1.0f) return false;
+    if (u < 0.0f || v < 0.0f) return false;
 
     outX = std::floor(u * static_cast<float>(mask.width - 1));
     outY = std::floor(v * static_cast<float>(mask.height - 1));
-    return true;
+    return outX < static_cast<float>(mask.width) && outY < static_cast<float>(mask.height);
+}
+
+static bool touchesLinearly(const CollisionMask &mask, const Sprite *sprite) {
+    if ((mask.silhouetteScale == 0 && mask.scaleFactor > 1.0f) || !sprite->costumes[sprite->currentCostume].isSVG) return false;
+    if (sprite->mosaicEffect != 0.0f || sprite->pixelateEffect != 0.0f || sprite->whirlEffect != 0.0f || sprite->fisheyeEffect != 0.0f) return true;
+    if (sprite->rotationStyle == Sprite::RotationStyle::ALL_AROUND && std::fmod(sprite->rotation, 90.0) != 0.0) return true;
+    return std::abs(sprite->size * std::abs(sprite->stretchX) * 0.01 - 100.0) >= 1.0 ||
+           std::abs(sprite->size * std::abs(sprite->stretchY) * 0.01 - 100.0) >= 1.0;
+}
+
+static bool silhouetteHit(const CollisionMask &mask, const Sprite *sprite, float localX, float localY, bool linear) {
+    float x, y;
+    if (!linear) return silhouettePixel(mask, sprite, localX, localY, x, y) && mask.getPixel(x, y);
+
+    const Costume &costume = sprite->costumes[sprite->currentCostume];
+    const float width = sprite->spriteWidthExact > 0.0f ? sprite->spriteWidthExact : static_cast<float>(sprite->spriteWidth);
+    const float height = sprite->spriteHeightExact > 0.0f ? sprite->spriteHeightExact : static_cast<float>(sprite->spriteHeight);
+    if (width <= 0.0f || height <= 0.0f || mask.width == 0 || mask.height == 0) return false;
+
+    const int left = static_cast<int>(std::floor((localX + static_cast<float>(costume.rotationCenterX)) / width * static_cast<float>(mask.width - 1)));
+    const int top = static_cast<int>(std::floor((localY + static_cast<float>(costume.rotationCenterY)) / height * static_cast<float>(mask.height - 1)));
+    if (left < -1 || top < -1 || left >= static_cast<int>(mask.width) || top >= static_cast<int>(mask.height)) return false;
+    return mask.getPixel(left, top) || mask.getPixel(left + 1, top) || mask.getPixel(left, top + 1) || mask.getPixel(left + 1, top + 1);
 }
 
 std::shared_ptr<CollisionMask> collision::currentMask(Sprite *sprite) {
@@ -284,17 +378,110 @@ std::shared_ptr<CollisionMask> collision::currentMask(Sprite *sprite) {
     return getValidCollisionMask(sprite);
 }
 
-bool collision::pointInSprite(Sprite *sprite, float x, float y, bool clickMode) {
-    if (!sprite || !sprite->visible || sprite->ghostEffect >= 100.0f) return false;
+static inline bool hasShapeEffects(const Sprite *sprite) {
+    return sprite->mosaicEffect != 0.0f || sprite->pixelateEffect != 0.0f || sprite->whirlEffect != 0.0f || sprite->fisheyeEffect != 0.0f;
+}
 
-    if (clickMode && pointInSprite(getSpriteAbove(sprite), x, y)) return false;
+static double costumeUnit(const Sprite *sprite, const Costume &costume) {
+#ifdef __XBOX__
+    return sprite->size == 0 ? 1.0 : static_cast<double>(getEffectiveSpriteSize(sprite, costume)) / sprite->size;
+#else
+    return !costume.isSVG && !Scratch::bitmapHalfQuality ? 0.5 : 1.0;
+#endif
+}
+
+struct DrawnMatrix {
+    double m00, m01, m10, m11, m30, m31;
+
+    DrawnMatrix(const Sprite *sprite, double originX, double originY) {
+        const Costume &costume = sprite->costumes[sprite->currentCostume];
+        const double unit = costumeUnit(sprite, costume);
+        const bool isEmpty = costume.isSVG && sprite->spriteWidth > 0 && (sprite->spriteWidthExact <= 0.0f || sprite->spriteHeightExact <= 0.0f);
+        const double width = (isEmpty || sprite->spriteWidthExact > 0.0f ? sprite->spriteWidthExact : sprite->spriteWidth) * unit;
+        const double height = (isEmpty || sprite->spriteHeightExact > 0.0f ? sprite->spriteHeightExact : sprite->spriteHeight) * unit;
+        const double rotationCenterX = isEmpty ? 0.0 : costume.rotationCenterX * unit;
+        const double rotationCenterY = isEmpty ? 0.0 : costume.rotationCenterY * unit;
+        const bool flipped = sprite->rotationStyle == Sprite::RotationStyle::LEFT_RIGHT && sprite->rotation < 0;
+        const double scaleX = static_cast<float>(sprite->size * stretchXOf(sprite) * (flipped ? -1.0 : 1.0));
+        const double scaleY = static_cast<float>(sprite->size * stretchYOf(sprite));
+        const double direction = sprite->rotationStyle == Sprite::RotationStyle::ALL_AROUND ? sprite->rotation : 90.0;
+
+        const double radians = (270.0 - direction) * M_PI / 180.0;
+        const double cosine = static_cast<float>(std::cos(radians));
+        const double sine = static_cast<float>(std::sin(radians));
+        const double centerX = static_cast<float>((static_cast<float>(rotationCenterX) - width / 2) * scaleX / 100);
+        const double centerY = static_cast<float>((static_cast<float>(rotationCenterY) - height / 2) * scaleY / 100 * -1);
+        const double drawnWidth = static_cast<float>(width * scaleX / 100);
+        const double drawnHeight = static_cast<float>(height * scaleY / 100);
+
+        m00 = static_cast<float>(drawnWidth * cosine);
+        m01 = static_cast<float>(drawnWidth * sine);
+        m10 = static_cast<float>(drawnHeight * -sine);
+        m11 = static_cast<float>(drawnHeight * cosine);
+        m30 = static_cast<float>(cosine * centerX + -sine * centerY + originX);
+        m31 = static_cast<float>(sine * centerX + cosine * centerY + originY);
+    }
+};
+
+class SilhouettePlacement {
+  public:
+    SilhouettePlacement(const CollisionMask &mask, const Sprite *sprite) : mask(mask), linear(touchesLinearly(mask, sprite)) {
+        if (mask.width == 0 || mask.height == 0) return;
+
+        const DrawnMatrix m(sprite, drawnCoord(sprite->xPosition), drawnCoord(sprite->yPosition));
+        const double determinant = m.m00 * m.m11 - m.m10 * m.m01;
+        if (determinant == 0 || !std::isfinite(determinant)) return;
+        const double inverse = 1.0 / determinant;
+        i00 = static_cast<float>(inverse * m.m11);
+        i01 = static_cast<float>(inverse * -m.m01);
+        i10 = static_cast<float>(inverse * -m.m10);
+        i11 = static_cast<float>(inverse * m.m00);
+        i30 = static_cast<float>(inverse * (m.m10 * m.m31 - m.m30 * m.m11));
+        i31 = static_cast<float>(inverse * (m.m30 * m.m01 - m.m00 * m.m31));
+        valid = true;
+    }
+
+    bool hit(double x, double y) const {
+        double u, v;
+        if (!locate(x, y, u, v)) return false;
+
+        const int left = static_cast<int>(std::floor(u * (mask.width - 1)));
+        const int top = static_cast<int>(std::floor(v * (mask.height - 1)));
+        if (mask.getPixel(left, top)) return true;
+        return linear && (mask.getPixel(left + 1, top) || mask.getPixel(left, top + 1) || mask.getPixel(left + 1, top + 1));
+    }
+
+    bool colorAt(double x, double y, uint8_t &r, uint8_t &g, uint8_t &b) const {
+        double u, v;
+        if (!locate(x, y, u, v) || u < 0 || v < 0 || u > 1 || v > 1) return false;
+        return mask.getColor(static_cast<int>(std::floor(u * (mask.width - 1))), static_cast<int>(std::floor(v * (mask.height - 1))), r, g, b);
+    }
+
+  private:
+    bool locate(double x, double y, double &u, double &v) const {
+        if (!valid) return false;
+        u = 0.5 - (x * i00 + y * i10 + i30);
+        v = (x * i01 + y * i11 + i31) + 0.5;
+        if (std::abs(u) < 1e-6) u = 0;
+        if (std::abs(v) < 1e-6) v = 0;
+        return u > -1 && v > -1 && u < 2 && v < 2;
+    }
+
+    const CollisionMask &mask;
+    const bool linear;
+    bool valid = false;
+    double i00 = 0, i01 = 0, i10 = 0, i11 = 0, i30 = 0, i31 = 0;
+};
+
+bool collision::pointInSprite(Sprite *sprite, float x, float y) {
+    if (!sprite) return false;
 
     auto &costume = sprite->costumes[sprite->currentCostume];
     std::shared_ptr<CollisionMask> mask = getValidCollisionMask(sprite);
     if (mask == nullptr) return false;
 
-    const float dx = x - sprite->xPosition;
-    const float dy = y - sprite->yPosition;
+    const float dx = x - drawnCoord(sprite->xPosition);
+    const float dy = y - drawnCoord(sprite->yPosition);
     const float distSq = dx * dx + dy * dy;
 #ifdef __XBOX__
     const float spriteSize = getEffectiveSpriteSize(sprite, costume);
@@ -302,10 +489,12 @@ bool collision::pointInSprite(Sprite *sprite, float x, float y, bool clickMode) 
     const float spriteSize = !costume.isSVG && !Scratch::bitmapHalfQuality ? sprite->size * 0.5f : sprite->size;
 #endif
 
-    const float scaledRadius = hitRadius(sprite, *mask) * (spriteSize / 100.0f);
+    const float scaledRadius = hitRadius(sprite, *mask) * (spriteSize / 100.0f) + 2.0f;
     if (distSq > (scaledRadius * scaledRadius)) {
         return false;
     }
+
+    if (exactShapes && !hasShapeEffects(sprite)) return SilhouettePlacement(*mask, sprite).hit(x, y);
 
     const float rad = sprite->rotationStyle == Sprite::RotationStyle::ALL_AROUND ? Math::degreesToRadians(-(sprite->rotation - 90)) : 0;
     const float s_sin = std::sin(rad);
@@ -321,17 +510,14 @@ bool collision::pointInSprite(Sprite *sprite, float x, float y, bool clickMode) 
     float localYWarped = localY;
     applyShapeEffects(sprite, localX, localYWarped);
 
-    float finalX, finalY;
-    if (!silhouettePixel(*mask, sprite, localX, localYWarped, finalX, finalY)) return false;
-
-    return mask->getPixel(finalX, finalY);
+    return silhouetteHit(*mask, sprite, localX, localYWarped, touchesLinearly(*mask, sprite));
 }
 
 bool collision::spriteInSprite(Sprite *a, Sprite *b) {
     if (a == b) return false;
 
     auto &costumeA = a->costumes[a->currentCostume];
-    std::shared_ptr<CollisionMask> maskA = getValidCollisionMask(a);
+    std::shared_ptr<CollisionMask> maskA = getValidCollisionMask(a, false, 1.0f);
     if (maskA == nullptr) return false;
 
     auto &costumeB = b->costumes[b->currentCostume];
@@ -350,16 +536,19 @@ bool collision::spriteInSprite(Sprite *a, Sprite *b) {
     const float bSize = !costumeB.isSVG && !Scratch::bitmapHalfQuality ? b->size * 0.5f : b->size;
 #endif
 
-    const float radiusA = hitRadius(a, *maskA) * (aSize / 100.0f);
-    const float radiusB = hitRadius(b, *maskB) * (bSize / 100.0f);
+    const bool linearA = touchesLinearly(*maskA, a);
+    const bool linearB = touchesLinearly(*maskB, b);
+    const float radiusA = hitRadius(a, *maskA) * (aSize / 100.0f) + (linearA ? 2.0f : 0.0f);
+    const float radiusB = hitRadius(b, *maskB) * (bSize / 100.0f) + (linearB ? 2.0f : 0.0f);
     const float combinedRadius = radiusA + radiusB;
 
     if (distSq > (combinedRadius * combinedRadius)) return false;
 
-    const float overlapMinX = std::max(a->xPosition - radiusA, b->xPosition - radiusB);
-    const float overlapMaxX = std::min(a->xPosition + radiusA, b->xPosition + radiusB);
-    const float overlapMinY = std::max(a->yPosition - radiusA, b->yPosition - radiusB);
-    const float overlapMaxY = std::min(a->yPosition + radiusA, b->yPosition + radiusB);
+    float overlapMinX = std::max(drawnCoord(a->xPosition) - radiusA, drawnCoord(b->xPosition) - radiusB);
+    float overlapMaxX = std::min(drawnCoord(a->xPosition) + radiusA, drawnCoord(b->xPosition) + radiusB);
+    float overlapMinY = std::max(drawnCoord(a->yPosition) - radiusA, drawnCoord(b->yPosition) - radiusB);
+    float overlapMaxY = std::min(drawnCoord(a->yPosition) + radiusA, drawnCoord(b->yPosition) + radiusB);
+    clipToStage(overlapMinX, overlapMaxX, overlapMinY, overlapMaxY);
 
     if (overlapMinX > overlapMaxX || overlapMinY > overlapMaxY) return false;
 
@@ -391,10 +580,10 @@ bool collision::spriteInSprite(Sprite *a, Sprite *b) {
 
     const float radiusASq = radiusA * radiusA;
     const float radiusBSq = radiusB * radiusB;
-    const float aX = a->xPosition;
-    const float aY = a->yPosition;
-    const float bX = b->xPosition;
-    const float bY = b->yPosition;
+    const float aX = drawnCoord(a->xPosition);
+    const float aY = drawnCoord(a->yPosition);
+    const float bX = drawnCoord(b->xPosition);
+    const float bY = drawnCoord(b->yPosition);
     const float rcAX = costumeA.rotationCenterX;
     const float rcAY = costumeA.rotationCenterY;
     const float rcBX = costumeB.rotationCenterX;
@@ -404,6 +593,15 @@ bool collision::spriteInSprite(Sprite *a, Sprite *b) {
     const float lastX = std::ceil(overlapMaxX);
     const float firstY = std::floor(overlapMinY);
     const float lastY = std::ceil(overlapMaxY);
+
+    if (exactShapes && !hasShapeEffects(a) && !hasShapeEffects(b)) {
+        const SilhouettePlacement placedA(*maskA, a), placedB(*maskB, b);
+        for (float y = firstY; y <= lastY; y += 1.0f) {
+            for (float x = firstX; x <= lastX; x += 1.0f)
+                if (placedA.hit(x, y) && placedB.hit(x, y)) return true;
+        }
+        return false;
+    }
 
     for (float y = firstY; y <= lastY; y += 1.0f) {
         const float dyA = y - aY;
@@ -425,16 +623,13 @@ bool collision::spriteInSprite(Sprite *a, Sprite *b) {
                 float wXA = localXA;
                 float wYA = localYA;
                 applyShapeEffects(a, wXA, wYA);
-                float fxA, fyA;
-                if (silhouettePixel(*maskA, a, wXA, wYA, fxA, fyA) && maskA->getPixel(fxA, fyA)) {
+                if (silhouetteHit(*maskA, a, wXA, wYA, linearA)) {
                     const float dxB = x - bX;
                     if ((dxB * dxB + dyBSq) <= radiusBSq) {
                         float wXB = localXB;
                         float wYB = localYB;
                         applyShapeEffects(b, wXB, wYB);
-                        float fxB, fyB;
-                        if (silhouettePixel(*maskB, b, wXB, wYB, fxB, fyB) && maskB->getPixel(fxB, fyB))
-                            return true;
+                        if (silhouetteHit(*maskB, b, wXB, wYB, linearB)) return true;
                     }
                 }
             }
@@ -508,7 +703,7 @@ static std::vector<Sprite *> colorEnvironment(Sprite *self, float selfRadius) {
     for (auto it = Scratch::sprites.rbegin(); it != Scratch::sprites.rend(); ++it) {
         Sprite *candidate = *it;
         if (candidate == self || !candidate->visible || candidate->ghostEffect >= 100.0f) continue;
-        auto mask = getValidCollisionMask(candidate, true);
+        const auto &mask = getValidCollisionMask(candidate, true);
         if (!mask) continue;
 #ifdef __XBOX__
         const float size = getEffectiveSpriteSize(candidate, candidate->costumes[candidate->currentCostume]);
@@ -526,6 +721,12 @@ static std::vector<Sprite *> colorEnvironment(Sprite *self, float selfRadius) {
     return environment;
 }
 
+static bool sampleScratchPen(float x, float y, uint8_t &r, uint8_t &g, uint8_t &b, uint8_t &a) {
+    const float u = x / Scratch::projectWidth + 0.5f;
+    const float v = 0.5f - y / Scratch::projectHeight;
+    return globalRenderer && globalRenderer->samplePenColor(x - u, y + v, r, g, b, a);
+}
+
 static bool environmentColorAt(const std::vector<Sprite *> &environment, float x, float y,
                                uint8_t &r, uint8_t &g, uint8_t &b) {
     float accR = 255, accG = 255, accB = 255, accAlpha = 1;
@@ -533,7 +734,7 @@ static bool environmentColorAt(const std::vector<Sprite *> &environment, float x
     auto compositePen = [&]() {
         penApplied = true;
         uint8_t pr, pg, pb, pa;
-        if (!globalRenderer || !globalRenderer->samplePenColor(x, y, pr, pg, pb, pa)) return;
+        if (!sampleScratchPen(x, y, pr, pg, pb, pa)) return;
         const float alpha = pa / 255.0f;
         // Render-target RGB already contains alpha. Applying it again would
         // darken translucent pen strokes and stamps a second time.
@@ -547,7 +748,7 @@ static bool environmentColorAt(const std::vector<Sprite *> &environment, float x
         if (!candidate->isStage && !penApplied) compositePen();
         uint8_t cr, cg, cb;
         if (colorAt(candidate, x, y, cr, cg, cb)) {
-            const float ghostAlpha = 1.0f - std::clamp(candidate->ghostEffect, 0.0f, 100.0f) / 100.0f;
+            const float ghostAlpha = 1.0f - std::clamp(candidate->ghostEffect, 0.0, 100.0) / 100.0f;
             accR = cr * ghostAlpha + accR * (1 - ghostAlpha);
             accG = cg * ghostAlpha + accG * (1 - ghostAlpha);
             accB = cb * ghostAlpha + accB * (1 - ghostAlpha);
@@ -587,9 +788,11 @@ struct ColorQuery {
     float height;
     bool flipLR;
     bool hasShapeEffects;
+    bool linear;
+    std::optional<SilhouettePlacement> placement;
 };
 
-static ColorQuery prepareColorQuery(Sprite *s, std::shared_ptr<CollisionMask> mask) {
+static ColorQuery prepareColorQuery(Sprite *s, const std::shared_ptr<CollisionMask> &mask) {
     ColorQuery q;
     q.sprite = s;
     q.mask = mask.get();
@@ -601,7 +804,8 @@ static ColorQuery prepareColorQuery(Sprite *s, std::shared_ptr<CollisionMask> ma
 #endif
     q.invSpriteScaleX = 100.0f / (spriteSize * stretchXOf(s));
     q.invSpriteScaleY = 100.0f / (spriteSize * stretchYOf(s));
-    q.radiusWorld = hitRadius(s, *mask) * (spriteSize / 100.0f);
+    q.linear = touchesLinearly(*mask, s);
+    q.radiusWorld = hitRadius(s, *mask) * (spriteSize / 100.0f) + (q.linear ? 2.0f : 0.0f);
     const float rad = s->rotationStyle == Sprite::RotationStyle::ALL_AROUND
                           ? Math::degreesToRadians(-(s->rotation - 90))
                           : 0.0f;
@@ -614,29 +818,30 @@ static ColorQuery prepareColorQuery(Sprite *s, std::shared_ptr<CollisionMask> ma
     q.height = s->spriteHeightExact > 0.0f ? s->spriteHeightExact : (float)s->spriteHeight;
     q.rcX = (float)c.rotationCenterX;
     q.rcY = (float)c.rotationCenterY;
+    if (exactShapes && !q.hasShapeEffects) q.placement.emplace(*mask, s);
     return q;
 }
 
 static inline bool queryHit(const ColorQuery &q, float x, float y) {
-    const float dx = x - q.sprite->xPosition;
-    const float dy = y - q.sprite->yPosition;
+    const float dx = x - drawnCoord(q.sprite->xPosition);
+    const float dy = y - drawnCoord(q.sprite->yPosition);
     if (dx * dx + dy * dy > q.radiusWorld * q.radiusWorld) return false;
+    if (q.placement) return q.placement->hit(x, y);
     float localX = (dx * q.cosR + dy * q.sinR) * q.invSpriteScaleX;
     const float localY = (dx * q.sinR - dy * q.cosR) * q.invSpriteScaleY;
     if (q.flipLR) localX = -localX;
-    if (q.mask->width == 0 || q.mask->height == 0) return false;
-    const float u = (localX + q.rcX) / q.width;
-    const float v = (localY + q.rcY) / q.height;
-    if (u < 0.0f || u > 1.0f || v < 0.0f || v > 1.0f) return false;
-    const int fx = (int)std::floor(u * (float)(q.mask->width - 1));
-    const int fy = (int)std::floor(v * (float)(q.mask->height - 1));
-    return q.mask->getPixel(fx, fy);
+    return silhouetteHit(*q.mask, q.sprite, localX, localY, q.linear);
 }
 
 static inline bool queryColorAt(const ColorQuery &q, float x, float y, uint8_t &r, uint8_t &g, uint8_t &b) {
-    const float dx = x - q.sprite->xPosition;
-    const float dy = y - q.sprite->yPosition;
+    const float dx = x - drawnCoord(q.sprite->xPosition);
+    const float dy = y - drawnCoord(q.sprite->yPosition);
     if (dx * dx + dy * dy > q.radiusWorld * q.radiusWorld) return false;
+    if (q.placement) {
+        if (!q.placement->colorAt(x, y, r, g, b)) return false;
+        ScratchColorTransform(q.sprite->colorEffect, q.sprite->brightnessEffect).apply(r, g, b);
+        return true;
+    }
     float localX = (dx * q.cosR + dy * q.sinR) * q.invSpriteScaleX;
     float localY = (dx * q.sinR - dy * q.cosR) * q.invSpriteScaleY;
     if (q.flipLR) localX = -localX;
@@ -644,9 +849,10 @@ static inline bool queryColorAt(const ColorQuery &q, float x, float y, uint8_t &
     if (q.mask->width == 0 || q.mask->height == 0) return false;
     const float u = (localX + q.rcX) / q.width;
     const float v = (localY + q.rcY) / q.height;
-    if (u < 0.0f || u > 1.0f || v < 0.0f || v > 1.0f) return false;
+    if (u < 0.0f || v < 0.0f) return false;
     const int fx = (int)std::floor(u * (float)(q.mask->width - 1));
     const int fy = (int)std::floor(v * (float)(q.mask->height - 1));
+    if (fx >= (int)q.mask->width || fy >= (int)q.mask->height) return false;
     if (!q.mask->getColor(fx, fy, r, g, b)) return false;
     ScratchColorTransform(q.sprite->colorEffect, q.sprite->brightnessEffect).apply(r, g, b);
     return true;
@@ -654,43 +860,40 @@ static inline bool queryColorAt(const ColorQuery &q, float x, float y, uint8_t &
 
 static bool environmentColorAtPrepared(const std::vector<ColorQuery> &env, float x, float y,
                                        uint8_t &r, uint8_t &g, uint8_t &b) {
-    float accR = 255, accG = 255, accB = 255, accAlpha = 1;
+    float accR = 0, accG = 0, accB = 0, through = 1;
+    auto composite = [&](float lr, float lg, float lb, float alpha) {
+        accR = std::nearbyint(accR + lr * through);
+        accG = std::nearbyint(accG + lg * through);
+        accB = std::nearbyint(accB + lb * through);
+        through *= 1.0f - alpha;
+    };
     bool penApplied = false;
     auto compositePen = [&]() {
         penApplied = true;
         uint8_t pr, pg, pb, pa;
-        if (!globalRenderer || !globalRenderer->samplePenColor(x, y, pr, pg, pb, pa)) return;
-        const float alpha = pa / 255.0f;
-        accR = pr + accR * (1 - alpha);
-        accG = pg + accG * (1 - alpha);
-        accB = pb + accB * (1 - alpha);
-        accAlpha = alpha + accAlpha * (1 - alpha);
+        if (sampleScratchPen(x, y, pr, pg, pb, pa)) composite(pr, pg, pb, pa / 255.0f);
     };
-    for (const ColorQuery &q : env) {
-        if (!q.sprite->isStage && !penApplied) compositePen();
-        uint8_t cr, cg, cb;
-        if (queryColorAt(q, x, y, cr, cg, cb)) {
-            const float ghostAlpha = 1.0f - std::clamp(q.sprite->ghostEffect, 0.0f, 100.0f) / 100.0f;
-            accR = cr * ghostAlpha + accR * (1 - ghostAlpha);
-            accG = cg * ghostAlpha + accG * (1 - ghostAlpha);
-            accB = cb * ghostAlpha + accB * (1 - ghostAlpha);
-            accAlpha = ghostAlpha + accAlpha * (1 - ghostAlpha);
-        }
+    for (auto it = env.rbegin(); it != env.rend() && through > 0.0f; ++it) {
+        const ColorQuery &q = *it;
         if (q.sprite->isStage && !penApplied) compositePen();
+        uint8_t cr, cg, cb;
+        if (through > 0.0f && queryColorAt(q, x, y, cr, cg, cb)) {
+            const float ghost = 1.0f - std::clamp(q.sprite->ghostEffect, 0.0, 100.0) / 100.0f;
+            composite(std::nearbyint(cr * ghost), std::nearbyint(cg * ghost), std::nearbyint(cb * ghost), std::nearbyint(255.0f * ghost) / 255.0f);
+        }
     }
-    if (!penApplied) compositePen();
+    if (!penApplied && through > 0.0f) compositePen();
+    composite(255, 255, 255, 1);
 
-    if (accAlpha <= 0.0f) return false;
-
-    r = static_cast<uint8_t>(std::clamp(std::round(accR), 0.0f, 255.0f));
-    g = static_cast<uint8_t>(std::clamp(std::round(accG), 0.0f, 255.0f));
-    b = static_cast<uint8_t>(std::clamp(std::round(accB), 0.0f, 255.0f));
+    r = static_cast<uint8_t>(std::clamp(accR, 0.0f, 255.0f));
+    g = static_cast<uint8_t>(std::clamp(accG, 0.0f, 255.0f));
+    b = static_cast<uint8_t>(std::clamp(accB, 0.0f, 255.0f));
     return true;
 }
 
 bool collision::isTouchingColor(Sprite *sprite, uint8_t r, uint8_t g, uint8_t b) {
     auto &costume = sprite->costumes[sprite->currentCostume];
-    std::shared_ptr<CollisionMask> mask = getValidCollisionMask(sprite, true);
+    std::shared_ptr<CollisionMask> mask = getValidCollisionMask(sprite, true, 1.0f);
     if (mask == nullptr) return false;
 
     const ColorQuery outer = prepareColorQuery(sprite, mask);
@@ -699,17 +902,21 @@ bool collision::isTouchingColor(Sprite *sprite, uint8_t r, uint8_t g, uint8_t b)
     std::vector<ColorQuery> envQ;
     envQ.reserve(environment.size());
     for (Sprite *c : environment) {
-        auto cm = getValidCollisionMask(c, true);
+        const auto &cm = getValidCollisionMask(c, true);
         if (!cm) continue;
         envQ.push_back(prepareColorQuery(c, cm));
     }
 
-    const float minX = std::floor(sprite->xPosition - scaledRadius);
-    const float maxX = std::ceil(sprite->xPosition + scaledRadius);
-    const float minY = std::floor(sprite->yPosition - scaledRadius);
-    const float maxY = std::ceil(sprite->yPosition + scaledRadius);
+    float minX = std::floor(drawnCoord(sprite->xPosition) - scaledRadius);
+    float maxX = std::ceil(drawnCoord(sprite->xPosition) + scaledRadius);
+    float minY = std::floor(drawnCoord(sprite->yPosition) - scaledRadius);
+    float maxY = std::ceil(drawnCoord(sprite->yPosition) + scaledRadius);
+    clipToStage(minX, maxX, minY, maxY);
 
-    if (globalRenderer) globalRenderer->preparePenColorQuery(minX, minY, maxX, maxY);
+    if (globalRenderer) {
+        globalRenderer->penColorIdleFrames = 0;
+        globalRenderer->preparePenColorQuery(minX - 1, minY, maxX, maxY + 1);
+    }
 
     uint8_t er, eg, eb;
     for (float y = minY; y <= maxY; y += 1.0f) {
@@ -726,7 +933,7 @@ bool collision::isTouchingColor(Sprite *sprite, uint8_t r, uint8_t g, uint8_t b)
 bool collision::colorIsTouchingColor(Sprite *sprite, uint8_t maskR, uint8_t maskG, uint8_t maskB,
                                      uint8_t targetR, uint8_t targetG, uint8_t targetB) {
     auto &costume = sprite->costumes[sprite->currentCostume];
-    std::shared_ptr<CollisionMask> mask = getValidCollisionMask(sprite, true);
+    std::shared_ptr<CollisionMask> mask = getValidCollisionMask(sprite, true, 1.0f);
     if (mask == nullptr) return false;
 
     const ColorQuery outer = prepareColorQuery(sprite, mask);
@@ -735,17 +942,21 @@ bool collision::colorIsTouchingColor(Sprite *sprite, uint8_t maskR, uint8_t mask
     std::vector<ColorQuery> envQ;
     envQ.reserve(environment.size());
     for (Sprite *c : environment) {
-        auto cm = getValidCollisionMask(c, true);
+        const auto &cm = getValidCollisionMask(c, true);
         if (!cm) continue;
         envQ.push_back(prepareColorQuery(c, cm));
     }
 
-    const float minX = std::floor(sprite->xPosition - scaledRadius);
-    const float maxX = std::ceil(sprite->xPosition + scaledRadius);
-    const float minY = std::floor(sprite->yPosition - scaledRadius);
-    const float maxY = std::ceil(sprite->yPosition + scaledRadius);
+    float minX = std::floor(drawnCoord(sprite->xPosition) - scaledRadius);
+    float maxX = std::ceil(drawnCoord(sprite->xPosition) + scaledRadius);
+    float minY = std::floor(drawnCoord(sprite->yPosition) - scaledRadius);
+    float maxY = std::ceil(drawnCoord(sprite->yPosition) + scaledRadius);
+    clipToStage(minX, maxX, minY, maxY);
 
-    if (globalRenderer) globalRenderer->preparePenColorQuery(minX, minY, maxX, maxY);
+    if (globalRenderer) {
+        globalRenderer->penColorIdleFrames = 0;
+        globalRenderer->preparePenColorQuery(minX - 1, minY, maxX, maxY + 1);
+    }
 
     uint8_t sr, sg, sb, er, eg, eb;
     for (float y = minY; y <= maxY; y += 1.0f) {
@@ -761,77 +972,10 @@ bool collision::colorIsTouchingColor(Sprite *sprite, uint8_t maskR, uint8_t mask
 }
 
 bool collision::spriteOnEdge(Sprite *sprite) {
-    auto &costume = sprite->costumes[sprite->currentCostume];
-    std::shared_ptr<CollisionMask> mask = getValidCollisionMask(sprite);
-    if (mask == nullptr) return false;
-
+    const AABB box = getDrawnBounds(sprite);
     const float halfWidth = Scratch::projectWidth / 2.0f;
     const float halfHeight = Scratch::projectHeight / 2.0f;
-#ifdef __XBOX__
-    const float spriteSize = getEffectiveSpriteSize(sprite, costume);
-#else
-    const float spriteSize = !costume.isSVG && !Scratch::bitmapHalfQuality ? sprite->size * 0.5f : sprite->size;
-#endif
-
-    const float scaledRadius = hitRadius(sprite, *mask) * (spriteSize / 100.0f);
-
-    if (sprite->xPosition - scaledRadius > -halfWidth &&
-        sprite->xPosition + scaledRadius < halfWidth &&
-        sprite->yPosition - scaledRadius > -halfHeight &&
-        sprite->yPosition + scaledRadius < halfHeight) {
-        return false;
-    }
-
-    const float rad = sprite->rotationStyle == Sprite::RotationStyle::ALL_AROUND
-                          ? Math::degreesToRadians(-(sprite->rotation - 90))
-                          : 0;
-    const float s_sin = std::sin(rad);
-    const float s_cos = std::cos(rad);
-    const float spriteScale = spriteSize / 100.0f * stretchXOf(sprite);
-    const float spriteScaleY = spriteSize / 100.0f * stretchYOf(sprite);
-    const float invScale = 1.0f / mask->scaleFactor;
-    const float flip = (sprite->rotationStyle == Sprite::RotationStyle::LEFT_RIGHT && sprite->rotation < 0) ? -1.0f : 1.0f;
-
-    const float stepXLocalX = (s_cos / spriteScale) * flip;
-    const float stepXLocalY = s_sin / spriteScaleY;
-
-    const float rSq = scaledRadius * scaledRadius;
-    const float sX = sprite->xPosition;
-    const float sY = sprite->yPosition;
-    const float rcX = costume.rotationCenterX;
-    const float rcY = costume.rotationCenterY;
-
-    const float minXF = std::floor(sX - scaledRadius);
-    const float maxXF = std::ceil(sX + scaledRadius);
-    const float minYF = std::floor(sY - scaledRadius);
-    const float maxYF = std::ceil(sY + scaledRadius);
-
-    for (int y = (int)minYF; y <= (int)maxYF; ++y) {
-        const float fy = (float)y;
-        const float dy = fy - sY;
-        const float dySq = dy * dy;
-        if (dySq > rSq) continue;
-        const float maxDx = std::sqrt(rSq - dySq);
-        const int rowMinX = std::max((int)minXF, (int)std::ceil(sX - maxDx));
-        const int rowMaxX = std::min((int)maxXF, (int)std::floor(sX + maxDx));
-        if (rowMinX > rowMaxX) continue;
-
-        const float dx0 = (float)rowMinX - sX;
-        float localX = ((dx0 * s_cos) - (-dy) * s_sin) / spriteScale * flip;
-        float localY = (dx0 * s_sin + dy * s_cos) / spriteScaleY;
-
-        for (int x = rowMinX; x <= rowMaxX; ++x) {
-            const bool inside = ((float)x > -halfWidth) && ((float)x < halfWidth) && (fy > -halfHeight) && (fy < halfHeight);
-            if (!inside) {
-                const int finalX = (int)std::round((localX + rcX) * invScale);
-                const int finalY = (int)std::round((localY + rcY) * invScale);
-                if (mask->getPixel(finalX, finalY)) return true;
-            }
-            localX += stepXLocalX;
-            localY += stepXLocalY;
-        }
-    }
-    return false;
+    return box.left < -halfWidth || box.right > halfWidth || box.top > halfHeight || box.bottom < -halfHeight;
 }
 
 collision::AABB collision::getSpriteBounds(Sprite *sprite) {
@@ -872,53 +1016,97 @@ collision::AABB collision::getSpriteBounds(Sprite *sprite) {
         finalY - halfH};
 }
 
-collision::AABB collision::getFenceBounds(Sprite *sprite) {
-    const Costume &costume = sprite->costumes[sprite->currentCostume];
+collision::ExactBounds collision::getFenceBounds(Sprite *sprite, double originX, double originY) {
+    const DrawnMatrix m(sprite, originX, originY);
+    const double x = std::abs(0.5 * m.m00) + std::abs(0.5 * m.m10);
+    const double y = std::abs(0.5 * m.m01) + std::abs(0.5 * m.m11);
+    return {m.m30 - x, m.m30 + x, m.m31 + y, m.m31 - y};
+}
 
+collision::AABB collision::getFenceBounds(Sprite *sprite) {
+    const ExactBounds bounds = getFenceBounds(sprite, sprite->xPosition, sprite->yPosition);
+    return {static_cast<float>(bounds.left), static_cast<float>(bounds.right), static_cast<float>(bounds.top), static_cast<float>(bounds.bottom)};
+}
+
+static void buildOutline(const CollisionMask &mask, float width, float height, float step) {
+    mask.outline.clear();
+    mask.outlineStep = step;
+    const int columns = static_cast<int>(width / step);
+    const int rows = static_cast<int>(height / step);
+    const auto opaque = [&](int column, int row) {
+        return mask.getPixel(static_cast<int>((column + 0.5f) * step / mask.scaleFactor),
+                             static_cast<int>((row + 0.5f) * step / mask.scaleFactor));
+    };
+    for (int row = 0; row < rows; row++) {
+        int first = 0;
+        while (first < columns && !opaque(first, row))
+            first++;
+        if (first == columns) continue;
+        int last = columns - 1;
+        while (last > first && !opaque(last, row))
+            last--;
+        mask.outline.emplace_back((first + 0.5f) * step, (row + 0.5f) * step);
+        if (last != first) mask.outline.emplace_back((last + 0.5f) * step, (row + 0.5f) * step);
+    }
+}
+
+collision::AABB collision::getDrawnBounds(Sprite *sprite) {
+    if (!Scratch::accurateCollision) return getFenceBounds(sprite);
+
+    const float shiftX = drawnCoord(sprite->xPosition) - static_cast<float>(sprite->xPosition);
+    const float shiftY = drawnCoord(sprite->yPosition) - static_cast<float>(sprite->yPosition);
+    AABB box = getFenceBounds(sprite);
+    box.left += shiftX;
+    box.right += shiftX;
+    box.top += shiftY;
+    box.bottom += shiftY;
+
+    const bool shapeEffects = sprite->fisheyeEffect != 0.0f || sprite->whirlEffect != 0.0f || sprite->pixelateEffect != 0.0f || sprite->mosaicEffect != 0.0f;
+    if (!sprite->visible || shapeEffects) return box;
+    const std::shared_ptr<CollisionMask> mask = getValidCollisionMask(sprite);
+    if (mask == nullptr || mask->scaleFactor <= 0) return box;
+
+    const Costume &costume = sprite->costumes[sprite->currentCostume];
 #ifdef __XBOX__
     const double spriteSize = getEffectiveSpriteSize(sprite, costume);
 #else
     const double spriteSize = !costume.isSVG && !Scratch::bitmapHalfQuality ? sprite->size * 0.5 : sprite->size;
 #endif
-    const double scale = spriteSize * 0.01;
-    const double scaleX = scale * stretchXOf(sprite);
-    const double scaleY = scale * stretchYOf(sprite);
+    const float step = spriteSize == sprite->size ? 1.0f : 2.0f;
+    if (mask->outlineStep != step) buildOutline(*mask, sprite->spriteWidthExact, sprite->spriteHeightExact, step);
+    if (mask->outline.empty()) return box;
 
-    const double width = sprite->spriteWidthExact;
-    const double height = sprite->spriteHeightExact;
-
-    const double left = -costume.rotationCenterX * scaleX;
-    const double right = (width - costume.rotationCenterX) * scaleX;
-    const double top = costume.rotationCenterY * scaleY;
-    const double bottom = -(height - costume.rotationCenterY) * scaleY;
-    const double cornersX[4] = {left, right, right, left};
-    const double cornersY[4] = {top, top, bottom, bottom};
-
+    const double scaleX = spriteSize * 0.01 * stretchXOf(sprite);
+    const double scaleY = spriteSize * 0.01 * stretchYOf(sprite);
     const bool flip = sprite->rotationStyle == Sprite::RotationStyle::LEFT_RIGHT && sprite->rotation < 0;
     double rotSin = 0.0;
     double rotCos = 1.0;
     if (sprite->rotationStyle == Sprite::RotationStyle::ALL_AROUND) {
-        const double radians = (90.0 - sprite->rotation) * M_PI / 180.0;
+        const double radians = Math::degreesToRadians(90.0 - sprite->rotation);
         rotSin = std::sin(radians);
         rotCos = std::cos(radians);
     }
 
     double minX = std::numeric_limits<double>::infinity(), maxX = -minX, minY = minX, maxY = -minX;
-    for (int i = 0; i < 4; i++) {
-        const double cornerX = flip ? -cornersX[i] : cornersX[i];
-        const double x = cornerX * rotCos - cornersY[i] * rotSin;
-        const double y = cornerX * rotSin + cornersY[i] * rotCos;
+    for (const auto &point : mask->outline) {
+        double localX = (point.first - costume.rotationCenterX) * scaleX;
+        const double localY = (costume.rotationCenterY - point.second) * scaleY;
+        if (flip) localX = -localX;
+        const double x = localX * rotCos - localY * rotSin;
+        const double y = localX * rotSin + localY * rotCos;
         minX = std::min(minX, x);
         maxX = std::max(maxX, x);
         minY = std::min(minY, y);
         maxY = std::max(maxY, y);
     }
 
+    const float originX = drawnCoord(sprite->xPosition);
+    const float originY = drawnCoord(sprite->yPosition);
     return {
-        static_cast<float>(sprite->xPosition + minX),
-        static_cast<float>(sprite->xPosition + maxX),
-        static_cast<float>(sprite->yPosition + maxY),
-        static_cast<float>(sprite->yPosition + minY)};
+        static_cast<float>(originX + minX),
+        static_cast<float>(originX + maxX),
+        static_cast<float>(originY + maxY),
+        static_cast<float>(originY + minY)};
 }
 
 bool collision::pointInSpriteFast(Sprite *sprite, float x, float y) {

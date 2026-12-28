@@ -76,6 +76,15 @@ void InputDevice_Win32::getInput() {
         else if (sc == VK_RETURN) keyName = "enter";
         else if (sc == VK_TAB) keyName = "tab";
         else if (sc == VK_ESCAPE) keyName = "escape";
+        else if (sc == VK_BACK) keyName = "backspace";
+        else if (sc == VK_DELETE) keyName = "delete";
+        else if (sc == VK_CAPITAL) keyName = "caps lock";
+        else if (sc == VK_SCROLL) keyName = "scroll lock";
+        else if (sc == VK_INSERT) keyName = "insert";
+        else if (sc == VK_HOME) keyName = "home";
+        else if (sc == VK_END) keyName = "end";
+        else if (sc == VK_PRIOR) keyName = "page up";
+        else if (sc == VK_NEXT) keyName = "page down";
 
         Input::inputKeys.push_back(keyName);
     }

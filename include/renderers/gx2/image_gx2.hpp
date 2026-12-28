@@ -4,10 +4,13 @@
 #include <image.hpp>
 #include <se_export.hpp>
 #include <string>
+#include <vector>
 
 class SE_EXPORT Image_GX2 : public Image {
   private:
     void setInitialTexture();
+    const void *uploadPixels(std::vector<uint8_t> &storage, int &pitch);
+    bool premultiplied = false;
 
   public:
     GX2Gfx::Texture texture;
