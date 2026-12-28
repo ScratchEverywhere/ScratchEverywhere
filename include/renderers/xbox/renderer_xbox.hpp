@@ -112,6 +112,8 @@ class SE_EXPORT Renderer_Xbox : public Renderer {
     static bool supports1080i();
     static void getVideoMode(int &width, int &height, int &bpp, int &refresh);
     static bool isPenTargetActive();
+    // The width to lay out for: wider than the video mode when the TV stretches a 4:3 mode to 16:9.
+    static int getLogicalWidth(int modeWidth, int modeHeight);
 
     void applyAspectRatio(int logicalWidth, int logicalHeight, bool isWidescreen);
 
