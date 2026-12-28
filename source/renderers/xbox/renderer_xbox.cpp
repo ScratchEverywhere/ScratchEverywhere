@@ -14,6 +14,7 @@
 #include <image.hpp>
 #include <input.hpp>
 #include <log.hpp>
+#include <new>
 #include <math.hpp>
 #include <menuManager.hpp>
 #include <os.hpp>
@@ -26,9 +27,7 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
-#include <hal/video.h>
-#include <windows.h>
-#include <xboxkrnl/xboxkrnl.h>
+#include <platforms/xbox/compat.hpp>
 
 #undef min
 #undef max
@@ -36,16 +35,32 @@
 #include "dxt_layout.hpp"
 
 // Ring buffer arena size for direct vertex streaming (3 partitions for triple-buffering)
-static constexpr size_t ARENA_PER_FRAME_SIZE = 1024 * 1024;
+static constexpr size_t ARENA_PER_FRAME_SIZE = 256 * 1024;
 static constexpr size_t VERTEX_ARENA_SIZE = ARENA_PER_FRAME_SIZE * 3;
 // Must be a multiple of 6 so triangles (3) and quads (6) are never split across flushes
-static constexpr size_t PEN_FLUSH_THRESHOLD = 4092;
+static constexpr size_t PEN_FLUSH_THRESHOLD = 8190;
 
 static uint8_t *s_vertexArena = nullptr;
 static uint32_t s_vertexArenaPhys = 0;
 static size_t s_arenaBase = 0;
 static size_t s_arenaOffset = 0;
 static uint32_t s_frameIndex = 0;
+static uint32_t s_arenaPartitionFence[3] = {0, 0, 0};
+static uint32_t s_lastVertexPushStarts = 0;
+static bool s_vertexArenaDirtySinceKick = false;
+
+static inline void alignVertexArenaForPendingDma() {
+    // xemu caches 4 KiB guest RAM pages while DMA-reading vertex arrays and can miss
+    // later CPU writes into the same 4 KiB page once the GPU has been kicked on the
+    // pushbuffer (see xodk::graphics::gpu::detail::CountPushStarts). When a kick has
+    // occurred since the previous vertex write, advance to the next 4 KiB page boundary.
+    const uint32_t pushStarts = xodk::graphics::gpu::detail::CountPushStarts();
+    if (s_vertexArenaDirtySinceKick && pushStarts != s_lastVertexPushStarts) {
+        s_arenaOffset = (s_arenaOffset + 0xFFFu) & ~size_t(0xFFFu);
+        s_vertexArenaDirtySinceKick = false;
+    }
+    s_lastVertexPushStarts = pushStarts;
+}
 
 static void flushRetiredTextures(bool syncGpu); // deferred texture frees, defined below
 
@@ -73,15 +88,15 @@ auto formatMs = [](double timeMs) -> std::string {
 #endif
 
 static inline void nv2a_cache_flush() {
-#ifdef __XBOX__
     NV2A_PROF(const uint64_t t0 = nv2aTsc());
     __asm__ __volatile__("sfence" ::: "memory");
+#if !defined(__XBOX__)
     VIDEOREG(NV_PFB_WC_CACHE) |= NV_PFB_WC_CACHE_FLUSH_TRIGGER;
     while (VIDEOREG(NV_PFB_WC_CACHE) & NV_PFB_WC_CACHE_FLUSH_IN_PROGRESS) {
         __asm__ __volatile__("pause");
     }
-    NV2A_PROF(s_prof.flush += nv2aTsc() - t0);
 #endif
+    NV2A_PROF(s_prof.flush += nv2aTsc() - t0);
 }
 
 extern "C" unsigned int pb_ColorFmt;
@@ -92,7 +107,7 @@ static inline uint32_t npot2pot(uint32_t num) {
 }
 
 static Renderer_Xbox::VideoDisplaySettings s_nv2aVideoSettings = {
-    640, 480, 32, 60, false, false, false, false, 0.04f, 0};
+    640, 480, 32, 60, false, false, false, false, 0};
 static bool s_videoInitialized = false;
 
 static uint32_t mapSmcToAvPack(uint32_t smcVal) {
@@ -120,7 +135,6 @@ void Renderer_Xbox::initVideo() {
     if (s_videoInitialized) return;
     s_videoInitialized = true;
 
-#ifdef __XBOX__
     ULONG encoderSettings = XVideoGetEncoderSettings();
     bool isWidescreen = (encoderSettings & VENC_MODE_WIDESCREEN) != 0;
     bool supports720p = (encoderSettings & VENC_MODE_720P) != 0;
@@ -132,16 +146,7 @@ void Renderer_Xbox::initVideo() {
     s_nv2aVideoSettings.supports480p = supports480p;
     s_nv2aVideoSettings.supports1080i = supports1080i;
 
-    ULONG smcAvPack = 0;
-    NTSTATUS smbStatus = HalReadSMBusValue(0x20, 0x04, FALSE, &smcAvPack);
-    uint32_t resolvedPack = AV_PACK_NONE;
-    if (NT_SUCCESS(smbStatus)) {
-        resolvedPack = mapSmcToAvPack(smcAvPack);
-    }
-    if (resolvedPack == AV_PACK_NONE) {
-        resolvedPack = static_cast<uint32_t>(encoderSettings & VIDEO_ADAPTER_MASK);
-    }
-    s_nv2aVideoSettings.avPackType = resolvedPack;
+    s_nv2aVideoSettings.avPackType = static_cast<uint32_t>(xodk::graphics::video::GetAvPack());
 
     bool can720p = false;
     if (supports720p && (s_nv2aVideoSettings.avPackType == AV_PACK_HDTV || s_nv2aVideoSettings.avPackType == AV_PACK_VGA)) {
@@ -157,43 +162,24 @@ void Renderer_Xbox::initVideo() {
 
 #ifdef SE_XBOX_FORCE_480P
     can720p = false;
+#else
+    if (!OS::isEnhancedPlatform()) { // 64 MiB retail Xbox
+        Log::logWarning("Forcing 480P resolution to save memory; please upgrade your Xbox to use higher resolutions");
+        can720p = false;
+    }
 #endif
     s_nv2aVideoSettings.width = can720p ? 1280 : 640;
     s_nv2aVideoSettings.height = can720p ? 720 : 480;
     s_nv2aVideoSettings.bpp = 32;
     s_nv2aVideoSettings.refresh = 60;
 
-    float autoOverscan = 0.0f;
-    switch (s_nv2aVideoSettings.avPackType) {
-    case AV_PACK_VGA:
-        autoOverscan = 0.0f;
-        break;
-    case AV_PACK_HDTV:
-        if (s_nv2aVideoSettings.width == 640 && s_nv2aVideoSettings.height == 480 && !s_nv2aVideoSettings.supports480p) {
-            autoOverscan = 0.05f;
-        } else {
-            autoOverscan = 0.0f;
-        }
-        break;
-    default:
-        if (s_nv2aVideoSettings.width == 640 && s_nv2aVideoSettings.height == 480) {
-            autoOverscan = 0.05f;
-        } else {
-            autoOverscan = 0.0f;
-        }
-        break;
-    }
-    s_nv2aVideoSettings.overscanRatio = autoOverscan;
-
     char vidLog[256];
     snprintf(vidLog, sizeof(vidLog),
-             "NV2A Video: %s cable detected. Mode %dx%d@%dHz (widescreen: %s, 720p: %s, overscan: %d%%)",
+             "NV2A Video: %s cable detected. Mode %dx%d@%dHz (widescreen: %s, 720p: %s)",
              getAVPackName(), s_nv2aVideoSettings.width, s_nv2aVideoSettings.height, s_nv2aVideoSettings.refresh,
              s_nv2aVideoSettings.isWidescreen ? "yes" : "no",
-             s_nv2aVideoSettings.supports720p ? "yes" : "no",
-             static_cast<int>(s_nv2aVideoSettings.overscanRatio * 100.0f));
+             s_nv2aVideoSettings.supports720p ? "yes" : "no");
     Log::log(vidLog);
-#endif
 }
 
 Renderer_Xbox::VideoDisplaySettings Renderer_Xbox::getVideoDisplaySettings() {
@@ -226,10 +212,6 @@ const char *Renderer_Xbox::getAVPackName() {
     }
 }
 
-static float s_mainViewportScaleX = 1.0f;
-static float s_mainViewportScaleY = 1.0f;
-static float s_mainViewportOffsetX = 0.0f;
-static float s_mainViewportOffsetY = 0.0f;
 static bool s_penTargetActive = false;
 static int s_stageScissorX = 0;
 static int s_stageScissorY = 0;
@@ -237,30 +219,10 @@ static int s_stageScissorW = 640;
 static int s_stageScissorH = 480;
 static bool s_stageScissorActive = false;
 
-static void updateViewportOverscan();
-
-void Renderer_Xbox::applyVideoSettings() {
-    applyOverscan(s_nv2aVideoSettings.overscanRatio);
-}
-
-void Renderer_Xbox::applyOverscan(float overscanRatio) {
-    s_nv2aVideoSettings.overscanRatio = overscanRatio;
-    updateViewportOverscan();
-}
-
 void Renderer_Xbox::applyAspectRatio(int logicalWidth, int logicalHeight, bool isWidescreen) {
     (void)logicalWidth;
     (void)logicalHeight;
     s_nv2aVideoSettings.isWidescreen = isWidescreen;
-}
-
-void Renderer_Xbox::setOverscanRatio(float ratio) {
-    s_nv2aVideoSettings.overscanRatio = ratio;
-    updateViewportOverscan();
-}
-
-float Renderer_Xbox::getOverscanRatio() {
-    return s_nv2aVideoSettings.overscanRatio;
 }
 
 bool Renderer_Xbox::isWidescreen() {
@@ -283,40 +245,17 @@ bool Renderer_Xbox::supports1080i() {
     return s_nv2aVideoSettings.supports1080i;
 }
 
-float Renderer_Xbox::getViewportScaleX() {
-    return s_mainViewportScaleX;
-}
-
-float Renderer_Xbox::getViewportScaleY() {
-    return s_mainViewportScaleY;
-}
-
-float Renderer_Xbox::getViewportOffsetX() {
-    return s_mainViewportOffsetX;
-}
-
-float Renderer_Xbox::getViewportOffsetY() {
-    return s_mainViewportOffsetY;
-}
-
 bool Renderer_Xbox::isPenTargetActive() {
     return s_penTargetActive;
 }
 
 void Renderer_Xbox::getVideoMode(int &width, int &height, int &bpp, int &refresh) {
     initVideo();
-#ifdef __XBOX__
     VIDEO_MODE currentMode = XVideoGetMode();
     width = currentMode.width > 0 ? currentMode.width : s_nv2aVideoSettings.width;
     height = currentMode.height > 0 ? currentMode.height : s_nv2aVideoSettings.height;
     bpp = currentMode.bpp > 0 ? currentMode.bpp : s_nv2aVideoSettings.bpp;
     refresh = currentMode.refresh > 0 ? currentMode.refresh : s_nv2aVideoSettings.refresh;
-#else
-    width = s_nv2aVideoSettings.width;
-    height = s_nv2aVideoSettings.height;
-    bpp = s_nv2aVideoSettings.bpp;
-    refresh = s_nv2aVideoSettings.refresh;
-#endif
 }
 
 // Combiner helpers for NV2A registers
@@ -522,62 +461,18 @@ static inline void textureCombinerApply() {
 // Pen & RenderTarget State
 static NV2ATexture s_penTexture;
 static bool s_hasPenTexture = false;
+static bool s_penTargetDirty = false;
+// Keep the pen object outside the SDK's reserved handles and within its 4 KiB RAMHT.
+static constexpr uint32_t PEN_DMA_HANDLE = 0x100;
 static s_CtxDma s_penDmaCtx;
+// The NV2A backend uses this report slot only for the startup emulator notice.
+static constexpr uint32_t STARTUP_REPORT_SLOT = xodk::graphics::gpu::REPORT_SLOTS - 1;
+static unsigned s_startupReportChecks = 0;
 static float s_penScaleY = 1.0f;
 static std::vector<NV2AVertex> s_penVerts;
 static bool s_lastCapValid = false;
 static float s_lastCapX = 0.0f, s_lastCapY = 0.0f, s_lastCapRadius = 0.0f;
 static uint32_t s_lastCapColor = 0;
-
-static void updateViewportOverscan() {
-    float ratio = s_nv2aVideoSettings.overscanRatio;
-    int width = 0, height = 0;
-#ifdef __XBOX__
-    width = pb_back_buffer_width();
-    height = pb_back_buffer_height();
-#endif
-    if (width <= 0) width = s_nv2aVideoSettings.width;
-    if (height <= 0) height = s_nv2aVideoSettings.height;
-
-    if (ratio <= 0.0f) {
-        s_mainViewportScaleX = 1.0f;
-        s_mainViewportScaleY = 1.0f;
-        s_mainViewportOffsetX = 0.0f;
-        s_mainViewportOffsetY = 0.0f;
-    } else {
-        float totalW = static_cast<float>(width);
-        float totalH = static_cast<float>(height);
-        float offsetX = std::floor(totalW * ratio);
-        float offsetY = std::floor(totalH * ratio);
-        float safeW = totalW - (offsetX * 2.0f);
-        float safeH = totalH - (offsetY * 2.0f);
-        s_mainViewportScaleX = safeW / totalW;
-        s_mainViewportScaleY = safeH / totalH;
-        s_mainViewportOffsetX = offsetX;
-        s_mainViewportOffsetY = offsetY;
-    }
-
-    float screenW = static_cast<float>(width);
-    float screenH = static_cast<float>(height);
-    float screenAspect = screenW / screenH;
-    float projectAspect = static_cast<float>(Scratch::projectWidth) / Scratch::projectHeight;
-
-    float stageX = 0, stageY = 0, stageW = screenW, stageH = screenH;
-    if (screenAspect > projectAspect) {
-        float scale = screenH / Scratch::projectHeight;
-        stageW = Scratch::projectWidth * scale;
-        stageX = (screenW - stageW) / 2.0f;
-    } else if (screenAspect < projectAspect) {
-        float scale = screenW / Scratch::projectWidth;
-        stageH = Scratch::projectHeight * scale;
-        stageY = (screenH - stageH) / 2.0f;
-    }
-
-    s_stageScissorX = static_cast<int>(std::round(stageX * s_mainViewportScaleX + s_mainViewportOffsetX));
-    s_stageScissorY = static_cast<int>(std::round(stageY * s_mainViewportScaleY + s_mainViewportOffsetY));
-    s_stageScissorW = static_cast<int>(std::round(stageW * s_mainViewportScaleX));
-    s_stageScissorH = static_cast<int>(std::round(stageH * s_mainViewportScaleY));
-}
 
 // Circle calculation table
 struct CirclePoint {
@@ -598,9 +493,8 @@ static const CirclePoint *getCircleTable(unsigned int segments) {
     return table.data();
 }
 
-static unsigned int circleSegmentsFor(double base, double penSize) {
-    const double wanted = std::max(8.0, base * (penSize / 150.0));
-    return std::min(static_cast<unsigned int>(wanted), 128u);
+static unsigned int circleSegmentsFor(double radiusPixels, double base, double penSize) {
+    return std::min(Render::penCapSegments(radiusPixels, base, penSize), 128u);
 }
 
 #ifdef SE_XBOX_TRACE_RENDERER
@@ -608,6 +502,8 @@ static void traceEffectCache();
 #endif
 
 Renderer_Xbox::Renderer_Xbox() {
+    Log::log("Initializing Xbox renderer: selecting video mode...");
+    Log::log("NV2A presentation: synchronized frame pacing.");
     initVideo();
     int windowWidth = s_nv2aVideoSettings.width;
     int windowHeight = s_nv2aVideoSettings.height;
@@ -615,16 +511,18 @@ Renderer_Xbox::Renderer_Xbox() {
     window = createWindow(windowWidth, windowHeight, "Scratch Everywhere!", WindowingBackends::Xbox);
     if (!window || window->error.has_value()) {
         error = "Failed to create NV2A window";
+        Log::logError(error.value());
         return;
     }
 
-#ifdef __XBOX__
-    pb_size(1024 * 1024);
+    pb_size(256 * 1024); // was 1024 * 1024
     pb_set_color_format(NV097_SET_SURFACE_FORMAT_COLOR_LE_A8R8G8B8, false);
 
+    Log::log("Initializing NV2A GPU and framebuffers...");
     int pb_res = pb_init();
     if (pb_res < 0 && pb_res != -8) {
         error = "pb_init failed: " + std::to_string(pb_res);
+        Log::logError(error.value());
         return;
     }
 
@@ -642,6 +540,9 @@ Renderer_Xbox::Renderer_Xbox() {
     s_arenaBase = 0;
     s_arenaOffset = 0;
     s_frameIndex = 0;
+    s_arenaPartitionFence[0] = s_arenaPartitionFence[1] = s_arenaPartitionFence[2] = 0;
+    s_lastVertexPushStarts = xodk::graphics::gpu::detail::CountPushStarts();
+    s_vertexArenaDirtySinceKick = false;
 
     const float m_identity[16] = {
         1.0f, 0.0f, 0.0f, 0.0f,
@@ -695,11 +596,10 @@ Renderer_Xbox::Renderer_Xbox() {
     combinerInit();
     unlitCombinerApply();
 
-    // Create DMA channel for off-screen pen rendering (channel 3)
-    pb_create_dma_ctx(3, DMA_CLASS_3D, 0, MAXRAM, &s_penDmaCtx);
+    // Create a DMA object for off-screen pen rendering.
+    pb_create_dma_ctx(PEN_DMA_HANDLE, DMA_CLASS_3D, 0, MAXRAM, &s_penDmaCtx);
     pb_bind_channel(&s_penDmaCtx);
 
-    applyVideoSettings();
 
     uint32_t *pInit = pb_begin();
     pInit = pb_push1(pInit, NV097_BREAK_VERTEX_BUFFER_CACHE, 0);
@@ -709,8 +609,16 @@ Renderer_Xbox::Renderer_Xbox() {
     }
     pb_wait_until_gr_not_busy();
 
+    xodk::graphics::gpu::ClearReport(STARTUP_REPORT_SLOT);
+    uint32_t *startup = pb_begin();
+    startup = pb_push1(startup, NV097_GET_REPORT,
+                      (NV097_GET_REPORT_TYPE_ZPASS_PIXEL_CNT << 24) |
+                          xodk::graphics::gpu::ReportOffset(STARTUP_REPORT_SLOT));
+    startup = pb_push1(startup, NV097_SET_CONTEXT_DMA_REPORT, xodk::graphics::gpu::REPORT_HANDLE);
+    pb_end(startup);
+    s_startupReportChecks = 60;
+
     Log::log("Renderer_Xbox hardware initialized: " + std::to_string(windowWidth) + "x" + std::to_string(windowHeight));
-#endif
 }
 
 Renderer_Xbox::~Renderer_Xbox() {
@@ -721,7 +629,6 @@ Renderer_Xbox::~Renderer_Xbox() {
     }
     TextObject::cleanupText();
 
-#ifdef __XBOX__
     flushRetiredTextures(true);
     if (s_vertexArena) {
         MmFreeContiguousMemory(s_vertexArena);
@@ -729,7 +636,6 @@ Renderer_Xbox::~Renderer_Xbox() {
         s_vertexArenaPhys = 0;
     }
     pb_kill();
-#endif
 
     if (window) {
         window->cleanup();
@@ -745,24 +651,24 @@ Renderer_Xbox::~Renderer_Xbox() {
 // released at the start of the next frame (the GPU is already idle there), or immediately - with a full sync -
 // if an allocation fails or the list grows large.
 // ---------------------------------------------------------------------------
-static std::vector<NV2ATexture *> s_retiredTextures;
+struct RetiredTexture {
+    NV2ATexture *texture = nullptr;
+    uint32_t fence = 0;
+};
+static std::vector<RetiredTexture> s_retiredTextures;
 
 static void freeTextureStorage(NV2ATexture *t) {
-#ifdef __XBOX__
     if (t->data) {
         MmFreeContiguousMemory(t->data);
         t->data = nullptr;
     }
-#endif
     delete t;
 }
 
 static void flushRetiredTextures(bool syncGpu) {
-    if (s_retiredTextures.empty()) return;
+    if (s_retiredTextures.empty() && !syncGpu) return;
 
-#ifdef __XBOX__
     if (syncGpu) {
-
         uint32_t *p = pb_begin();
         p = pb_push1(p, NV097_WAIT_FOR_IDLE, 0);
         pb_end(p);
@@ -770,19 +676,29 @@ static void flushRetiredTextures(bool syncGpu) {
             __asm__ __volatile__("pause");
         }
         pb_wait_until_gr_not_busy();
+        for (const RetiredTexture &entry : s_retiredTextures)
+            freeTextureStorage(entry.texture);
+        s_retiredTextures.clear();
+        return;
     }
-#else
-    (void)syncGpu;
-#endif
-    for (NV2ATexture *t : s_retiredTextures)
-        freeTextureStorage(t);
-    s_retiredTextures.clear();
+
+    size_t write = 0;
+    for (size_t i = 0; i < s_retiredTextures.size(); ++i) {
+        const RetiredTexture &entry = s_retiredTextures[i];
+        if (entry.fence != 0 && xodk::graphics::gpu::HasPassed(entry.fence)) {
+            freeTextureStorage(entry.texture);
+        } else {
+            s_retiredTextures[write++] = entry;
+        }
+    }
+    s_retiredTextures.resize(write);
 }
 
 NV2ATexture *Renderer_Xbox::createTexture(int width, int height, uint32_t format, bool swizzled, bool clearStorage) {
     if (width <= 0 || height <= 0) return nullptr;
 
-    auto *tex = new NV2ATexture();
+    auto *tex = new (std::nothrow) NV2ATexture();
+    if (!tex) return nullptr;
     tex->texWidth = width;
     tex->texHeight = height;
     tex->format = format;
@@ -822,7 +738,6 @@ NV2ATexture *Renderer_Xbox::createTexture(int width, int height, uint32_t format
         tex->allocationSize = tex->dataHeight * tex->pitch;
     }
 
-#ifdef __XBOX__
 
     tex->data = static_cast<uint8_t *>(MmAllocateContiguousMemoryEx(tex->allocationSize, 0, MAXRAM, 0, PAGE_WRITECOMBINE | PAGE_READWRITE));
     if (!tex->data && !s_retiredTextures.empty()) {
@@ -846,7 +761,6 @@ NV2ATexture *Renderer_Xbox::createTexture(int width, int height, uint32_t format
 
         memset(tex->data, 0, tex->allocationSize);
     }
-#endif
     return tex;
 }
 
@@ -876,17 +790,26 @@ void Renderer_Xbox::destroyTexture(NV2ATexture *&texture) {
     if (s_activeTexture == texture) {
         s_activeTexture = nullptr;
     }
-#ifdef __XBOX__
     // The GPU may still be reading this texture from commands already queued this frame: retire it instead of
     // freeing now. (The struct stays allocated until the flush, so the pointer can't be recycled under us.)
-    s_retiredTextures.push_back(texture);
+    try {
+        s_retiredTextures.push_back({texture, 0});
+    } catch (const std::bad_alloc &) {
+        // Retirement itself must work when the heap is exhausted. Drain queued
+        // draws before releasing storage, including when the retire list is empty.
+        flushRetiredTextures(true);
+        freeTextureStorage(texture);
+        texture = nullptr;
+        return;
+    }
     if (s_retiredTextures.size() > 512) {
         flushRetiredTextures(true);
     }
-#else
-    freeTextureStorage(texture);
-#endif
     texture = nullptr;
+}
+
+void Renderer_Xbox::reclaimRetiredTextures() {
+    flushRetiredTextures(true);
 }
 
 bool Renderer_Xbox::updateTexture(NV2ATexture *texture, const void *pixels, int pitch) {
@@ -959,7 +882,6 @@ bool Renderer_Xbox::updateTexture(NV2ATexture *texture, const void *pixels, int 
 }
 
 void Renderer_Xbox::commitTextureUpload(NV2ATexture *texture) {
-#ifdef __XBOX__
     nv2a_cache_flush();
     // Re-emitting the offset made in-place uploads visible in the Xbox probe.
     // Only refresh an already-bound allocation; a later bind handles others.
@@ -969,7 +891,6 @@ void Renderer_Xbox::commitTextureUpload(NV2ATexture *texture) {
         p = xgu_set_texture_offset(p, 0, texture->dataPhysicalAddress);
         pb_end(p);
     }
-#endif
 }
 
 void Renderer_Xbox::bindTexture(const NV2ATexture *texture) {
@@ -1226,10 +1147,10 @@ void Renderer_Xbox::setScissor(int x, int y, int w, int h) {
     if (s_penTargetActive) {
         p = xgu_set_scissor_rect(p, false, x, y, w, h);
     } else {
-        int sx = static_cast<int>(std::round(x * s_mainViewportScaleX + s_mainViewportOffsetX));
-        int sy = static_cast<int>(std::round(y * s_mainViewportScaleY + s_mainViewportOffsetY));
-        int sw = static_cast<int>(std::round(w * s_mainViewportScaleX));
-        int sh = static_cast<int>(std::round(h * s_mainViewportScaleY));
+        int sx = x;
+        int sy = y;
+        int sw = w;
+        int sh = h;
         if (s_stageScissorActive) {
             int x1 = std::max(sx, s_stageScissorX);
             int y1 = std::max(sy, s_stageScissorY);
@@ -1264,8 +1185,8 @@ void Renderer_Xbox::drawTriangles(const NV2AVertex *vertices, size_t count) {
     size_t byteSize = count * sizeof(NV2AVertex);
     byteSize = (byteSize + 63) & ~63;
 
+    alignVertexArenaForPendingDma();
     if (s_arenaOffset + byteSize > s_arenaBase + ARENA_PER_FRAME_SIZE) {
-#ifdef __XBOX__
         uint32_t *p = pb_begin();
         p = pb_push1(p, NV097_WAIT_FOR_IDLE, 0);
         p = pb_push1(p, NV097_BREAK_VERTEX_BUFFER_CACHE, 0);
@@ -1274,36 +1195,20 @@ void Renderer_Xbox::drawTriangles(const NV2AVertex *vertices, size_t count) {
             __asm__ __volatile__("pause");
         }
         pb_wait_until_gr_not_busy();
-#endif
         s_arenaOffset = s_arenaBase;
+        s_lastVertexPushStarts = xodk::graphics::gpu::detail::CountPushStarts();
+        s_vertexArenaDirtySinceKick = false;
     }
 
     const size_t vertOffset = s_arenaOffset;
     auto *dstVerts = reinterpret_cast<NV2AVertex *>(s_vertexArena + vertOffset);
-    if (!s_penTargetActive && (s_mainViewportScaleX != 1.0f || s_mainViewportScaleY != 1.0f || s_mainViewportOffsetX != 0.0f || s_mainViewportOffsetY != 0.0f)) {
-        for (size_t i = 0; i < count; ++i) {
-            dstVerts[i].pos[0] = vertices[i].pos[0] * s_mainViewportScaleX + s_mainViewportOffsetX;
-            dstVerts[i].pos[1] = vertices[i].pos[1] * s_mainViewportScaleY + s_mainViewportOffsetY;
-            dstVerts[i].color[0] = vertices[i].color[0];
-            dstVerts[i].color[1] = vertices[i].color[1];
-            dstVerts[i].color[2] = vertices[i].color[2];
-            dstVerts[i].color[3] = vertices[i].color[3];
-            dstVerts[i].tex[0] = vertices[i].tex[0];
-            dstVerts[i].tex[1] = vertices[i].tex[1];
-        }
-    } else {
-        memcpy(dstVerts, vertices, count * sizeof(NV2AVertex));
-    }
+    memcpy(dstVerts, vertices, count * sizeof(NV2AVertex));
     s_arenaOffset += byteSize;
+    s_vertexArenaDirtySinceKick = true;
 
-#ifdef __XBOX__
     nv2a_cache_flush();
     const uint32_t memMask = OS::isEnhancedPlatform() ? 0x07FFFFFF : 0x03FFFFFF;
     const uint32_t curPhys = (s_vertexArenaPhys + static_cast<uint32_t>(vertOffset)) & memMask;
-#else
-    const uint32_t memMask = 0x03FFFFFF;
-    const uint32_t curPhys = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(s_vertexArena + vertOffset)) & memMask;
-#endif
 
     const uint32_t posAddr = (curPhys + offsetof(NV2AVertex, pos)) & memMask;
     const uint32_t colAddr = (curPhys + offsetof(NV2AVertex, color)) & memMask;
@@ -1345,8 +1250,8 @@ NV2AVertex *Renderer_Xbox::beginDirectVertices(size_t maxCount) {
     size_t byteSize = maxCount * sizeof(NV2AVertex);
     byteSize = (byteSize + 63) & ~63;
 
+    alignVertexArenaForPendingDma();
     if (s_arenaOffset + byteSize > s_arenaBase + ARENA_PER_FRAME_SIZE) {
-#ifdef __XBOX__
         uint32_t *p = pb_begin();
         p = pb_push1(p, NV097_WAIT_FOR_IDLE, 0);
         p = pb_push1(p, NV097_BREAK_VERTEX_BUFFER_CACHE, 0);
@@ -1355,8 +1260,9 @@ NV2AVertex *Renderer_Xbox::beginDirectVertices(size_t maxCount) {
             __asm__ __volatile__("pause");
         }
         pb_wait_until_gr_not_busy();
-#endif
         s_arenaOffset = s_arenaBase;
+        s_lastVertexPushStarts = xodk::graphics::gpu::detail::CountPushStarts();
+        s_vertexArenaDirtySinceKick = false;
     }
 
     return reinterpret_cast<NV2AVertex *>(s_vertexArena + s_arenaOffset);
@@ -1370,15 +1276,11 @@ void Renderer_Xbox::endDirectVertices(size_t actualCount) {
     size_t byteSize = actualCount * sizeof(NV2AVertex);
     byteSize = (byteSize + 63) & ~63;
     s_arenaOffset += byteSize;
+    s_vertexArenaDirtySinceKick = true;
 
-#ifdef __XBOX__
     nv2a_cache_flush();
     const uint32_t memMask = OS::isEnhancedPlatform() ? 0x07FFFFFF : 0x03FFFFFF;
     const uint32_t curPhys = (s_vertexArenaPhys + static_cast<uint32_t>(vertOffset)) & memMask;
-#else
-    const uint32_t memMask = 0x03FFFFFF;
-    const uint32_t curPhys = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(s_vertexArena + vertOffset)) & memMask;
-#endif
 
     const uint32_t posAddr = (curPhys + offsetof(NV2AVertex, pos)) & memMask;
     const uint32_t colAddr = (curPhys + offsetof(NV2AVertex, color)) & memMask;
@@ -1414,34 +1316,21 @@ static void ensureMainTarget() {
     if (!s_penTargetActive) return;
     s_penTargetActive = false;
 
-#ifdef __XBOX__
-    uint32_t *pWait = pb_begin();
-    pWait = pb_push1(pWait, NV097_WAIT_FOR_IDLE, 0);
-    pb_end(pWait);
-    while (pb_busy()) {
-        __asm__ __volatile__("pause");
+    if (s_penTargetDirty) {
+        uint32_t *pWait = pb_begin();
+        pWait = pb_push1(pWait, NV097_WAIT_FOR_IDLE, 0);
+        pb_end(pWait);
+        while (pb_busy()) {
+            __asm__ __volatile__("pause");
+        }
+        pb_wait_until_gr_not_busy();
+        s_penTargetDirty = false;
     }
-    pb_wait_until_gr_not_busy();
-#endif
 
     pb_target_back_buffer();
 
     uint32_t *p = pb_begin();
-    p = pb_push1(p, NV097_SET_CONTEXT_DMA_COLOR, DMA_CHANNEL_PIXEL_RENDERER);
-    p = pb_push1(p, NV097_SET_SURFACE_PITCH,
-                 XGU_MASK(NV097_SET_SURFACE_PITCH_COLOR, pb_back_buffer_pitch()) |
-                     XGU_MASK(NV097_SET_SURFACE_PITCH_ZETA, pb_back_buffer_width() * 4));
-    p = pb_push1(p, NV097_SET_SURFACE_COLOR_OFFSET, 0);
-    p = pb_push1(p, NV097_SET_SURFACE_CLIP_HORIZONTAL,
-                 XGU_MASK(NV097_SET_SURFACE_CLIP_HORIZONTAL_WIDTH, pb_back_buffer_width()) |
-                     XGU_MASK(NV097_SET_SURFACE_CLIP_HORIZONTAL_X, 0));
-    p = pb_push1(p, NV097_SET_SURFACE_CLIP_VERTICAL,
-                 XGU_MASK(NV097_SET_SURFACE_CLIP_VERTICAL_HEIGHT, pb_back_buffer_height()) |
-                     XGU_MASK(NV097_SET_SURFACE_CLIP_VERTICAL_Y, 0));
-    p = pb_push1(p, NV097_SET_SURFACE_FORMAT,
-                 XGU_MASK(NV097_SET_SURFACE_FORMAT_COLOR, pb_ColorFmt) |
-                     XGU_MASK(NV097_SET_SURFACE_FORMAT_ZETA, NV097_SET_SURFACE_FORMAT_ZETA_Z24S8) |
-                     XGU_MASK(NV097_SET_SURFACE_FORMAT_TYPE, NV097_SET_SURFACE_FORMAT_TYPE_PITCH));
+    // TargetBackBuffer restores the SDK-owned DMA objects and surface layout.
     p = xgu_set_viewport_scale(p, 1.0f, 1.0f, 1.0f, 1.0f);
     p = xgu_set_viewport_offset(p, 0.0f, 0.0f, 0.0f, 0.0f);
     if (s_stageScissorActive) {
@@ -1459,7 +1348,6 @@ static void ensurePenTarget() {
     if (s_penTargetActive || !s_hasPenTexture) return;
     s_penTargetActive = true;
 
-#ifdef __XBOX__
     uint32_t *pWaitPen = pb_begin();
     pWaitPen = pb_push1(pWaitPen, NV097_WAIT_FOR_IDLE, 0);
     pb_end(pWaitPen);
@@ -1467,7 +1355,6 @@ static void ensurePenTarget() {
         __asm__ __volatile__("pause");
     }
     pb_wait_until_gr_not_busy();
-#endif
 
     uint32_t *p = pb_begin();
     p = pb_push1(p, NV097_SET_CONTEXT_DMA_COLOR, s_penDmaCtx.ChannelID);
@@ -1499,7 +1386,15 @@ static void flushPenVerts(Renderer_Xbox *r) {
     ensurePenTarget();
     r->unbindTexture();
     r->setBlendMode(NV2ABlendMode::Blend);
-    r->drawTriangles(s_penVerts.data(), s_penVerts.size());
+    const size_t count = s_penVerts.size();
+    NV2AVertex *dst = r->beginDirectVertices(count);
+    if (dst) {
+        memcpy(dst, s_penVerts.data(), count * sizeof(NV2AVertex));
+        r->endDirectVertices(count);
+    } else {
+        r->drawTriangles(s_penVerts.data(), count);
+    }
+    s_penTargetDirty = true;
     s_penVerts.clear();
 }
 
@@ -1547,7 +1442,6 @@ bool Renderer_Xbox::initPen() {
     s_penTexture.format = XGU_TEXTURE_FORMAT_A8R8G8B8;
     s_penTexture.allocationSize = s_penTexture.pitch * penH;
 
-#ifdef __XBOX__
     s_penTexture.data = static_cast<uint8_t *>(MmAllocateContiguousMemoryEx(s_penTexture.allocationSize, 0, MAXRAM, 0, PAGE_WRITECOMBINE | PAGE_READWRITE));
     if (!s_penTexture.data) {
         Scratch::freeUnusedCostumeImages();
@@ -1558,7 +1452,6 @@ bool Renderer_Xbox::initPen() {
     }
     s_penTexture.dataPhysicalAddress = reinterpret_cast<uint8_t *>(static_cast<uintptr_t>(MmGetPhysicalAddress(s_penTexture.data)));
     memset(s_penTexture.data, 0, s_penTexture.allocationSize);
-#endif
 
     s_hasPenTexture = true;
     s_penScaleY = static_cast<float>(penH) / static_cast<float>(Scratch::projectHeight > 0 ? Scratch::projectHeight : 360);
@@ -1572,16 +1465,16 @@ bool Renderer_Xbox::initPen() {
 void Renderer_Xbox::cleanupPen() {
     if (s_hasPenTexture) {
         ensureMainTarget();
-#ifdef __XBOX__
         if (s_penTexture.data) {
             MmFreeContiguousMemory(s_penTexture.data);
             s_penTexture.data = nullptr;
         }
-#endif
         s_hasPenTexture = false;
         s_lastCapValid = false;
     }
     s_penTargetActive = false;
+    s_penTargetDirty = false;
+    
     s_penVerts.clear();
     s_penVerts.shrink_to_fit();
 }
@@ -1645,30 +1538,22 @@ void Renderer_Xbox::beginFrame(int screen, int colorR, int colorG, int colorB) {
         ensureMainTarget();
         ++s_frameCounter;
 
-#ifdef __XBOX__
         NV2A_PROF(const uint64_t tVbl0 = nv2aTsc());
-        pb_wait_for_vbl();
-
+        s_frameIndex = (s_frameIndex + 1) % 3;
+        const uint32_t partitionFence = s_arenaPartitionFence[s_frameIndex];
+        if (partitionFence != 0 && !xodk::graphics::gpu::HasPassed(partitionFence)) {
+            if (!xodk::graphics::gpu::WaitForFence(partitionFence, 500)) {
+                pb_wait_until_gr_not_busy();
+            }
+        }
         NV2A_PROF(const uint64_t tVbl1 = nv2aTsc(); s_prof.vbl += tVbl1 - tVbl0);
 
-        // Wait for prior pushbuffer DMA and graphics pipeline to be completely idle before resetting pushbuffer head
-        while (pb_busy()) {
-            __asm__ __volatile__("pause");
-        }
-        pb_wait_until_gr_not_busy();
+        flushRetiredTextures(false); // Release retired textures whose frame fence has passed
 
-        flushRetiredTextures(false); // GPU is idle here: safe to release textures retired last frame
-
-        pb_reset();
         pb_target_back_buffer();
-        pb_erase_depth_stencil_buffer(0, 0, pb_back_buffer_width(), pb_back_buffer_height());
 
-        uint32_t clearColor = (static_cast<uint32_t>(colorR) << 16) |
-                              (static_cast<uint32_t>(colorG) << 8) |
-                              (static_cast<uint32_t>(colorB)) |
-                              0xFF000000;
-        pb_fill(0, 0, pb_back_buffer_width(), pb_back_buffer_height(), clearColor);
-
+        // Reset viewport and full-screen scissor BEFORE pb_fill / pb_erase_depth_stencil_buffer,
+        // because NV097_CLEAR_SURFACE is clipped by NV097_SET_WINDOW_CLIP_*.
         uint32_t *p = pb_begin();
         p = pb_push1(p, NV097_BREAK_VERTEX_BUFFER_CACHE, 0);
         p = xgu_set_viewport_scale(p, 1.0f, 1.0f, 1.0f, 1.0f);
@@ -1676,12 +1561,13 @@ void Renderer_Xbox::beginFrame(int screen, int colorR, int colorG, int colorB) {
         p = xgu_set_scissor_rect(p, false, 0, 0, pb_back_buffer_width(), pb_back_buffer_height());
         pb_end(p);
 
-        // Wait for 2D clear operations to complete before 3D vertex processing begins
-        while (pb_busy()) {
-            __asm__ __volatile__("pause");
-        }
-        pb_wait_until_gr_not_busy();
-#endif
+        pb_erase_depth_stencil_buffer(0, 0, pb_back_buffer_width(), pb_back_buffer_height());
+
+        uint32_t clearColor = (static_cast<uint32_t>(colorR) << 16) |
+                              (static_cast<uint32_t>(colorG) << 8) |
+                              (static_cast<uint32_t>(colorB)) |
+                              0xFF000000;
+        pb_fill(0, 0, pb_back_buffer_width(), pb_back_buffer_height(), clearColor);
 
         s_activeTexture = nullptr;
         s_activeShader = -1;
@@ -1691,9 +1577,10 @@ void Renderer_Xbox::beginFrame(int screen, int colorR, int colorG, int colorB) {
         s_appliedFlatColor = false;
         s_activeWrap = false;
         s_activeScaleMode = NV2AScaleMode::Nearest;
-        s_frameIndex = (s_frameIndex + 1) % 3;
         s_arenaBase = s_frameIndex * ARENA_PER_FRAME_SIZE;
         s_arenaOffset = s_arenaBase;
+        s_lastVertexPushStarts = xodk::graphics::gpu::detail::CountPushStarts();
+        s_vertexArenaDirtySinceKick = false;
 
         NV2A_PROF(s_prof.idle += nv2aTsc() - tVbl1; s_prof.tBuildStart = nv2aTsc());
 
@@ -1708,25 +1595,20 @@ void Renderer_Xbox::endFrame(bool shouldFlush) {
     NV2A_PROF(const uint64_t tEnd0 = nv2aTsc(); s_prof.build += tEnd0 - s_prof.tBuildStart);
     ensureMainTarget();
 
-#ifdef __XBOX__
-    uint32_t *p = pb_begin();
-    p = pb_push1(p, NV097_WAIT_FOR_IDLE, 0);
-    pb_end(p);
-
-    while (pb_busy()) {
-        __asm__ __volatile__("pause");
+    // Stamp a fence for this frame's vertex arena partition and any textures retired during the frame.
+    const uint32_t frameFence = xodk::graphics::gpu::InsertFence();
+    s_arenaPartitionFence[s_frameIndex] = frameFence;
+    for (RetiredTexture &entry : s_retiredTextures) {
+        if (entry.fence == 0) entry.fence = frameFence;
     }
-    pb_wait_until_gr_not_busy();
 
+    // Queue the back buffer for presentation at the next vertical blank and target the next buffer.
+    // Block on the kernel VBlank event only when both triple-buffered back buffers are already queued,
+    // allowing 30 FPS Scratch projects to return immediately without burning up to 16.7 ms on VBlank,
+    // while naturally pacing uncapped 60 Hz menu rendering via triple-buffered backpressure.
     while (pb_finished()) {
-        __asm__ __volatile__("pause");
+        pb_wait_for_vbl();
     }
-
-    while (pb_busy()) {
-        __asm__ __volatile__("pause");
-    }
-    pb_wait_until_gr_not_busy();
-#endif
 
 #ifdef SE_NV2A_PROFILE
     const uint64_t tGpuDone = nv2aTsc();
@@ -1734,6 +1616,15 @@ void Renderer_Xbox::endFrame(bool shouldFlush) {
     s_prof.tEndExit = tGpuDone;
 #endif
 
+    if (s_startupReportChecks > 0) {
+        --s_startupReportChecks;
+        if (xodk::graphics::gpu::IsReportWritten(STARTUP_REPORT_SLOT)) {
+            s_startupReportChecks = 0;
+            if (xodk::graphics::gpu::ReadReportTime(STARTUP_REPORT_SLOT) == xodk::graphics::gpu::XEMU_REPORT_TIME) {
+                Log::logWarning("Likely running under XEMU (GPU report signature). RNG seeding is currently broken in XEMU; TLS/HTTPS and cloud connections may be unavailable.");
+            }
+        }
+    }
     hasFrameBegan = false;
 
 #ifdef SE_XBOX_TRACE_RENDERER
@@ -1894,7 +1785,7 @@ void Renderer_Xbox::penMoveAccurate(double x1, double y1, double x2, double y2, 
     }
 
     float radius = static_cast<float>(drawW);
-    unsigned int segments = circleSegmentsFor(8.0, sprite->penData.size);
+    unsigned int segments = circleSegmentsFor(radius, 8.0, sprite->penData.size);
     const CirclePoint *table = getCircleTable(segments);
 
     auto addCircle = [&](float cx, float cy) {
@@ -1962,8 +1853,8 @@ void Renderer_Xbox::penDotAccurate(Sprite *sprite) {
     float sx = static_cast<float>(sprite->xPosition * scale + s_penTexture.texWidth / 2.0);
     float sy = static_cast<float>(-sprite->yPosition * scale + s_penTexture.texHeight / 2.0);
     float radius = static_cast<float>((sprite->penData.size / 2.0) * scale);
-
-    unsigned int segments = circleSegmentsFor(16.0, sprite->penData.size);
+    unsigned int segments = circleSegmentsFor(radius, 16.0, sprite->penData.size);
+    
     const CirclePoint *table = getCircleTable(segments);
 
     for (unsigned int i = 0; i < segments; ++i) {
@@ -2019,6 +1910,7 @@ void Renderer_Xbox::penStamp(Sprite *sprite) {
     params.pixelateEffect = sprite->pixelateEffect;
     params.mosaicEffect = sprite->mosaicEffect;
 
+    s_penTargetDirty = true;
     image->render(params);
 }
 
@@ -2029,19 +1921,17 @@ void Renderer_Xbox::penClear() {
 
     ensurePenTarget();
     pb_fill(0, 0, s_penTexture.texWidth, s_penTexture.texHeight, 0x00000000);
-#ifdef __XBOX__
     while (pb_busy()) {
         __asm__ __volatile__("pause");
     }
     pb_wait_until_gr_not_busy();
-#endif
+    s_penTargetDirty = false;
 }
 
 void Renderer_Xbox::preparePenColorQuery(float minX, float minY, float maxX, float maxY) {
     if (!s_hasPenTexture) return;
     flushPenVerts(this);
 
-#ifdef __XBOX__
     uint32_t *pWait = pb_begin();
     pWait = pb_push1(pWait, NV097_WAIT_FOR_IDLE, 0);
     pb_end(pWait);
@@ -2049,7 +1939,6 @@ void Renderer_Xbox::preparePenColorQuery(float minX, float minY, float maxX, flo
         __asm__ __volatile__("pause");
     }
     pb_wait_until_gr_not_busy();
-#endif
 }
 
 bool Renderer_Xbox::samplePenColor(float x, float y, uint8_t &r, uint8_t &g, uint8_t &b, uint8_t &a) {
@@ -2148,10 +2037,10 @@ void Renderer_Xbox::renderSprites() {
         stageY = (screenH - stageH) / 2.0f;
     }
 
-    s_stageScissorX = static_cast<int>(std::round(stageX * s_mainViewportScaleX + s_mainViewportOffsetX));
-    s_stageScissorY = static_cast<int>(std::round(stageY * s_mainViewportScaleY + s_mainViewportOffsetY));
-    s_stageScissorW = static_cast<int>(std::round(stageW * s_mainViewportScaleX));
-    s_stageScissorH = static_cast<int>(std::round(stageH * s_mainViewportScaleY));
+    s_stageScissorX = static_cast<int>(std::round(stageX));
+    s_stageScissorY = static_cast<int>(std::round(stageY));
+    s_stageScissorW = static_cast<int>(std::round(stageW));
+    s_stageScissorH = static_cast<int>(std::round(stageH));
 
     s_stageScissorActive = true;
     clearScissor();

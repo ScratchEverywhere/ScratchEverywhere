@@ -248,3 +248,29 @@ void swizzle_subrect(
         }
     }
 }
+
+int swizzle_font_alpha(const uint8_t *alpha, unsigned int width, unsigned int height,
+                       uint8_t *dst, unsigned int dst_width, unsigned int dst_height,
+                       unsigned int bytes_per_pixel)
+{
+    if (!alpha || !dst || !width || !height || width > dst_width || height > dst_height ||
+        (dst_width & (dst_width - 1)) || (dst_height & (dst_height - 1)) ||
+        (bytes_per_pixel != 2 && bytes_per_pixel != 4)) return 0;
+    uint32_t mask_x, mask_y, mask_z;
+    generate_swizzle_masks(dst_width, dst_height, 1, &mask_x, &mask_y, &mask_z);
+    uint32_t off_y = 0;
+    for (unsigned int y = 0; y < dst_height; ++y) {
+        const uint8_t *row = alpha + (y < height ? y : height - 1) * width;
+        uint32_t off_x = 0;
+        for (unsigned int x = 0; x < dst_width; ++x) {
+            uint32_t a = row[x < width ? x : width - 1];
+            if (bytes_per_pixel == 2)
+                ((uint16_t *)dst)[off_y + off_x] = (uint16_t)((a >> 4) << 12) | 0x0fff;
+            else
+                ((uint32_t *)dst)[off_y + off_x] = (a << 24) | 0x00ffffff;
+            off_x = (off_x - mask_x) & mask_x;
+        }
+        off_y = (off_y - mask_y) & mask_y;
+    }
+    return 1;
+}

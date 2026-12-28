@@ -1,19 +1,10 @@
 #include <timer.hpp>
-#include <windows.h>
+#include <chrono>
 
 static uint64_t nowNs(bool realTime) {
     if (!realTime && Timer::virtualClockActive()) return static_cast<uint64_t>(Timer::virtualClockNs());
-    static uint64_t freq = 0;
-    if (freq == 0) {
-        LARGE_INTEGER li;
-        QueryPerformanceFrequency(&li);
-        freq = static_cast<uint64_t>(li.QuadPart);
-        if (freq == 0) return 0;
-    }
-    LARGE_INTEGER li;
-    QueryPerformanceCounter(&li);
-    const uint64_t ticks = static_cast<uint64_t>(li.QuadPart);
-    return (ticks / freq) * 1000000000ULL + (ticks % freq) * 1000000000ULL / freq;
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
 Timer::Timer(const bool autoStart, const bool realTime) : realTime(realTime) {

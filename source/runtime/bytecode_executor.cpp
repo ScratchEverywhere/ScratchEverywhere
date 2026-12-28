@@ -951,7 +951,7 @@ void BytecodeExecutor::runThread(BytecodeThread &thread) {
             } else {
                 const int32_t jitEntry = jitEntries[thread.pc];
                 if (jitEntry >= 0) {
-#if defined(__XBOX__)
+#if defined(SE_JIT_EXEC_LOG)
                     thread.nativeEntries++;
                     const BytecodeJit::Result res = BytecodeJit::run(*thread.chunk, thread, static_cast<uint32_t>(jitEntry), executionTimer, timerStarted);
                     if (res == BytecodeJit::Result::Yield) {
@@ -972,7 +972,7 @@ void BytecodeExecutor::runThread(BytecodeThread &thread) {
             }
         }
 #endif
-#if defined(__XBOX__)
+#if defined(SE_JIT_EXEC_LOG)
         thread.interpreterSteps++;
 #endif
 
@@ -1990,7 +1990,7 @@ void BytecodeExecutor::runThread(BytecodeThread &thread) {
     }
 
 done:;
-#if defined(__XBOX__)
+#if defined(SE_JIT_EXEC_LOG)
     if (thread.finished && !thread.statsReported) {
         thread.statsReported = true;
         const std::string spriteName = thread.sprite ? thread.sprite->name : "<unknown>";

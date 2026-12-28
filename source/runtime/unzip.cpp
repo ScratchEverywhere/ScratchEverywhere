@@ -23,6 +23,7 @@
 #include <istream>
 #include <log.hpp>
 #include <menuManager.hpp>
+#include <memory_monitor.hpp>
 #include <popupMenu.hpp>
 #include <random>
 #include <settings.hpp>
@@ -39,7 +40,7 @@
 #include <renderers/xbox/image_xbox.hpp>
 #endif
 
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(__XBOX__)
 #define NOMINMAX
 #include <windows.h>
 #else
@@ -79,11 +80,7 @@ std::string Unzip::getLoadingState() {
 UnzipShared<bool> Unzip::threadFinished = false;
 std::string Unzip::filePath = "";
 std::unique_ptr<ZipArchive> Unzip::zipArchive;
-#ifdef __XBOX__
-std::vector<char, DefaultInitAllocator<char>> Unzip::zipBuffer;
-#else
-std::vector<char> Unzip::zipBuffer;
-#endif
+Unzip::ZipBuffer Unzip::zipBuffer;
 std::unique_ptr<ProjectLoader> Unzip::loader;
 std::optional<ProjectFormat> Unzip::unpackedFormatHint;
 ProjectFormat Unzip::currentFormat = ProjectFormat::SB3;
@@ -255,28 +252,10 @@ void projectLoaderThread(void *data) {
 }
 
 void loadInitialImages() {
-#ifdef __XBOX__
-    Unzip::setLoadingState(TranslationManager::getTranslation("ui.loading.images"));
-    const std::string missingName = "SE__Missingno";
-    if (Scratch::costumeImages.find(missingName) == Scratch::costumeImages.end()) {
-        auto missingImg = createImageFromFile("gfx/ingame/missing.png", false, false, 1.0);
-        if (missingImg.has_value()) {
-            Scratch::costumeImages[missingName] = missingImg.value();
-            Scratch::costumeImagesGeneration++;
-        }
-    }
-    for (auto &currentSprite : Scratch::sprites) {
-        if (Scratch::costumeImages.size() >= (Scratch::sprites.size() + 2)) {
-            Scratch::freeUnusedCostumeImages();
-        }
-        Scratch::loadCurrentCostumeImage(currentSprite);
-    }
-#else
     Unzip::setLoadingState(TranslationManager::getTranslation("ui.loading.images"));
     for (auto &currentSprite : Scratch::sprites) {
         Scratch::loadCurrentCostumeImage(currentSprite);
     }
-#endif
 }
 
 #ifdef ENABLE_MENU
@@ -488,14 +467,18 @@ bool Unzip::load() {
         if (Unzip::projectOpened != 1) {
             return false;
         }
+        MemoryMonitor::logStats("before loadInitialImages");
         loadInitialImages();
+        MemoryMonitor::logStats("after loadInitialImages");
     } else {
         mainThreadServesPrompts = false;
         Unzip::openScratchProject(nullptr);
         if (Unzip::projectOpened != 1) {
             return false;
         }
+        MemoryMonitor::logStats("before loadInitialImages");
         loadInitialImages();
+        MemoryMonitor::logStats("after loadInitialImages");
     }
 
 #else
@@ -518,7 +501,7 @@ bool Unzip::load() {
 }
 
 void Unzip::openScratchProject(void *arg) {
-    setLoadingState(TranslationManager::getTranslation("ui.loading.opening"));
+     setLoadingState(TranslationManager::getTranslation("ui.loading.opening"));
     Unzip::UnpackedInSD = false;
     std::istream *file = nullptr;
 
@@ -537,12 +520,15 @@ void Unzip::openScratchProject(void *arg) {
         Unzip::threadFinished = true;
         return;
     }
+    
     setLoadingState(TranslationManager::getTranslation("ui.loading.unzipping"));
     Unzip::loader = createProjectLoader(format);
     Log::log("Project loader created; reading archive...");
+    MemoryMonitor::logStats("before loader->load");
     bool loaded = Unzip::loader->load(file);
     delete file;
     file = nullptr;
+    MemoryMonitor::logStats("after loader->load");
     if (!loaded) {
         Log::logCritical("Failed to load Scratch project.", false);
         Unzip::projectOpened = -2;
@@ -555,6 +541,7 @@ void Unzip::openScratchProject(void *arg) {
         Log::log("Precaching project textures...");
         Image_Xbox::precacheProjectTextures();
         Log::log("Project texture precache finished.");
+        MemoryMonitor::logStats("after precacheProjectTextures");
     }
 #endif
 

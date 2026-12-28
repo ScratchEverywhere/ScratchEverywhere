@@ -350,7 +350,7 @@ void TextObjectBase::relayout() {
 FontGeneration &TextObjectBase::touchGeneration() {
     static const std::vector<uint32_t> empty;
     FontGeneration &gen = fontAtlas->ensureGeneration(fontBucket, empty);
-    if (gen.packVersion != layoutPackVersion) {
+    if (gen.packVersion != layoutPackVersion || (gen.retryPending && gen.retryFrames == 0)) {
         relayout();
         return fontAtlas->ensureGeneration(fontBucket, empty);
     }

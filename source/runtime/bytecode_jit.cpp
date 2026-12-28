@@ -48,6 +48,18 @@ struct ProgramCache {
 
 std::atomic<size_t> cachedAnalysisBytes{0};
 
+ProgramCache &programCache() {
+    static ProgramCache cache;
+    return cache;
+}
+
+void clearProgramCache() {
+    ProgramCache &cache = programCache();
+    cache.byChunk.clear();
+    cache.inputs.clear();
+    cache.program.reset();
+}
+
 std::vector<BytecodeProgramAnalysis::Input> currentInputs() {
     std::vector<BytecodeProgramAnalysis::Input> inputs;
     for (Sprite *sprite : Scratch::sprites) {
@@ -57,7 +69,7 @@ std::vector<BytecodeProgramAnalysis::Input> currentInputs() {
 }
 
 BytecodeAnalysis *programAnalysisFor(const BytecodeChunk &chunk, std::shared_ptr<BytecodeProgramAnalysis> *owner = nullptr) {
-    static ProgramCache cache;
+    ProgramCache &cache = programCache();
 
     const std::vector<BytecodeProgramAnalysis::Input> now = currentInputs();
     bool same = cache.program != nullptr && now.size() == cache.inputs.size();
@@ -632,6 +644,7 @@ void shutdownBackground() {
 #if defined(JIT_BACKGROUND_COMPILE)
     background().stop();
 #endif
+    clearProgramCache();
 }
 
 Result run(const BytecodeChunk &chunk, BytecodeThread &thread, uint32_t entryId, Timer &sliceTimer, bool &sliceTimerStarted) {

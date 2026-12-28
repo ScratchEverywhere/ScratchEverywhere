@@ -32,6 +32,9 @@ on:
       - romfs/**
       - .dockerignore
       - cmake/platforms/xbox.cmake
+      - cmake/xbox-toolchain.cmake
+      - cmake/patches/*xbox*.patch
+      - cmake/patches/stb-truetype-allocation.patch
       - source/platforms/xbox/**
       - cmake/renderers/xbox.cmake
       - source/renderers/xbox/**
@@ -44,8 +47,7 @@ on:
       - cmake/audio/sdl3.cmake
       - source/audio/sdl3/**
       - cmake/sljit/se_exec_xbox.c
-      - cmake/patches/nxdk*.patch
-      - cmake/patches/quickjs-nxdk.patch
+      - cmake/patches/quickjs-xbox.patch
       - scripts/xbox/**
       - cmake/xbox_variable_watch_config.hpp.in
       - docker/Dockerfile.xbox

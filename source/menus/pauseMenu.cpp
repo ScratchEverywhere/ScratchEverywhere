@@ -165,7 +165,7 @@ static std::string saveSlotTimestamp(uint64_t timestamp) {
     if (timestamp == 0) return "Unknown time";
     std::time_t t = static_cast<std::time_t>(timestamp);
     std::tm tmValue{};
-#if defined(_WIN32)
+#if defined(_WIN32) && !defined(__XBOX__)
     if (localtime_s(&tmValue, &t) != 0) return "Unknown time";
 #else
     if (localtime_r(&t, &tmValue) == nullptr) return "Unknown time";

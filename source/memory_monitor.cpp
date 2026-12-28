@@ -7,6 +7,8 @@
 #include <timer.hpp>
 #if defined(__GLIBC__)
 #include <malloc.h>
+#elif defined(__XBOX__)
+#include <malloc.h>
 #elif defined(__APPLE__)
 #include <malloc/malloc.h>
 #endif
@@ -128,7 +130,7 @@ void registerReclaimer(const char *name, ReclaimFn fn) {
 void reclaim(ReclaimLevel level) {
     for (size_t i = 0; i < reclaimerCount; i++)
         reclaimers[i].fn(level);
-#if defined(__GLIBC__)
+#if defined(__GLIBC__) || defined(__XBOX__)
     malloc_trim(0);
 #elif defined(__APPLE__)
     malloc_zone_pressure_relief(nullptr, 0);
