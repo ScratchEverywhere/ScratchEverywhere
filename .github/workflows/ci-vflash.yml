@@ -5,6 +5,8 @@ on:
     paths:
       - CMakeLists.txt
       - cmake/platforms/vflash.cmake
+      - cmake/vflash-sdk.cmake
+      - cmake/vflash-toolchain.cmake
       - cmake/renderers/vflash.cmake
       - cmake/audio/vflash.cmake
       - cmake/windowing/sdl2.cmake

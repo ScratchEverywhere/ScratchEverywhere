@@ -1,22 +1,22 @@
 FROM debian:trixie-slim AS main_builder
 ENV CATALOG_NON_INTERACTIVE=1
-ENV VFLASH_SDK_DIR=/opt/vflash-sdk
 WORKDIR /app
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     ca-certificates \
     cmake \
-    gcc-arm-none-eabi \
     genisoimage \
     git \
-    libnewlib-arm-none-eabi \
-    libstdc++-arm-none-eabi-newlib \
     ninja-build \
     python3 && \
     rm -rf /var/lib/apt/lists/*
 
-RUN git clone --depth 1 --recurse-submodules --shallow-submodules https://github.com/MikeDev101/vflash-sdk.git "${VFLASH_SDK_DIR}"
+# Fetch the SDK and compiler with the script local builds use, which holds the pinned versions.
+# Only that file is copied, so this layer is rebuilt when a pin or the script changes and not before.
+ENV VFLASH_CACHE=/opt/vflash
+COPY cmake/vflash-sdk.cmake /tmp/vflash-sdk.cmake
+RUN cmake -P /tmp/vflash-sdk.cmake
 
 ARG SE_VFLASH_PROJECT=""
 ARG SE_BUILD_TYPE=MinSizeRel
@@ -39,9 +39,7 @@ RUN mkdir -p romfs && \
     fi && \
     cmake -S . -B build/vflash -G Ninja \
         -DCMAKE_BUILD_TYPE="${SE_BUILD_TYPE}" \
-        -DCMAKE_TOOLCHAIN_FILE="${VFLASH_SDK_DIR}/cmake/toolchain-vflash.cmake" \
-        -DVFlash_DIR="${VFLASH_SDK_DIR}/cmake" \
-        -DCMAKE_DISABLE_FIND_PACKAGE_Threads=TRUE \
+        -DCMAKE_TOOLCHAIN_FILE=cmake/vflash-toolchain.cmake \
         -DVFLASH_ENABLE_MMU="${VFLASH_ENABLE_MMU}" \
         ${PROJECT_ARG} && \
     cmake --build build/vflash -j"$(nproc)" && \
