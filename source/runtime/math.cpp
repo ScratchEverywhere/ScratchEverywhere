@@ -1,5 +1,6 @@
 #include "math.hpp"
 #include "log.hpp"
+#include "lower_case_table.hpp"
 #include "nonstd/expected.hpp"
 #include "renderer.hpp"
 #include <algorithm>
@@ -9,6 +10,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <iterator>
 #include <limits>
 #include <math.h>
 #include <memory>
@@ -324,50 +326,53 @@ void encodeUtf8(uint32_t cp, std::string &out) {
     }
 }
 
-bool isGreekCasedLetter(uint32_t cp) {
-    return (cp >= 0x0391 && cp <= 0x03A9) || (cp >= 0x03B1 && cp <= 0x03C9) || cp == 0x03C2;
+uint32_t lowerCaseFromTable(const LowerCaseTable::Range *begin, const LowerCaseTable::Range *end, uint32_t unit) {
+    const auto *range = std::lower_bound(begin, end, unit, [](const LowerCaseTable::Range &r, uint32_t value) { return r.last < value; });
+    if (range == end || unit < range->first || (unit - range->first) % range->step != 0) return unit;
+    return (unit + range->offset) & 0xFFFF;
 }
 
-int lowerCaseCodepoint(uint32_t cp, uint32_t prevCp, uint32_t nextCp, uint32_t out[2]) {
-    if (cp >= 'A' && cp <= 'Z') {
-        out[0] = cp + 0x20;
-        return 1;
+int caseClass(uint32_t cp) {
+    if (cp >= 0x4000) return 0;
+    const auto *next = std::upper_bound(std::begin(LowerCaseTable::caseClasses), std::end(LowerCaseTable::caseClasses), cp << 2 | 3);
+    return next == std::begin(LowerCaseTable::caseClasses) ? 0 : next[-1] & 3;
+}
+
+bool isFinalSigma(std::string_view str, size_t pos, size_t len) {
+    int before = 0;
+    for (size_t at = pos; at > 0 && before != 1;) {
+        at--;
+        while (at > 0 && (static_cast<unsigned char>(str[at]) & 0xC0) == 0x80)
+            at--;
+        before = caseClass(decodeUtf8At(str, at).first);
+        if (before == 0) return false;
     }
-    if (cp == 0x0130) { // LATIN CAPITAL LETTER I WITH DOT ABOVE -> "i" + COMBINING DOT ABOVE
+    if (before != 1) return false;
+    for (size_t at = pos + len; at < str.size();) {
+        const auto [cp, size] = decodeUtf8At(str, at);
+        const int after = caseClass(cp);
+        if (after != 2) return after == 0;
+        at += size;
+    }
+    return true;
+}
+
+int lowerCaseCodepoint(std::string_view str, size_t pos, uint32_t cp, size_t len, uint32_t out[2]) {
+    out[0] = cp;
+    if (cp < 0x80) {
+        if (cp >= 'A' && cp <= 'Z') out[0] = cp + 0x20;
+    } else if (len == 1 || (cp >= 0x2D00 && cp < 0xA640)) {
+    } else if (cp == 0x0130) { // LATIN CAPITAL LETTER I WITH DOT ABOVE -> "i" + COMBINING DOT ABOVE
         out[0] = 'i';
         out[1] = 0x0307;
         return 2;
+    } else if (cp == 0x03A3) { // GREEK CAPITAL LETTER SIGMA
+        out[0] = isFinalSigma(str, pos, len) ? 0x03C2 : 0x03C3;
+    } else if (cp < 0x10000) {
+        out[0] = lowerCaseFromTable(std::begin(LowerCaseTable::basic), std::end(LowerCaseTable::basic), cp);
+    } else if (cp < 0x20000) {
+        out[0] = 0x10000 | lowerCaseFromTable(std::begin(LowerCaseTable::supplementary), std::end(LowerCaseTable::supplementary), cp & 0xFFFF);
     }
-    if (cp == 0x212A) { // KELVIN SIGN -> LATIN SMALL LETTER K
-        out[0] = 0x006B;
-        return 1;
-    }
-    if (cp == 0x1E9E) { // LATIN CAPITAL LETTER SHARP S -> LATIN SMALL LETTER SHARP S (ß)
-        out[0] = 0x00DF;
-        return 1;
-    }
-    if (cp == 0x01C4 || cp == 0x01C5) { // LATIN CAPITAL/TITLECASE LETTER DZ WITH CARON -> dž's lowercase
-        out[0] = 0x01C6;
-        return 1;
-    }
-    if (cp >= 0x00C0 && cp <= 0x00DE && cp != 0x00D7) { // Latin-1 Supplement (skip U+00D7 '*')
-        out[0] = cp + 0x20;
-        return 1;
-    }
-    if (cp == 0x03A3) { // GREEK CAPITAL LETTER SIGMA
-        bool finalPosition = isGreekCasedLetter(prevCp) && !isGreekCasedLetter(nextCp);
-        out[0] = finalPosition ? 0x03C2 : 0x03C3;
-        return 1;
-    }
-    if (cp >= 0x0391 && cp <= 0x03A9) { // other Greek capitals
-        out[0] = cp + 0x20;
-        return 1;
-    }
-    if (cp >= 0xFF21 && cp <= 0xFF3A) { // fullwidth Latin capitals
-        out[0] = cp + 0x20;
-        return 1;
-    }
-    out[0] = cp;
     return 1;
 }
 } // namespace
@@ -393,33 +398,19 @@ std::string Math::toLowerCaseJs(std::string_view str) {
         return result;
     }
 
-    struct Unit {
-        uint32_t cp;
-        size_t pos;
-        size_t len;
-    };
-    std::vector<Unit> units;
-    size_t pos = 0;
-    while (pos < str.size()) {
-        auto [cp, len] = decodeUtf8At(str, pos);
-        units.push_back({cp, pos, len});
-        pos += len;
-    }
-
     std::string result;
     result.reserve(str.size());
-    for (size_t i = 0; i < units.size(); i++) {
-        const Unit &u = units[i];
-        if (u.len == 1 && u.cp >= 0x80) {
-            result += str[u.pos];
-            continue;
+    for (size_t pos = 0; pos < str.size();) {
+        const auto [cp, len] = decodeUtf8At(str, pos);
+        if (len == 1 && cp >= 0x80) {
+            result += str[pos];
+        } else {
+            uint32_t out[2];
+            const int n = lowerCaseCodepoint(str, pos, cp, len, out);
+            for (int j = 0; j < n; j++)
+                encodeUtf8(out[j], result);
         }
-        uint32_t prev = i > 0 ? units[i - 1].cp : 0;
-        uint32_t next = i + 1 < units.size() ? units[i + 1].cp : 0;
-        uint32_t out[2];
-        int n = lowerCaseCodepoint(u.cp, prev, next, out);
-        for (int j = 0; j < n; j++)
-            encodeUtf8(out[j], result);
+        pos += len;
     }
     return result;
 }
@@ -441,8 +432,7 @@ class LowerCaseCursor {
             pending[0] = curCp;
             pendingCount = 1;
         } else {
-            uint32_t nextRawCp = (pos + len < str.size()) ? decodeUtf8At(str, pos + len).first : 0;
-            pendingCount = lowerCaseCodepoint(curCp, lastRawCp, nextRawCp, pending);
+            pendingCount = lowerCaseCodepoint(str, pos, curCp, len, pending);
             if (pendingCount == 1 && pending[0] >= 0x10000) {
                 uint32_t astral = pending[0] - 0x10000;
                 pending[0] = 0xD800 + (astral >> 10);
@@ -451,7 +441,6 @@ class LowerCaseCursor {
             }
         }
         pendingIndex = 1;
-        lastRawCp = curCp;
         pos += len;
         cp = pending[0];
         return true;
@@ -460,7 +449,6 @@ class LowerCaseCursor {
   private:
     std::string_view str;
     size_t pos = 0;
-    uint32_t lastRawCp = 0;
     uint32_t pending[2] = {0, 0};
     int pendingCount = 0;
     int pendingIndex = 0;
