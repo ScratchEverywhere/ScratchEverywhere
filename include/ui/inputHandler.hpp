@@ -67,6 +67,7 @@ class InputHandler {
     static constexpr float STOP_VELOCITY = 0.01f;
     static constexpr double FLING_WINDOW_MS = 100.0;
     static constexpr float WHEEL_NOTCH_PX = 48.0f;
+    static constexpr float KEY_SCROLL_PX = 48.0f;
 
     Pointer readPointer();
 
@@ -76,7 +77,7 @@ class InputHandler {
     void updateFling(Pool &pool, const Pointer &pointer, double dt);
     void handleWheel(Pool &pool, const Pointer &pointer, float uiScale);
 
-    uint16_t handleKeys(Pool &pool, bool keyboardNav, uint16_t hovered);
+    uint16_t handleKeys(Pool &pool, bool keyboardNav, uint16_t hovered, float uiScale);
     void updateHighlight(Pool &pool, const Pointer &pointer, uint16_t hovered);
 
     void setFocus(const Pool &pool, uint16_t index);
