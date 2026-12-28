@@ -58,4 +58,5 @@ SE_EXPORT Result saveSnapshot(std::string &outBytes);
 SE_EXPORT Result loadSnapshot(const std::string &bytes);
 
 SE_EXPORT uint64_t projectFingerprint();
+SE_EXPORT uint64_t projectContentHash(); // 0 if the project can't be read
 } // namespace RuntimeSaveState

@@ -3,7 +3,7 @@
 # Runs from the toolchain file, before project(), or by itself to prepare them ahead of a build:
 #   cmake [-DVFLASH_SDK_VERSION=<commit or branch>] -P cmake/vflash-sdk.cmake
 # A build folder keeps the SDK it was configured with; use a new folder after changing the version.
-set(VFLASH_SDK_VERSION "d07ddaec5e7f08e380b8a54f5f8e26cde9f806f3" CACHE STRING "V.Flash SDK commit or branch to fetch")
+set(VFLASH_SDK_VERSION "b2c4a1d13fc5f7d4f2885b2bce95ad5bdece4278" CACHE STRING "V.Flash SDK commit or branch to fetch")
 set(VFLASH_SDK_REPOSITORY "https://github.com/MikeDev101/vflash-sdk.git" CACHE STRING "Repository the V.Flash SDK is fetched from")
 
 # Arm publishes the same compiler on its own site; the xPack build is on GitHub and runs on any recent Linux.

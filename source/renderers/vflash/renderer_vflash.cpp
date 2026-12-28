@@ -10,6 +10,7 @@
 #include <input.hpp>
 #include <log.hpp>
 #include <menuManager.hpp>
+#include <platforms/vflash/save_states.hpp>
 #include <replay.hpp>
 #include <runtime.hpp>
 #include <string>
@@ -654,6 +655,26 @@ void Renderer_VFlash::clearClip() {
 }
 
 
+static void renderSaveStateMessage(SDL_Renderer *renderer, int screenWidth) {
+    static std::unique_ptr<TextObject> label;
+    const std::string &message = VFlashSaveStates::message();
+    if (message.empty()) {
+        label.reset();
+        return;
+    }
+    if (!label) {
+        label = createTextObject(message, 0, 0);
+        label->setScale(0.5f);
+    } else if (label->getText() != message) {
+        label->setText(message);
+    }
+    const std::vector<float> size = label->getSize();
+    const SDL_Rect box = {static_cast<int>(screenWidth - size[0]) / 2 - 6, 8, static_cast<int>(size[0]) + 12, static_cast<int>(size[1]) + 6};
+    SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
+    SDL_RenderFillRect(renderer, &box);
+    label->render(screenWidth / 2, box.y + box.h / 2);
+}
+
 void Renderer_VFlash::renderSprites() {
     SDL_SetRenderDrawColor(Sdlrenderer, 255, 255, 255, 255);
     SDL_RenderClear(Sdlrenderer);
@@ -729,8 +750,10 @@ void Renderer_VFlash::renderSprites() {
     drawBlackBars(Sdlrenderer, getWidth(), getHeight());
     MenuManager::render();
     Render::renderTouchControls();
+    renderSaveStateMessage(Sdlrenderer, getWidth());
 
     SDL_RenderPresent(Sdlrenderer);
+    VFlashSaveStates::messageShown();
 }
 
 void Renderer_VFlash::renderPenLayer() {

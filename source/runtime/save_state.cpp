@@ -41,6 +41,13 @@ constexpr bool kHostBigEndian = true;
 constexpr bool kHostBigEndian = false;
 #endif
 
+// Fields can sit at any address, and some processors can't read a misaligned one directly.
+template <typename T>
+T loadAt(const void *address) {
+    T value;
+    std::memcpy(&value, address, sizeof(value));
+    return value;
+}
 uint16_t swap16(uint16_t v) { return kHostBigEndian ? static_cast<uint16_t>((v << 8) | (v >> 8)) : v; }
 uint32_t swap32(uint32_t v) {
     return kHostBigEndian ? ((v & 0x000000ffu) << 24) | ((v & 0x0000ff00u) << 8) |
@@ -999,7 +1006,7 @@ uint64_t hashFileContents(const std::string &path) {
     return file.bad() ? 0 : hash;
 }
 
-uint64_t currentProjectContentHash() {
+uint64_t computeProjectContentHash() {
     const std::string reference = projectReferencePath();
     if (FileSystem::fileExists(reference)) return hashFileContents(reference);
     if (!Unzip::zipBuffer.empty()) {
@@ -1014,7 +1021,29 @@ uint64_t currentProjectContentHash() {
         const std::string jsonPath = Unzip::filePath + "/project.json";
         if (FileSystem::fileExists(jsonPath)) return hashFileContents(jsonPath);
     }
+    // An unpacked project built into the app has no file path.
+    if (Unzip::filePath.empty() && Scratch::projectType == ProjectType::UNZIPPED) {
+        for (const char *name : {"project/project.json", "project/bytecode.cache"}) {
+            const std::string path = OS::getRomFSLocation() + name;
+            if (FileSystem::fileExists(path)) return hashFileContents(path);
+        }
+    }
     return 0;
+}
+
+uint64_t currentProjectContentHash() {
+#ifdef __VFLASH__
+    // The project is on a disc, which is slow to read and doesn't change.
+    static std::string hashedPath;
+    static uint64_t hash = 0;
+    if (hash == 0 || hashedPath != Unzip::filePath) {
+        hash = computeProjectContentHash();
+        hashedPath = Unzip::filePath;
+    }
+    return hash;
+#else
+    return computeProjectContentHash();
+#endif
 }
 
 std::string buildId() { return std::string("1.3.0"); }
@@ -1036,6 +1065,7 @@ void appendSection(std::string &payload, uint32_t id, const std::string &body) {
 } // anonymous namespace
 
 uint64_t projectFingerprint() { return currentProjectFingerprint(); }
+uint64_t projectContentHash() { return currentProjectContentHash(); }
 
 Result createSnapshot(std::string &out) {
     if (Scratch::sprites.empty() || Scratch::stageSprite == nullptr) return Result::MissingProject;
@@ -1215,21 +1245,21 @@ Result restoreSnapshot(const std::string &bytes) {
     if (bytes.size() < kHeaderSize + 17) return Result::Corrupt;
     if (std::memcmp(bytes.data(), kMagic, 8) != 0) return Result::Corrupt;
     const uint8_t *p = reinterpret_cast<const uint8_t *>(bytes.data());
-    uint16_t major = swap16(*reinterpret_cast<const uint16_t *>(p + 8));
-    uint16_t minor = swap16(*reinterpret_cast<const uint16_t *>(p + 10));
-    uint16_t hs = swap16(*reinterpret_cast<const uint16_t *>(p + 12));
-    uint32_t fl = swap32(*reinterpret_cast<const uint32_t *>(p + 16));
-    uint32_t fv = swap32(*reinterpret_cast<const uint32_t *>(p + 20));
-    uint64_t ts = swap64(*reinterpret_cast<const uint64_t *>(p + 24));
-    uint64_t ps = swap64(*reinterpret_cast<const uint64_t *>(p + 32));
-    uint32_t pcrc = swap32(*reinterpret_cast<const uint32_t *>(p + 40));
-    uint64_t fp = swap64(*reinterpret_cast<const uint64_t *>(p + 44));
+    uint16_t major = swap16(loadAt<uint16_t>(p + 8));
+    uint16_t minor = swap16(loadAt<uint16_t>(p + 10));
+    uint16_t hs = swap16(loadAt<uint16_t>(p + 12));
+    uint32_t fl = swap32(loadAt<uint32_t>(p + 16));
+    uint32_t fv = swap32(loadAt<uint32_t>(p + 20));
+    uint64_t ts = swap64(loadAt<uint64_t>(p + 24));
+    uint64_t ps = swap64(loadAt<uint64_t>(p + 32));
+    uint32_t pcrc = swap32(loadAt<uint32_t>(p + 40));
+    uint64_t fp = swap64(loadAt<uint64_t>(p + 44));
     if (major != kFormatMajor || fv != kSaveVersion || hs != kHeaderSize) return Result::UnsupportedVersion;
     if (ps > kMaxPayload || kHeaderSize + ps + 12 > bytes.size()) return Result::Corrupt;
     std::string payload = bytes.substr(kHeaderSize, static_cast<size_t>(ps));
     if (crc32(payload) != pcrc) return Result::Corrupt;
     if (std::memcmp(bytes.data() + kHeaderSize + ps, kFooter, 8) != 0) return Result::Corrupt;
-    uint32_t fcrc = swap32(*reinterpret_cast<const uint32_t *>(bytes.data() + kHeaderSize + ps + 8));
+    uint32_t fcrc = swap32(loadAt<uint32_t>(bytes.data() + kHeaderSize + ps + 8));
     if (fcrc != crc32(payload)) return Result::Corrupt;
     if (fp != currentProjectFingerprint()) return Result::ProjectMismatch;
 
@@ -1496,20 +1526,20 @@ Result load(const std::string &path) {
 Result inspect(const std::string &bytes, Metadata &metadata) {
     if (bytes.size() < kHeaderSize + 12 || std::memcmp(bytes.data(), kMagic, 8) != 0) return Result::Corrupt;
     const uint8_t *p = reinterpret_cast<const uint8_t *>(bytes.data());
-    metadata.formatMajor = swap16(*reinterpret_cast<const uint16_t *>(p + 8));
-    metadata.formatMinor = swap16(*reinterpret_cast<const uint16_t *>(p + 10));
-    const uint16_t header = swap16(*reinterpret_cast<const uint16_t *>(p + 12));
-    metadata.saveVersion = static_cast<uint16_t>(swap32(*reinterpret_cast<const uint32_t *>(p + 20)));
-    metadata.flags = swap32(*reinterpret_cast<const uint32_t *>(p + 16));
-    metadata.timestamp = swap64(*reinterpret_cast<const uint64_t *>(p + 24));
-    metadata.projectFingerprint = swap64(*reinterpret_cast<const uint64_t *>(p + 44));
+    metadata.formatMajor = swap16(loadAt<uint16_t>(p + 8));
+    metadata.formatMinor = swap16(loadAt<uint16_t>(p + 10));
+    const uint16_t header = swap16(loadAt<uint16_t>(p + 12));
+    metadata.saveVersion = static_cast<uint16_t>(swap32(loadAt<uint32_t>(p + 20)));
+    metadata.flags = swap32(loadAt<uint32_t>(p + 16));
+    metadata.timestamp = swap64(loadAt<uint64_t>(p + 24));
+    metadata.projectFingerprint = swap64(loadAt<uint64_t>(p + 44));
     if (metadata.formatMajor != kFormatMajor || metadata.saveVersion != kSaveVersion) return Result::UnsupportedVersion;
     if (header != kHeaderSize) return Result::Corrupt;
-    const uint64_t payloadSize = swap64(*reinterpret_cast<const uint64_t *>(p + 32));
+    const uint64_t payloadSize = swap64(loadAt<uint64_t>(p + 32));
     if (payloadSize > kMaxPayload || kHeaderSize + payloadSize + 12 > bytes.size()) return Result::Corrupt;
     const std::string payload = bytes.substr(kHeaderSize, static_cast<size_t>(payloadSize));
-    if (crc32(payload) != swap32(*reinterpret_cast<const uint32_t *>(p + 40)) || std::memcmp(bytes.data() + kHeaderSize + payloadSize, kFooter, 8) != 0) return Result::Corrupt;
-    if (swap32(*reinterpret_cast<const uint32_t *>(bytes.data() + kHeaderSize + payloadSize + 8)) != crc32(payload)) return Result::Corrupt;
+    if (crc32(payload) != swap32(loadAt<uint32_t>(p + 40)) || std::memcmp(bytes.data() + kHeaderSize + payloadSize, kFooter, 8) != 0) return Result::Corrupt;
+    if (swap32(loadAt<uint32_t>(bytes.data() + kHeaderSize + payloadSize + 8)) != crc32(payload)) return Result::Corrupt;
     Reader r(payload);
     uint32_t sections;
     if (!r.u32(sections) || sections > 16) return Result::Corrupt;
