@@ -6,6 +6,7 @@
 #ifdef SE_JIT
 #include <bytecode_jit.hpp>
 #endif
+#include "bytecode_cache.hpp"
 #include <parser.hpp>
 #include <runtime.hpp>
 #include <settings.hpp>
@@ -22,7 +23,8 @@
 #define NOMINMAX
 #endif
 #include <algorithm>
-#include <windows.h>
+#include <cstdio>
+#include <platforms/xbox/compat.hpp>
 #endif
 
 namespace {
@@ -31,18 +33,16 @@ namespace {
 // std::ifstream goes through the C stdio layer and its small buffer, which turns a 30+ MB read into
 // tens of thousands of tiny kernel reads. Large direct reads let the file system stream the data.
 bool readFileDirect(const std::string &path, char *dst, size_t size) {
-    HANDLE handle = CreateFileA(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (handle == INVALID_HANDLE_VALUE) return false;
-
+    FILE *handle = std::fopen(path.c_str(), "rb");
+    if (!handle) return false;
     constexpr size_t CHUNK_SIZE = 1024 * 1024;
     size_t done = 0;
     while (done < size) {
-        const DWORD want = static_cast<DWORD>(std::min(CHUNK_SIZE, size - done));
-        DWORD got = 0;
-        if (!ReadFile(handle, dst + done, want, &got, nullptr) || got == 0) break;
+        const size_t got = std::fread(dst + done, 1, std::min(CHUNK_SIZE, size - done), handle);
+        if (!got) break;
         done += got;
     }
-    CloseHandle(handle);
+    std::fclose(handle);
     return done == size;
 }
 #endif
@@ -135,14 +135,18 @@ static std::string truncateLargeJsonLists(const std::string &raw) {
 }
 #endif
 
-static nlohmann::json parseProjectJson(const std::string &rawJson) {
+static sejson::Doc parseKeepingBlockOrder(const std::string &text) {
+    return sejson::Doc::parse(text);
+}
+
+static sejson::Doc parseProjectJson(const std::string &rawJson) {
 #if defined(__XBOX__) || defined(__NDS__) || defined(__PSP__) || defined(GAMECUBE) || defined(__3DS__)
 #if defined(__XBOX__)
     // Lists contain authored game data (Appel's maps have 6400 cells). Silently
     // cutting them to 1000 entries changes the game rather than saving it.
     if (rawJson.find("Infinity") == std::string::npos) {
         Log::log("Parsing full project JSON: " + std::to_string(rawJson.size()) + " bytes");
-        auto parsed = nlohmann::json::parse(rawJson);
+        auto parsed = parseKeepingBlockOrder(rawJson);
         Log::log("Full project JSON parsed.");
         return parsed;
     }
@@ -158,9 +162,9 @@ static nlohmann::json parseProjectJson(const std::string &rawJson) {
     while ((inf_pos = sanitized.find("Infinity")) != std::string::npos) {
         sanitized.replace(inf_pos, 8, "1e9");
     }
-    return nlohmann::json::parse(sanitized);
+    return parseKeepingBlockOrder(sanitized);
 #else
-    return nlohmann::json::parse(rawJson);
+    return parseKeepingBlockOrder(rawJson);
 #endif
 }
 } // namespace
@@ -168,14 +172,19 @@ static nlohmann::json parseProjectJson(const std::string &rawJson) {
 ZipProjectLoader::ZipProjectLoader(ProjectFormat format) : format(format) {}
 
 bool ZipProjectLoader::load(std::istream *file) {
-    nlohmann::json project_json;
+    sejson::Doc project_json;
 
-    if (Scratch::projectType != ProjectType::UNZIPPED) {
+    const bool completeCache = Scratch::projectType == ProjectType::UNZIPPED && BytecodeCache::isCompleteCache(*file);
+
+    if (completeCache) {
+    } else if (Scratch::projectType != ProjectType::UNZIPPED) {
         auto setting = Unzip::getSetting("sb3InRam");
         bool keepInRam;
         if (setting.is_null()) {
 #if defined(__NDS__) || defined(__PSP__) || defined(GAMECUBE)
             keepInRam = false;
+#elif defined(__3DS__)
+            keepInRam = OS::isEnhancedPlatform();
 #else
             keepInRam = true;
 #endif
@@ -202,6 +211,22 @@ bool ZipProjectLoader::load(std::istream *file) {
             const std::streamoff budget = OS::isEnhancedPlatform() ? 24 * 1024 * 1024 : 6 * 1024 * 1024;
             if (xboxProjectSize <= 0 || xboxProjectSize > budget) {
                 Log::logWarning("sb3InRam disabled: project is " + std::to_string(xboxProjectSize / 1024) +
+                                " KB, over the " + std::to_string(budget / 1024) + " KB in-RAM budget.");
+                keepInRam = false;
+            }
+        }
+#endif
+
+#if !defined(__XBOX__)
+        OS::MemoryStats stats;
+        if (keepInRam && Scratch::projectType != ProjectType::EMBEDDED && OS::getMemoryStats(stats)) {
+            file->clear();
+            file->seekg(0, std::ios::end);
+            const std::streamoff archiveSize = file->tellg();
+
+            const size_t budget = stats.availableBytes / 3;
+            if (archiveSize > 0 && static_cast<size_t>(archiveSize) > budget) {
+                Log::logWarning("sb3InRam disabled: project is " + std::to_string(archiveSize / 1024) +
                                 " KB, over the " + std::to_string(budget / 1024) + " KB in-RAM budget.");
                 keepInRam = false;
             }
@@ -375,24 +400,30 @@ bool ZipProjectLoader::load(std::istream *file) {
         project_json = parseProjectJson(json_content);
     }
 
-    if (project_json.empty()) {
+    if (!completeCache && (!project_json || project_json.root().empty())) {
         Log::logCritical("Project.json is empty.", false);
         return false;
     }
 
+#ifdef SE_SLJIT_SOFT_F64
+    {
+        const auto accurateFloats = Unzip::getSetting("accurateFloats");
+        BytecodeJit::setAccurateFloats(accurateFloats.is_boolean() && accurateFloats.get<bool>());
+    }
+#endif
     const auto runtimeSetting = Unzip::getSetting("runtime");
     const auto useBytecodeSetting = Unzip::getSetting("useBytecode");
     Scratch::useJit = false;
-    if (runtimeSetting.is_string()) {
-        const std::string runtime = runtimeSetting.get<std::string>();
+    if (!Scratch::runtimeOverride.empty() || runtimeSetting.is_string()) {
+        const std::string runtime = !Scratch::runtimeOverride.empty() ? Scratch::runtimeOverride : runtimeSetting.get<std::string>();
         Scratch::useBytecode = runtime != "interpreter";
         Scratch::useJit = runtime == "jit";
     } else if (useBytecodeSetting.is_null()) {
-#if defined(__NDS__) || defined(GAMECUBE) || defined(__PSP__)
+#if defined(__NDS__) || defined(GAMECUBE)
         Scratch::useBytecode = false;
 #else
         Scratch::useBytecode = true;
-#ifdef SE_JIT
+#if defined(SE_JIT) && !defined(__PLAYDATE__) && !defined(__PSP__)
         Scratch::useJit = true;
 #endif
 #endif
@@ -432,11 +463,25 @@ bool ZipProjectLoader::load(std::istream *file) {
 #endif
     }
 
+    if (completeCache) {
+        if (!Scratch::useBytecode) {
+            Log::logCritical("This project only has a bytecode cache, but the bytecode runtime is turned off for it.", false);
+            return false;
+        }
+        Log::log("Loading project from its bytecode cache...");
+        bool hasNative = false;
+        if (!BytecodeCache::loadComplete(*file, hasNative)) return false;
+        Scratch::hasNativeExtensions = hasNative;
+        Log::log("Project sprites loaded.");
+        return true;
+    }
+
     Log::log("Loading project extensions and sprites...");
-    Scratch::hasNativeExtensions = Parser::loadExtensions(project_json);
-    Parser::loadSprites(project_json, format);
+    BytecodeCache::noteExtensions(project_json.root());
+    Scratch::hasNativeExtensions = Parser::loadExtensions(project_json.root());
+    Parser::loadSprites(project_json.root(), format);
     Log::log("Project sprites loaded.");
-    project_json.clear();
+    project_json = sejson::Doc();
     return true;
 }
 

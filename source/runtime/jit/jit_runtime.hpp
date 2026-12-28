@@ -29,36 +29,44 @@ namespace BytecodeJitInternal::Runtime {
 
 struct ListLayout {
     bool ok = false;
+    int valueShift = 0;
     BytecodeJitLir::Word items = 0;
     BytecodeJitLir::Word valueSize = 0;
     BytecodeJitLir::Word tag = 0, flags = 0, number = 0;
     BytecodeJitLir::Word numberTag = 0, stringTag = 0, booleanTag = 0;
     uint8_t typedFlags = 0;
+    uint8_t numericMask = 0, nonNumericFlags = 0;
 };
 
-inline constexpr uint32_t maxTemps = 64;
+inline constexpr uint32_t maxTemps = 256;
 alignas(64) inline Value temps[maxTemps];
 inline uint8_t tempLazy[maxTemps];
 alignas(64) inline Value shadowValues[maxPromoted];
-inline std::shared_ptr<const std::string> untouchedText[maxPromoted];
-inline Value untouchedValue[maxPromoted];
 inline std::vector<double> saveStack;
-struct NativeFrame {
+struct alignas(64) NativeFrame {
     const CallDescriptor *call;
-    uint64_t numberAndBooleanBase;
-    uint64_t stringAndValueBase;
-    uint64_t flags;
+    uint32_t numberBase;
+    uint32_t booleanBase;
+    uint32_t stringBase;
+    uint32_t valueBase;
+    uint32_t flags;
+    uint32_t saveTop;
+    uint32_t argNumbers;
 };
-inline constexpr uint64_t lazyFlag = 1, previousWarpFlag = 2;
+inline constexpr int frameShift = 6;
+static_assert(sizeof(NativeFrame) == (size_t(1) << frameShift));
+inline constexpr uint32_t lazyFlag = 1, previousWarpFlag = 2;
 inline constexpr uint32_t maxTypedArguments = 30;
 [[gnu::noinline]] Value typedNumberValue(double number);
-inline uint64_t frameTyped(const NativeFrame &frame) { return (frame.flags >> 2) & 0x3FFFFFFF; }
+inline uint32_t frameTyped(const NativeFrame &frame) { return frame.flags >> 2; }
+bool argumentBoxed(const NativeFrame &frame, uint32_t index);
 inline NativeFrame frames[MAX_CALL_DEPTH + 1];
 inline constexpr uint32_t maxStrs = 64;
 inline std::string strs[maxStrs];
 inline std::string stringVariables[maxPromoted];
 inline int8_t stringAscii[maxPromoted];
 inline BytecodeJitLir::Word stringChar[maxPromoted];
+inline uint8_t stringNumberValid[maxPromoted];
 
 inline int64_t bitsOf(double d) {
     int64_t bits;
@@ -77,11 +85,20 @@ inline List *listAt(const BytecodeThread &thread, uint32_t slot) {
 }
 
 inline size_t listPosition(double index, size_t size) {
+    if (index >= 1 && index < static_cast<double>(size) + 1) return static_cast<size_t>(static_cast<int64_t>(index)) - 1;
     if (std::isnan(index)) index = 0.0;
     if (!std::isfinite(index)) return size;
     const double position = std::floor(index) - 1;
     if (position < 0 || position >= static_cast<double>(size)) return size;
     return static_cast<size_t>(position);
+}
+
+inline const Value *listItemValue(const BytecodeThread &thread, uint32_t list, double index) {
+    static const Value empty;
+    const List *source = listAt(thread, list);
+    if (source == nullptr || source->items.empty()) return &empty;
+    const size_t position = listPosition(index, source->items.size());
+    return position < source->items.size() ? &source->items.get(position) : &empty;
 }
 
 inline double fromBits(int64_t bits) {
@@ -92,6 +109,7 @@ inline double fromBits(int64_t bits) {
 
 Variable *resolveOrCreateVariable(BytecodeThread &thread, BytecodeIndex slot);
 double rawVariableNumber(const Variable *var);
+inline constexpr uint8_t booleanTagged = 3;
 const ListLayout &listLayout();
 
 struct StringLayout {
@@ -102,10 +120,11 @@ const StringLayout &stringLayout();
 Value materializeVariableSlow(Context *ctx, uint32_t k);
 const Value *untouchedTextValue(Context *ctx, uint32_t k);
 Value materializeEntrySlow(Context *ctx, const ValueEntry &entry, uint32_t position);
+const Value *peekArgumentInPlace(Context *ctx, const ValueEntry &entry);
 
 inline Value materializeVariable(Context *ctx, uint32_t k) {
     const int64_t kind = ctx->dirty[k];
-    if (kind == 1 || kind == 2) return Value(ctx->slots[ctx->code->slotVariables + k]);
+    if (Dirty::plainNumber(kind)) return Value(ctx->slots[ctx->code->slotVariables + k]);
     return materializeVariableSlow(ctx, k);
 }
 
@@ -120,6 +139,8 @@ inline Value materializeEntry(Context *ctx, const ValueEntry &entry, uint32_t po
     case ValueEntry::Temp:
         if (tempLazy[position] == 1) return Value(ctx->slots[ctx->code->slotValues + position]);
         return temps[position];
+    case ValueEntry::ListItem:
+        return *listItemValue(*ctx->thread, entry.constant, ctx->slots[ctx->code->slotValues + position]);
     case ValueEntry::Boolean: {
         const double d = ctx->slots[ctx->code->slotValues + position];
         return Value(bitsOf(d) != 0);
@@ -136,6 +157,9 @@ inline const Value &peekEntry(Context *ctx, const ValueEntry &entry, uint32_t po
     case ValueEntry::Temp:
         if (tempLazy[position] != 1) return temps[position];
         break;
+    case ValueEntry::Argument:
+        if (const Value *inPlace = peekArgumentInPlace(ctx, entry)) return *inPlace;
+        break;
     default:
         break;
     }
@@ -148,6 +172,20 @@ void LIR_FUNC jitPushColorVariable(Context *ctx, BytecodeJitLir::Word variable);
 void LIR_FUNC jitPushColorPromoted(Context *ctx, BytecodeJitLir::Word k);
 void LIR_FUNC jitCallColorVoid(Context *ctx, void (*fn)(Sprite *, Color));
 BytecodeJitLir::Word LIR_FUNC jitCallValueBool(Context *ctx, const ValueCallDescriptor *call);
+BytecodeJitLir::Word LIR_FUNC jitCallSpriteValueBool(Context *ctx, const ValueCallDescriptor *call);
+void LIR_FUNC jitSetEffectTo(Context *ctx, const ValueCallDescriptor *call);
+void LIR_FUNC jitChangeEffectBy(Context *ctx, double amount, BytecodeJitLir::Word effect);
+void LIR_FUNC jitGoToFrontBack(Context *ctx, BytecodeJitLir::Word mode);
+void LIR_FUNC jitGoLayers(Context *ctx, double amount, BytecodeJitLir::Word mode);
+void LIR_FUNC jitSetRotationStyle(Context *ctx, BytecodeJitLir::Word style);
+void LIR_FUNC jitSetDragMode(Context *ctx, BytecodeJitLir::Word on);
+double LIR_FUNC jitCurrentDateTime(BytecodeJitLir::Word which);
+void LIR_FUNC jitBackdropNumberName(Context *ctx, BytecodeJitLir::Word position, BytecodeJitLir::Word byNumber);
+void LIR_FUNC jitPushList(Context *ctx, BytecodeJitLir::Word position, BytecodeJitLir::Word listSlot);
+void LIR_FUNC jitMonitorVisible(Context *ctx, BytecodeJitLir::Word kind, BytecodeJitLir::Word slot);
+void LIR_FUNC jitPopColor(Context *ctx);
+void LIR_FUNC jitConvertColorToValue(Context *ctx, BytecodeJitLir::Word position);
+void LIR_FUNC jitStoreVarColor(Context *ctx, BytecodeJitLir::Word k);
 void LIR_FUNC jitConvertValueToColor(Context *ctx, const ValueCallDescriptor *call);
 BytecodeJitLir::Word LIR_FUNC jitConvertValueToBoolean(Context *ctx, const ValueCallDescriptor *call);
 double LIR_FUNC jitRandomValues(Context *ctx, const ValueCallDescriptor *call);
@@ -157,8 +195,9 @@ void refreshDepthLimit(Context *ctx);
 void refreshSave(Context *ctx);
 void loadFrame(Context *ctx, const EntryDescriptor &entry);
 BytecodeJitLir::Word LIR_FUNC jitEnter(Context *ctx, BytecodeJitLir::Word entryId);
+BytecodeJitLir::Word LIR_FUNC jitDeclineEntry(Context *ctx, BytecodeJitLir::Word entryId);
 void syncStacks(Context *ctx, const ExitDescriptor *state);
-void commitVariables(Context *ctx);
+void commitVariables(Context *ctx, bool keepStrings = false);
 void materializeLazyFrames(Context *ctx);
 BytecodeJitLir::Word LIR_FUNC jitExit(Context *ctx, const ExitDescriptor *exit);
 BytecodeJitLir::Word LIR_FUNC jitLeave(Context *ctx, BytecodeJitLir::Word result);
@@ -174,7 +213,9 @@ double LIR_FUNC jitRepeatRemaining(double counter);
 double LIR_FUNC jitRepeatRound(double counter);
 BytecodeJitLir::Word LIR_FUNC jitCompareUnordered(double a, double b, BytecodeJitLir::Word kind);
 double LIR_FUNC jitMathOp(double value, BytecodeJitLir::Word op);
+double LIR_FUNC jitStringIdNumber(BytecodeJitLir::Word id);
 double LIR_FUNC jitRandomInt(double a, double b);
+BytecodeJitLir::Word LIR_FUNC jitYieldPass(Context *ctx);
 BytecodeJitLir::Word LIR_FUNC jitPreempt(Context *ctx, BytecodeJitLir::Word target);
 
 void LIR_FUNC jitListItem(Context *ctx, const ListOpDescriptor *op);
@@ -182,9 +223,11 @@ void LIR_FUNC jitListReplaceAny(Context *ctx, const ListOpDescriptor *op);
 void LIR_FUNC jitListInsertAny(Context *ctx, const ListOpDescriptor *op);
 void LIR_FUNC jitListDeleteAny(Context *ctx, const ListOpDescriptor *op);
 void LIR_FUNC jitListItemAny(Context *ctx, const ListOpDescriptor *op);
+void LIR_FUNC jitResolveListIndex(Context *ctx, const ListOpDescriptor *op);
 void LIR_FUNC jitStoreShadow(Context *ctx, const ShadowDescriptor *shadow);
 void LIR_FUNC jitSetNaN(Context *ctx, BytecodeJitLir::Word k);
 void LIR_FUNC jitStoreBoolean(Context *ctx, BytecodeJitLir::Word k, BytecodeJitLir::Word value);
+BytecodeJitLir::Word LIR_FUNC jitPushVarBoolean(Context *ctx, BytecodeJitLir::Word k);
 BytecodeJitLir::Word LIR_FUNC jitCompareValues(Context *ctx, const CompareDescriptor *compare);
 void LIR_FUNC jitListReplace(Context *ctx, const ListOpDescriptor *op);
 void LIR_FUNC jitListAdd(Context *ctx, const ListOpDescriptor *op);

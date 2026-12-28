@@ -59,12 +59,8 @@ void FlatlandBackend::start() {
     server = std::make_unique<flatland::Server>(options);
     server->onResolveApp([this](const std::string &, flatland::App &app) { configureApp(app); });
     serverThread = std::thread([this]() {
-        try {
-            Log::log("Flatland server listening on port " + std::to_string(port) + "; join it with a Minecraft client.");
-            server->run();
-        } catch (const std::exception &error) {
-            Log::logError(std::string("Flatland server stopped: ") + error.what());
-        }
+        Log::log("Flatland server listening on port " + std::to_string(port) + "; join it with a Minecraft client.");
+        server->run();
     });
 }
 
@@ -121,7 +117,8 @@ void FlatlandBackend::broadcast(const std::function<void(flatland::PlayerSession
         std::lock_guard<std::mutex> lock(mutex);
         targets = apps;
     }
-    for (flatland::App *app : targets) app->broadcast(task);
+    for (flatland::App *app : targets)
+        app->broadcast(task);
 }
 
 void FlatlandBackend::playSound(int sound, float volume, float pitch) {

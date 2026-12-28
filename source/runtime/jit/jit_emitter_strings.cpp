@@ -13,7 +13,7 @@ bool Emitter::emitInlineAppend(StringOp &op) {
     const Runtime::StringLayout &layout = Runtime::stringLayout();
     if (!wide || !layout.ok || op.a.kind != StrEntry::Const || op.a.constant >= chunk_.stringConstants.size() || op.variable >= maxPromoted) return false;
     const std::string &literal = chunk_.stringConstants[op.a.constant];
-    if (literal.empty() || literal.size() > 7) return false;
+    if (literal.empty() || literal.size() > 7 || literal[0] == '\xED') return false;
 
     const uint16_t endianProbe = 1;
     const bool little = *reinterpret_cast<const uint8_t *>(&endianProbe) == 1;
@@ -25,7 +25,7 @@ bool Emitter::emitInlineAppend(StringOp &op) {
 
     const uint32_t k = op.variable;
     std::vector<lir::Jump *> slow;
-    slow.push_back(lir::emitCmp(c_, lir::NOT_EQUAL, lir::MEM1(lir::S0), dirtyOffset(k), lir::IMM, 4));
+    slow.push_back(lir::emitCmp(c_, lir::NOT_EQUAL, lir::MEM1(lir::S0), dirtyOffset(k), lir::IMM, Dirty::String));
     lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::IMM, reinterpret_cast<lir::Word>(&Runtime::stringVariables[k]));
     lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::MEM1(lir::R0), layout.size);
     slow.push_back(lir::emitCmp(c_, lir::EQUAL, lir::R1, 0, lir::IMM, 0));
@@ -41,13 +41,17 @@ bool Emitter::emitInlineAppend(StringOp &op) {
     lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::R2), 0, lir::IMM, static_cast<lir::Word>(bits));
     lir::emitOp2(c_, lir::ADD, lir::R1, 0, lir::R1, 0, lir::IMM, static_cast<lir::Word>(literal.size()));
     lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::R0), layout.size, lir::R1, 0);
-    lir::emitOp1(c_, lir::MOV, lir::R2, 0, lir::IMM, reinterpret_cast<lir::Word>(&Runtime::stringAscii[k]));
-    lir::emitOp1(c_, lir::MOV_U8, lir::R3, 0, lir::MEM1(lir::R2), 0);
-    lir::Jump *notAscii = lir::emitCmp(c_, lir::NOT_EQUAL, lir::R3, 0, lir::IMM, 1);
-    lir::emitOp1(c_, lir::MOV_U8, lir::MEM1(lir::R2), 0, lir::IMM, 0xff);
-    lir::setLabel(notAscii, lir::emitLabel(c_));
+    bool asciiLiteral = true;
+    for (const unsigned char byte : literal)
+        asciiLiteral &= byte < 0x80;
+    if (!asciiLiteral) {
+        lir::emitOp1(c_, lir::MOV, lir::R2, 0, lir::IMM, reinterpret_cast<lir::Word>(&Runtime::stringAscii[k]));
+        lir::emitOp1(c_, lir::MOV_U8, lir::MEM1(lir::R2), 0, lir::IMM, 0);
+    }
     lir::emitOp1(c_, lir::MOV, lir::R2, 0, lir::IMM, reinterpret_cast<lir::Word>(&Runtime::stringChar[k]));
     lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::R2), 0, lir::IMM, -1);
+    lir::emitOp1(c_, lir::MOV, lir::R2, 0, lir::IMM, reinterpret_cast<lir::Word>(&Runtime::stringNumberValid[k]));
+    lir::emitOp1(c_, lir::MOV_U8, lir::MEM1(lir::R2), 0, lir::IMM, 0);
     lir::Label *done = lir::emitLabel(c_);
 
     addCold([this, slow, done, &op]() {
@@ -87,7 +91,7 @@ bool Emitter::emitInlineLetterEquals(StringOp &letter, BytecodeIndex pc) {
     replay.numberOut = out;
 
     std::vector<lir::Jump *> slow;
-    slow.push_back(lir::emitCmp(c_, lir::NOT_EQUAL, lir::MEM1(lir::S0), dirtyOffset(k), lir::IMM, 4));
+    slow.push_back(lir::emitCmp(c_, lir::NOT_EQUAL, lir::MEM1(lir::S0), dirtyOffset(k), lir::IMM, Dirty::String));
     lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::IMM, reinterpret_cast<lir::Word>(&Runtime::stringAscii[k]));
     lir::emitOp1(c_, lir::MOV_U8, lir::R1, 0, lir::MEM1(lir::R0), 0);
     slow.push_back(lir::emitCmp(c_, lir::NOT_EQUAL, lir::R1, 0, lir::IMM, 1));

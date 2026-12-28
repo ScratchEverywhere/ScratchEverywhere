@@ -1,10 +1,12 @@
 #include "renderer_c2d.hpp"
 #include "image.hpp"
+#include "image_c2d.hpp"
 #include "speech_manager_c2d.hpp"
 #include <audio.hpp>
 #include <downloader.hpp>
 #include <input.hpp>
 #include <log.hpp>
+#include <menuManager.hpp>
 #include <runtime.hpp>
 #include <text.hpp>
 #include <unzip.hpp>
@@ -22,7 +24,6 @@ static C3D_RenderTarget *topScreenRightEye = nullptr;
 static C3D_RenderTarget *bottomScreen = nullptr;
 constexpr u32 clrWhite = C2D_Color32f(1, 1, 1, 1);
 constexpr u32 clrBlack = C2D_Color32f(0, 0, 0, 1);
-constexpr u32 clrGreen = C2D_Color32f(0, 0, 1, 1);
 static bool isConsoleInit = false;
 
 #define OBJ_OFFSET(value) (Render::renderMode == Render::BOTH_SCREENS) ? -value : 0.0f
@@ -81,12 +82,8 @@ void drawBlackBars(int screenWidth, int screenHeight) {
 void renderImage(Sprite *currentSprite, const std::string &costumeId, const bool &bottom = false, float xOffset = 0.0f, const int yOffset = 0) {
     if (!currentSprite || currentSprite == nullptr) return;
 
-    auto imgFind = Scratch::costumeImages.find(costumeId);
-    if (imgFind == Scratch::costumeImages.end()) {
-        return;
-    }
-
-    Image *image = imgFind->second.get();
+    Image *image = currentSprite->currentCostumeImage;
+    if (!image) return;
     const bool isSVG = currentSprite->costumes[currentSprite->currentCostume].isSVG;
 
     Render::calculateRenderPosition(currentSprite, isSVG);
@@ -97,8 +94,10 @@ void renderImage(Sprite *currentSprite, const std::string &costumeId, const bool
     params.y = currentSprite->renderInfo.renderY + yOffset;
     params.rotation = currentSprite->renderInfo.renderRotation;
     params.scale = currentSprite->renderInfo.renderScaleY;
+    params.stretchX = std::abs(currentSprite->stretchX) * 0.01f;
+    params.stretchY = std::abs(currentSprite->stretchY) * 0.01f;
     params.flip = (currentSprite->rotationStyle == currentSprite->LEFT_RIGHT && currentSprite->rotation < 0);
-    params.opacity = 1.0f - (std::clamp(currentSprite->ghostEffect, 0.0f, 100.0f) * 0.01f);
+    params.opacity = 1.0f - (std::clamp(currentSprite->ghostEffect, 0.0, 100.0) * 0.01f);
     params.brightness = currentSprite->brightnessEffect;
     image->render(params);
 }
@@ -217,14 +216,17 @@ bool Renderer_C2D::initPen() {
     penImage.subtex = &penSubtex;
 
     if (!C3D_TexInitVRAM(penImage.tex, penTex->width, penTex->height, GPU_RGBA8)) {
-        penRenderTarget = nullptr;
-        Log::logCritical("Failed to create pen texture.", false);
-        return false;
-    } else {
-        penRenderTarget = C3D_RenderTargetCreateFromTex(penImage.tex, GPU_TEXFACE_2D, 0, GPU_RB_DEPTH16);
-        C3D_TexSetFilter(penImage.tex, GPU_LINEAR, GPU_LINEAR);
-        penClear();
+        Scratch::freeUnusedCostumeImages();
+        if (!C3D_TexInitVRAM(penImage.tex, penTex->width, penTex->height, GPU_RGBA8)) {
+            penRenderTarget = nullptr;
+            Log::logCritical("Failed to create pen texture.", false);
+            return false;
+        }
     }
+    penRenderTarget = C3D_RenderTargetCreateFromTex(penImage.tex, GPU_TEXFACE_2D, 0, GPU_RB_DEPTH16);
+    C3D_TexSetFilter(penImage.tex, GPU_LINEAR, GPU_LINEAR);
+    Image_C2D::setVramReserve(Image_C2D::vramMargin);
+    penClear();
     return true;
 }
 
@@ -269,10 +271,7 @@ void Renderer_C2D::penMoveAccurate(double x1, double y1, double x2, double y2, S
     const ColorRGBA rgbColor = CSBT2RGBA(sprite->penData.color);
     uint8_t alpha = static_cast<uint8_t>((100.0 - sprite->penData.color.transparency) / 100.0 * 255.0);
 
-    if (!hasFrameBegan) {
-        if (!C3D_FrameBegin(C3D_FRAME_NONBLOCK)) C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
-        hasFrameBegan = true;
-    }
+    startFrame();
     C2D_SceneBegin(penRenderTarget);
     C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
 
@@ -299,10 +298,7 @@ void Renderer_C2D::penMoveAccurate(double x1, double y1, double x2, double y2, S
 
 void Renderer_C2D::penDotAccurate(Sprite *sprite) {
     const ColorRGBA rgbColor = CSBT2RGBA(sprite->penData.color);
-    if (!hasFrameBegan) {
-        if (!C3D_FrameBegin(C3D_FRAME_NONBLOCK)) C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
-        hasFrameBegan = true;
-    }
+    startFrame();
     C2D_SceneBegin(penRenderTarget);
     C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
 
@@ -319,17 +315,11 @@ void Renderer_C2D::penDotAccurate(Sprite *sprite) {
 }
 
 void Renderer_C2D::penStamp(Sprite *sprite) {
-    auto imgFind = Scratch::costumeImages.find(sprite->costumes[sprite->currentCostume].fullName);
-    if (imgFind == Scratch::costumeImages.end()) {
-        Log::logWarning("Invalid Image for Stamp");
-        return;
-    }
+    Image *image = sprite->currentCostumeImage;
+    if (!image) return;
 
     if (!fastPenQueue.empty()) {
-        if (!hasFrameBegan) {
-            if (!C3D_FrameBegin(C3D_FRAME_NONBLOCK)) C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
-            hasFrameBegan = true;
-        }
+        startFrame();
         C2D_SceneBegin(penRenderTarget);
         C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
 
@@ -346,11 +336,7 @@ void Renderer_C2D::penStamp(Sprite *sprite) {
         fastPenQueue.clear();
     }
 
-    Image *image = imgFind->second.get();
-    if (!hasFrameBegan) {
-        if (!C3D_FrameBegin(C3D_FRAME_NONBLOCK)) C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
-        hasFrameBegan = true;
-    }
+    startFrame();
     C2D_SceneBegin(penRenderTarget);
     C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
 
@@ -364,18 +350,17 @@ void Renderer_C2D::penStamp(Sprite *sprite) {
     params.y = sprite->renderInfo.renderY + PEN_Y_OFFSET;
     params.rotation = sprite->renderInfo.renderRotation;
     params.scale = sprite->renderInfo.renderScaleY;
+    params.stretchX = std::abs(sprite->stretchX) * 0.01f;
+    params.stretchY = std::abs(sprite->stretchY) * 0.01f;
     params.flip = (sprite->rotationStyle == sprite->LEFT_RIGHT && sprite->rotation < 0);
-    params.opacity = 1.0f - (std::clamp(sprite->ghostEffect, 0.0f, 100.0f) * 0.01f);
+    params.opacity = 1.0f - (std::clamp(sprite->ghostEffect, 0.0, 100.0) * 0.01f);
     params.brightness = sprite->brightnessEffect;
     image->render(params);
 }
 
 void Renderer_C2D::penClear() {
     if (penRenderTarget == nullptr || OS::toExit) return;
-    if (!hasFrameBegan) {
-        if (!C3D_FrameBegin(C3D_FRAME_NONBLOCK)) C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
-        hasFrameBegan = true;
-    }
+    startFrame();
     C2D_TargetClear(penRenderTarget, C2D_Color32(0, 0, 0, 0));
 }
 
@@ -388,23 +373,33 @@ void Renderer_C2D::cleanupPen() {
             penTex = nullptr;
         }
         penRenderTarget = nullptr;
+        Image_C2D::setVramReserve(Image_C2D::vramPenWorstCase + Image_C2D::vramMargin);
     }
 }
 
+void Renderer_C2D::startFrame() {
+    if (hasFrameBegan) return;
+    const bool vsync = static_cast<Window3DS *>(window)->getVsync();
+    hasFrameBegan = C3D_FrameBegin(vsync ? C3D_FRAME_SYNCDRAW : 0);
+    if (!hasFrameBegan) C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+    Image_C2D::setFrameActive(true);
+}
+
 void Renderer_C2D::beginFrame(int screen, int colorR, int colorG, int colorB) {
-    if (!hasFrameBegan) {
-        C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
-        hasFrameBegan = true;
-    }
+    Window3DS *w = reinterpret_cast<Window3DS *>(window);
+    startFrame();
     if (screen == 0) {
+        w->width = 400;
         currentScreen = 0;
         C2D_TargetClear(topScreen, C2D_Color32(colorR, colorG, colorB, 255));
         C2D_SceneBegin(topScreen);
     } else if (!isConsoleInit) {
         currentScreen = 1;
+        w->width = 320;
         C2D_TargetClear(bottomScreen, C2D_Color32(colorR, colorG, colorB, 255));
         C2D_SceneBegin(bottomScreen);
     } else {
+        w->width = 400;
         currentScreen = 0;
         C2D_SceneBegin(topScreen);
     }
@@ -414,6 +409,7 @@ void Renderer_C2D::endFrame(bool shouldFlush) {
     C2D_Flush();
     C3D_FrameEnd(0);
     hasFrameBegan = false;
+    Image_C2D::setFrameActive(false);
 }
 
 void Renderer_C2D::drawBox(int w, int h, int x, int y, uint8_t colorR, uint8_t colorG, uint8_t colorB, uint8_t colorA) {
@@ -426,15 +422,45 @@ void Renderer_C2D::drawBox(int w, int h, int x, int y, uint8_t colorR, uint8_t c
         C2D_Color32(colorR, colorG, colorB, colorA));
 }
 
-void Renderer_C2D::drawRoundedBox(int w, int h, int x, int y, int radius, uint8_t colorR, uint8_t colorG, uint8_t colorB, uint8_t colorA) {
-    drawBox(w, h, x, y, colorR, colorG, colorB, colorA);
+void Renderer_C2D::drawRoundedBox(int w, int h, int x, int y, const CornerRadii &radii, uint8_t colorR, uint8_t colorG, uint8_t colorB, uint8_t colorA) {
+    if (w <= 0 || h <= 0) return;
+    if (radii.isZero()) {
+        drawBox(w, h, x, y, colorR, colorG, colorB, colorA);
+        return;
+    }
+
+    const auto outline = Render::roundedBoxOutline(w, h, x, y, radii, 6);
+    if (outline.size() < 3) return;
+
+    const u32 color = C2D_Color32(colorR, colorG, colorB, colorA);
+
+    const auto &p0 = outline[0];
+    for (size_t i = 1; i + 1 < outline.size(); ++i) {
+        const auto &p1 = outline[i];
+        const auto &p2 = outline[i + 1];
+        C2D_DrawTriangle(p0.x, p0.y, color,
+                         p1.x, p1.y, color,
+                         p2.x, p2.y, color,
+                         1.0f);
+    }
+}
+
+void Renderer_C2D::setClip(int x, int y, int w, int h) {
+    C2D_Flush();
+    Window3DS *win = reinterpret_cast<Window3DS *>(window);
+    C3D_SetScissor(GPU_SCISSOR_NORMAL, std::max(0, win->height - h - y), std::max(0, win->width - w - x), std::max(0, win->height - y), std::max(0, win->width - x));
+}
+
+void Renderer_C2D::clearClip() {
+    C2D_Flush();
+    C3D_SetScissor(GPU_SCISSOR_DISABLE, 0, 0, 0, 0);
 }
 
 void Renderer_C2D::renderSprites() {
+    Window3DS *w = reinterpret_cast<Window3DS *>(window);
+    w->width = 400;
     if (isConsoleInit) Render::renderMode = Render::TOP_SCREEN_ONLY;
-    if (!hasFrameBegan) {
-        if (!C3D_FrameBegin(C3D_FRAME_NONBLOCK)) C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
-    }
+    startFrame();
 
     if (penRenderTarget && penRenderTarget != nullptr && !fastPenQueue.empty()) {
         C2D_SceneBegin(penRenderTarget);
@@ -514,17 +540,10 @@ void Renderer_C2D::renderSprites() {
 
         screen_rendering(0, true);
 
-        Render::renderMonitors();
         if (Render::renderMode != Render::BOTH_SCREENS) {
             drawBlackBars(screenWidth, screenHeight);
         }
-
-        if (Input::mousePointer.isMoving) {
-            C2D_DrawRectSolid((Input::mousePointer.x * Render::renderScale) + (screenWidth * 0.5f),
-                              (Input::mousePointer.y * -1 * Render::renderScale) + (screenHeight * 0.5f), 1, 5, 5, clrGreen);
-            Input::mousePointer.x = std::clamp((float)Input::mousePointer.x, -Scratch::projectWidth * 0.5f, Scratch::projectWidth * 0.5f);
-            Input::mousePointer.y = std::clamp((float)Input::mousePointer.y, -Scratch::projectHeight * 0.5f, Scratch::projectHeight * 0.5f);
-        }
+        MenuManager::render();
 
         if (use_slider) {
             C2D_SceneBegin(topScreenRightEye);
@@ -532,14 +551,15 @@ void Renderer_C2D::renderSprites() {
 
             screen_rendering(1, true);
 
-            Render::renderMonitors();
             if (Render::renderMode != Render::BOTH_SCREENS) {
                 drawBlackBars(screenWidth, screenHeight);
             }
+            MenuManager::render();
         }
     }
 
     if (Render::renderMode == Render::BOTH_SCREENS || Render::renderMode == Render::BOTTOM_SCREEN_ONLY) {
+        w->width = 320;
         C2D_SceneBegin(bottomScreen);
         C2D_TargetClear(bottomScreen, clrWhite);
 
@@ -549,17 +569,22 @@ void Renderer_C2D::renderSprites() {
         screen_rendering(0, false);
 
         if (Render::renderMode == Render::BOTH_SCREENS) {
-            Render::renderMonitors(-40, -240);
+            // Render::renderMonitors(-40, -240);
+            MenuManager::render();
         } else {
             drawBlackBars(bottomScreenWidth, screenHeight);
-            Render::renderMonitors();
+            // Render::renderMonitors();
+            MenuManager::render();
         }
+
+        Render::renderTouchControls();
     }
 
     C3D_FrameEnd(0);
     C2D_Flush();
     osSetSpeedupEnable(true);
     hasFrameBegan = false;
+    Image_C2D::setFrameActive(false);
 }
 
 void Renderer_C2D::renderPenLayer() {

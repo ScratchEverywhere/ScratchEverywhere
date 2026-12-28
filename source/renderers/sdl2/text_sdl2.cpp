@@ -5,6 +5,12 @@
 #include <renderer_sdl2.hpp>
 #include <vector>
 
+#if SDL_VERSION_ATLEAST(2, 0, 18)
+#define SDL_HAS_GEOMETRY 1
+#else
+#define SDL_HAS_GEOMETRY 0
+#endif
+
 TextObjectSDL2::TextObjectSDL2(std::string txt, double posX, double posY, std::string fontPath)
     : TextObjectBase(txt, posX, posY, fontPath, 30.0f) {
     renderer = static_cast<Renderer_SDL2 *>(Render::getGlobalRenderer())->Sdlrenderer;
@@ -13,6 +19,7 @@ TextObjectSDL2::TextObjectSDL2(std::string txt, double posX, double posY, std::s
 TextObjectSDL2::~TextObjectSDL2() = default;
 
 void TextObjectSDL2::uploadAtlas(FontGeneration &gen) {
+    gen.gpuBitsPerPixel = 32;
     if (!renderer) return;
 
     std::vector<uint8_t> rgba((size_t)gen.atlasWidth * (size_t)gen.atlasHeight * 4);
@@ -74,8 +81,10 @@ void TextObjectSDL2::render(int xPos, int yPos) {
         drawX -= layoutWidth / 2.0f;
         drawY -= layoutHeight / 2.0f;
     }
+
     const float renderScale = glyphScale;
     const float lineHeight = (gen.ascent - gen.descent + gen.lineGap) * renderScale;
+    const BlockRotation rot = blockRotation(drawX, drawY);
 
     std::vector<SDL_Vertex> verts;
     std::vector<int> indices;
@@ -94,16 +103,50 @@ void TextObjectSDL2::render(int xPos, int yPos) {
             float qy1 = lineY + q.y1 * renderScale;
 
             int base = (int)verts.size();
-            verts.push_back({{qx0, qy0}, col, {q.s0, q.t0}});
-            verts.push_back({{qx1, qy0}, col, {q.s1, q.t0}});
-            verts.push_back({{qx1, qy1}, col, {q.s1, q.t1}});
-            verts.push_back({{qx0, qy1}, col, {q.s0, q.t1}});
+            float ax = qx0, ay = qy0, bx = qx1, by = qy0, cx = qx1, cy = qy1, dx = qx0, dy = qy1;
+            rot.apply(ax, ay);
+            rot.apply(bx, by);
+            rot.apply(cx, cy);
+            rot.apply(dx, dy);
+            verts.push_back({{ax, ay}, col, {q.s0, q.t0}});
+            verts.push_back({{bx, by}, col, {q.s1, q.t0}});
+            verts.push_back({{cx, cy}, col, {q.s1, q.t1}});
+            verts.push_back({{dx, dy}, col, {q.s0, q.t1}});
 
             indices.insert(indices.end(), {base, base + 1, base + 2, base + 2, base + 3, base});
         }
     }
 
     if (!verts.empty()) {
+#if SDL_HAS_GEOMETRY
         SDL_RenderGeometry(renderer, tex, verts.data(), (int)verts.size(), indices.data(), (int)indices.size());
+#else
+        SDL_SetTextureColorMod(tex, col.r, col.g, col.b);
+        SDL_SetTextureAlphaMod(tex, col.a);
+
+        for (size_t li = 0; li < layoutLines.size(); ++li) {
+            const auto &glyphs = layoutLines[li];
+            if (glyphs.empty()) continue;
+
+            float lineX = drawX;
+            float lineY = drawY + (float)li * lineHeight + gen.ascent * glyphScale;
+
+            for (const GlyphQuad &q : glyphs) {
+                SDL_Rect src;
+                src.x = (int)(q.s0 * gen.atlasWidth);
+                src.y = (int)(q.t0 * gen.atlasHeight);
+                src.w = (int)((q.s1 - q.s0) * gen.atlasWidth);
+                src.h = (int)((q.t1 - q.t0) * gen.atlasHeight);
+
+                SDL_Rect dst;
+                dst.x = (int)(lineX + q.x0 * glyphScale);
+                dst.y = (int)(lineY + q.y0 * glyphScale);
+                dst.w = (int)((q.x1 - q.x0) * glyphScale);
+                dst.h = (int)((q.y1 - q.y0) * glyphScale);
+
+                SDL_RenderCopy(renderer, tex, &src, &dst);
+            }
+        }
+#endif
     }
 }

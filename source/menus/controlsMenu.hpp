@@ -1,27 +1,25 @@
 #pragma once
-#include "mainMenu.hpp"
-#include <se_export.hpp>
+#include "menuManager.hpp"
+#include "settingsMenu.hpp"
 
-class SE_EXPORT ControlsMenu : public Menu {
-  public:
-    ButtonObject *backButton = nullptr;
-    ButtonObject *applyButton = nullptr;
-
-    class key {
-      public:
-        ButtonObject *button;
-        std::string control;
-        std::string controlValue;
-    };
-
-    std::vector<key> controlButtons;
-    ControlObject *settingsControl = nullptr;
+class SE_EXPORT ControlsMenu : public SettingsMenu {
+  private:
+    std::vector<std::string> controls;
+    sejson::Mut &json;
+    sejson::Mut originalControls;
+    bool hadOriginalControls = false;
+    std::string listeningControl;
     std::string projectPath;
-    bool shouldGoBack = false;
-    ControlsMenu(std::string projPath);
-    ~ControlsMenu();
+    void loadControls();
 
-    void init() override;
-    void render() override;
-    void cleanup() override;
+  public:
+    ControlsMenu(const std::string &projectPath, sejson::Mut &json);
+    ~ControlsMenu() override;
+
+    void buildNoControls(UI::Builder &b);
+    void buildControls(UI::Builder &b);
+
+    void build(UI::Builder &b) override;
+    void callback(UI::Builder &b) override;
+    MenuId parent() const override { return MenuId::ProjectSettingsMenu; }
 };

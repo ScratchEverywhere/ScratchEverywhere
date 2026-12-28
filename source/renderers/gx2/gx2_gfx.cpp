@@ -32,6 +32,8 @@ struct AttribDesc {
     const char *name;
     uint32_t offset;
     GX2AttribFormat format;
+    uint32_t buffer = 0;
+    bool perInstance = false;
 };
 
 struct State {
@@ -41,6 +43,7 @@ struct State {
 
     SpriteProgram sprite;
     SolidProgram solid;
+    SolidProgram penLine;
     TextProgram text;
 
     GX2Sampler nearest{};
@@ -85,6 +88,8 @@ void flushDeferred() {
 
 uint32_t attribSelMask(GX2AttribFormat format) {
     switch (format) {
+    case GX2_ATTRIB_FORMAT_FLOAT_32:
+        return GX2_SEL_MASK(GX2_SQ_SEL_X, GX2_SQ_SEL_0, GX2_SQ_SEL_0, GX2_SQ_SEL_1);
     case GX2_ATTRIB_FORMAT_FLOAT_32_32:
         return GX2_SEL_MASK(GX2_SQ_SEL_X, GX2_SQ_SEL_Y, GX2_SQ_SEL_0, GX2_SQ_SEL_1);
     case GX2_ATTRIB_FORMAT_FLOAT_32_32_32_32:
@@ -163,11 +168,11 @@ bool buildProgram(Program &program, const char *name, const char *vertexSource, 
         }
 
         streams[i].location = static_cast<uint32_t>(location);
-        streams[i].buffer = 0;
+        streams[i].buffer = attribs[i].buffer;
         streams[i].offset = attribs[i].offset;
         streams[i].format = attribs[i].format;
-        streams[i].type = GX2_ATTRIB_INDEX_PER_VERTEX;
-        streams[i].aluDivisor = 0;
+        streams[i].type = attribs[i].perInstance ? GX2_ATTRIB_INDEX_PER_INSTANCE : GX2_ATTRIB_INDEX_PER_VERTEX;
+        streams[i].aluDivisor = attribs[i].perInstance ? 1 : 0;
         streams[i].mask = attribSelMask(attribs[i].format);
         streams[i].endianSwap = GX2_ENDIAN_SWAP_DEFAULT;
     }
@@ -225,6 +230,18 @@ bool buildSolidProgram() {
     return findVertexUniform(p.vertexShader, "u_projection", p.uProjection);
 }
 
+bool buildPenLineProgram() {
+    static const AttribDesc attribs[] = {
+        {"a_corner", 0, GX2_ATTRIB_FORMAT_FLOAT_32_32},
+        {"a_ends", offsetof(PenLine, x0), GX2_ATTRIB_FORMAT_FLOAT_32_32_32_32, 1, true},
+        {"a_radius", offsetof(PenLine, radius), GX2_ATTRIB_FORMAT_FLOAT_32, 1, true},
+        {"a_color", offsetof(PenLine, r), GX2_ATTRIB_FORMAT_FLOAT_32_32_32_32, 1, true},
+    };
+    SolidProgram &p = g.penLine;
+    if (!buildProgram(p, "pen line", GX2Shaders::kPenLineVert, GX2Shaders::kPenLineFrag, attribs, 4)) return false;
+    return findVertexUniform(p.vertexShader, "u_projection", p.uProjection);
+}
+
 bool buildTextProgram() {
     static const AttribDesc attribs[] = {
         {"a_pos", 0, GX2_ATTRIB_FORMAT_FLOAT_32_32},
@@ -249,13 +266,28 @@ void applyRasterDefaults() {
 }
 
 uint32_t componentMap(GX2SurfaceFormat format) {
-    if (format == GX2_SURFACE_FORMAT_UNORM_R8)
+    switch (format) {
+    case GX2_SURFACE_FORMAT_UNORM_R8:
         return GX2_COMP_MAP(GX2_SQ_SEL_R, GX2_SQ_SEL_0, GX2_SQ_SEL_0, GX2_SQ_SEL_1);
-    return GX2_COMP_MAP(GX2_SQ_SEL_R, GX2_SQ_SEL_G, GX2_SQ_SEL_B, GX2_SQ_SEL_A);
+    case GX2_SURFACE_FORMAT_UNORM_R4_G4_B4_A4:
+        return GX2_COMP_MAP(GX2_SQ_SEL_A, GX2_SQ_SEL_B, GX2_SQ_SEL_G, GX2_SQ_SEL_R);
+    case GX2_SURFACE_FORMAT_UNORM_R5_G6_B5:
+        return GX2_COMP_MAP(GX2_SQ_SEL_B, GX2_SQ_SEL_G, GX2_SQ_SEL_R, GX2_SQ_SEL_1);
+    default:
+        return GX2_COMP_MAP(GX2_SQ_SEL_R, GX2_SQ_SEL_G, GX2_SQ_SEL_B, GX2_SQ_SEL_A);
+    }
 }
 
 uint32_t bytesPerPixel(GX2SurfaceFormat format) {
-    return format == GX2_SURFACE_FORMAT_UNORM_R8 ? 1 : 4;
+    switch (format) {
+    case GX2_SURFACE_FORMAT_UNORM_R8:
+        return 1;
+    case GX2_SURFACE_FORMAT_UNORM_R4_G4_B4_A4:
+    case GX2_SURFACE_FORMAT_UNORM_R5_G6_B5:
+        return 2;
+    default:
+        return 4;
+    }
 }
 
 void initSurface(GX2Surface &surface, int width, int height, GX2SurfaceFormat format, GX2SurfaceUse use, GX2TileMode tileMode) {
@@ -303,7 +335,7 @@ const char *init(int /*sceneWidth*/, int /*sceneHeight*/) {
     InitGLSLCompiler();
     g.compilerReady = true;
 
-    if (!buildSpriteProgram() || !buildSolidProgram() || !buildTextProgram()) {
+    if (!buildSpriteProgram() || !buildSolidProgram() || !buildPenLineProgram() || !buildTextProgram()) {
         shutdown();
         return "Failed to compile shaders (see log)";
     }
@@ -350,6 +382,7 @@ void shutdown() {
 
     destroyProgram(g.sprite);
     destroyProgram(g.solid);
+    destroyProgram(g.penLine);
     destroyProgram(g.text);
 
     if (g.compilerReady) {
@@ -649,7 +682,7 @@ void setBlend(Blend mode) {
         GX2SetBlendControl(GX2_RENDER_TARGET_0,
                            GX2_BLEND_MODE_SRC_ALPHA, GX2_BLEND_MODE_INV_SRC_ALPHA, GX2_BLEND_COMBINE_MODE_ADD,
                            TRUE,
-                           GX2_BLEND_MODE_SRC_ALPHA, GX2_BLEND_MODE_INV_SRC_ALPHA, GX2_BLEND_COMBINE_MODE_ADD);
+                           GX2_BLEND_MODE_ONE, GX2_BLEND_MODE_INV_SRC_ALPHA, GX2_BLEND_COMBINE_MODE_ADD);
         GX2SetColorControl(GX2_LOGIC_OP_COPY, 0xFF, FALSE, TRUE);
         break;
     case Blend::Premultiplied:
@@ -693,7 +726,7 @@ void setSpriteUniforms(const float model[16], const float projection[16], const 
     setVertexUniform(p.uProjection, projection, 16);
     const float params0[4] = {params.opacity, params.brightness, params.color, params.fisheye};
     const float params1[4] = {params.whirl, params.pixelate, params.mosaic, params.texWidth};
-    const float params2[4] = {params.texHeight, 0.0f, 0.0f, 0.0f};
+    const float params2[4] = {params.texHeight, params.premult, 0.0f, 0.0f};
     setPixelUniform(p.uParams0, params0, 4);
     setPixelUniform(p.uParams1, params1, 4);
     setPixelUniform(p.uParams2, params2, 4);
@@ -728,6 +761,25 @@ void drawStream(const void *vertices, size_t bytes, uint32_t stride, GX2Primitiv
 void drawUnitQuad() {
     GX2SetAttribBuffer(0, 64, 16, g.unitQuad);
     GX2DrawEx(GX2_PRIMITIVE_MODE_QUADS, 4, 0, 1);
+}
+
+void drawPenLines(const PenLine *lines, uint32_t count, const float projection[16]) {
+    static const float corners[8] = {0, -1, 1, -1, 0, 1, 1, 1};
+    const size_t cornerBytes = alignUp(sizeof(corners), GX2_VERTEX_BUFFER_ALIGNMENT);
+    const size_t lineBytes = count * sizeof(PenLine);
+
+    uint8_t *stream = static_cast<uint8_t *>(streamAllocate(cornerBytes + lineBytes));
+    if (!stream) return;
+    std::memcpy(stream, corners, sizeof(corners));
+    std::memcpy(stream + cornerBytes, lines, lineBytes);
+    GX2Invalidate(GX2_INVALIDATE_MODE_CPU_ATTRIBUTE_BUFFER, stream, alignUp(cornerBytes + lineBytes, GX2_VERTEX_BUFFER_ALIGNMENT));
+
+    bindProgram(g.penLine);
+    setBlend(Blend::Alpha);
+    setVertexUniform(g.penLine.uProjection, projection, 16);
+    GX2SetAttribBuffer(0, sizeof(corners), 2 * sizeof(float), stream);
+    GX2SetAttribBuffer(1, lineBytes, sizeof(PenLine), stream + cornerBytes);
+    GX2DrawEx(GX2_PRIMITIVE_MODE_TRIANGLE_STRIP, 4, 0, count);
 }
 
 void buildOrtho(float out[16], float l, float r, float b, float t) {

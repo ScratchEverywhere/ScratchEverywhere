@@ -2,12 +2,17 @@
 #include "gx2_gfx.hpp"
 #include "image_gx2.hpp"
 #include "speech_manager_gx2.hpp"
+#include <gx2/registers.h>
 #include <log.hpp>
+#include <menuManager.hpp>
+#include <penColorCache.hpp>
+#include <penLine.hpp>
 #include <runtime.hpp>
 #include <window.hpp>
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 #include <vector>
 
 #ifndef M_PI
@@ -23,10 +28,10 @@ static bool penPassActive = false;
 static bool penDirty = false;
 
 static GX2Gfx::Readback penReadback;
-static bool penReadbackStale = true;
+static PenColorTiles penReadbackTiles;
 
-static std::vector<float> penBatchVerts;
-static constexpr size_t kPenBatchFlushThreshold = 60000 * 6; // ~60k vertices
+static std::vector<PenLine> penBatch;
+static constexpr size_t kPenBatchFlushLines = 4096;
 
 static GX2ColorBuffer *overrideColorBuffer = nullptr;
 static bool hasOverrideTarget = false;
@@ -121,88 +126,17 @@ static void drawSolidFan(const std::vector<float> &verts, const float proj[16]) 
     drawSolid(verts.data(), verts.size(), GX2_PRIMITIVE_MODE_TRIANGLE_FAN, proj);
 }
 
-static int segmentsForRadius(float radius, int maxSegments) {
-    constexpr int kMinSegments = 6;
-    int segments = static_cast<int>(std::ceil(radius * 1.5f));
-    return std::clamp(segments, kMinSegments, maxSegments);
-}
-
-static void appendSolidCircleTris(std::vector<float> &out, float cx, float cy, float radius,
-                                  float r, float g, float b, float a, int segments = -1) {
-    if (segments <= 0) segments = segmentsForRadius(radius, 24);
-    const float twoPi = 2.0f * static_cast<float>(M_PI);
-    float prevX = cx + radius, prevY = cy;
-    out.reserve(out.size() + segments * 3 * 6);
-    for (int i = 1; i <= segments; ++i) {
-        float angle = i * twoPi / segments;
-        float curX = cx + std::cos(angle) * radius;
-        float curY = cy + std::sin(angle) * radius;
-        out.insert(out.end(), {cx, cy, r, g, b, a,
-                               prevX, prevY, r, g, b, a,
-                               curX, curY, r, g, b, a});
-        prevX = curX;
-        prevY = curY;
-    }
-}
-
-static void appendSolidCapsuleTris(std::vector<float> &out, float x1, float y1, float x2, float y2,
-                                   float radius, float r, float g, float b, float a, int capSegments = -1) {
-    if (capSegments <= 0) capSegments = segmentsForRadius(radius, 12);
-
-    float dx = x2 - x1, dy = y2 - y1;
-    float length = std::sqrt(dx * dx + dy * dy);
-
-    if (length <= 0.001f) {
-        appendSolidCircleTris(out, x1, y1, radius, r, g, b, a, capSegments * 2);
-        return;
-    }
-
-    float phi = std::atan2(dy, dx);
-    std::vector<float> ring;
-    ring.reserve(((capSegments + 1) * 2 + 1) * 2);
-
-    float startAngle2 = phi - static_cast<float>(M_PI_2);
-    for (int i = 0; i <= capSegments; ++i) {
-        float angle = startAngle2 + (i * static_cast<float>(M_PI) / capSegments);
-        ring.push_back(x2 + std::cos(angle) * radius);
-        ring.push_back(y2 + std::sin(angle) * radius);
-    }
-
-    float startAngle1 = phi + static_cast<float>(M_PI_2);
-    for (int i = 0; i <= capSegments; ++i) {
-        float angle = startAngle1 + (i * static_cast<float>(M_PI) / capSegments);
-        ring.push_back(x1 + std::cos(angle) * radius);
-        ring.push_back(y1 + std::sin(angle) * radius);
-    }
-
-    const float centerX = (x1 + x2) * 0.5f, centerY = (y1 + y2) * 0.5f;
-    const size_t ringCount = ring.size() / 2;
-    out.reserve(out.size() + ringCount * 3 * 6);
-    for (size_t i = 0; i < ringCount; ++i) {
-        size_t next = (i + 1) % ringCount;
-        out.insert(out.end(), {centerX, centerY, r, g, b, a,
-                               ring[i * 2], ring[i * 2 + 1], r, g, b, a,
-                               ring[next * 2], ring[next * 2 + 1], r, g, b, a});
-    }
-}
-
 static void flushPenBatch() {
-    if (penBatchVerts.empty()) return;
+    if (penBatch.empty()) return;
 
     float proj[16];
     GX2Gfx::buildOrtho(proj, 0.0f, static_cast<float>(penWidth), static_cast<float>(penHeight), 0.0f);
-
-    constexpr size_t kChunkFloats = 6 * 3 * 20000; // 20k triangles
-    for (size_t offset = 0; offset < penBatchVerts.size(); offset += kChunkFloats) {
-        const size_t count = std::min(kChunkFloats, penBatchVerts.size() - offset);
-        drawSolid(penBatchVerts.data() + offset, count, GX2_PRIMITIVE_MODE_TRIANGLES, proj);
-    }
-
-    penBatchVerts.clear();
+    GX2Gfx::drawPenLines(penBatch.data(), static_cast<uint32_t>(penBatch.size()), proj);
+    penBatch.clear();
 }
 
 static void discardPenBatch() {
-    penBatchVerts.clear();
+    penBatch.clear();
 }
 
 static bool createPenTarget(WindowSE *window) {
@@ -243,7 +177,7 @@ static void destroyPenTarget() {
     GX2Gfx::destroyReadback(penReadback);
     penWidth = penHeight = 0;
     penDirty = false;
-    penReadbackStale = true;
+    penReadbackTiles.invalidate();
 }
 
 static void flushPenTarget(WindowSE *window) {
@@ -260,9 +194,9 @@ static void makePenReadable(WindowSE *window) {
     penDirty = false;
 }
 
-static void penBegin(WindowSE *window) {
+static void penBegin(WindowSE *window, float minX, float minY, float maxX, float maxY) {
     penDirty = true;
-    penReadbackStale = true;
+    penReadbackTiles.drew(minX, minY, maxX, maxY);
     if (penPassActive) return;
     (void)window;
     GX2Gfx::setRenderTarget(&penTarget.colorBuffer, penWidth, penHeight);
@@ -410,12 +344,17 @@ void Renderer_GX2::penClear() {
 
     penPassActive = false;
     penDirty = true;
-    penReadbackStale = true;
+    penReadbackTiles.invalidate();
 }
 
 void Renderer_GX2::cleanupPen() {
     discardPenBatch();
     destroyPenTarget();
+}
+
+static void appendPenLine(const PenLine &line) {
+    penBatch.push_back(line);
+    if (penBatch.size() >= kPenBatchFlushLines) flushPenBatch();
 }
 
 void Renderer_GX2::penMoveFast(double x1, double y1, double x2, double y2, Sprite *sprite) {
@@ -427,57 +366,55 @@ void Renderer_GX2::penDotFast(Sprite *sprite) {
 }
 
 void Renderer_GX2::penMoveAccurate(double x1, double y1, double x2, double y2, Sprite *sprite) {
+    const double penOffset = Render::penAlignOffset(sprite);
     if (!penTarget.valid) return;
 
     const double scale = penHeight / static_cast<double>(Scratch::projectHeight);
-    float px1 = static_cast<float>(x1 * scale + penWidth / 2.0);
-    float py1 = static_cast<float>(-y1 * scale + penHeight / 2.0);
-    float px2 = static_cast<float>(x2 * scale + penWidth / 2.0);
-    float py2 = static_cast<float>(-y2 * scale + penHeight / 2.0);
-    float radius = static_cast<float>((sprite->penData.size / 2.0) * scale);
+    double dx1 = (x1 + penOffset) * scale + penWidth / 2.0;
+    double dy1 = -(y1 + penOffset) * scale + penHeight / 2.0;
+    double dx2 = (x2 + penOffset) * scale + penWidth / 2.0;
+    double dy2 = -(y2 + penOffset) * scale + penHeight / 2.0;
+    const double dRadius = (sprite->penData.size / 2.0) * scale;
+    const float radius = static_cast<float>(dRadius);
 
-    if (!rectOverlapsPenCanvas(std::min(px1, px2) - radius, std::min(py1, py2) - radius,
-                               std::max(px1, px2) + radius, std::max(py1, py2) + radius))
+    const double margin = dRadius + 1.0;
+    if (!clipSegmentToRect(dx1, dy1, dx2, dy2, -margin, -margin, penWidth + margin, penHeight + margin))
         return;
+    const float px1 = static_cast<float>(dx1), py1 = static_cast<float>(dy1);
+    const float px2 = static_cast<float>(dx2), py2 = static_cast<float>(dy2);
 
     const ColorRGBA rgbColor = CSBT2RGBA(sprite->penData.color);
     float alpha = (100.0f - static_cast<float>(sprite->penData.color.transparency)) / 100.0f;
     float r = rgbColor.r / 255.0f, g = rgbColor.g / 255.0f, b = rgbColor.b / 255.0f;
 
-    penBegin(window);
-    appendSolidCapsuleTris(penBatchVerts, px1, py1, px2, py2, radius, r, g, b, alpha);
-    if (penBatchVerts.size() >= kPenBatchFlushThreshold) flushPenBatch();
+    penBegin(window, std::min(px1, px2) - radius, std::min(py1, py2) - radius, std::max(px1, px2) + radius, std::max(py1, py2) + radius);
+    appendPenLine({px1, py1, px2, py2, radius, r, g, b, alpha});
 }
 
 void Renderer_GX2::penDotAccurate(Sprite *sprite) {
+    const double penOffset = Render::penAlignOffset(sprite);
     if (!penTarget.valid) return;
 
     const double scale = penHeight / static_cast<double>(Scratch::projectHeight);
-    float px = static_cast<float>(sprite->xPosition * scale + penWidth / 2.0);
-    float py = static_cast<float>(-sprite->yPosition * scale + penHeight / 2.0);
+    float px = static_cast<float>((sprite->xPosition + penOffset) * scale + penWidth / 2.0);
+    float py = static_cast<float>(-(sprite->yPosition + penOffset) * scale + penHeight / 2.0);
     float radius = static_cast<float>((sprite->penData.size / 2.0) * scale);
 
-    if (!rectOverlapsPenCanvas(px - radius, py - radius, px + radius, py + radius)) return;
+    if (!rectOverlapsPenCanvas(px - radius - 1.0f, py - radius - 1.0f, px + radius + 1.0f, py + radius + 1.0f)) return;
 
     const ColorRGBA rgbColor = CSBT2RGBA(sprite->penData.color);
     float alpha = (100.0f - static_cast<float>(sprite->penData.color.transparency)) / 100.0f;
     float r = rgbColor.r / 255.0f, g = rgbColor.g / 255.0f, b = rgbColor.b / 255.0f;
 
-    penBegin(window);
-    appendSolidCircleTris(penBatchVerts, px, py, radius, r, g, b, alpha);
-    if (penBatchVerts.size() >= kPenBatchFlushThreshold) flushPenBatch();
+    penBegin(window, px - radius, py - radius, px + radius, py + radius);
+    appendPenLine({px, py, px, py, radius, r, g, b, alpha});
 }
 
 void Renderer_GX2::penStamp(Sprite *sprite) {
     if (!penTarget.valid) return;
 
-    const auto &imgFind = Scratch::costumeImages.find(sprite->costumes[sprite->currentCostume].fullName);
-    if (imgFind == Scratch::costumeImages.end()) {
-        Log::logWarning("Invalid Image for Stamp");
-        return;
-    }
-
-    Image_GX2 *image = reinterpret_cast<Image_GX2 *>(imgFind->second.get());
+    Image *image = sprite->currentCostumeImage;
+    if (!image) return;
 
     const bool isSVG = sprite->costumes[sprite->currentCostume].isSVG;
 
@@ -520,11 +457,11 @@ void Renderer_GX2::penStamp(Sprite *sprite) {
     params.scale = renderScale;
     params.rotation = sprite->renderInfo.renderRotation;
     params.flip = (sprite->rotationStyle == sprite->LEFT_RIGHT && sprite->rotation < 0);
-    params.opacity = 1.0f - std::clamp(sprite->ghostEffect, 0.0f, 100.0f) * 0.01f;
+    params.opacity = 1.0f - std::clamp(sprite->ghostEffect, 0.0, 100.0) * 0.01f;
     params.brightness = sprite->brightnessEffect;
-    params.blend = false;
+    params.blend = true;
 
-    penBegin(window);
+    penBegin(window, -INFINITY, -INFINITY, INFINITY, INFINITY);
     flushPenBatch();
     image->render(params);
 }
@@ -557,52 +494,109 @@ void Renderer_GX2::drawBox(int w, int h, int x, int y,
                   proj);
 }
 
-void Renderer_GX2::drawRoundedBox(int w, int h, int x, int y, int radius,
+void Renderer_GX2::drawRotatedBox(int w, int h, int x, int y, float angleDeg,
                                   uint8_t colorR, uint8_t colorG, uint8_t colorB, uint8_t colorA) {
-    radius = std::clamp(radius, 0, std::min(w, h) / 2);
-    if (radius <= 0) {
-        drawBox(w, h, x, y, colorR, colorG, colorB, colorA);
-        return;
+    if (w <= 0 || h <= 0) return;
+    const float rad = angleDeg * 3.14159265358979f / 180.0f;
+    const float c = std::cos(rad), s = std::sin(rad);
+    const float hw = w / 2.0f, hh = h / 2.0f;
+    const float corners[4][2] = {{-hw, -hh}, {hw, -hh}, {hw, hh}, {-hw, hh}};
+    float px[4], py[4];
+    for (int i = 0; i < 4; ++i) {
+        px[i] = (float)x + corners[i][0] * c - corners[i][1] * s;
+        py[i] = (float)y + corners[i][0] * s + corners[i][1] * c;
     }
-
-    const float left = x - w / 2.0f, right = x + w / 2.0f;
-    const float top = y - h / 2.0f, bottom = y + h / 2.0f;
-    const float r = static_cast<float>(radius);
     const float cr = colorR / 255.0f, cg = colorG / 255.0f, cb = colorB / 255.0f, ca = colorA / 255.0f;
-
-    constexpr int cornerSegments = 4;
     std::vector<float> verts;
-    verts.reserve((cornerSegments + 1) * 4 * 6);
-
-    auto addArc = [&](float cx, float cy, float startAngle) {
-        for (int i = 0; i <= cornerSegments; ++i) {
-            const float a = startAngle + (static_cast<float>(M_PI) / 2.0f) * (i / static_cast<float>(cornerSegments));
-            verts.insert(verts.end(), {cx + std::cos(a) * r, cy + std::sin(a) * r, cr, cg, cb, ca});
-        }
-    };
-
-    addArc(right - r, top + r, -static_cast<float>(M_PI) / 2.0f);
-    addArc(right - r, bottom - r, 0.0f);
-    addArc(left + r, bottom - r, static_cast<float>(M_PI) / 2.0f);
-    addArc(left + r, top + r, static_cast<float>(M_PI));
+    verts.reserve(4 * 6);
+    for (int i = 0; i < 4; ++i)
+        verts.insert(verts.end(), {px[i], py[i], cr, cg, cb, ca});
 
     float proj[16];
     GX2Gfx::buildOrtho(proj, 0.0f, static_cast<float>(getWidth()), static_cast<float>(getHeight()), 0.0f);
     drawSolidFan(verts, proj);
 }
 
+void Renderer_GX2::drawRoundedBox(int w, int h, int x, int y, const CornerRadii &radii,
+                                  uint8_t colorR, uint8_t colorG, uint8_t colorB, uint8_t colorA) {
+    if (w <= 0 || h <= 0) return;
+    if (radii.isZero()) {
+        drawBox(w, h, x, y, colorR, colorG, colorB, colorA);
+        return;
+    }
+
+    const auto outline = Render::roundedBoxOutline(w, h, x, y, radii);
+    if (outline.size() < 3) return;
+
+    const float cr = colorR / 255.0f, cg = colorG / 255.0f, cb = colorB / 255.0f, ca = colorA / 255.0f;
+    std::vector<float> verts;
+    verts.reserve(outline.size() * 6);
+    for (const auto &pt : outline) {
+        verts.insert(verts.end(), {pt.x, pt.y, cr, cg, cb, ca});
+    }
+
+    float proj[16];
+    GX2Gfx::buildOrtho(proj, 0.0f, static_cast<float>(getWidth()), static_cast<float>(getHeight()), 0.0f);
+    drawSolidFan(verts, proj);
+}
+
+void Renderer_GX2::setClip(int x, int y, int w, int h) {
+    flushPenTarget(window);
+
+    const int targetW = getWidth();
+    const int targetH = getHeight();
+
+    const int left = std::clamp(x, 0, targetW);
+    const int top = std::clamp(y, 0, targetH);
+    const int right = std::clamp(x + w, 0, targetW);
+    const int bottom = std::clamp(y + h, 0, targetH);
+
+    if (right <= left || bottom <= top) {
+        GX2SetScissor(0, 0, 0, 0);
+        return;
+    }
+
+    GX2SetScissor(static_cast<uint32_t>(left),
+                  static_cast<uint32_t>(top),
+                  static_cast<uint32_t>(right - left),
+                  static_cast<uint32_t>(bottom - top));
+}
+
+void Renderer_GX2::clearClip() {
+    flushPenTarget(window);
+    GX2SetScissor(0, 0,
+                  static_cast<uint32_t>(getWidth()),
+                  static_cast<uint32_t>(getHeight()));
+}
+
 void Renderer_GX2::preparePenColorQuery(float minX, float minY, float maxX, float maxY) {
     if (!penTarget.valid) return;
-    if (penReadback.valid && !penReadbackStale) return;
+    penReadbackTiles.resize(penWidth, penHeight);
+
+    const double scale = penHeight / static_cast<double>(Scratch::projectHeight);
+    const int x0 = std::clamp(static_cast<int>(std::floor(minX * scale + penWidth / 2.0)) - 1, 0, penWidth);
+    const int x1 = std::clamp(static_cast<int>(std::ceil(maxX * scale + penWidth / 2.0)) + 2, 0, penWidth);
+    const int y0 = std::clamp(static_cast<int>(std::floor(-maxY * scale + penHeight / 2.0)) - 1, 0, penHeight);
+    const int y1 = std::clamp(static_cast<int>(std::ceil(-minY * scale + penHeight / 2.0)) + 2, 0, penHeight);
+    if (x1 <= x0 || y1 <= y0) return;
+    PenColorTiles::Rect stale;
+    if (penReadback.valid && !penReadbackTiles.staleTiles(x0, y0, x1, y1, stale)) return;
 
     makePenReadable(window);
     if (!penReadback.valid && !GX2Gfx::createReadback(penReadback, penWidth, penHeight)) return;
     GX2Gfx::readTarget(penTarget, penReadback);
-    penReadbackStale = false;
+    penReadbackTiles.allRead();
+}
+
+size_t Renderer_GX2::penColorBytes() const { return penReadback.valid ? penReadback.surface.imageSize : 0; }
+
+void Renderer_GX2::releasePenColor() {
+    GX2Gfx::destroyReadback(penReadback);
+    penReadbackTiles.invalidate();
 }
 
 bool Renderer_GX2::samplePenColor(float x, float y, uint8_t &r, uint8_t &g, uint8_t &b, uint8_t &a) {
-    if (!penTarget.valid || !penReadback.valid || penReadbackStale) return false;
+    if (!penTarget.valid || !penReadback.valid) return false;
     const double scale = penHeight / static_cast<double>(Scratch::projectHeight);
     const int px = static_cast<int>(std::floor(x * scale + penWidth / 2.0));
     const int py = static_cast<int>(std::floor(-y * scale + penHeight / 2.0));
@@ -612,7 +606,7 @@ bool Renderer_GX2::samplePenColor(float x, float y, uint8_t &r, uint8_t &g, uint
     r = pixel[0];
     g = pixel[1];
     b = pixel[2];
-    a = static_cast<uint8_t>(std::lround(std::sqrt(pixel[3] / 255.0) * 255.0));
+    a = pixel[3];
     return a != 0;
 }
 
@@ -656,7 +650,8 @@ void Renderer_GX2::renderPenLayer() {
     GX2Gfx::bindProgram(program);
     GX2Gfx::setBlend(GX2Gfx::Blend::Premultiplied);
     GX2Gfx::setSpriteUniforms(model, proj, params);
-    GX2Gfx::bindTexture(penTarget.texture, program.samplerLocation, GX2Gfx::Filter::Nearest);
+    const GX2Gfx::Filter penFilter = drawW < static_cast<float>(penWidth) ? GX2Gfx::Filter::Linear : GX2Gfx::Filter::Nearest;
+    GX2Gfx::bindTexture(penTarget.texture, program.samplerLocation, penFilter);
     GX2Gfx::drawUnitQuad();
 }
 
@@ -677,10 +672,8 @@ void Renderer_GX2::renderSprites() {
     for (auto it = Scratch::sprites.rbegin(); it != Scratch::sprites.rend(); ++it) {
         Sprite *currentSprite = *it;
 
-        auto imgFind = Scratch::costumeImages.find(currentSprite->costumes[currentSprite->currentCostume].fullName);
-        if (imgFind != Scratch::costumeImages.end()) {
-            Image_GX2 *image = reinterpret_cast<Image_GX2 *>(imgFind->second.get());
-
+        Image *image = currentSprite->currentCostumeImage;
+        if (image) {
             const bool isSVG = currentSprite->costumes[currentSprite->currentCostume].isSVG;
             Render::calculateRenderPosition(currentSprite, isSVG);
             if (!currentSprite->visible) continue;
@@ -691,8 +684,10 @@ void Renderer_GX2::renderSprites() {
             params.y = currentSprite->renderInfo.renderY;
             params.rotation = currentSprite->renderInfo.renderRotation;
             params.scale = currentSprite->renderInfo.renderScaleY;
+            params.stretchX = std::abs(currentSprite->stretchX) * 0.01f;
+            params.stretchY = std::abs(currentSprite->stretchY) * 0.01f;
             params.flip = (currentSprite->rotationStyle == currentSprite->LEFT_RIGHT && currentSprite->rotation < 0);
-            params.opacity = 1.0f - std::clamp(currentSprite->ghostEffect, 0.0f, 100.0f) * 0.01f;
+            params.opacity = 1.0f - std::clamp(currentSprite->ghostEffect, 0.0, 100.0) * 0.01f;
             params.brightness = currentSprite->brightnessEffect;
             params.colorEffect = currentSprite->colorEffect;
             params.fisheyeEffect = currentSprite->fisheyeEffect;
@@ -709,7 +704,7 @@ void Renderer_GX2::renderSprites() {
     if (speechManager) speechManager->render();
 
     if (!dualScreen) drawBlackBars(getWidth(), getHeight(), proj);
-    Render::renderMonitors();
+    MenuManager::render();
 
     if (dualScreen) {
         flushPenTarget(window);

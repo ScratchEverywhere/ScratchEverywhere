@@ -1,4 +1,5 @@
 #include "audio.hpp"
+#include "audiostack.hpp"
 #include "log.hpp"
 #include "renderer.hpp"
 #include "settings.hpp"
@@ -16,17 +17,26 @@
 #ifdef AUDIO_WINMM
 #include "audio_winmm.hpp"
 #endif
+#ifdef AUDIO_COREAUDIO
+#include "audio_coreaudio.hpp"
+#endif
 #ifdef AUDIO_3DS
 #include "audio_3ds.hpp"
 #endif
 #ifdef AUDIO_NDS
 #include "audio_nds.hpp"
 #endif
+#ifdef AUDIO_PLAYDATE
+#include "audio_playdate.hpp"
+#endif
 #ifdef AUDIO_WIIU
 #include "audio_wiiu.hpp"
 #endif
 #ifdef AUDIO_XBOX
 #include "audio_xbox.hpp"
+#endif
+#ifdef AUDIO_XBOX360
+#include "audio_xbox360.hpp"
 #endif
 #ifdef AUDIO_SDL3
 #include "audio_sdl3.hpp"
@@ -48,12 +58,12 @@ SoundDevice *globalSoundDevice = nullptr;
 
 AudioBackends SoundPlayer::currentSoundBackend = AudioBackends::_default;
 
-const std::vector<AudioBackendInfo> SoundPlayer::getAvailableAudioBackends() {
-    std::vector<AudioBackendInfo> backends;
+const std::vector<std::string> SoundPlayer::getAvailableAudioBackends() {
+    std::vector<std::string> backends;
 
     auto add = [&](AudioBackends a) {
         uint8_t id = static_cast<uint8_t>(a);
-        backends.push_back({id, std::string(AudioBackendNames[id])});
+        backends.push_back(std::string(AudioBackendNames[id]));
     };
 
 #ifdef AUDIO_LIBPULSE
@@ -65,17 +75,26 @@ const std::vector<AudioBackendInfo> SoundPlayer::getAvailableAudioBackends() {
 #ifdef AUDIO_WINMM
     add(AudioBackends::WinMM);
 #endif
+#ifdef AUDIO_COREAUDIO
+    add(AudioBackends::CoreAudio);
+#endif
 #ifdef AUDIO_3DS
     add(AudioBackends::N3DS);
 #endif
 #ifdef AUDIO_NDS
     add(AudioBackends::NDS);
 #endif
+#ifdef AUDIO_PLAYDATE
+    add(AudioBackends::Playdate);
+#endif
 #ifdef AUDIO_WIIU
     add(AudioBackends::WiiU);
 #endif
 #ifdef AUDIO_XBOX
     add(AudioBackends::XboxAudio);
+#endif
+#ifdef AUDIO_XBOX360
+    add(AudioBackends::Xbox360);
 #endif
 #ifdef AUDIO_SDL3
     add(AudioBackends::SDL3);
@@ -101,6 +120,7 @@ const std::vector<AudioBackendInfo> SoundPlayer::getAvailableAudioBackends() {
 
 bool SoundPlayer::init() {
     const auto j = SettingsManager::getConfigSettings();
+    Mixer::audioEnabled = !(j.contains("EnableAudio") && j["EnableAudio"].is_boolean() && !j["EnableAudio"].get<bool>());
     uint8_t startIndex = 0;
     bool found = false;
 
@@ -162,6 +182,15 @@ bool SoundPlayer::init() {
             continue;
 #endif
         }
+        case AudioBackends::CoreAudio: {
+#ifdef AUDIO_COREAUDIO
+            currentSoundBackend = AudioBackends::CoreAudio;
+            globalSoundDevice = new SoundDevice_CoreAudio;
+            break;
+#else
+            continue;
+#endif
+        }
         case AudioBackends::N3DS: {
 #ifdef AUDIO_3DS
             currentSoundBackend = AudioBackends::N3DS;
@@ -180,6 +209,15 @@ bool SoundPlayer::init() {
             continue;
 #endif
         }
+        case AudioBackends::Playdate: {
+#ifdef AUDIO_PLAYDATE
+            currentSoundBackend = AudioBackends::Playdate;
+            globalSoundDevice = new SoundDevice_Playdate;
+            break;
+#else
+            continue;
+#endif
+        }
         case AudioBackends::WiiU: {
 #ifdef AUDIO_WIIU
             currentSoundBackend = AudioBackends::WiiU;
@@ -193,6 +231,15 @@ bool SoundPlayer::init() {
 #ifdef AUDIO_XBOX
             currentSoundBackend = AudioBackends::XboxAudio;
             globalSoundDevice = new SoundDevice_XboxAudio;
+            break;
+#else
+            continue;
+#endif
+        }
+        case AudioBackends::Xbox360: {
+#ifdef AUDIO_XBOX360
+            currentSoundBackend = AudioBackends::Xbox360;
+            globalSoundDevice = new SoundDevice_Xbox360;
             break;
 #else
             continue;
@@ -262,7 +309,13 @@ bool SoundPlayer::init() {
     }
 
     if (!globalSoundDevice) {
-        Log::logCritical("Failed to init audio: no available audio devices worked.", true);
+        Log::logCritical("Failed to init audio: no available audio devices worked.", false);
+
+#ifndef ENABLE_AUDIO
+        currentSoundBackend = AudioBackends::Disabled;
+        return true;
+#endif
+
         return false;
     }
 

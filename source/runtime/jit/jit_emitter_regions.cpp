@@ -22,18 +22,42 @@
 
 namespace BytecodeJitInternal {
 
+bool Emitter::leavesScript(BytecodeIndex pc, BytecodeIndex tail) const {
+    const BytecodeOp op = chunk_.instructions[pc].op;
+    if (op == BytecodeOp::Return || op == BytecodeOp::Halt) return true;
+    if (op != BytecodeOp::CallProcedure && op != BytecodeOp::CallProcedureValue) return false;
+    for (BytecodeIndex next = pc + 1; next < chunk_.instructions.size() && next <= tail && next < pc + 5; next++) {
+        if (analysis_.isBlockStart(next)) return false;
+        switch (chunk_.instructions[next].op) {
+        case BytecodeOp::Return:
+        case BytecodeOp::Halt:
+            return true;
+        case BytecodeOp::PushConstNumber:
+        case BytecodeOp::PushConstString:
+        case BytecodeOp::PushConstBoolean:
+        case BytecodeOp::PushConstColor:
+        case BytecodeOp::PushConstValue:
+            continue;
+        default:
+            return false;
+        }
+    }
+    return false;
+}
+
 void Emitter::findRegions() {
     const size_t count = chunk_.instructions.size();
     regionOf_.assign(count, -1);
-    if (const char *off = std::getenv("SE_JIT_NOPIN"); off != nullptr && std::string(off) != "0") return;
 
-    std::map<BytecodeIndex, BytecodeIndex> tails;
+    std::set<std::pair<BytecodeIndex, int64_t>> loops; // by head, then longest first
     for (BytecodeIndex pc = 0; pc < count; pc++) {
         const BytecodeInstruction &instr = chunk_.instructions[pc];
-        if (plan_.supported[pc] && isJump(instr.op) && instr.a <= pc && instr.a < count) tails[instr.a] = std::max(tails[instr.a], pc);
+        if (plan_.supported[pc] && isJump(instr.op) && instr.a <= pc && instr.a < count) loops.insert({instr.a, -static_cast<int64_t>(pc)});
     }
 
-    for (const auto &[head, tail] : tails) {
+    for (const auto &[head, negativeTail] : loops) {
+        if (regionOf_[head] >= 0) continue;
+        const BytecodeIndex tail = static_cast<BytecodeIndex>(-negativeTail);
         bool ok = true;
         int hotCalls = 0;
         std::map<uint32_t, int> uses;
@@ -56,7 +80,7 @@ void Emitter::findRegions() {
             case BytecodeOp::CallProcedureValue:
             case BytecodeOp::Return:
             case BytecodeOp::Halt:
-                ok = false;
+                if (!leavesScript(pc, tail)) ok = false;
                 break;
             case BytecodeOp::ItemOfList:
             case BytecodeOp::ReplaceInList:
@@ -87,7 +111,7 @@ void Emitter::findRegions() {
                 hotCalls++;
                 break;
             case BytecodeOp::MathOp:
-                if (instr.b != static_cast<uint32_t>(BytecodeMathOp::Abs) && instr.b != static_cast<uint32_t>(BytecodeMathOp::Floor) && instr.b != static_cast<uint32_t>(BytecodeMathOp::Ceiling)) hotCalls++;
+                if (!(lir::hasSqrt && instr.b == static_cast<uint32_t>(BytecodeMathOp::Sqrt)) && instr.b != static_cast<uint32_t>(BytecodeMathOp::Abs) && instr.b != static_cast<uint32_t>(BytecodeMathOp::Floor) && instr.b != static_cast<uint32_t>(BytecodeMathOp::Ceiling) && instr.b != static_cast<uint32_t>(BytecodeMathOp::NanToZero)) hotCalls++;
                 break;
             case BytecodeOp::CallNative:
             case BytecodeOp::CallNativeNumber:
@@ -201,7 +225,6 @@ void Emitter::findRegions() {
             if (region.slots.size() >= maxPins) break;
             region.slots.push_back(slot);
         }
-        static const bool noShadow = std::getenv("SE_JIT_NOSHADOW") != nullptr;
         std::set<uint32_t> comparedWithConstant;
         for (BytecodeIndex pc = head; pc <= tail; pc++) {
             const BytecodeOp op = chunk_.instructions[pc].op;
@@ -221,8 +244,8 @@ void Emitter::findRegions() {
             if (divisor >= 2.0 && divisor < 2147483648.0 && divisor == std::floor(divisor)) moddedByConstant.insert(chunk_.instructions[pc - 2].a);
         }
         const bool tinyBody = tail - head + 1 <= 12;
-        const bool indexShadow = lowerLimit() > 0 && !listAccesses.empty() && !listsChange;
-        if (shadowSupported && !noShadow && (listAccesses.empty() || indexShadow) && hotCalls == 0) {
+        const bool indexShadow = !listAccesses.empty() && !listsChange;
+        if (shadowSupported && (listAccesses.empty() || indexShadow) && hotCalls == 0) {
             int best = 0;
             bool bestBenefits = false;
             for (const auto &[variable, info] : shadow) {
@@ -249,7 +272,6 @@ void Emitter::findRegions() {
             regionOf_[pc] = static_cast<int32_t>(regions_.size()) - 1;
     }
 
-    if (const char *off = std::getenv("SE_JIT_NOSPAN"); off != nullptr && std::string(off) != "0") return;
     const auto breaksSpan = [&](BytecodeIndex pc) {
         const BytecodeOp op = chunk_.instructions[pc].op;
         return op == BytecodeOp::CallProcedure || op == BytecodeOp::CallProcedureValue || op == BytecodeOp::Return || op == BytecodeOp::Halt;

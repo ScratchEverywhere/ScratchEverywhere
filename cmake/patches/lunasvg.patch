@@ -1,0 +1,309 @@
+diff --git a/source/graphics.cpp b/source/graphics.cpp
+--- a/source/graphics.cpp
++++ b/source/graphics.cpp
+@@ -1,6 +1,7 @@
+ #include "graphics.h"
+ #include "lunasvg.h"
+ 
++#include <algorithm>
+ #include <cfloat>
+ #include <cmath>
+ 
+@@ -622,6 +623,96 @@ void Canvas::blendCanvas(const Canvas& canvas, BlendMode blendMode, float opacit
+     plutovg_canvas_paint(m_canvas);
+ }
+ 
++static float blendHardLight(float cb, float cs)
++{
++    return cs <= 0.5f ? cb * 2.f * cs : cb + (2.f * cs - 1.f) - cb * (2.f * cs - 1.f);
++}
++
++static float blendChannel(MixBlendMode mode, float cb, float cs)
++{
++    switch(mode) {
++    case MixBlendMode::Multiply:
++        return cb * cs;
++    case MixBlendMode::Screen:
++        return cb + cs - cb * cs;
++    case MixBlendMode::Overlay:
++        return blendHardLight(cs, cb);
++    case MixBlendMode::Darken:
++        return std::min(cb, cs);
++    case MixBlendMode::Lighten:
++        return std::max(cb, cs);
++    case MixBlendMode::ColorDodge:
++        if(cb == 0.f)
++            return 0.f;
++        return cs >= 1.f ? 1.f : std::min(1.f, cb / (1.f - cs));
++    case MixBlendMode::ColorBurn:
++        if(cb >= 1.f)
++            return 1.f;
++        return cs <= 0.f ? 0.f : 1.f - std::min(1.f, (1.f - cb) / cs);
++    case MixBlendMode::HardLight:
++        return blendHardLight(cb, cs);
++    case MixBlendMode::SoftLight: {
++        if(cs <= 0.5f)
++            return cb - (1.f - 2.f * cs) * cb * (1.f - cb);
++        auto d = cb <= 0.25f ? ((16.f * cb - 12.f) * cb + 4.f) * cb : std::sqrt(cb);
++        return cb + (2.f * cs - 1.f) * (d - cb);
++    }
++    case MixBlendMode::Difference:
++        return std::fabs(cb - cs);
++    case MixBlendMode::Exclusion:
++        return cb + cs - 2.f * cb * cs;
++    default:
++        return cs;
++    }
++}
++
++void Canvas::mixCanvas(const Canvas& canvas, MixBlendMode mixBlendMode, float opacity)
++{
++    // Pixels are premultiplied ARGB32; see https://www.w3.org/TR/compositing-1/#blending
++    auto srcData = plutovg_surface_get_data(canvas.surface());
++    auto dstData = plutovg_surface_get_data(m_surface);
++    auto srcStride = plutovg_surface_get_stride(canvas.surface());
++    auto dstStride = plutovg_surface_get_stride(m_surface);
++    auto offsetX = canvas.x() - m_x;
++    auto offsetY = canvas.y() - m_y;
++    for(int y = 0; y < canvas.height(); ++y) {
++        auto dy = y + offsetY;
++        if(dy < 0 || dy >= height())
++            continue;
++        auto src = reinterpret_cast<const uint32_t*>(srcData + y * srcStride);
++        for(int x = 0; x < canvas.width(); ++x) {
++            auto dx = x + offsetX;
++            if(dx < 0 || dx >= width())
++                continue;
++            auto s = src[x];
++            auto sa = static_cast<float>(s >> 24) * (1.f / 255.f) * opacity;
++            if(sa <= 0.f)
++                continue;
++            auto dst = reinterpret_cast<uint32_t*>(dstData + dy * dstStride) + dx;
++            auto d = *dst;
++            auto da = static_cast<float>(d >> 24) * (1.f / 255.f);
++            auto sInv = opacity / 255.f;
++            uint32_t out = 0;
++            for(int shift = 16; shift >= 0; shift -= 8) {
++                auto sp = static_cast<float>((s >> shift) & 0xFF) * sInv;
++                auto dp = static_cast<float>((d >> shift) & 0xFF) * (1.f / 255.f);
++                float c;
++                if(da <= 0.f) {
++                    c = sp;
++                } else {
++                    auto cs = std::min(1.f, sp / sa);
++                    auto cb = std::min(1.f, dp / da);
++                    c = (1.f - sa) * dp + (1.f - da) * sp + sa * da * blendChannel(mixBlendMode, cb, cs);
++                }
++                out |= static_cast<uint32_t>(std::clamp(c, 0.f, 1.f) * 255.f + 0.5f) << shift;
++            }
++            auto oa = sa + da - sa * da;
++            out |= static_cast<uint32_t>(std::clamp(oa, 0.f, 1.f) * 255.f + 0.5f) << 24;
++            *dst = out;
++        }
++    }
++}
++
+ void Canvas::save()
+ {
+     plutovg_canvas_save(m_canvas);
+diff --git a/source/graphics.h b/source/graphics.h
+--- a/source/graphics.h
++++ b/source/graphics.h
+@@ -468,6 +468,21 @@ enum class BlendMode {
+     Dst_Out = PLUTOVG_OPERATOR_DST_OUT
+ };
+ 
++enum class MixBlendMode {
++    Normal,
++    Multiply,
++    Screen,
++    Overlay,
++    Darken,
++    Lighten,
++    ColorDodge,
++    ColorBurn,
++    HardLight,
++    SoftLight,
++    Difference,
++    Exclusion
++};
++
+ using DashArray = std::vector<float>;
+ 
+ class StrokeData {
+@@ -529,6 +544,7 @@ public:
+ 
+     void drawImage(const Bitmap& image, const Rect& dstRect, const Rect& srcRect, const Transform& transform);
+     void blendCanvas(const Canvas& canvas, BlendMode blendMode, float opacity);
++    void mixCanvas(const Canvas& canvas, MixBlendMode mixBlendMode, float opacity);
+ 
+     void save();
+     void restore();
+diff --git a/source/svgelement.cpp b/source/svgelement.cpp
+--- a/source/svgelement.cpp
++++ b/source/svgelement.cpp
+@@ -455,6 +455,7 @@ void SVGElement::layoutElement(const SVGLayoutState& state)
+     m_clipper = getClipper(state.clip_path());
+     m_masker = getMasker(state.mask());
+     m_opacity = state.opacity();
++    m_mix_blend_mode = state.mix_blend_mode();
+ 
+     m_font_size = state.font_size();
+     m_display = state.display();
+diff --git a/source/svgelement.h b/source/svgelement.h
+--- a/source/svgelement.h
++++ b/source/svgelement.h
+@@ -196,6 +196,7 @@ public:
+     const SVGClipPathElement* clipper() const { return m_clipper; }
+     const SVGMaskElement* masker() const { return m_masker; }
+     float opacity() const { return m_opacity; }
++    MixBlendMode mixBlendMode() const { return m_mix_blend_mode; }
+ 
+     bool isElement() const final { return true; }
+ 
+@@ -204,6 +205,7 @@ private:
+     const SVGClipPathElement* m_clipper = nullptr;
+     const SVGMaskElement* m_masker = nullptr;
+     float m_opacity = 1.f;
++    MixBlendMode m_mix_blend_mode = MixBlendMode::Normal;
+ 
+     float m_font_size = 12.f;
+     Display m_display = Display::Inline;
+diff --git a/source/svglayoutstate.cpp b/source/svglayoutstate.cpp
+--- a/source/svglayoutstate.cpp
++++ b/source/svglayoutstate.cpp
+@@ -373,6 +373,26 @@ static MaskType parseMaskType(const std::string_view& input)
+     return parseEnumValue(input, entries, MaskType::Luminance);
+ }
+ 
++static MixBlendMode parseMixBlendMode(const std::string_view& input)
++{
++    static const SVGEnumerationEntry<MixBlendMode> entries[] = {
++        {MixBlendMode::Normal, "normal"},
++        {MixBlendMode::Multiply, "multiply"},
++        {MixBlendMode::Screen, "screen"},
++        {MixBlendMode::Overlay, "overlay"},
++        {MixBlendMode::Darken, "darken"},
++        {MixBlendMode::Lighten, "lighten"},
++        {MixBlendMode::ColorDodge, "color-dodge"},
++        {MixBlendMode::ColorBurn, "color-burn"},
++        {MixBlendMode::HardLight, "hard-light"},
++        {MixBlendMode::SoftLight, "soft-light"},
++        {MixBlendMode::Difference, "difference"},
++        {MixBlendMode::Exclusion, "exclusion"}
++    };
++
++    return parseEnumValue(input, entries, MixBlendMode::Normal);
++}
++
+ static FillRule parseFillRule(const std::string_view& input)
+ {
+     static const SVGEnumerationEntry<FillRule> entries[] = {
+@@ -548,6 +568,9 @@ SVGLayoutState::SVGLayoutState(const SVGLayoutState& parent, const SVGElement* e
+         case PropertyID::Mask_Type:
+             m_mask_type = parseMaskType(input);
+             break;
++        case PropertyID::Mix_Blend_Mode:
++            m_mix_blend_mode = parseMixBlendMode(input);
++            break;
+         case PropertyID::Mask:
+             m_mask = parseUrl(input);
+             break;
+diff --git a/source/svglayoutstate.h b/source/svglayoutstate.h
+--- a/source/svglayoutstate.h
++++ b/source/svglayoutstate.h
+@@ -57,6 +57,7 @@ public:
+     Overflow overflow() const { return m_overflow; }
+     PointerEvents pointer_events() const { return m_pointer_events; }
+     MaskType mask_type() const { return m_mask_type; }
++    MixBlendMode mix_blend_mode() const { return m_mix_blend_mode; }
+ 
+     const std::string& mask() const { return m_mask; }
+     const std::string& clip_path() const { return m_clip_path; }
+@@ -115,6 +116,7 @@ private:
+     Overflow m_overflow = Overflow::Visible;
+     PointerEvents m_pointer_events = PointerEvents::Auto;
+     MaskType m_mask_type = MaskType::Luminance;
++    MixBlendMode m_mix_blend_mode = MixBlendMode::Normal;
+ 
+     std::string m_mask;
+     std::string m_clip_path;
+diff --git a/source/svgproperty.cpp b/source/svgproperty.cpp
+--- a/source/svgproperty.cpp
++++ b/source/svgproperty.cpp
+@@ -94,6 +94,7 @@ PropertyID csspropertyid(const std::string_view& name)
+         {"marker-start", PropertyID::Marker_Start},
+         {"mask", PropertyID::Mask},
+         {"mask-type", PropertyID::Mask_Type},
++        {"mix-blend-mode", PropertyID::Mix_Blend_Mode},
+         {"opacity", PropertyID::Opacity},
+         {"overflow", PropertyID::Overflow},
+         {"pointer-events", PropertyID::Pointer_Events},
+diff --git a/source/svgproperty.h b/source/svgproperty.h
+--- a/source/svgproperty.h
++++ b/source/svgproperty.h
+@@ -50,6 +50,7 @@ enum class PropertyID : uint8_t {
+     Mask_Type,
+     MaskContentUnits,
+     MaskUnits,
++    Mix_Blend_Mode,
+     Offset,
+     Opacity,
+     Orient,
+diff --git a/source/svgrenderstate.cpp b/source/svgrenderstate.cpp
+--- a/source/svgrenderstate.cpp
++++ b/source/svgrenderstate.cpp
+@@ -6,12 +6,13 @@ SVGBlendInfo::SVGBlendInfo(const SVGElement* element)
+     : m_clipper(element->clipper())
+     , m_masker(element->masker())
+     , m_opacity(element->opacity())
++    , m_mixBlendMode(element->mixBlendMode())
+ {
+ }
+ 
+ bool SVGBlendInfo::requiresCompositing(SVGRenderMode mode) const
+ {
+-    return (m_clipper && m_clipper->requiresMasking()) || (mode == SVGRenderMode::Painting && (m_masker || m_opacity < 1.f));
++    return (m_clipper && m_clipper->requiresMasking()) || (mode == SVGRenderMode::Painting && (m_masker || m_opacity < 1.f || m_mixBlendMode != MixBlendMode::Normal));
+ }
+ 
+ bool SVGRenderState::hasCycleReference(const SVGElement* element) const
+@@ -55,7 +56,10 @@ void SVGRenderState::endGroup(const SVGBlendInfo& blendInfo)
+         blendInfo.masker()->applyMask(*this);
+     }
+ 
+-    m_parent->m_canvas->blendCanvas(*m_canvas, BlendMode::Src_Over, opacity);
++    if(m_mode == SVGRenderMode::Painting && blendInfo.mixBlendMode() != MixBlendMode::Normal)
++        m_parent->m_canvas->mixCanvas(*m_canvas, blendInfo.mixBlendMode(), opacity);
++    else
++        m_parent->m_canvas->blendCanvas(*m_canvas, BlendMode::Src_Over, opacity);
+ }
+ 
+ } // namespace lunasvg
+diff --git a/source/svgrenderstate.h b/source/svgrenderstate.h
+--- a/source/svgrenderstate.h
++++ b/source/svgrenderstate.h
+@@ -13,19 +13,21 @@ enum class SVGRenderMode {
+ class SVGBlendInfo {
+ public:
+     explicit SVGBlendInfo(const SVGElement* element);
+-    SVGBlendInfo(const SVGClipPathElement* clipper, const SVGMaskElement* masker, float opacity)
+-        : m_clipper(clipper), m_masker(masker), m_opacity(opacity)
++    SVGBlendInfo(const SVGClipPathElement* clipper, const SVGMaskElement* masker, float opacity, MixBlendMode mixBlendMode = MixBlendMode::Normal)
++        : m_clipper(clipper), m_masker(masker), m_opacity(opacity), m_mixBlendMode(mixBlendMode)
+     {}
+ 
+     bool requiresCompositing(SVGRenderMode mode) const;
+     const SVGClipPathElement* clipper() const { return m_clipper; }
+     const SVGMaskElement* masker() const { return m_masker; }
+     float opacity() const { return m_opacity; }
++    MixBlendMode mixBlendMode() const { return m_mixBlendMode; }
+ 
+ private:
+     const SVGClipPathElement* m_clipper;
+     const SVGMaskElement* m_masker;
+     const float m_opacity;
++    const MixBlendMode m_mixBlendMode;
+ };
+ 
+ class SVGRenderState {

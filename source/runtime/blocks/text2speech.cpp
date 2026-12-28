@@ -52,7 +52,11 @@ SCRATCH_BLOCK(text2speech, speakAndWait) {
 
             std::string voice = sprite->textToSpeechData.gender;
             std::string language = sprite->textToSpeechData.language;
+#ifdef __EMSCRIPTEN__
+            state->name = "https://synthesis-service.scratch.mit.edu/synth?locale=" + language + "&gender=" + voice + "&text=" + urlEncode(words);
+#else
             state->name = "http://synthesis-service.scratch.mit.edu/synth?locale=" + language + "&gender=" + voice + "&text=" + urlEncode(words);
+#endif
             std::string tempDir = OS::getScratchFolderLocation() + "cache/";
             std::size_t h = std::hash<std::string>{}(state->name);
             std::string safeName = "t2s_temp_" + std::to_string(h) + ".mp3";

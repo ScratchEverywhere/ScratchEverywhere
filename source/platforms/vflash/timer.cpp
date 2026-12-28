@@ -1,21 +1,23 @@
 #include <SDL.h>
 #include <timer.hpp>
 
-Timer::Timer(const bool autoStart) {
+static inline uint64_t nowNs(bool realTime) {
+    if (!realTime && Timer::virtualClockActive()) return static_cast<uint64_t>(Timer::virtualClockNs());
+    return SDL_GetPerformanceCounter() * 100000u; // 10 kHz clock -> 100 us per tick
+}
+
+Timer::Timer(const bool autoStart, const bool realTime) : startTime(0), realTime(realTime) {
     if (autoStart) start();
-    else startTime = 0;
 }
 
 void Timer::start() {
-    startTime = SDL_GetPerformanceCounter();
+    startTime = nowNs(realTime);
 }
 
 uint64_t Timer::getTimeMs() {
-    uint64_t now = SDL_GetPerformanceCounter();
-    return (now - startTime) / 10u; // 10 kHz clock -> 10 ticks per ms
+    return (nowNs(realTime) - startTime) / 1000000u;
 }
 
 double Timer::getTimeMsDouble() {
-    uint64_t now = SDL_GetPerformanceCounter();
-    return static_cast<double>(now - startTime) * 0.1;
+    return static_cast<double>(nowNs(realTime) - startTime) / 1000000.0;
 }

@@ -18,14 +18,18 @@ struct Attribute {
 inline Attribute attribute(const std::string &tag, std::string_view name) {
     size_t p = tag.find_first_of(" \t\r\n>");
     while (p < tag.size()) {
-        while (p < tag.size() && space(tag[p])) ++p;
+        while (p < tag.size() && space(tag[p]))
+            ++p;
         if (p == tag.size() || tag[p] == '>' || tag[p] == '/') break;
         size_t begin = p;
-        while (p < tag.size() && !space(tag[p]) && tag[p] != '=' && tag[p] != '>') ++p;
+        while (p < tag.size() && !space(tag[p]) && tag[p] != '=' && tag[p] != '>')
+            ++p;
         const size_t nameEnd = p;
-        while (p < tag.size() && space(tag[p])) ++p;
+        while (p < tag.size() && space(tag[p]))
+            ++p;
         if (p == tag.size() || tag[p++] != '=') return {};
-        while (p < tag.size() && space(tag[p])) ++p;
+        while (p < tag.size() && space(tag[p]))
+            ++p;
         if (p == tag.size() || (tag[p] != '\'' && tag[p] != '"')) return {};
         const char quote = tag[p++];
         const size_t valueBegin = p;
@@ -60,7 +64,10 @@ inline std::string normalizeText(const std::string_view svg) {
     size_t p = 0;
     while (p < svg.size()) {
         const size_t begin = svg.find('<', p);
-        if (begin == std::string_view::npos) { result.append(svg.substr(p)); break; }
+        if (begin == std::string_view::npos) {
+            result.append(svg.substr(p));
+            break;
+        }
         result.append(svg.substr(p, begin - p));
         // Skip comments/CDATA wholesale: text-looking markup there is not an element.
         std::string_view terminator;
@@ -76,15 +83,21 @@ inline std::string normalizeText(const std::string_view svg) {
         char quote = 0;
         for (; end < svg.size(); ++end) {
             char c = svg[end];
-            if (quote) { if (c == quote) quote = 0; }
-            else if (c == '\'' || c == '"') quote = c;
+            if (quote) {
+                if (c == quote) quote = 0;
+            } else if (c == '\'' || c == '"') quote = c;
             else if (c == '>') break;
         }
-        if (end == svg.size()) { result.append(svg.substr(begin)); break; }
+        if (end == svg.size()) {
+            result.append(svg.substr(begin));
+            break;
+        }
         const bool text = svg.substr(begin, 5) == "<text" && (space(svg[begin + 5]) || svg[begin + 5] == '>');
         const size_t close = text ? svg.find("</text>", end + 1) : std::string_view::npos;
         if (!text || close == std::string_view::npos) {
-            result.append(svg.substr(begin, end + 1 - begin)); p = end + 1; continue;
+            result.append(svg.substr(begin, end + 1 - begin));
+            p = end + 1;
+            continue;
         }
         std::string tag(svg.substr(begin, end + 1 - begin));
         auto body = svg.substr(end + 1, close - end - 1);
@@ -94,12 +107,25 @@ inline std::string normalizeText(const std::string_view svg) {
         if (!std::isfinite(size) || size <= 0) size = 18.0f;
         const char *spacing = "1.2";
         float offset = 0;
-        if (family == "Handwriting") { spacing = "2"; offset = -11; }
-        else if (family == "Scratch") { spacing = "0.89"; offset = -3; }
-        else if (family == "Curly") { spacing = "1.38"; offset = -6; }
-        else if (family == "Marker") { spacing = "1.45"; offset = -6; }
-        else if (family == "Sans Serif") { spacing = "1.13"; offset = -3; }
-        else if (family == "Serif") { spacing = "1.25"; offset = -4; }
+        if (family == "Handwriting") {
+            spacing = "2";
+            offset = -11;
+        } else if (family == "Scratch") {
+            spacing = "0.89";
+            offset = -3;
+        } else if (family == "Curly") {
+            spacing = "1.38";
+            offset = -6;
+        } else if (family == "Marker") {
+            spacing = "1.45";
+            offset = -6;
+        } else if (family == "Sans Serif") {
+            spacing = "1.13";
+            offset = -3;
+        } else if (family == "Serif") {
+            spacing = "1.25";
+            offset = -4;
+        }
         remove(tag, "x");
         remove(tag, "y");
         set(tag, "alignment-baseline", "text-before-edge");

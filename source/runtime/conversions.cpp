@@ -1,7 +1,14 @@
 #include "conversions.hpp"
 #include <cctype>
+#include <cmath>
 
 double Conversions::stringToNumber(std::string_view s) {
+    size_t i = 0;
+    while (i < s.size() && (s[i] == ' ' || (s[i] >= '\t' && s[i] <= '\r')))
+        i++;
+    if (i == s.size()) return 0;
+    const unsigned char c = static_cast<unsigned char>(s[i]);
+    if (c < 0x80 && !(c >= '0' && c <= '9') && c != '+' && c != '-' && c != '.' && c != 'I') return 0;
     return Math::parseNumber(s).value_or(0);
 }
 
@@ -88,10 +95,13 @@ HexResult parseHexColor(std::string_view sv, ColorRGBA &out) {
 } // namespace
 
 ColorRGBA Conversions::numberToRGB(double RGBA) {
-    return {static_cast<float>(static_cast<unsigned int>(RGBA / 0x10000) % 0x100),
-            static_cast<float>(static_cast<unsigned int>(RGBA / 0x100) % 0x100),
-            static_cast<float>(static_cast<unsigned int>(RGBA) % 0x100),
-            static_cast<float>(static_cast<unsigned int>(RGBA / 0x1000000) % 0x100)};
+    double wrapped = std::isfinite(RGBA) ? std::fmod(std::trunc(RGBA), 4294967296.0) : 0.0;
+    if (wrapped < 0) wrapped += 4294967296.0;
+    const uint32_t bits = static_cast<uint32_t>(wrapped);
+    return {static_cast<float>((bits >> 16) & 0xFF),
+            static_cast<float>((bits >> 8) & 0xFF),
+            static_cast<float>(bits & 0xFF),
+            static_cast<float>(bits >> 24)};
 }
 
 Color Conversions::numberToColor(double d) {

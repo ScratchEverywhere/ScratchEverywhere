@@ -44,11 +44,11 @@ jobs:
           context: .
           file: docker/Dockerfile.vflash
           target: exporter
-          outputs: type=local,dest=build-vflash-ci
+          outputs: type=local,dest=build/vflash
       - name: Verify Build Outputs
         run: |
-          test -s build-vflash-ci/scratch-vflash.elf
-          test -s build-vflash-ci/BOOT.BIN
-          test -s build-vflash-ci/homebrew.iso
-          test -s build-vflash-ci/homebrew.bin
-          test -s build-vflash-ci/homebrew.cue
+          test -s build/vflash/scratch-vflash.elf
+          test -s build/vflash/BOOT.BIN
+          test -s build/vflash/homebrew.iso
+          test -s build/vflash/homebrew.bin
+          test -s build/vflash/homebrew.cue

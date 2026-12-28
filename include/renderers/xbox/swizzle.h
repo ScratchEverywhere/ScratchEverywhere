@@ -47,6 +47,12 @@ void swizzle_subrect(
     unsigned int row_pitch,
     unsigned int bytes_per_pixel);
 
+/* Convert an 8-bit font atlas directly into fresh swizzled texture storage.
+ * bytes_per_pixel is 2 (A4R4G4B4) or 4 (A8B8G8R8); no staging allocation. */
+int swizzle_font_alpha(const uint8_t *alpha, unsigned int width, unsigned int height,
+                       uint8_t *dst, unsigned int dst_width, unsigned int dst_height,
+                       unsigned int bytes_per_pixel);
+
 void generate_swizzle_masks(
     unsigned int width,
     unsigned int height,
@@ -71,8 +77,7 @@ static inline void unswizzle_rect(
     unsigned int height,
     uint8_t *dst_buf,
     unsigned int pitch,
-    unsigned int bytes_per_pixel)
-{
+    unsigned int bytes_per_pixel) {
     unswizzle_box(src_buf, width, height, 1, dst_buf, pitch, 0, bytes_per_pixel);
 }
 
@@ -82,8 +87,7 @@ static inline void swizzle_rect(
     unsigned int height,
     uint8_t *dst_buf,
     unsigned int pitch,
-    unsigned int bytes_per_pixel)
-{
+    unsigned int bytes_per_pixel) {
     swizzle_box(src_buf, width, height, 1, dst_buf, pitch, 0, bytes_per_pixel);
 }
 

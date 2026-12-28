@@ -198,6 +198,8 @@ sol::table extensions::getBlockArgs(Extension *extension, Block *block, ScriptTh
 
     sol::table table = extension->luaState.create_table();
     for (const auto &input : block->inputs) {
+        if (input.first.compare(0, 8, "SUBSTACK") == 0) continue;
+
         Value value;
         if (input.second.inputType == ParsedInput::BLOCK && input.second.block->opcode.size() > menuPrefix.size() && input.second.block->opcode.substr(0, menuPrefix.size()) == menuPrefix) {
             const std::string argName = input.second.block->opcode.substr(menuPrefix.size());

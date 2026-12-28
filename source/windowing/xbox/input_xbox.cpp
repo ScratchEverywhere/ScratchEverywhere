@@ -3,87 +3,25 @@
 #include <blockExecutor.hpp>
 #include <cstdint>
 #include <cstring>
+#include <gamepad_config.hpp>
 #include <input.hpp>
 #include <log.hpp>
 #include <math.hpp>
 #include <renderer.hpp>
 #include <runtime.hpp>
 
-#ifdef __XBOX__
-#include <hal/debug.h>
-#include <usbh_lib.h>
-#include <windows.h>
-#include <xboxkrnl/xboxkrnl.h>
-#include <xid_driver.h>
-
-static constexpr int CONTROLLER_DEADZONE_X = 10000;
-static constexpr int CONTROLLER_DEADZONE_Y = 18000;
-static constexpr int CONTROLLER_DEADZONE_TRIGGER = 30; // 0-255 range
-
-static uint8_t s_padRawData[32] = {0};
-static volatile bool s_hasPadData = false;
-static xid_dev_t *s_activePadDev = nullptr;
-
-static void on_xid_int_read(UTR_T *utr) {
-    if (!utr || utr->status < 0) return;
-    uint32_t len = utr->xfer_len < sizeof(s_padRawData) ? utr->xfer_len : sizeof(s_padRawData);
-    if (utr->buff && len > 0) {
-        memcpy(s_padRawData, utr->buff, len);
-        s_hasPadData = true;
-    }
-    // Re-queue transfer for continuous polling
-    utr->xfer_len = 0;
-    utr->bIsTransferDone = 0;
-    usbh_int_xfer(utr);
-}
-
-static void on_xid_connection(xid_dev_t *xid_dev, int status) {
-    (void)status;
-    if (xid_dev && xid_dev->xid_desc.bType == XID_TYPE_GAMECONTROLLER) {
-        if (!s_activePadDev) {
-            s_activePadDev = xid_dev;
-            usbh_xid_read(s_activePadDev, 0, (void *)on_xid_int_read);
-            Log::log("NV2A Input: Xbox Controller connected");
-        }
-    }
-}
-
-static void on_xid_disconnection(xid_dev_t *xid_dev, int status) {
-    (void)status;
-    if (xid_dev && xid_dev == s_activePadDev) {
-        s_activePadDev = nullptr;
-        s_hasPadData = false;
-        Log::log("NV2A Input: Xbox Controller disconnected");
-    }
-}
-
-static bool s_usbStackInitialized = false;
-
-static void ensureUsbStack() {
-    if (s_usbStackInitialized) return;
-    usbh_core_init();
-    usbh_xid_init();
-    usbh_install_xid_conn_callback(on_xid_connection, on_xid_disconnection);
-    s_usbStackInitialized = true;
-
-    // Scan existing devices
-    xid_dev_t *dev = usbh_xid_get_device_list();
-    while (dev) {
-        if (dev->xid_desc.bType == XID_TYPE_GAMECONTROLLER) {
-            s_activePadDev = dev;
-            usbh_xid_read(s_activePadDev, 0, (void *)on_xid_int_read);
-            Log::log("NV2A Input: Initial Xbox Controller found");
-            break;
-        }
-        dev = dev->next;
-    }
-}
-#endif
+#include <xodk/input/usb.hpp>
+#include <xodk/input/xid.hpp>
+static constexpr int CONTROLLER_DEADZONE_X=10000,CONTROLLER_DEADZONE_Y=18000,CONTROLLER_DEADZONE_TRIGGER=30;
+static uint8_t s_padRawData[32]{};
+static bool s_hasPadData=false;
+static xodk::input::xid::Device *s_activePadDev=nullptr;
+static void ensureUsbStack() { xodk::input::usb::Start();xodk::input::xid::RegisterDriver(); }
 
 InputDevice_Xbox::InputDevice_Xbox() {
-#ifdef __XBOX__
+    Input::setControllerType(ControllerType::Xbox);
+    GamepadConfig::setBackendSupported(true);
     ensureUsbStack();
-#endif
 }
 
 InputDevice_Xbox::~InputDevice_Xbox() = default;
@@ -102,23 +40,13 @@ void InputDevice_Xbox::getInput() {
     Input::inputButtons.clear();
     Input::inputKeys.clear();
     Input::mousePointer.isPressed = false;
+    Input::mousePointer.isMoving = false;
 
-#ifdef __XBOX__
-    usbh_pooling_hubs();
-
-    if (!s_activePadDev) {
-        // Retry locating connected gamepad
-        xid_dev_t *dev = usbh_xid_get_device_list();
-        while (dev) {
-            if (dev->xid_desc.bType == XID_TYPE_GAMECONTROLLER) {
-                s_activePadDev = dev;
-                usbh_xid_read(s_activePadDev, 0, (void *)on_xid_int_read);
-                break;
-            }
-            dev = dev->next;
-        }
-    }
-
+    xodk::input::usb::PollHubs();
+    s_activePadDev=xodk::input::xid::FirstDevice();
+    while(s_activePadDev && xodk::input::xid::GetClass(s_activePadDev)!=xodk::input::xid::DeviceClass::GAME_CONTROLLER)
+        s_activePadDev=xodk::input::xid::NextDevice(s_activePadDev);
+    s_hasPadData=s_activePadDev && xodk::input::xid::PeekReport(s_activePadDev,s_padRawData,sizeof(s_padRawData))>=20;
     if (s_activePadDev && s_hasPadData) {
         uint8_t report[32];
         memcpy(report, s_padRawData, sizeof(report));
@@ -171,29 +99,13 @@ void InputDevice_Xbox::getInput() {
             if (btnX > 30) Input::buttonPress("X");
             if (btnY > 30) Input::buttonPress("Y");
 
-            // Shoulders & Virtual Mouse
-            if (btnWhite > 30) {
-                Input::buttonPress("shoulderL");
-                Input::mousePointer.isMoving = true;
-            } else {
-                Input::mousePointer.isMoving = false;
-            }
-
-            if (btnBlack > 30) {
-                Input::buttonPress("shoulderR");
-                if (btnWhite > 30 && Input::mousePointer.isMoving) {
-                    Input::mousePointer.isPressed = true;
-                }
-            }
+            // Shoulders
+            if (btnWhite > 30) Input::buttonPress("shoulderL");
+            if (btnBlack > 30) Input::buttonPress("shoulderR");
 
             // Analog Triggers
             if (triggerL > CONTROLLER_DEADZONE_TRIGGER) Input::buttonPress("LT");
-            if (triggerR > CONTROLLER_DEADZONE_TRIGGER) {
-                Input::buttonPress("RT");
-                if (btnWhite > 30 && Input::mousePointer.isMoving) {
-                    Input::mousePointer.isPressed = true;
-                }
-            }
+            if (triggerR > CONTROLLER_DEADZONE_TRIGGER) Input::buttonPress("RT");
 
             // Left Thumbstick directions
             if (stickLX > CONTROLLER_DEADZONE_X) Input::buttonPress("LeftStickRight");
@@ -212,34 +124,18 @@ void InputDevice_Xbox::getInput() {
             Input::leftJoystick.second = static_cast<float>(-stickLY) / 32767.0f; // invert Y for standard convention
             Input::rightJoystick.first = static_cast<float>(stickRX) / 32767.0f;
             Input::rightJoystick.second = static_cast<float>(-stickRY) / 32767.0f;
-
-            // Move mouse pointer with analog stick when shoulderL is held
-            if (btnWhite > 30) {
-                if (std::abs(stickLX) > CONTROLLER_DEADZONE_X) {
-                    Input::mousePointer.x += static_cast<int>(stickLX / 8000);
-                }
-                if (std::abs(stickLY) > CONTROLLER_DEADZONE_Y) {
-                    Input::mousePointer.y += static_cast<int>(stickLY / 8000);
-                }
-            }
-
-            Input::mousePointer.x = std::clamp((float)Input::mousePointer.x, -Scratch::projectWidth * 0.5f, Scratch::projectWidth * 0.5f);
-            Input::mousePointer.y = std::clamp((float)Input::mousePointer.y, -Scratch::projectHeight * 0.5f, Scratch::projectHeight * 0.5f);
         }
     }
-#endif
+
+    GamepadConfig::updateFromButtons(true);
 
     if (!Input::inputKeys.empty()) {
         Input::inputKeys.push_back("any");
     }
 
     BlockExecutor::executeKeyHats();
+    GamepadConfig::applyCursor();
     BlockExecutor::doSpriteClicking();
-}
-
-std::string InputDevice_Xbox::openSoftwareKeyboard(const char *hintText) {
-    (void)hintText;
-    return "";
 }
 
 void InputDevice_Xbox::setClipboardText(const std::string &text) {

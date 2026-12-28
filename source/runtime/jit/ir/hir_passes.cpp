@@ -103,6 +103,7 @@ class FactComputer {
             return def->bc == BytecodeOp::PushVarNumber;
         case Op::MathFn: {
             const uint32_t fn = def->b;
+            if (fn == static_cast<uint32_t>(BytecodeMathOp::NanToZero)) return true;
             if (fn != static_cast<uint32_t>(BytecodeMathOp::Abs) && fn != static_cast<uint32_t>(BytecodeMathOp::Floor) && fn != static_cast<uint32_t>(BytecodeMathOp::Ceiling)) return false;
             return def->args.size() == 1 && nonNaN(def->args[0]);
         }

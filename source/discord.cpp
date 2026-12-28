@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <log.hpp>
 #include <memory>
+#include <nlohmann/json.hpp> // drpc callback signatures
 #include <settings.hpp>
 
 namespace {
@@ -39,7 +40,7 @@ std::string projectNameFromPath(const std::string &path) {
 void Discord::init() {
     if (client) return;
 
-    const nlohmann::json settings = SettingsManager::getConfigSettings();
+    const sejson::Mut settings = SettingsManager::getConfigSettings();
     if (settings.contains("DiscordPresence") && settings["DiscordPresence"].is_boolean() && !settings["DiscordPresence"].get<bool>()) {
         Log::log("Discord Rich Presence is disabled in Settings.json.");
         return;

@@ -1,5 +1,6 @@
 #include "math.hpp"
 #include "log.hpp"
+#include "lower_case_table.hpp"
 #include "nonstd/expected.hpp"
 #include "renderer.hpp"
 #include <algorithm>
@@ -9,11 +10,13 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <iterator>
 #include <limits>
 #include <math.h>
 #include <memory>
 #include <os.hpp>
 #include <random>
+#include <se_json.hpp>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -53,10 +56,13 @@ int Math::color(int r, int g, int b, int a) {
     case Renderers::SDL3:
     case Renderers::GX2:
     case Renderers::Xbox:
+    case Renderers::Xbox360:
     case Renderers::OpenGL:
     case Renderers::OpenGLCore:
     case Renderers::GDI:
     case Renderers::D3D9:
+    case Renderers::Metal:
+    case Renderers::Playdate:
         return (r << 24) |
                (g << 16) |
                (b << 8) |
@@ -155,6 +161,59 @@ nonstd::expected<double, std::string> Math::parseNumber(std::string_view str) {
         return -std::numeric_limits<double>::infinity();
     }
 
+    {
+        const char *data = str.data();
+        const size_t length = str.size();
+        const auto load = [data](size_t at) {
+            uint64_t word;
+            std::memcpy(&word, data + at, sizeof word);
+            return word;
+        };
+        const auto eightDigits = [](uint64_t word) {
+            return (word & 0xF0F0F0F0F0F0F0F0ULL) == 0x3030303030303030ULL && ((word + 0x0606060606060606ULL) & 0xF0F0F0F0F0F0F0F0ULL) == 0x3030303030303030ULL;
+        };
+        size_t first = 0;
+        while (first + 8 <= length && load(first) == 0x3030303030303030ULL)
+            first += 8;
+        while (first < length && data[first] == '0')
+            first++;
+        size_t end = first;
+        while (end + 8 <= length && eightDigits(load(end)))
+            end += 8;
+        while (end < length && static_cast<unsigned>(static_cast<unsigned char>(data[end]) - '0') <= 9u)
+            end++;
+        if (end == length) {
+            const size_t significant = length - first;
+            if (significant == 0) return 0.0;
+            if (significant <= 19) {
+                uint64_t value = 0;
+                for (size_t i = first; i < length; i++)
+                    value = value * 10 + static_cast<uint64_t>(data[i] - '0');
+                return static_cast<double>(value);
+            }
+            if (significant >= 310) return std::numeric_limits<double>::infinity();
+#if defined(__cpp_lib_to_chars) && (__cpp_lib_to_chars >= 201611L)
+            uint64_t leading = 0;
+            for (size_t i = first; i < first + 19; i++)
+                leading = leading * 10 + static_cast<uint64_t>(data[i] - '0');
+            const auto scaled = [exponent = significant - 19](uint64_t digits, double &out) {
+                char text[32];
+                char *at = std::to_chars(text, text + sizeof text, digits).ptr;
+                *at++ = 'e';
+                at = std::to_chars(at, text + sizeof text, exponent).ptr;
+                return std::from_chars(text, at, out).ec == std::errc();
+            };
+            double below, above;
+            if (scaled(leading, below) && scaled(leading + 1, above) && below == above) return below;
+#endif
+        } else {
+            const char next = data[end];
+            const bool sign = end == 0 && (next == '+' || next == '-');
+            const bool prefix = end == 1 && data[0] == '0' && (next == 'x' || next == 'X' || next == 'b' || next == 'B' || next == 'o' || next == 'O');
+            if (next != '.' && next != 'e' && next != 'E' && !sign && !prefix) return nonstd::make_unexpected("Invalid Argument");
+        }
+    }
+
     uint8_t base = 0;
     if (str.size() >= 2 && str[0] == '0') {
         char second = str[1];
@@ -180,7 +239,15 @@ nonstd::expected<double, std::string> Math::parseNumber(std::string_view str) {
         return conversion;
     }
 
-    size_t e_pos = str.find_first_of("eE");
+    if (str.find_first_of("xX") != std::string_view::npos) return nonstd::make_unexpected("Invalid Argument");
+
+    size_t e_pos = std::string_view::npos;
+    for (size_t i = 0; i < str.size(); i++) {
+        if (str[i] == 'e' || str[i] == 'E') {
+            e_pos = i;
+            break;
+        }
+    }
     if (e_pos != std::string_view::npos) {
         if (str.find('.', e_pos + 1) != std::string_view::npos) {
             return nonstd::make_unexpected("Invalid Argument");
@@ -189,7 +256,8 @@ nonstd::expected<double, std::string> Math::parseNumber(std::string_view str) {
 
     if (!str.empty() && str.front() == '+') {
         str.remove_prefix(1);
-        if (!str.empty() && (str.front() == '+' || str.front() == '-')) {
+        if (str.empty()) return nonstd::make_unexpected("Invalid Argument");
+        if (str.front() == '+' || str.front() == '-') {
             return nonstd::make_unexpected("Invalid Argument");
         }
     }
@@ -204,28 +272,17 @@ nonstd::expected<double, std::string> Math::parseNumber(std::string_view str) {
     }
 
     if (ec == std::errc::result_out_of_range) {
-        if (str.size() >= 128) return nonstd::make_unexpected("Invalid Argument");
-        char stack_buf[128];
-        std::memcpy(stack_buf, str.data(), str.size());
-        stack_buf[str.size()] = '\0';
-        conversion = std::strtod(stack_buf, nullptr);
+        conversion = std::strtod(std::string(str).c_str(), nullptr);
     } else if (std::isinf(conversion) || std::isnan(conversion)) {
         return nonstd::make_unexpected("Invalid Argument");
     }
 #else
-    char stack_buf[128];
-    if (str.size() >= sizeof(stack_buf)) {
-        return nonstd::make_unexpected("Invalid Argument");
-    }
-
-    std::memcpy(stack_buf, str.data(), str.size());
-    stack_buf[str.size()] = '\0';
-
+    const std::string text(str);
     char *endptr = nullptr;
     errno = 0;
-    conversion = std::strtod(stack_buf, &endptr);
+    conversion = std::strtod(text.c_str(), &endptr);
 
-    if (endptr != stack_buf + str.size()) {
+    if (endptr != text.c_str() + text.size()) {
         return nonstd::make_unexpected("Invalid Argument");
     }
     if ((std::isinf(conversion) || std::isnan(conversion)) && errno != ERANGE) {
@@ -259,50 +316,53 @@ void encodeUtf8(uint32_t cp, std::string &out) {
     }
 }
 
-bool isGreekCasedLetter(uint32_t cp) {
-    return (cp >= 0x0391 && cp <= 0x03A9) || (cp >= 0x03B1 && cp <= 0x03C9) || cp == 0x03C2;
+uint32_t lowerCaseFromTable(const LowerCaseTable::Range *begin, const LowerCaseTable::Range *end, uint32_t unit) {
+    const auto *range = std::lower_bound(begin, end, unit, [](const LowerCaseTable::Range &r, uint32_t value) { return r.last < value; });
+    if (range == end || unit < range->first || (unit - range->first) % range->step != 0) return unit;
+    return (unit + range->offset) & 0xFFFF;
 }
 
-int lowerCaseCodepoint(uint32_t cp, uint32_t prevCp, uint32_t nextCp, uint32_t out[2]) {
-    if (cp >= 'A' && cp <= 'Z') {
-        out[0] = cp + 0x20;
-        return 1;
+int caseClass(uint32_t cp) {
+    if (cp >= 0x4000) return 0;
+    const auto *next = std::upper_bound(std::begin(LowerCaseTable::caseClasses), std::end(LowerCaseTable::caseClasses), cp << 2 | 3);
+    return next == std::begin(LowerCaseTable::caseClasses) ? 0 : next[-1] & 3;
+}
+
+bool isFinalSigma(std::string_view str, size_t pos, size_t len) {
+    int before = 0;
+    for (size_t at = pos; at > 0 && before != 1;) {
+        at--;
+        while (at > 0 && (static_cast<unsigned char>(str[at]) & 0xC0) == 0x80)
+            at--;
+        before = caseClass(decodeUtf8At(str, at).first);
+        if (before == 0) return false;
     }
-    if (cp == 0x0130) { // LATIN CAPITAL LETTER I WITH DOT ABOVE -> "i" + COMBINING DOT ABOVE
+    if (before != 1) return false;
+    for (size_t at = pos + len; at < str.size();) {
+        const auto [cp, size] = decodeUtf8At(str, at);
+        const int after = caseClass(cp);
+        if (after != 2) return after == 0;
+        at += size;
+    }
+    return true;
+}
+
+int lowerCaseCodepoint(std::string_view str, size_t pos, uint32_t cp, size_t len, uint32_t out[2]) {
+    out[0] = cp;
+    if (cp < 0x80) {
+        if (cp >= 'A' && cp <= 'Z') out[0] = cp + 0x20;
+    } else if (len == 1 || (cp >= 0x2D00 && cp < 0xA640)) {
+    } else if (cp == 0x0130) { // LATIN CAPITAL LETTER I WITH DOT ABOVE -> "i" + COMBINING DOT ABOVE
         out[0] = 'i';
         out[1] = 0x0307;
         return 2;
+    } else if (cp == 0x03A3) { // GREEK CAPITAL LETTER SIGMA
+        out[0] = isFinalSigma(str, pos, len) ? 0x03C2 : 0x03C3;
+    } else if (cp < 0x10000) {
+        out[0] = lowerCaseFromTable(std::begin(LowerCaseTable::basic), std::end(LowerCaseTable::basic), cp);
+    } else if (cp < 0x20000) {
+        out[0] = 0x10000 | lowerCaseFromTable(std::begin(LowerCaseTable::supplementary), std::end(LowerCaseTable::supplementary), cp & 0xFFFF);
     }
-    if (cp == 0x212A) { // KELVIN SIGN -> LATIN SMALL LETTER K
-        out[0] = 0x006B;
-        return 1;
-    }
-    if (cp == 0x1E9E) { // LATIN CAPITAL LETTER SHARP S -> LATIN SMALL LETTER SHARP S (ß)
-        out[0] = 0x00DF;
-        return 1;
-    }
-    if (cp == 0x01C4 || cp == 0x01C5) { // LATIN CAPITAL/TITLECASE LETTER DZ WITH CARON -> dž's lowercase
-        out[0] = 0x01C6;
-        return 1;
-    }
-    if (cp >= 0x00C0 && cp <= 0x00DE && cp != 0x00D7) { // Latin-1 Supplement (skip U+00D7 '*')
-        out[0] = cp + 0x20;
-        return 1;
-    }
-    if (cp == 0x03A3) { // GREEK CAPITAL LETTER SIGMA
-        bool finalPosition = isGreekCasedLetter(prevCp) && !isGreekCasedLetter(nextCp);
-        out[0] = finalPosition ? 0x03C2 : 0x03C3;
-        return 1;
-    }
-    if (cp >= 0x0391 && cp <= 0x03A9) { // other Greek capitals
-        out[0] = cp + 0x20;
-        return 1;
-    }
-    if (cp >= 0xFF21 && cp <= 0xFF3A) { // fullwidth Latin capitals
-        out[0] = cp + 0x20;
-        return 1;
-    }
-    out[0] = cp;
     return 1;
 }
 } // namespace
@@ -328,33 +388,19 @@ std::string Math::toLowerCaseJs(std::string_view str) {
         return result;
     }
 
-    struct Unit {
-        uint32_t cp;
-        size_t pos;
-        size_t len;
-    };
-    std::vector<Unit> units;
-    size_t pos = 0;
-    while (pos < str.size()) {
-        auto [cp, len] = decodeUtf8At(str, pos);
-        units.push_back({cp, pos, len});
-        pos += len;
-    }
-
     std::string result;
     result.reserve(str.size());
-    for (size_t i = 0; i < units.size(); i++) {
-        const Unit &u = units[i];
-        if (u.len == 1 && u.cp >= 0x80) {
-            result += str[u.pos];
-            continue;
+    for (size_t pos = 0; pos < str.size();) {
+        const auto [cp, len] = decodeUtf8At(str, pos);
+        if (len == 1 && cp >= 0x80) {
+            result += str[pos];
+        } else {
+            uint32_t out[2];
+            const int n = lowerCaseCodepoint(str, pos, cp, len, out);
+            for (int j = 0; j < n; j++)
+                encodeUtf8(out[j], result);
         }
-        uint32_t prev = i > 0 ? units[i - 1].cp : 0;
-        uint32_t next = i + 1 < units.size() ? units[i + 1].cp : 0;
-        uint32_t out[2];
-        int n = lowerCaseCodepoint(u.cp, prev, next, out);
-        for (int j = 0; j < n; j++)
-            encodeUtf8(out[j], result);
+        pos += len;
     }
     return result;
 }
@@ -376,8 +422,7 @@ class LowerCaseCursor {
             pending[0] = curCp;
             pendingCount = 1;
         } else {
-            uint32_t nextRawCp = (pos + len < str.size()) ? decodeUtf8At(str, pos + len).first : 0;
-            pendingCount = lowerCaseCodepoint(curCp, lastRawCp, nextRawCp, pending);
+            pendingCount = lowerCaseCodepoint(str, pos, curCp, len, pending);
             if (pendingCount == 1 && pending[0] >= 0x10000) {
                 uint32_t astral = pending[0] - 0x10000;
                 pending[0] = 0xD800 + (astral >> 10);
@@ -386,7 +431,6 @@ class LowerCaseCursor {
             }
         }
         pendingIndex = 1;
-        lastRawCp = curCp;
         pos += len;
         cp = pending[0];
         return true;
@@ -395,7 +439,6 @@ class LowerCaseCursor {
   private:
     std::string_view str;
     size_t pos = 0;
-    uint32_t lastRawCp = 0;
     uint32_t pending[2] = {0, 0};
     int pendingCount = 0;
     int pendingIndex = 0;
@@ -406,26 +449,18 @@ namespace {
 constexpr unsigned char asciiLower(unsigned char c) {
     return (c >= 'A' && c <= 'Z') ? static_cast<unsigned char>(c + ('a' - 'A')) : c;
 }
-
-bool isAscii(std::string_view s) {
-    for (unsigned char c : s) {
-        if (c & 0x80) return false;
-    }
-    return true;
-}
 } // namespace
 
 bool Math::caseInsensitiveEqual(std::string_view a, std::string_view b) {
-    if (a.size() == b.size()) {
+    {
+        const size_t n = std::min(a.size(), b.size());
         size_t i = 0;
-        for (; i < a.size(); i++) {
+        for (; i < n; i++) {
             const unsigned char x = static_cast<unsigned char>(a[i]), y = static_cast<unsigned char>(b[i]);
             if ((x | y) & 0x80) break;
             if (x != y && asciiLower(x) != asciiLower(y)) return false;
         }
-        if (i == a.size()) return true;
-    } else if (isAscii(a) && isAscii(b)) {
-        return false;
+        if (i == n) return a.size() == b.size();
     }
 
     LowerCaseCursor ca(a), cb(b);
@@ -485,12 +520,23 @@ size_t Math::utf16Length(std::string_view str) {
     return units;
 }
 
+std::string Math::utf16UnitAt(std::string_view str, size_t pos, size_t length) {
+    size_t lead = std::string_view::npos;
+    if (pos + 3 < str.size() && (str[pos] & 0xF8) == 0xF0) lead = pos;
+    else if (pos >= 2 && pos + 1 < str.size() && (str[pos] & 0xC0) == 0x80 && (str[pos - 2] & 0xF8) == 0xF0) lead = pos - 2;
+    if (lead == std::string_view::npos) return std::string(str.substr(pos, length));
+
+    const uint32_t astral = decodeUtf8At(str, lead).first - 0x10000;
+    const uint32_t unit = lead == pos ? 0xD800 + (astral >> 10) : 0xDC00 + (astral & 0x3FF);
+    return {static_cast<char>(0xE0 | (unit >> 12)), static_cast<char>(0x80 | ((unit >> 6) & 0x3F)), static_cast<char>(0x80 | (unit & 0x3F))};
+}
+
 std::string Math::utf16CharAt(std::string_view str, size_t index) {
     size_t unit = 0;
     size_t pos = 0;
     while (pos < str.size()) {
         size_t len = utf16UnitByteLen(str, pos);
-        if (unit == index) return std::string(str.substr(pos, len));
+        if (unit == index) return utf16UnitAt(str, pos, len);
         unit++;
         pos += len;
     }
@@ -539,7 +585,7 @@ std::string Math::utf16CharAt(const std::shared_ptr<const std::string> &str, siz
     if (!str) return "";
     const std::vector<uint32_t> &offsets = getOrBuildUtf16Index(str);
     if (offsets.empty() || utf16Index + 1 >= offsets.size()) return "";
-    return str->substr(offsets[utf16Index], offsets[utf16Index + 1] - offsets[utf16Index]);
+    return utf16UnitAt(*str, offsets[utf16Index], offsets[utf16Index + 1] - offsets[utf16Index]);
 }
 
 namespace {
@@ -586,11 +632,14 @@ std::string Math::toString(double number) {
     if (std::isinf(number)) return std::signbit(number) ? "-Infinity" : "Infinity";
     if (number == 0) return "0";
     char buffer[32];
-    if (number == std::trunc(number) && std::fabs(number) < 1e15) {
-        char *end = buffer;
-        if (number < 0) *end++ = '-';
-        end = writeUnsigned(end, static_cast<uint64_t>(std::fabs(number)));
-        return std::string(buffer, end);
+    if (std::fabs(number) < 1e15) {
+        const int64_t whole = static_cast<int64_t>(number);
+        if (static_cast<double>(whole) == number) {
+            char *end = buffer;
+            if (whole < 0) *end++ = '-';
+            end = writeUnsigned(end, static_cast<uint64_t>(whole < 0 ? -whole : whole));
+            return std::string(buffer, end);
+        }
     }
     size_t shortLength;
     if (formatShortDecimal(number, buffer, shortLength)) return std::string(buffer, shortLength);
@@ -602,6 +651,25 @@ double Math::jsRound(double value) {
     if (!std::isfinite(value)) return value;
     const double floored = std::floor(value);
     return (value - floored >= 0.5) ? floored + 1 : floored;
+}
+
+double Math::roundTrig(double value) {
+    if (value == 0.0) return 0.0;
+    const double magnitude = std::fabs(value);
+    const double scaled = magnitude * 1e10;
+    if (!(scaled < 4503599627370496.0)) return value;
+    double digits = std::floor(scaled);
+    const double half = (scaled - digits) - 0.5;
+    digits += static_cast<double>(half > 0.0);
+    if (half == 0.0 && std::fma(magnitude, 1e10, -scaled) >= 0.0) digits += 1;
+    return std::copysign(digits / 1e10, value);
+}
+
+double Math::scratchTan(double degrees) {
+    const double angle = std::fmod(degrees, 360.0);
+    if (angle == 90.0 || angle == -270.0) return std::numeric_limits<double>::infinity();
+    if (angle == -90.0 || angle == 270.0) return -std::numeric_limits<double>::infinity();
+    return roundTrig(std::tan(degreesToRadians(angle)));
 }
 
 double Math::degreesToRadians(double degrees) {
@@ -631,7 +699,8 @@ std::string Math::generateRandomString(int length) {
 }
 
 std::string Math::removeQuotations(std::string value) {
-    value.erase(std::remove_if(value.begin(), value.end(), [](char c) { return c == '"'; }), value.end());
+    const sejson::Doc parsed = sejson::Doc::parse(value);
+    if (parsed.root().is_string()) return parsed.root().get<std::string>();
     return value;
 }
 
@@ -671,6 +740,18 @@ bool Math::containsCaseInsensitive(std::string_view haystack, std::string_view n
             if (candidate == nextLower) nextLower = static_cast<const char *>(std::memchr(begin + from, first, remaining));
             else nextUpper = static_cast<const char *>(std::memchr(begin + from, firstUpper, remaining));
         }
+    }
+
+    if (needle.find('\xED') != std::string_view::npos) {
+        const auto units = [](std::string_view text) {
+            std::u16string out;
+            LowerCaseCursor cursor(text);
+            uint32_t unit;
+            while (cursor.next(unit))
+                out += static_cast<char16_t>(unit);
+            return out;
+        };
+        return units(haystack).find(units(needle)) != std::u16string::npos;
     }
 
     return toLowerCaseJs(haystack).find(toLowerCaseJs(needle)) != std::string::npos;

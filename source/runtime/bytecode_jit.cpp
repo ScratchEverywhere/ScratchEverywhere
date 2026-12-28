@@ -1,5 +1,9 @@
-#include "bytecode_jit.hpp"
+#ifdef ENABLE_JS_EXTENSIONS
+#include <jsext/manager.hpp>
+#endif
 #include "bytecode_disassembler.hpp"
+#include "bytecode_jit.hpp"
+#include <fstream>
 
 #ifdef SE_JIT
 
@@ -14,7 +18,6 @@
 #include "runtime.hpp"
 #include "runtime/data/blueprint.hpp"
 #include "timer.hpp"
-#include <thread.hpp>
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -28,6 +31,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <thread.hpp>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -42,6 +46,20 @@ struct ProgramCache {
     std::unordered_map<const BytecodeChunk *, BytecodeAnalysis *> byChunk;
 };
 
+std::atomic<size_t> cachedAnalysisBytes{0};
+
+ProgramCache &programCache() {
+    static ProgramCache cache;
+    return cache;
+}
+
+void clearProgramCache() {
+    ProgramCache &cache = programCache();
+    cache.byChunk.clear();
+    cache.inputs.clear();
+    cache.program.reset();
+}
+
 std::vector<BytecodeProgramAnalysis::Input> currentInputs() {
     std::vector<BytecodeProgramAnalysis::Input> inputs;
     for (Sprite *sprite : Scratch::sprites) {
@@ -51,7 +69,7 @@ std::vector<BytecodeProgramAnalysis::Input> currentInputs() {
 }
 
 BytecodeAnalysis *programAnalysisFor(const BytecodeChunk &chunk, std::shared_ptr<BytecodeProgramAnalysis> *owner = nullptr) {
-    static ProgramCache cache;
+    ProgramCache &cache = programCache();
 
     const std::vector<BytecodeProgramAnalysis::Input> now = currentInputs();
     bool same = cache.program != nullptr && now.size() == cache.inputs.size();
@@ -64,13 +82,20 @@ BytecodeAnalysis *programAnalysisFor(const BytecodeChunk &chunk, std::shared_ptr
 #ifdef ENABLE_CUSTOM_EXTENSIONS
         environment.customExtensions = !Scratch::extensions.empty();
 #endif
+#ifdef ENABLE_JS_EXTENSIONS
+        environment.customExtensions = environment.customExtensions || jsext::active();
+#endif
         for (const auto &[id, monitor] : Render::monitors) {
             if (monitor.mode == "slider") environment.sliderVariables.insert(id);
         }
         cache.byChunk.clear();
         cache.inputs = now;
-        cache.program = std::make_shared<BytecodeProgramAnalysis>(now, std::move(environment));
+        cache.program = std::shared_ptr<BytecodeProgramAnalysis>(new BytecodeProgramAnalysis(now, std::move(environment)), [](BytecodeProgramAnalysis *program) {
+            cachedAnalysisBytes.fetch_sub(program->memoryBytes(), std::memory_order_relaxed);
+            delete program;
+        });
         cache.program->run();
+        cachedAnalysisBytes.fetch_add(cache.program->memoryBytes(), std::memory_order_relaxed);
         for (size_t i = 0; i < now.size(); i++)
             cache.byChunk[now[i].chunk] = cache.program->chunks()[i].get();
     }
@@ -204,6 +229,7 @@ class Background {
         BytecodeIndex head;
         std::shared_ptr<void> owner;
         BytecodeAnalysis *analysis;
+        std::shared_ptr<const BytecodeLinkTable> linkOwner;
     };
     struct Finished {
         const BytecodeChunk *chunk;
@@ -333,6 +359,14 @@ Background &background() {
 
 namespace BytecodeJit {
 
+size_t analysisBytes() {
+    return cachedAnalysisBytes.load(std::memory_order_relaxed);
+}
+
+size_t codeBytes() {
+    return BytecodeJitInternal::liveCodeBytes().load(std::memory_order_relaxed);
+}
+
 bool enabled() {
     static const char *env = std::getenv("SE_JIT");
     const bool requested = env != nullptr ? std::string(env) != "0" : Scratch::useJit;
@@ -352,6 +386,10 @@ void compile(const BytecodeChunk &chunk, const BytecodeLinkTable &link) {
     if (chunk.jitTried) return;
     chunk.jitTried = true;
     if (chunk.instructions.empty()) return;
+    if (const char *dump = std::getenv("SE_DUMP_BC"); dump != nullptr) {
+        static int dumped = 0;
+        std::ofstream(std::string(dump) + "." + std::to_string(dumped++) + ".bc") << BytecodeDisassembler::disassemble(chunk, &link);
+    }
     Timer compileTimer;
 
     std::shared_ptr<void> analysisOwner;
@@ -530,6 +568,16 @@ void compile(const BytecodeChunk &chunk, const BytecodeLinkTable &link) {
         for (size_t i = 0; i < ranked.size() && i < 12; i++)
             blockers += " " + std::to_string(ranked[i].second) + ":" + std::to_string(ranked[i].first);
         Log::log("[jit blockers]" + blockers);
+        {
+            std::vector<std::pair<uint32_t, std::string>> natives;
+            for (const auto &[name, n] : planner.nativeBlockers)
+                natives.push_back({n, name});
+            std::sort(natives.rbegin(), natives.rend());
+            std::string text;
+            for (size_t i = 0; i < natives.size() && i < 12; i++)
+                text += " " + natives[i].second + ":" + std::to_string(natives[i].first);
+            if (!text.empty()) Log::log("[jit natives]" + text);
+        }
         if (std::string(log) == "2") {
             std::map<int, std::string> perProcedure;
             for (const auto &[key, n] : planner.procedureBlockers)
@@ -578,7 +626,8 @@ void requestTierUp(const BytecodeChunk &chunk, const BytecodeLinkTable &link, By
 #if defined(JIT_BACKGROUND_COMPILE)
     static const bool synchronous = std::getenv("SE_JIT_TIERUP_SYNC") != nullptr;
     if (!synchronous && chunk.jit != nullptr && chunk.jit->analysis != nullptr && chunk.jitEntryAt.size() == chunk.instructions.size()) {
-        background().submit({&chunk, &link, head, chunk.jit->analysisOwner, chunk.jit->analysis});
+        const auto linkCopy = std::make_shared<const BytecodeLinkTable>(link);
+        background().submit({&chunk, linkCopy.get(), head, chunk.jit->analysisOwner, chunk.jit->analysis, linkCopy});
         return;
     }
 #endif
@@ -595,6 +644,7 @@ void shutdownBackground() {
 #if defined(JIT_BACKGROUND_COMPILE)
     background().stop();
 #endif
+    clearProgramCache();
 }
 
 Result run(const BytecodeChunk &chunk, BytecodeThread &thread, uint32_t entryId, Timer &sliceTimer, bool &sliceTimerStarted) {
@@ -611,6 +661,22 @@ Result run(const BytecodeChunk &chunk, BytecodeThread &thread, uint32_t entryId,
     ctx.timerStarted = &sliceTimerStarted;
     if (thread.link != nullptr && thread.link->lists.size() >= chunk.listSlots.size()) ctx.lists = thread.link->lists.data();
     const Code &code = *selected;
+    static const long hotEntries = [] {
+        if (const char *value = std::getenv("SE_JIT_TIERUP_ENTRIES"); value != nullptr) return std::atol(value);
+        return tierUpPolls() > 0 ? 50L : 0L;
+    }();
+    if (hotEntries > 0 && codeIndex == 0 && thread.link != nullptr && thread.pc < chunk.instructions.size()) {
+        if (code.loopHeat.size() != chunk.instructions.size()) {
+            code.loopHeat.assign(chunk.instructions.size(), 0);
+            code.loopTried.assign(chunk.instructions.size(), 0);
+        }
+        const size_t pc = thread.pc;
+        if (code.loopHeat[pc] < 0xffff) code.loopHeat[pc]++;
+        if (code.loopHeat[pc] >= hotEntries && !code.loopTried[pc]) {
+            code.loopTried[pc] = 1;
+            requestTierUp(chunk, *thread.link, static_cast<BytecodeIndex>(pc));
+        }
+    }
     if (!code.pool.empty()) std::memcpy(ctx.pool, code.pool.data(), code.pool.size() * sizeof(double));
     const Result result = static_cast<Result>(code.fn(&ctx, entryId));
 
@@ -619,18 +685,19 @@ Result run(const BytecodeChunk &chunk, BytecodeThread &thread, uint32_t entryId,
     std::memset(Runtime::tempLazy, 0, sizeof Runtime::tempLazy);
     for (uint32_t i = 0; i < ctx.strHigh; i++)
         std::string().swap(Runtime::strs[i]);
-    const auto anyUsed = [](const uint64_t *words) {
-        uint64_t any = 0;
-        for (uint32_t w = 0; w < promotedWords; w++)
-            any |= words[w];
-        return any != 0;
+    const uint32_t usedWords = std::min<uint32_t>(promotedWords, static_cast<uint32_t>((code.promoted.size() + 63) / 64));
+    const auto forEachSet = [usedWords](const uint64_t *words, auto &&visit) {
+        for (uint32_t w = 0; w < usedWords; w++) {
+            for (uint64_t bits = words[w]; bits != 0; bits &= bits - 1) {
+                uint32_t bit = 0;
+                while (((bits >> bit) & 1) == 0)
+                    bit++;
+                visit(w * 64 + bit);
+            }
+        }
     };
-    for (uint32_t k = 0; anyUsed(ctx.stringVariableUsed) && k < maxPromoted; k++) {
-        if (ctx.stringVariableUsed[k >> 6] & (uint64_t(1) << (k & 63))) std::string().swap(Runtime::stringVariables[k]);
-    }
-    for (uint32_t k = 0; anyUsed(ctx.shadowUsed) && k < maxPromoted; k++) {
-        if (ctx.shadowUsed[k >> 6] & (uint64_t(1) << (k & 63))) Runtime::shadowValues[k] = Value();
-    }
+    forEachSet(ctx.stringVariableUsed, [](uint32_t k) { std::string().swap(Runtime::stringVariables[k]); });
+    forEachSet(ctx.shadowUsed, [](uint32_t k) { Runtime::shadowValues[k] = Value(); });
     return result;
 }
 

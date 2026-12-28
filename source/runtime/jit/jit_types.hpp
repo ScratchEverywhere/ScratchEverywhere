@@ -1,5 +1,6 @@
 #pragma once
 #include "bytecode_jit.hpp"
+#include <atomic>
 
 #ifdef SE_JIT
 
@@ -44,9 +45,12 @@ struct StrEntry {
     enum Kind : uint8_t { Opaque,
                           Const,
                           Temp,
-                          Variable };
+                          Variable,
+                          ValueRef };
     Kind kind = Opaque;
     uint32_t constant = 0;
+    uint8_t valueKind = 0;
+    uint32_t valuePosition = 0;
 };
 
 struct EntryDescriptor {
@@ -66,7 +70,8 @@ struct ValueEntry {
                           VarValue,
                           Argument,
                           Temp,
-                          Boolean
+                          Boolean,
+                          ListItem
     };
     Kind kind = Opaque;
     uint32_t constant = 0;
@@ -84,17 +89,22 @@ struct StringOp {
                           CallSpriteStringNumber,
                           CallSpriteStringBool,
                           CallSpriteString,
+                          CallSpriteStringStringValue,
                           VoidString,
                           VoidStringNumber,
                           LetterOfVariable,
                           LengthOfVariable,
                           LetterOf,
                           LengthOf,
+                          LetterOfString,
+                          LengthOfString,
                           ValueToString,
-                          StringToValue };
+                          StringToValue,
+                          LetterOfJoin };
     Kind kind = PushVariable;
     BytecodeCompareKind compare = BytecodeCompareKind::Equals;
     void *fn = nullptr;
+    bool join = false;
     uint32_t variable = 0;
     StrEntry a, b;
     uint32_t aPosition = 0, bPosition = 0;
@@ -103,6 +113,10 @@ struct StringOp {
     uint32_t outPosition = 0;
     uint32_t numberIn = 0;
     uint32_t numberOut = 0;
+    mutable void *sensingSprite = nullptr;
+    mutable void *sensingVariable = nullptr;
+    mutable size_t sensingCount = 0;
+    mutable uint64_t sensingEpoch = ~uint64_t(0);
 };
 
 struct ShadowDescriptor {
@@ -117,11 +131,14 @@ struct CompareDescriptor {
     uint32_t aPosition = 0, bPosition = 0;
     mutable Value memoA, memoB;
     mutable bool memoValid = false, memoResult = false;
+    mutable uint16_t memoMisses = 0;
 };
 
 struct ValueCallDescriptor {
     void (*fn)(Sprite *, const Value &) = nullptr;
     bool (*fnBool)(const Value &) = nullptr;
+    bool (*fnSpriteBool)(Sprite *, const Value &) = nullptr;
+    uint32_t index = 0;
     ValueEntry second;
     uint32_t secondPosition = 0;
     ValueEntry item;
@@ -152,6 +169,7 @@ struct ExitDescriptor {
     uint32_t booleans = 0;
     std::vector<ValueEntry> values;
     std::vector<StrEntry> strings;
+    bool suppressReentry = false;
 };
 
 struct CallCheck {
@@ -178,6 +196,7 @@ struct CallDescriptor {
     mutable uint8_t fast = 0;
     bool nativeChecks = false;
     uint32_t argInvalid = 0, argFromFrame = 0, argConstTyped = 0, argNumbers = 0;
+    uint32_t argBoxed = 0;
 };
 
 struct ReturnDescriptor {
@@ -188,9 +207,25 @@ struct ReturnDescriptor {
     uint32_t resultPosition = 0;
 };
 
+inline std::atomic<size_t> &liveCodeBytes() {
+    static std::atomic<size_t> bytes{0};
+    return bytes;
+}
+
 struct Code;
 
 inline constexpr uint32_t constantPoolSize = 64;
+
+namespace Dirty {
+inline constexpr int64_t Untouched = 0;
+inline constexpr int64_t Shadow = 1;
+inline constexpr int64_t String = 2;
+inline constexpr int64_t RawNumber = 3;
+inline constexpr int64_t ValueNumber = 4;
+inline constexpr int64_t Constant = 5;
+inline constexpr bool numeric(int64_t kind) { return kind >= RawNumber; }
+inline constexpr bool plainNumber(int64_t kind) { return kind == RawNumber || kind == ValueNumber; }
+} // namespace Dirty
 
 struct alignas(64) Context {
     BytecodeThread *thread = nullptr;
@@ -208,7 +243,7 @@ struct alignas(64) Context {
     uint32_t lazyDepth = 0;
     uint32_t tempHigh = 0;
     uint64_t shadowUsed[promotedWords] = {};
-    uint64_t warp = 0;
+    uint32_t warp = 0;
     int64_t dirty[maxPromoted];
     double slots[maxSlots];
     List *const *lists = nullptr;
@@ -242,6 +277,9 @@ struct Code {
     std::deque<ValueCallDescriptor> valueCalls;
     std::deque<ShadowDescriptor> shadows;
     std::vector<uint8_t> constantIsNumber;
+    std::vector<uint8_t> constantNumberKind;
+    std::vector<uint8_t> constantNotNumeric;
+    std::vector<uint8_t> constantCompareNumber;
     std::deque<StringOp> stringOps;
     std::deque<double> doubles;
     std::deque<CompareDescriptor> compares;
@@ -250,14 +288,23 @@ struct Code {
     std::vector<int32_t> entryIdAt;
     std::vector<void *> entryTable;
     std::vector<uint32_t> promoted;
+    std::vector<uint32_t> storedVariables;
+    struct TextValue {
+        std::shared_ptr<const std::string> text;
+        Value value;
+    };
+    mutable std::vector<TextValue> textValues;
     std::vector<uint8_t> strictNaN;
     std::vector<double> pool;
     uint32_t slotBooleans = 0;
     uint32_t slotValues = 0;
     uint32_t slotVariables = 0;
 
+    size_t machineBytes = 0;
+
     ~Code() {
         if (machine != nullptr && ops != nullptr) BytecodeJitLir::freeMachine(*ops, machine);
+        liveCodeBytes().fetch_sub(machineBytes, std::memory_order_relaxed);
     }
 };
 

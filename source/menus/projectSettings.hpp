@@ -1,31 +1,57 @@
 #pragma once
-#include "mainMenu.hpp"
-#include "menuObjects.hpp"
-#include <se_export.hpp>
+#include "menuManager.hpp"
+#include "settingsMenu.hpp"
+#include <se_json.hpp>
+#include <translation.hpp>
+#ifdef ENABLE_DOWNLOAD
+#include <install_index.hpp>
+#include <optional>
+#include <project_source.hpp>
+#include <thread.hpp>
+#endif
 
-class SE_EXPORT ProjectSettings : public Menu {
+class SE_EXPORT ProjectSettingsMenu : public SettingsMenu {
   private:
-  public:
-    ControlObject *settingsControl = nullptr;
-    ButtonObject *backButton = nullptr;
-    ButtonObject *changeControlsButton = nullptr;
-    ButtonObject *UnpackProjectButton = nullptr;
-    ButtonObject *bottomScreenButton = nullptr;
-    ButtonObject *penModeButton = nullptr;
-    ButtonObject *debugVarsButton = nullptr;
-    ButtonObject *ramButton = nullptr;
-    ButtonObject *collisionButton = nullptr;
-    ButtonObject *refreshLimitButton = nullptr;
-    ButtonObject *runtimeButton = nullptr;
-
-    bool canUnpacked = true;
-    bool shouldGoBack = false;
     std::string projectPath;
+    std::string fileSize;
+    std::string loadedSettings;
+    bool hasUnpackedCopy = false;
+    bool hasCachedIcon = false;
+    bool editingDefaults = false;
+    sejson::Mut userDefaults;
 
-    ProjectSettings(std::string projPath = "", bool existUnpacked = false);
-    ~ProjectSettings();
+#ifdef ENABLE_DOWNLOAD
+    std::optional<InstalledEntry> origin;
+    std::optional<RemoteProject> originLatest;
+    SE_Thread originThread;
+    SE_Mutex originMutex;
+    bool originLoaded = false;
+    bool originStarted = false;
+    bool originDone = false;
+    bool originClosing = false;
 
-    void init() override;
-    void render() override;
-    void cleanup() override;
+    static void originMain(void *self);
+    void runOriginCheck();
+    void loadOrigin();
+    bool updateAvailable() const;
+    void openUpdate();
+#endif
+
+    void saveDefaults();
+    void goBack();
+    void launch(bool unpackDefault);
+    bool unpackByDefault() const;
+    bool fallbackBool(const std::string &key, bool builtIn);
+    std::string fallbackString(const std::string &key, const std::string &builtIn);
+
+  public:
+    ProjectSettingsMenu(const std::string &projectPath);
+    ProjectSettingsMenu();
+    static void play(const std::string &projectPath);
+    ~ProjectSettingsMenu() override;
+    void info(UI::Builder &b, const std::string &text);
+    void build(UI::Builder &b) override;
+    void callback(UI::Builder &b) override;
+    MenuId parent() const override { return editingDefaults ? MenuId::GlobalSettingsMenu : MenuId::ProjectMenu; }
+    Presentation presentation() const override { return Presentation::Sheet; }
 };

@@ -1,6 +1,7 @@
 #include <fat.h>
 #include <filesystem.h>
 #include <log.hpp>
+#include <malloc.h>
 #include <nds.h>
 #include <nds/arm9/dldi.h>
 #include <os.hpp>
@@ -63,7 +64,7 @@ std::string OS::getConfigFolderLocation() {
 std::string OS::getScratchFolderLocation() {
     const std::string custom = getCustomScratchFolderLocation();
     if (!custom.empty()) return custom;
-    return getFilesystemRootPrefix() + "/scratch-ds/";
+    return getFilesystemRootPrefix() + "scratch-ds/";
 }
 
 std::string OS::getRomFSLocation() {
@@ -87,4 +88,17 @@ void OS::deInitWifi() {
 std::string OS::getUsername() {
     // TODO: Implement
     return "Player";
+}
+
+bool OS::getMemoryStats(MemoryStats &out) {
+    const size_t heapStart = reinterpret_cast<size_t>(getHeapStart());
+    const size_t heapLimit = reinterpret_cast<size_t>(getHeapLimit());
+    if (heapLimit <= heapStart) return false;
+    struct mallinfo mi = mallinfo();
+    MemoryStats s;
+    s.totalBytes = heapLimit - heapStart;
+    s.processBytes = static_cast<size_t>(mi.uordblks);
+    s.availableBytes = s.totalBytes > s.processBytes ? s.totalBytes - s.processBytes : 0;
+    out = s;
+    return true;
 }

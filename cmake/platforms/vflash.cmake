@@ -15,6 +15,7 @@ set(SE_BUNDLE_DEFAULT OFF)
 set(SE_ALLOW_BUNDLE OFF)
 set(SE_ALLOW_CLOUDVARS OFF)
 set(SE_ALLOW_DOWNLOAD OFF)
+set(SE_ALLOW_SOUND_CACHE OFF)
 set(SE_ALLOW_DISCORD_RPC OFF)
 set(SE_ALLOW_NATIVE_EXTENSIONS OFF)
 
@@ -41,7 +42,7 @@ macro(vflash_create_executable)
         "${CMAKE_CURRENT_SOURCE_DIR}/source/runtime/blocks/control.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/source/runtime/blocks/data.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/source/runtime/blocks/events.cpp"
-        "${CMAKE_CURRENT_SOURCE_DIR}/source/runtime/blocks/logs.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/source/runtime/blocks/debugger.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/source/runtime/blocks/looks.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/source/runtime/blocks/motion.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/source/runtime/blocks/operators.cpp"
@@ -55,6 +56,10 @@ macro(vflash_create_executable)
     # so unused features are dead-stripped under the 4 MiB ELF RAM budget.
     add_library(scratch-everywhere-blocks OBJECT ${_vflash_block_files})
     target_link_libraries(scratch-everywhere-blocks PRIVATE se-interface SDL2)
+
+    # The V.Flash renderer converts and draws pixels itself, so leave out SDL2's software
+    # renderer and blitters (about 400 KB). SDL2 falls back to its small generic blitter.
+    target_compile_definitions(SDL2 PRIVATE SDL_LEAN_AND_MEAN=1 SDL_VIDEO_RENDER_SW=0)
 
     add_library(scratch-everywhere-core STATIC ${SOURCE_FILES})
     target_include_directories(se-interface INTERFACE ${VFLASH_INCLUDE_DIRS})
@@ -93,6 +98,16 @@ macro(vflash_create_executable)
 endmacro()
 
 macro(package_platform)
+    # Give every function its own section, so the linker can drop what SE! never calls.
+    # The program and its static data must fit in 4 MiB.
+    foreach(_vflash_dep yyjson miniz plutovg lunasvg)
+        if(TARGET ${_vflash_dep})
+            target_compile_options(${_vflash_dep} PRIVATE -Os -ffunction-sections -fdata-sections)
+        endif()
+    endforeach()
+    if(TARGET yyjson)
+        target_compile_definitions(yyjson PRIVATE YYJSON_DISABLE_INCR_READER=1 YYJSON_DISABLE_UTILS=1)
+    endif()
     if(TARGET plutovg)
         target_compile_options(plutovg PRIVATE -Os -fno-unwind-tables -fno-asynchronous-unwind-tables)
         target_link_libraries(plutovg INTERFACE -Wl,--start-group stdc++_nano m c_nano gcc -Wl,--end-group)

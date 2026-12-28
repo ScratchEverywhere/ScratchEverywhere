@@ -51,6 +51,7 @@ TEXTO SPLASH DIVERTIDO Y/O INGENIOSO
 ¡Port de OpenGL por Leap!
 ¡Port de libretro por Nishi!
 ¡Port de Xbox por MikeDEV!
+¡Port de Xbox 360 por MikeDEV!
 ¡Música del menú compuesta por Dogo6647!
 ¡Desde 2025!
 ¡C++!

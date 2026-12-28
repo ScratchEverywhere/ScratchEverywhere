@@ -13,8 +13,8 @@ void Image_GDI::render(ImageRenderParams &params) {
 void Image_GDI::render(ImageRenderParams &params, HDC hDC) {
     POINT p[3];
     int i;
-    float renderWidth = this->imgData.width / this->imgData.scale * params.scale;
-    float renderHeight = this->imgData.height / this->imgData.scale * params.scale;
+    float renderWidth = this->imgData.width / this->imgData.scale * params.scale * params.stretchX;
+    float renderHeight = this->imgData.height / this->imgData.scale * params.scale * params.stretchY;
     float c = cos(params.rotation);
     float s = sin(params.rotation);
 
@@ -147,7 +147,7 @@ nonstd::expected<void, std::string> Image_GDI::refreshTexture() {
 Image_GDI::Image_GDI(std::string filePath, ZipArchive *zip, bool bitmapHalfQuality, float scale) {
     maxTextureSize = {32767, 32767};
 
-    const auto initResult = this->init(filePath, zip, bitmapHalfQuality, scale);
+    const auto initResult = this->initCached(filePath, zip, bitmapHalfQuality, scale);
     if (!initResult.has_value()) {
         error = initResult.error();
         return;
@@ -159,7 +159,7 @@ Image_GDI::Image_GDI(std::string filePath, ZipArchive *zip, bool bitmapHalfQuali
 Image_GDI::Image_GDI(std::string filePath, bool fromScratchProject, bool bitmapHalfQuality, float scale) {
     maxTextureSize = {32767, 32767};
 
-    const auto initResult = this->init(filePath, fromScratchProject, bitmapHalfQuality, scale);
+    const auto initResult = this->initCached(filePath, fromScratchProject, bitmapHalfQuality, scale);
     if (!initResult.has_value()) {
         error = initResult.error();
         return;

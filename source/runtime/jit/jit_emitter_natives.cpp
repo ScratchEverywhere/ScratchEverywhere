@@ -1,5 +1,6 @@
 #ifdef SE_JIT
 
+#include "blockExecutor.hpp"
 #include "bytecode.hpp"
 #include "jit_emitter.hpp"
 #include "jit_planner.hpp"
@@ -20,16 +21,65 @@ void Emitter::emitNative(const BytecodeInstruction &instr, NativeShape shape) {
     case NativeShape::Multiply:
     case NativeShape::Divide: {
         const uint32_t a = numberSlot(state_.numbers - 2), b = numberSlot(state_.numbers - 1);
+        const uint32_t indexA = state_.numbers - 2, indexB = state_.numbers - 1;
+        const bool trackable = indexB < 64;
+        const bool uncheckedA = trackable && ((uncheckedNumbers_ >> indexA) & 1) != 0, uncheckedB = trackable && ((uncheckedNumbers_ >> indexB) & 1) != 0;
+        const bool repair = (uncheckedA || uncheckedB) && nanToZeroFollows(currentPc_);
+        if (!repair && (uncheckedA || uncheckedB)) {
+            for (const uint32_t i : {indexA, indexB}) {
+                if (((uncheckedNumbers_ >> i) & 1) == 0) continue;
+                const lir::Int reg = readF(numberSlot(i), lir::FR3);
+                nanToZero(reg);
+                commitF(numberSlot(i), reg);
+            }
+        }
+        if (trackable) uncheckedNumbers_ &= ~((uint64_t(1) << indexA) | (uint64_t(1) << indexB));
         const lir::Int left = readF(a, lir::FR0);
         const lir::Int op = shape == NativeShape::Add ? lir::ADD_F64 : shape == NativeShape::Subtract ? lir::SUB_F64
                                                                    : shape == NativeShape::Multiply   ? lir::MUL_F64
                                                                                                       : lir::DIV_F64;
+        if (repair) lir::emitFOp1(c_, lir::MOV_F64, lir::FR2, 0, left, 0);
+        lir::Int right = lir::FR1;
+        lir::Int cold = op;
+        lir::Word poolMemory = 0;
+        bool pooled = false;
         if (currentPc_ >= 1 && chunk_.instructions[currentPc_ - 1].op == BytecodeOp::PushConstNumber && poolOperandFollows(currentPc_ - 1)) {
             const double constant = chunk_.numberConstants[chunk_.instructions[currentPc_ - 1].a];
-            lir::emitFOp2(c_, poolOp(shape, constant), left, 0, left, 0, lir::MEM1(lir::S0), poolOffset(poolIndex(poolValue(shape, constant))));
+            cold = poolOp(shape, constant);
+            poolMemory = poolOffset(poolIndex(poolValue(shape, constant)));
+            pooled = true;
+            lir::emitFOp2(c_, cold, left, 0, left, 0, lir::MEM1(lir::S0), poolMemory);
         } else {
-            const lir::Int right = readF(b, lir::FR1);
+            right = readF(b, lir::FR1);
             lir::emitFOp2(c_, op, left, 0, left, 0, right, 0);
+        }
+        if (nanToZeroFollows(currentPc_)) {
+            if (repair) {
+                lir::Jump *nan = lir::emitFCmp(c_, lir::UNORDERED, left, 0, left, 0);
+                lir::Label *back = lir::emitLabel(c_);
+                addCold([this, nan, back, left, right, cold, poolMemory, pooled, uncheckedB]() {
+                    lir::setLabel(nan, lir::emitLabel(c_));
+                    lir::Jump *savedOk = lir::emitFCmp(c_, lir::ORDERED_EQUAL, lir::FR2, 0, lir::FR2, 0);
+                    lir::emitFSet64(c_, lir::FR2, 0.0);
+                    lir::setLabel(savedOk, lir::emitLabel(c_));
+                    if (uncheckedB && !pooled) {
+                        lir::Jump *rightOk = lir::emitFCmp(c_, lir::ORDERED_EQUAL, right, 0, right, 0);
+                        lir::emitFSet64(c_, right, 0.0);
+                        lir::setLabel(rightOk, lir::emitLabel(c_));
+                    }
+                    if (pooled) lir::emitFOp2(c_, cold, left, 0, lir::FR2, 0, lir::MEM1(lir::S0), poolMemory);
+                    else lir::emitFOp2(c_, cold, left, 0, lir::FR2, 0, right, 0);
+                    lir::Jump *resultOk = lir::emitFCmp(c_, lir::ORDERED_EQUAL, left, 0, left, 0);
+                    lir::emitFSet64(c_, left, 0.0);
+                    lir::setLabel(resultOk, lir::emitLabel(c_));
+                    lir::setLabel(lir::emitJump(c_, lir::JUMP), back);
+                });
+            } else if (trackable && canDeferNan(currentPc_)) {
+                uncheckedNumbers_ |= uint64_t(1) << indexA;
+            } else {
+                nanToZero(left);
+            }
+            nanFusedPc_ = currentPc_ + 1;
         }
         commitF(a, left);
         state_.numbers -= 1;
@@ -167,10 +217,47 @@ void Emitter::emitNative(const BytecodeInstruction &instr, NativeShape shape) {
         state_.booleans += 1;
         break;
     }
+    case NativeShape::SpriteValueBool: {
+        const uint32_t depth = static_cast<uint32_t>(state_.values.size());
+        ValueCallDescriptor &call = code_.valueCalls.emplace_back();
+        call.fnSpriteBool = fn.spriteV_b;
+        call.itemPosition = depth - 1;
+        call.item = describe(state_.values[depth - 1]);
+        state_.values.pop_back();
+        lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::S0, 0);
+        lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::IMM, reinterpret_cast<lir::Word>(&call));
+        callHelper(reinterpret_cast<void *>(&Runtime::jitCallSpriteValueBool), LIR_ARGS2(I32, P, P));
+        lir::emitOp1(c_, lir::MOV_U8, lir::R0, 0, lir::R0, 0);
+        storeW(booleanSlot(state_.booleans), lir::R0);
+        state_.booleans += 1;
+        break;
+    }
     case NativeShape::StringStringString: {
         const uint32_t n = static_cast<uint32_t>(state_.strings.size());
+        bool isJoin;
+        {
+            const auto &handlers = BlockExecutor::getPositionalHandlers();
+            const auto joinHandler = handlers.find("operator_join");
+            isJoin = joinHandler != handlers.end() && joinHandler->second.ss_s == fn.ss_s;
+        }
+        if (isJoin) {
+            const BytecodeIndex pc = currentPc_;
+            const auto &code = chunk_.instructions;
+            if (pc + 2 < code.size() && code[pc + 1].op == BytecodeOp::ConvertStringToValue && code[pc + 2].op == BytecodeOp::LetterOf &&
+                plan_.supported[pc + 1] && plan_.supported[pc + 2] && !analysis_.isBlockStart(pc + 1) && !analysis_.isBlockStart(pc + 2) && plan_.entryOf[pc + 1] < 0 && plan_.entryOf[pc + 2] < 0) {
+                pendingJoinA_ = state_.strings[n - 2];
+                pendingJoinB_ = state_.strings[n - 1];
+                pendingJoinAPosition_ = n - 2;
+                pendingJoinBPosition_ = n - 1;
+                fusedJoinPc_ = pc + 2;
+                state_.strings.pop_back();
+                state_.strings.back().kind = StrEntry::Temp;
+                break;
+            }
+        }
         StringOp &op = newStringOp(StringOp::CallStringString);
         op.fn = reinterpret_cast<void *>(fn.ss_s);
+        op.join = isJoin;
         op.a = state_.strings[n - 2];
         op.aPosition = n - 2;
         op.b = state_.strings[n - 1];
@@ -254,6 +341,25 @@ void Emitter::emitNative(const BytecodeInstruction &instr, NativeShape shape) {
         entry.kind = StrEntry::Temp;
         state_.strings.push_back(entry);
         callStringOp(op);
+        break;
+    }
+    case NativeShape::SpriteStringStringValue: {
+        const uint32_t n = static_cast<uint32_t>(state_.strings.size());
+        const uint32_t depth = static_cast<uint32_t>(state_.values.size());
+        StringOp &op = newStringOp(StringOp::CallSpriteStringStringValue);
+        op.fn = reinterpret_cast<void *>(fn.spriteSS_v);
+        op.a = state_.strings[n - 2];
+        op.aPosition = n - 2;
+        op.b = state_.strings[n - 1];
+        op.bPosition = n - 1;
+        op.outPosition = depth;
+        state_.strings.pop_back();
+        state_.strings.pop_back();
+        callStringOp(op);
+        AbsValue v;
+        v.kind = ValueEntry::Temp;
+        state_.values.push_back(v);
+        maxValues_ = std::max(maxValues_, depth + 1);
         break;
     }
     case NativeShape::VoidString: {

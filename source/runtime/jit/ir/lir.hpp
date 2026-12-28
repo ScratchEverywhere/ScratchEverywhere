@@ -82,7 +82,7 @@ struct BackendOps {
     UWord (*labelAddress)(Label *label);
     bool needsLock;
 };
-extern const BackendOps sljitOps, asmjitOps, llvmOps;
+extern const BackendOps sljitOps, asmjitOps, llvmOps, wasmOps;
 
 const BackendOps &baselineOps();
 const BackendOps *optimizingOps();

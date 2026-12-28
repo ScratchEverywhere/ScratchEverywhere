@@ -7,14 +7,16 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <extension_assets.hpp>
+#include <filesystem.hpp>
 #include <log.hpp>
-#include <sb2_bitmap_layers.hpp>
-#ifdef __XBOX__
+#include <replay.hpp>
 #include <runtime.hpp>
-#endif
 #ifdef __VFLASH__
 #include <miniz.h>
 #endif
+#include <sb2_bitmap_layers.hpp>
 #include <stdexcept>
 #include <string_view>
 #include <unzip.hpp>
@@ -28,8 +30,12 @@ static bool hasSVGExtension(const std::string &path) {
            std::tolower(static_cast<unsigned char>(path[offset + 3])) == 'g';
 }
 
+static bool defaultSmoothScaling(bool isSVG) {
+    return isSVG && Render::currentRenderer != Renderers::SDL1;
+}
+
 #ifdef ENABLE_BITMAP
-#if defined(__WIIU__) || defined(__XBOX__)
+#if defined(__WIIU__) || defined(__XBOX__) || defined(__PLAYDATE__)
 #define STBI_NO_THREAD_LOCALS
 #endif
 #define STB_IMAGE_IMPLEMENTATION
@@ -66,6 +72,9 @@ static bool hasSVGExtension(const std::string &path) {
 #if defined(RENDERER_GL2D)
 #include <image_gl2d.hpp>
 #endif
+#if defined(RENDERER_PLAYDATE)
+#include <image_playdate.hpp>
+#endif
 #if defined(RENDERER_OPENGL_CORE)
 #include <image_gl_core.hpp>
 #endif
@@ -83,6 +92,13 @@ static bool hasSVGExtension(const std::string &path) {
 #endif
 #if defined(RENDERER_D3D9)
 #include <image_d3d9.hpp>
+#endif
+#if defined(RENDERER_METAL)
+#include <image_metal.hpp>
+#endif
+
+#ifdef RENDERER_XBOX360
+#include <image_xbox360.hpp>
 #endif
 
 #ifdef USE_BUNDLE
@@ -187,6 +203,11 @@ nonstd::expected<std::shared_ptr<Image>, std::string> createImageFromFile(std::s
     Image *rawImg = nullptr;
 
     switch (Render::currentRenderer) {
+#if defined(RENDERER_XBOX360)
+    case Renderers::Xbox360:
+        rawImg = new Image_Xbox360(filePath, fromScratchProject, bitmapHalfQuality, scale);
+        break;
+#endif
 #if defined(RENDERER_SDL1)
     case Renderers::SDL1:
         rawImg = new Image_SDL1(filePath, fromScratchProject, bitmapHalfQuality, scale);
@@ -227,6 +248,11 @@ nonstd::expected<std::shared_ptr<Image>, std::string> createImageFromFile(std::s
         rawImg = new Image_GL2D(filePath, fromScratchProject, bitmapHalfQuality, scale);
         break;
 #endif
+#if defined(RENDERER_PLAYDATE)
+    case Renderers::Playdate:
+        rawImg = new Image_Playdate(filePath, fromScratchProject, bitmapHalfQuality, scale);
+        break;
+#endif
 #if defined(RENDERER_OPENGL_CORE)
     case Renderers::OpenGLCore:
         rawImg = new Image_GLCore(filePath, fromScratchProject, bitmapHalfQuality, scale);
@@ -245,6 +271,11 @@ nonstd::expected<std::shared_ptr<Image>, std::string> createImageFromFile(std::s
 #if defined(RENDERER_D3D9)
     case Renderers::D3D9:
         rawImg = new Image_D3D9(filePath, fromScratchProject, bitmapHalfQuality, scale);
+        break;
+#endif
+#if defined(RENDERER_METAL)
+    case Renderers::Metal:
+        rawImg = new Image_Metal(filePath, fromScratchProject, bitmapHalfQuality, scale);
         break;
 #endif
 #if defined(RENDERER_HEADLESS)
@@ -292,6 +323,11 @@ nonstd::expected<std::shared_ptr<Image>, std::string> createImageFromZip(std::st
     Image *rawImg = nullptr;
 
     switch (Render::currentRenderer) {
+#if defined(RENDERER_XBOX360)
+    case Renderers::Xbox360:
+        rawImg = new Image_Xbox360(filePath, zip, bitmapHalfQuality, scale);
+        break;
+#endif
 #if defined(RENDERER_SDL1)
     case Renderers::SDL1:
         rawImg = new Image_SDL1(filePath, zip, bitmapHalfQuality, scale);
@@ -332,6 +368,11 @@ nonstd::expected<std::shared_ptr<Image>, std::string> createImageFromZip(std::st
         rawImg = new Image_GL2D(filePath, zip, bitmapHalfQuality, scale);
         break;
 #endif
+#if defined(RENDERER_PLAYDATE)
+    case Renderers::Playdate:
+        rawImg = new Image_Playdate(filePath, zip, bitmapHalfQuality, scale);
+        break;
+#endif
 #if defined(RENDERER_OPENGL_CORE)
     case Renderers::OpenGLCore:
         rawImg = new Image_GLCore(filePath, zip, bitmapHalfQuality, scale);
@@ -350,6 +391,11 @@ nonstd::expected<std::shared_ptr<Image>, std::string> createImageFromZip(std::st
 #if defined(RENDERER_D3D9)
     case Renderers::D3D9:
         rawImg = new Image_D3D9(filePath, zip, bitmapHalfQuality, scale);
+        break;
+#endif
+#if defined(RENDERER_METAL)
+    case Renderers::Metal:
+        rawImg = new Image_Metal(filePath, zip, bitmapHalfQuality, scale);
         break;
 #endif
 #if defined(RENDERER_HEADLESS)
@@ -385,9 +431,89 @@ nonstd::expected<std::shared_ptr<Image>, std::string> createImageFromZip(std::st
     return img;
 }
 
-nonstd::expected<std::vector<unsigned char>, std::string> Image::readFileToBuffer(const std::string &filePath, bool fromScratchProject) {
+void Image::setOpaque() {
+    if (!imgData.pixels || imgData.width <= 0 || imgData.height <= 0) {
+        isOpaque = false;
+        return;
+    }
+
+    const uint8_t *pixels = static_cast<const uint8_t *>(imgData.pixels);
+    const size_t totalPixels = static_cast<size_t>(imgData.width) * static_cast<size_t>(imgData.height);
+
+    for (size_t i = 0; i < totalPixels; i++) {
+        if (pixels[i * 4 + 3] != 255) {
+            isOpaque = false;
+            return;
+        }
+    }
+
+    isOpaque = true;
+}
+
+bool Image::rgba8Torgba4() {
+    if (!imgData.pixels || imgData.width <= 0 || imgData.height <= 0 || imgData.format != ImageFormat::RGBA8) return true;
+
+    const size_t totalPixels = static_cast<size_t>(imgData.width) * static_cast<size_t>(imgData.height);
+    uint16_t *dst = static_cast<uint16_t *>(malloc(totalPixels * sizeof(uint16_t)));
+    if (!dst) return false;
+
+    const uint8_t *pixels = static_cast<const uint8_t *>(imgData.pixels);
+    const size_t srcPitch = imgData.pitch > 0 ? static_cast<size_t>(imgData.pitch) : static_cast<size_t>(imgData.width) * 4;
+    constexpr size_t pitch = 4;
+
+    for (int y = 0; y < imgData.height; y++) {
+        const uint8_t *srcRow = pixels + static_cast<size_t>(y) * srcPitch;
+        uint16_t *dstRow = dst + static_cast<size_t>(y) * static_cast<size_t>(imgData.width);
+
+        for (int x = 0; x < imgData.width; x++) {
+            const uint16_t r = static_cast<uint16_t>(srcRow[x * pitch + 0] >> 4);
+            const uint16_t g = static_cast<uint16_t>(srcRow[x * pitch + 1] >> 4);
+            const uint16_t b = static_cast<uint16_t>(srcRow[x * pitch + 2] >> 4);
+            const uint16_t a = static_cast<uint16_t>(srcRow[x * pitch + 3] >> 4);
+            dstRow[x] = static_cast<uint16_t>((r << 12) | (g << 8) | (b << 4) | a);
+        }
+    }
+
+    free(imgData.pixels);
+    imgData.pixels = dst;
+    imgData.pitch = imgData.width * 2;
+    imgData.format = ImageFormat::RGBA4;
+    return true;
+}
+
+bool Image::rgba8Torgba565() {
+    if (!imgData.pixels || imgData.width <= 0 || imgData.height <= 0 || imgData.format != ImageFormat::RGBA8) return true;
+
+    const size_t totalPixels = static_cast<size_t>(imgData.width) * static_cast<size_t>(imgData.height);
+    uint16_t *dst = static_cast<uint16_t *>(malloc(totalPixels * sizeof(uint16_t)));
+    if (!dst) return false;
+
+    const uint8_t *pixels = static_cast<const uint8_t *>(imgData.pixels);
+    const size_t srcPitch = imgData.pitch > 0 ? static_cast<size_t>(imgData.pitch) : static_cast<size_t>(imgData.width) * 4;
+    constexpr size_t pitch = 4;
+
+    for (int y = 0; y < imgData.height; y++) {
+        const uint8_t *srcRow = pixels + static_cast<size_t>(y) * srcPitch;
+        uint16_t *dstRow = dst + static_cast<size_t>(y) * static_cast<size_t>(imgData.width);
+
+        for (int x = 0; x < imgData.width; x++) {
+            const uint16_t r = static_cast<uint16_t>(srcRow[x * pitch + 0] >> 3);
+            const uint16_t g = static_cast<uint16_t>(srcRow[x * pitch + 1] >> 2);
+            const uint16_t b = static_cast<uint16_t>(srcRow[x * pitch + 2] >> 3);
+            dstRow[x] = static_cast<uint16_t>((r << 11) | (g << 5) | b);
+        }
+    }
+
+    free(imgData.pixels);
+    imgData.pixels = dst;
+    imgData.pitch = imgData.width * 2;
+    imgData.format = ImageFormat::RGB565;
+    return true;
+}
+
+nonstd::expected<std::vector<unsigned char>, std::string> Image::readFileToBuffer(const std::string &filePath, bool fromScratchProject, bool external) {
 #ifdef USE_BUNDLE
-    if (!Unzip::UnpackedInSD || !fromScratchProject) {
+    if (!external && (!Unzip::UnpackedInSD || !fromScratchProject)) {
         auto archive = fromScratchProject ? Bundle::project() : Bundle::assets();
         auto entry = archive.find(filePath);
         if (!entry) return nonstd::make_unexpected("File not found: " + filePath);
@@ -562,7 +688,6 @@ nonstd::expected<unsigned char *, std::string> Image::loadSVGFromMemory(const ch
     height = std::max(1, (int)(docH * finalScale));
     imgData.scale = finalScale;
     svgRasterScale = scale;
-    svgRasterScale = scale;
 
     auto bitmap = svgDocument->renderToBitmap(width, height);
     if (!bitmap.valid()) {
@@ -573,7 +698,6 @@ nonstd::expected<unsigned char *, std::string> Image::loadSVGFromMemory(const ch
     width = std::max(1, (int)(svgDocument->width() * finalScale));
     height = std::max(1, (int)(svgDocument->height() * finalScale));
     imgData.scale = finalScale;
-    svgRasterScale = scale;
     svgRasterScale = scale;
 
     if (Render::currentRenderer == Renderers::Headless) {
@@ -606,6 +730,7 @@ nonstd::expected<unsigned char *, std::string> Image::loadSVGFromMemory(const ch
     releaseSVGDocumentIfFinal(scale, finalScale);
 
     imgData.pitch = width * 4;
+    imgData.format = ImageFormat::RGBA8;
 
 #if defined(__XBOX__)
     svgDocument.reset();
@@ -619,6 +744,11 @@ nonstd::expected<unsigned char *, std::string> Image::loadSVGFromMemory(const ch
     return nullptr;
 }
 
+#ifndef SE_SVG_GROWTH_PERCENT
+#define SE_SVG_GROWTH_PERCENT 100
+#endif
+static constexpr float svgGrowth = SE_SVG_GROWTH_PERCENT / 100.0f;
+
 nonstd::expected<void, std::string> Image::resizeSVG(float scale) {
 #ifdef ENABLE_SVG
     if constexpr (maxScale == 1) return {};
@@ -628,6 +758,14 @@ nonstd::expected<void, std::string> Image::resizeSVG(float scale) {
 
     if (!svgDocument || scale <= svgRasterScale) return {};
     if (svgDocument->width() <= 0.0f || svgDocument->height() <= 0.0f) return {};
+
+    Replay::DrawScope drawTime;
+
+    if constexpr (svgGrowth > 1.0f) {
+        if (imgData.scale > 0.0f) scale = std::max(scale, imgData.scale * svgGrowth);
+        if constexpr (maxScale != 0)
+            if (scale > maxScale) scale = maxScale;
+    }
 
     // TODO: De-duplicate code.
 
@@ -664,6 +802,9 @@ nonstd::expected<void, std::string> Image::resizeSVG(float scale) {
     reorderPixels(src, dst, pixelsSize);
     releaseSVGDocumentIfFinal(scale, finalScale);
 
+    const bool wasRGBA4 = (imgData.format == ImageFormat::RGBA4);
+    const bool wasRGB565 = (imgData.format == ImageFormat::RGB565);
+
     if (imgData.pixels != nullptr) free(imgData.pixels);
 
     imgData.width = width;
@@ -672,11 +813,54 @@ nonstd::expected<void, std::string> Image::resizeSVG(float scale) {
     svgRasterScale = scale;
     imgData.pitch = width * 4;
     imgData.pixels = dst;
+    imgData.format = ImageFormat::RGBA8;
 
+    if (wasRGBA4) {
+        if (!rgba8Torgba4()) return nonstd::make_unexpected("No memory to convert RGBA8 to RGBA4");
+    } else if (wasRGB565) {
+        if (!rgba8Torgba565()) return nonstd::make_unexpected("No memory to convert RGBA8 to RGB565");
+    }
+
+    cacheKey.clear();
     return refreshTexture();
 #endif
 
     return {};
+}
+
+bool Image::rasterizeSVGAlpha(unsigned int step, std::vector<bool> &out, unsigned int &outWidth, unsigned int &outHeight, float &outScale) {
+#ifdef ENABLE_SVG
+    if (!svgDocument || imgData.scale >= 1.0f || step == 0) return false;
+
+    const float docWidth = svgDocument->width();
+    const float docHeight = svgDocument->height();
+    if (docWidth <= 0.0f || docHeight <= 0.0f) return false;
+
+    constexpr float maxArea = 2048.0f * 2048.0f;
+    const float scale = std::min(1.0f, std::sqrt(maxArea / (docWidth * docHeight)));
+    if (scale <= imgData.scale) return false;
+
+    Replay::DrawScope drawTime;
+
+    const int width = std::max(1, (int)(docWidth * scale));
+    const int height = std::max(1, (int)(docHeight * scale));
+    auto bitmap = svgDocument->renderToBitmap(width, height);
+    if (!bitmap.valid()) return false;
+
+    outWidth = (width + step - 1) / step;
+    outHeight = (height + step - 1) / step;
+    outScale = scale;
+    out.assign(static_cast<size_t>(outWidth) * outHeight, false);
+
+    for (unsigned int y = 0; y < outHeight; y++) {
+        const uint32_t *row = reinterpret_cast<const uint32_t *>(bitmap.data() + static_cast<size_t>(y) * step * bitmap.stride());
+        for (unsigned int x = 0; x < outWidth; x++)
+            out[y * outWidth + x] = (row[x * step] >> 24) != 0;
+    }
+    return true;
+#else
+    return false;
+#endif
 }
 
 unsigned char *Image::resizeRaster(const unsigned char *srcPixels, int srcW, int srcH, int &outW, int &outH, const Image *keep) {
@@ -925,7 +1109,7 @@ nonstd::expected<unsigned char *, std::string> Image::loadRasterFromMemory(const
     }
     imgData.pitch = width * 4;
 
-#ifdef __OGC__ // may break getPixels()
+#if defined(__OGC__) || defined(__UBUNTUTOUCH__) && !defined(__UT1604__) // may break getPixels()
     stbi__vertical_flip(pixels, width, height, 4);
 #endif
 
@@ -976,7 +1160,7 @@ nonstd::expected<unsigned char *, std::string> Image::loadRasterFromMemory(const
         resultPixels = resizedPixels;
     }
 #endif
-
+    imgData.format = ImageFormat::RGBA8;
     return resultPixels;
 #endif
     width = 0;
@@ -1000,6 +1184,7 @@ nonstd::expected<void, std::string> Image::init(std::string filePath, bool fromS
     reloadInfo.useZip = false;
     reloadInfo.fromProject = fromScratchProject;
     reloadInfo.halfQuality = bitmapHalfQuality;
+    reloadInfo.scale = scale;
     reloadInfo.valid = true;
     const auto layers = fromScratchProject && Unzip::currentFormat == ProjectFormat::SB2
                             ? Sb2BitmapLayers::split(filePath)
@@ -1016,12 +1201,24 @@ nonstd::expected<void, std::string> Image::init(std::string filePath, bool fromS
         }
         return OS::getRomFSLocation() + name;
     };
-    filePath = resolvePath(filePath);
+    const std::string projectAssetName = filePath;
+    const size_t prefixLength = std::char_traits<char>::length(EXTERNAL_IMAGE_PREFIX);
+    const bool external = !fromScratchProject && filePath.compare(0, prefixLength, EXTERNAL_IMAGE_PREFIX) == 0;
+    filePath = external ? filePath.substr(prefixLength) : resolvePath(filePath);
 
     const bool isSVG = hasSVGExtension(filePath);
     isSVGImage = isSVG;
+    smoothScaling = defaultSmoothScaling(isSVG);
 
-    auto buffer = readFileToBuffer(filePath, fromScratchProject);
+    nonstd::expected<std::vector<unsigned char>, std::string> buffer = nonstd::make_unexpected(std::string());
+    if (const auto *extra = fromScratchProject ? ExtensionAssets::find(projectAssetName) : nullptr) {
+        std::vector<unsigned char> copy(extra->size() + 1);
+        std::memcpy(copy.data(), extra->data(), extra->size());
+        copy[extra->size()] = '\0';
+        buffer = std::move(copy);
+    } else {
+        buffer = readFileToBuffer(filePath, fromScratchProject, external);
+    }
     if (!buffer.has_value()) return nonstd::make_unexpected(buffer.error());
     std::vector<unsigned char> textBuffer;
     if (layers) {
@@ -1043,6 +1240,20 @@ nonstd::expected<void, std::string> Image::init(std::string filePath, bool fromS
     }
 
     if (!imgData.pixels) return nonstd::make_unexpected("Failed to load image: " + filePath);
+    setOpaque();
+#if !defined(__NDS__) && !defined(__VFLASH__) && !defined(__XBOX__) && !defined(__XBOX360__) && !defined(__PLAYDATE__)
+    if (Scratch::textureQuality < 2 && Render::currentRenderer != Renderers::Metal && Render::currentRenderer != Renderers::GDI && Render::currentRenderer != Renderers::Flatland) {
+        if (isOpaque) {
+            if (!rgba8Torgba565()) {
+                return nonstd::make_unexpected("No memory to convert RGBA8 to RGBA565");
+            }
+        } else {
+            if (!rgba8Torgba4()) {
+                return nonstd::make_unexpected("No memory to convert RGBA8 to RGBA4");
+            }
+        }
+    }
+#endif
 
     return {};
 }
@@ -1052,6 +1263,7 @@ nonstd::expected<void, std::string> Image::init(std::string filePath, ZipArchive
     reloadInfo.zip = zip;
     reloadInfo.useZip = true;
     reloadInfo.halfQuality = bitmapHalfQuality;
+    reloadInfo.scale = scale;
     reloadInfo.valid = true;
     const auto layers = Unzip::currentFormat == ProjectFormat::SB2 ? Sb2BitmapLayers::split(filePath) : std::nullopt;
     if (layers) filePath = layers->first;
@@ -1110,6 +1322,7 @@ nonstd::expected<void, std::string> Image::init(std::string filePath, ZipArchive
 
     const bool isSVG = hasSVGExtension(filePath);
     isSVGImage = isSVG;
+    smoothScaling = defaultSmoothScaling(isSVG);
 
     if (isSVG) {
         std::vector<unsigned char> buffer(file_size + 1);
@@ -1128,6 +1341,20 @@ nonstd::expected<void, std::string> Image::init(std::string filePath, ZipArchive
     }
 
     if (!imgData.pixels) return nonstd::make_unexpected("Failed to load image from zip: " + filePath);
+    setOpaque();
+#if !defined(__NDS__) && !defined(__VFLASH__) && !defined(__XBOX__) && !defined(__XBOX360__) && !defined(__PLAYDATE__)
+    if (Scratch::textureQuality < 2 && Render::currentRenderer != Renderers::Metal && Render::currentRenderer != Renderers::GDI && Render::currentRenderer != Renderers::Flatland) {
+        if (isOpaque) {
+            if (!rgba8Torgba565()) {
+                return nonstd::make_unexpected("No memory to convert RGBA8 to RGBA565");
+            }
+        } else {
+            if (!rgba8Torgba4()) {
+                return nonstd::make_unexpected("No memory to convert RGBA8 to RGBA4");
+            }
+        }
+    }
+#endif
 
     return {};
 }
@@ -1136,12 +1363,23 @@ void Image::discardColorData() {
     if (!imgData.pixels || !reloadInfo.valid || imgData.width <= 0 || imgData.height <= 0) return;
 
     if (!isOpaque) {
+        if (imgData.format != ImageFormat::RGBA8 && imgData.format != ImageFormat::RGBA4) return;
+
         alpha8.resize(static_cast<size_t>(imgData.width) * imgData.height);
         for (int y = 0; y < imgData.height; y++) {
-            const uint8_t *row = static_cast<const uint8_t *>(imgData.pixels) + static_cast<size_t>(y) * imgData.pitch;
+            const uint8_t *rowBytes = static_cast<const uint8_t *>(imgData.pixels) + static_cast<size_t>(y) * imgData.pitch;
             uint8_t *out = alpha8.data() + static_cast<size_t>(y) * imgData.width;
-            for (int x = 0; x < imgData.width; x++)
-                out[x] = row[x * 4 + 3];
+
+            if (imgData.format == ImageFormat::RGBA4) {
+                const uint16_t *row = reinterpret_cast<const uint16_t *>(rowBytes);
+                for (int x = 0; x < imgData.width; x++) {
+                    const uint8_t a4 = static_cast<uint8_t>(row[x] & 0x000F);
+                    out[x] = static_cast<uint8_t>((a4 << 4) | a4);
+                }
+            } else {
+                for (int x = 0; x < imgData.width; x++)
+                    out[x] = rowBytes[x * 4 + 3];
+            }
         }
     }
     freePixels();
@@ -1172,6 +1410,66 @@ Image::~Image() {
         free(imgData.pixels);
 }
 
+uint8_t Image::getAlphaAt(int x, int y) const {
+    if (x < 0 || x >= imgData.width || y < 0 || y >= imgData.height) return 0;
+    if (isOpaque) return 255;
+#ifdef __XBOX__
+    if (!alphaMask.empty())
+        return ((alphaMask[static_cast<size_t>(y) * alphaMaskPitch + (x >> 3)] >> (x & 7)) & 1) ? 255 : 0;
+#endif
+    if (!imgData.pixels) return alpha8.empty() ? 0 : alpha8[static_cast<size_t>(y) * imgData.width + x];
+
+    const uint8_t *row = static_cast<const uint8_t *>(imgData.pixels) + static_cast<size_t>(y) * imgData.pitch;
+    switch (imgData.format) {
+    case ImageFormat::RGBA8:
+        return row[x * 4 + 3];
+    case ImageFormat::RGBA4: {
+        uint16_t px;
+        std::memcpy(&px, row + x * 2, 2);
+        return static_cast<uint8_t>((px & 0x000F) * 17);
+    }
+    case ImageFormat::RGB565:
+        return 255;
+    case ImageFormat::PAL8:
+        return row[x] != 0 ? 255 : 0; // index 0 is the transparent colour
+    default:
+        return 0;
+    }
+}
+
+void Image::getColorAt(int x, int y, uint8_t &r, uint8_t &g, uint8_t &b) const {
+    r = g = b = 0;
+    if (!imgData.pixels || x < 0 || x >= imgData.width || y < 0 || y >= imgData.height) return;
+
+    const uint8_t *row = static_cast<const uint8_t *>(imgData.pixels) + static_cast<size_t>(y) * imgData.pitch;
+    switch (imgData.format) {
+    case ImageFormat::RGBA8:
+        r = row[x * 4 + 0];
+        g = row[x * 4 + 1];
+        b = row[x * 4 + 2];
+        break;
+    case ImageFormat::RGBA4: {
+        uint16_t px;
+        std::memcpy(&px, row + x * 2, 2);
+        r = static_cast<uint8_t>(((px >> 12) & 0xF) * 17);
+        g = static_cast<uint8_t>(((px >> 8) & 0xF) * 17);
+        b = static_cast<uint8_t>(((px >> 4) & 0xF) * 17);
+        break;
+    }
+    case ImageFormat::RGB565: {
+        uint16_t px;
+        std::memcpy(&px, row + x * 2, 2);
+        const uint8_t r5 = (px >> 11) & 0x1F, g6 = (px >> 5) & 0x3F, b5 = px & 0x1F;
+        r = static_cast<uint8_t>((r5 << 3) | (r5 >> 2));
+        g = static_cast<uint8_t>((g6 << 2) | (g6 >> 4));
+        b = static_cast<uint8_t>((b5 << 3) | (b5 >> 2));
+        break;
+    }
+    default: // PAL8 keeps no CPU palette
+        break;
+    }
+}
+
 int Image::getWidth() {
     return imgData.width / imgData.scale;
 }
@@ -1199,11 +1497,13 @@ ImageData Image::getPixels(ImageSubrect rect) {
     if (rect.y + rect.h > imgData.height) rect.h = imgData.height - rect.y;
 
     if (rect.w <= 0 || rect.h <= 0 || !imgData.pixels) {
-        out.format = IMAGE_FORMAT_NONE;
+        out.format = ImageFormat::None;
         return out;
     }
 
-    const int bytesPerPixel = 4;
+    const int bytesPerPixel = imgData.format == ImageFormat::PAL8                                               ? 1
+                              : (imgData.format == ImageFormat::RGBA4 || imgData.format == ImageFormat::RGB565) ? 2
+                                                                                                                : 4;
     unsigned char *base =
         static_cast<unsigned char *>(imgData.pixels) +
         rect.y * imgData.pitch +
@@ -1212,9 +1512,319 @@ ImageData Image::getPixels(ImageSubrect rect) {
     out.width = rect.w;
     out.height = rect.h;
     out.scale = imgData.scale;
-    out.format = IMAGE_FORMAT_RGBA32;
+    out.format = imgData.format;
     out.pitch = imgData.pitch;
     out.pixels = base;
 
     return out;
+}
+
+namespace {
+constexpr uint8_t kCacheVersion = 2;
+constexpr uint32_t kMaxCachePayload = 64u * 1024u * 1024u;
+
+enum CacheFlags : uint8_t {
+    CacheOpaque = 1 << 0,
+    CacheSVG = 1 << 1,
+    CacheLogicalSize = 1 << 2,
+    CacheNative = 1 << 3,
+};
+
+struct CacheHeader {
+    char magic[4];          // "ITCH"
+    uint8_t version;        // kCacheVersion
+    uint8_t renderer;       // Renderers
+    uint8_t imageFormat;    // ImageFormat
+    uint8_t textureQuality; // Scratch::textureQuality
+    uint16_t imageWidth;    // imgData.width
+    uint16_t imageHeight;   // imgData.height
+    uint16_t textureWidth;  // padded width (renderer-defined for native payloads)
+    uint16_t textureHeight; // padded height
+    uint8_t flags;          // CacheFlags
+    uint8_t reserved;
+    uint16_t maxTextureSide; // renderer's texture size limit when written (it decides SVG and downscale sizes)
+    float scale;             // imgData.scale
+    float logicalWidth;
+    float logicalHeight;
+    float viewOffsetX;
+    float viewOffsetY;
+    uint32_t payloadBytes;
+};
+static_assert(sizeof(CacheHeader) == 44, "CacheHeader must have no padding");
+
+size_t bytesPerPixel(ImageFormat format) {
+    switch (format) {
+    case ImageFormat::RGBA8:
+        return 4;
+    case ImageFormat::RGBA4:
+    case ImageFormat::RGB565:
+        return 2;
+    case ImageFormat::PAL8:
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+uint16_t currentMaxTextureSide(const std::pair<unsigned int, unsigned int> &maxTextureSize) {
+    return static_cast<uint16_t>(std::min(65535u, std::min(maxTextureSize.first, maxTextureSize.second)));
+}
+
+std::string cacheDirectory() {
+    return OS::getScratchFolderLocation() + "cache/";
+}
+
+std::string cacheFilePath(const std::string &key) {
+    std::string path = cacheDirectory() + key + ".set";
+#ifdef __XBOX__
+    path = OS::normalizePath(path);
+#endif
+    return path;
+}
+} // namespace
+
+std::string Image::textureCacheKey(const std::string &filePath, bool fromScratchProject, bool bitmapHalfQuality, float scale, const std::string &variant) {
+    if (!textureCacheEnabled || !fromScratchProject) return "";
+    if (Render::currentRenderer == Renderers::Headless || Render::currentRenderer == Renderers::Flatland) return "";
+
+    if (filePath.size() < 34 || filePath[32] != '.') return "";
+    for (size_t i = 0; i < 32; i++)
+        if (!std::isxdigit(static_cast<unsigned char>(filePath[i]))) return "";
+    for (size_t i = 33; i < filePath.size(); i++)
+        if (!std::isalnum(static_cast<unsigned char>(filePath[i]))) return "";
+    if (ExtensionAssets::find(filePath)) return "";
+
+    std::string key = filePath.substr(0, 32);
+    if (hasSVGExtension(filePath)) {
+        if (Scratch::highQualitySvgs) return ""; // needs the SVG document to re-render sharper later
+        if constexpr (maxScale != 0) scale = std::min(scale, static_cast<float>(maxScale));
+        key += "_s" + std::to_string(static_cast<long>(std::lround(scale * 1000.0f)));
+    } else if (bitmapHalfQuality) {
+        key += "_h";
+    }
+    return key + variant;
+}
+
+bool Image::hasTextureCacheFile(const std::string &key) {
+    return !key.empty() && FileSystem::fileExists(cacheFilePath(key));
+}
+
+std::string Image::makeCacheKey(const std::string &filePath, bool fromScratchProject, bool bitmapHalfQuality, float scale) const {
+    return textureCacheKey(filePath, fromScratchProject, bitmapHalfQuality, scale, cacheVariant());
+}
+
+bool Image::loadFromCache(const std::string &filePath, bool fromScratchProject, ZipArchive *zip, bool useZip, bool bitmapHalfQuality, float scale) {
+    loadedFromCache = cachedNative = false;
+    cachePayloadBytes = 0;
+    cacheKey = makeCacheKey(filePath, fromScratchProject, bitmapHalfQuality, scale);
+    if (cacheKey.empty()) return false;
+
+    const std::string path = cacheFilePath(cacheKey);
+    FILE *f = fopen(path.c_str(), "rb");
+    if (!f) return false;
+
+    CacheHeader header{};
+    bool valid = fread(&header, sizeof(header), 1, f) == 1;
+
+    const ImageFormat format = static_cast<ImageFormat>(header.imageFormat);
+    const size_t bpp = bytesPerPixel(format);
+    const bool native = (header.flags & CacheNative) != 0;
+    valid = valid && std::memcmp(header.magic, "ITCH", 4) == 0 && header.version == kCacheVersion &&
+            header.renderer == static_cast<uint8_t>(Render::currentRenderer) &&
+            header.textureQuality == static_cast<uint8_t>(Scratch::textureQuality) &&
+            header.maxTextureSide == currentMaxTextureSide(maxTextureSize) && native == nativeCache &&
+            header.imageWidth > 0 && header.imageHeight > 0 && bpp > 0 &&
+            std::isfinite(header.scale) && header.scale > 0.0f &&
+            header.payloadBytes > 0 && header.payloadBytes <= kMaxCachePayload;
+    if (valid && !native) {
+        valid = header.textureWidth == header.imageWidth && header.textureHeight == header.imageHeight &&
+                header.payloadBytes == static_cast<size_t>(header.imageWidth) * header.imageHeight * bpp;
+    }
+
+    void *payload = nullptr;
+    if (valid) {
+        payload = malloc(header.payloadBytes);
+        if (!payload) {
+            fclose(f);
+            Log::logError("Failed to load image from cache: " + filePath + ": out of memory!");
+            return false;
+        }
+        valid = fread(payload, 1, header.payloadBytes, f) == header.payloadBytes;
+    }
+    fclose(f);
+
+    if (!valid) {
+        free(payload);
+        FileSystem::removeFile(path);
+        Log::logWarning("Cached image is invalid: " + filePath + ": re-caching...");
+        return false;
+    }
+
+    freePixels();
+    alpha8.clear();
+#ifdef ENABLE_SVG
+    svgDocument.reset();
+#endif
+    imgData.width = header.imageWidth;
+    imgData.height = header.imageHeight;
+    imgData.format = format;
+    imgData.pitch = native ? 0 : static_cast<int>(header.imageWidth * bpp);
+    imgData.scale = header.scale;
+    imgData.pixels = payload;
+
+    isOpaque = (header.flags & CacheOpaque) != 0;
+    isSVGImage = (header.flags & CacheSVG) != 0;
+    smoothScaling = defaultSmoothScaling(isSVGImage);
+    logicalSizeKnown = (header.flags & CacheLogicalSize) != 0;
+    logicalWidth = header.logicalWidth;
+    logicalHeight = header.logicalHeight;
+    svgViewOffset = {header.viewOffsetX, header.viewOffsetY};
+    colorDataUnavailable = false;
+
+    reloadInfo.path = filePath;
+    reloadInfo.zip = zip;
+    reloadInfo.useZip = useZip;
+    reloadInfo.fromProject = fromScratchProject;
+    reloadInfo.halfQuality = bitmapHalfQuality;
+    reloadInfo.scale = scale;
+    reloadInfo.valid = true;
+
+    loadedFromCache = true;
+    cachedNative = native;
+    cachePayloadBytes = header.payloadBytes;
+    return true;
+}
+
+nonstd::expected<void, std::string> Image::initCached(std::string filePath, bool fromScratchProject, bool bitmapHalfQuality, float scale) {
+    if (Scratch::imageCache && loadFromCache(filePath, fromScratchProject, nullptr, false, bitmapHalfQuality, scale)) return {};
+    auto result = init(filePath, fromScratchProject, bitmapHalfQuality, scale);
+    if (result.has_value() && !nativeCache) addToCache();
+    return result;
+}
+
+nonstd::expected<void, std::string> Image::initCached(std::string filePath, ZipArchive *zip, bool bitmapHalfQuality, float scale) {
+    if (Scratch::imageCache && loadFromCache(filePath, true, zip, true, bitmapHalfQuality, scale)) return {};
+    auto result = init(filePath, zip, bitmapHalfQuality, scale);
+    if (result.has_value() && !nativeCache) addToCache();
+    return result;
+}
+
+void Image::addToCache() {
+    const size_t bpp = bytesPerPixel(imgData.format);
+    if (!imgData.pixels || bpp == 0 || imgData.width <= 0 || imgData.height <= 0) return;
+
+    const size_t rowBytes = static_cast<size_t>(imgData.width) * bpp;
+    const size_t pitch = imgData.pitch > 0 ? static_cast<size_t>(imgData.pitch) : rowBytes;
+    CacheWriter cache(*this, imgData.width, imgData.height, rowBytes * imgData.height);
+    if (!cache.ok()) return;
+
+    const uint8_t *pixels = static_cast<const uint8_t *>(imgData.pixels);
+    if (pitch == rowBytes) {
+        if (!cache.write(pixels, rowBytes * imgData.height)) return;
+    } else {
+        for (int y = 0; y < imgData.height; y++)
+            if (!cache.write(pixels + static_cast<size_t>(y) * pitch, rowBytes)) return;
+    }
+    cache.finish();
+}
+
+bool Image::dropCachedTexture(bool corrupt) {
+    if (corrupt && !cacheKey.empty()) FileSystem::removeFile(cacheFilePath(cacheKey));
+    if (!corrupt) cacheKey.clear();
+    loadedFromCache = cachedNative = false;
+    cachePayloadBytes = 0;
+    return reloadSourcePixels();
+}
+
+bool Image::reloadSourcePixels() {
+    freePixels();
+    imgData = ImageData{};
+    const auto info = reloadInfo;
+    if (!info.valid) return false;
+    const auto result = info.useZip ? init(info.path, info.zip, info.halfQuality, info.scale)
+                                    : init(info.path, info.fromProject, info.halfQuality, info.scale);
+    return result.has_value() && imgData.pixels != nullptr;
+}
+
+Image::CacheWriter::CacheWriter(Image &image, int textureWidth, int textureHeight, size_t payloadBytes) : remaining(payloadBytes) {
+    const ImageData &data = image.imgData;
+    if (image.cacheKey.empty() || image.loadedFromCache || payloadBytes == 0 || payloadBytes > kMaxCachePayload) return;
+    if (data.width <= 0 || data.height <= 0 || data.width > 65535 || data.height > 65535) return;
+    if (textureWidth <= 0 || textureHeight <= 0 || textureWidth > 65535 || textureHeight > 65535) return;
+    if (bytesPerPixel(data.format) == 0) return;
+
+    static bool directoryMade = false;
+    if (!directoryMade) {
+        const auto err = FileSystem::createDirectory(cacheDirectory());
+        if (!err.has_value()) {
+            Log::logError("Failed to create cache folder for images.");
+        } else
+            directoryMade = true;
+    }
+
+    path = cacheFilePath(image.cacheKey);
+    tempPath = path + ".tmp";
+    file = fopen(tempPath.c_str(), "wb");
+    if (!file) return;
+
+    CacheHeader header{};
+    std::memcpy(header.magic, "ITCH", 4);
+    header.version = kCacheVersion;
+    header.renderer = static_cast<uint8_t>(Render::currentRenderer);
+    header.imageFormat = static_cast<uint8_t>(data.format);
+    header.textureQuality = static_cast<uint8_t>(Scratch::textureQuality);
+    header.imageWidth = static_cast<uint16_t>(data.width);
+    header.imageHeight = static_cast<uint16_t>(data.height);
+    header.textureWidth = static_cast<uint16_t>(textureWidth);
+    header.textureHeight = static_cast<uint16_t>(textureHeight);
+    header.flags = (image.isOpaque ? CacheOpaque : 0) | (image.isSVGImage ? CacheSVG : 0) |
+                   (image.logicalSizeKnown ? CacheLogicalSize : 0) | (image.nativeCache ? CacheNative : 0);
+    header.maxTextureSide = currentMaxTextureSide(image.maxTextureSize);
+    header.scale = data.scale;
+    header.logicalWidth = image.logicalWidth;
+    header.logicalHeight = image.logicalHeight;
+    header.viewOffsetX = image.svgViewOffset.first;
+    header.viewOffsetY = image.svgViewOffset.second;
+    header.payloadBytes = static_cast<uint32_t>(payloadBytes);
+
+    if (fwrite(&header, sizeof(header), 1, file) != 1) abort();
+}
+
+Image::CacheWriter::~CacheWriter() {
+    abort();
+}
+
+void Image::CacheWriter::abort() {
+    if (!file) return;
+    fclose(file);
+    file = nullptr;
+    FileSystem::removeFile(tempPath);
+}
+
+bool Image::CacheWriter::write(const void *data, size_t bytes) {
+    if (!file) return false;
+    if (bytes > remaining || fwrite(data, 1, bytes, file) != bytes) {
+        Log::logError("Failed to create cached image: most likely out of storage....");
+        abort();
+        return false;
+    }
+    remaining -= bytes;
+    return true;
+}
+
+bool Image::CacheWriter::finish() {
+    if (!file) return false;
+    if (remaining != 0) {
+        abort();
+        return false;
+    }
+    const bool closed = fclose(file) == 0;
+    file = nullptr;
+    if (!closed) {
+        FileSystem::removeFile(tempPath);
+        return false;
+    }
+    FileSystem::removeFile(path);
+    FileSystem::renameFile(tempPath, path);
+    return true;
 }

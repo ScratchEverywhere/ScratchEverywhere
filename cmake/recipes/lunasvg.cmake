@@ -19,6 +19,7 @@ function(_recipe_lunasvg_source)
     cl_import_source(
         NAME lunasvg
         URL https://github.com/sammycage/lunasvg/archive/refs/tags/${LUNASVG_TAG}.tar.gz
+        PATCHES "${CMAKE_CURRENT_SOURCE_DIR}/cmake/patches/lunasvg.patch"
         OPTIONS "LUNASVG_BUILD_EXAMPLES" "OFF" "plutovg_FOUND" "TRUE"
     )
 endfunction()

@@ -6,4 +6,4 @@ inline void updateRotationCenter(double &center, double &previousOffset, float o
     else center += previousOffset - offset;
     previousOffset = offset;
 }
-}
+} // namespace ImageGeometry

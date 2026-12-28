@@ -16,4 +16,7 @@ class SE_EXPORT WindowFlatland : public WindowSE {
     int getHeight() const override;
     float getPixelDensity() const override;
     void *getHandle() override;
+
+    virtual void setVsync(bool enable) override;
+    virtual bool getVsync() const override;
 };

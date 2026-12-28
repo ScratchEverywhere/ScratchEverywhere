@@ -1,5 +1,6 @@
 #include "blockExecutor.hpp"
 #include "blockUtils.hpp"
+#include <bytecode.hpp>
 #include "math.hpp"
 #include "runtime.hpp"
 #include <algorithm>
@@ -21,7 +22,7 @@ SCRATCH_BLOCK(looks, say) {
 
     SpeechManager *speechManager = Render::getSpeechManager();
 
-    speechManager->showSpeech(sprite, message, -1, "say");
+    if (speechManager) speechManager->showSpeech(sprite, message, -1, "say");
 
     return BlockResult::CONTINUE;
 }
@@ -29,7 +30,7 @@ SCRATCH_BLOCK_SIGNATURE(looks, say, {"MESSAGE", BytecodeStackKind::String});
 SCRATCH_BLOCK_POSITIONAL_S_VOID(looks, say) {
     if (!Render::createSpeechManager()) return;
     SpeechManager *speechManager = Render::getSpeechManager();
-    speechManager->showSpeech(sprite, str, -1, "say");
+    if (speechManager) speechManager->showSpeech(sprite, str, -1, "say");
 }
 
 SCRATCH_BLOCK(looks, sayforsecs) {
@@ -44,14 +45,14 @@ SCRATCH_BLOCK(looks, sayforsecs) {
 
         state->waitDuration = seconds * 1000; // convert to milliseconds
         state->waitTimer.start();
-        speechManager->showSpeech(sprite, message, seconds, "say");
+        if (speechManager) speechManager->showSpeech(sprite, message, seconds, "say");
         state->completedSteps = 1;
         return BlockResult::REPEAT;
     }
 
     if (state->waitTimer.getTimeMs() >= state->waitDuration) {
         thread->eraseState(block);
-        speechManager->showSpeech(sprite, "", 0.01, "say");
+        if (speechManager) speechManager->showSpeech(sprite, "", 0.01, "say");
         return BlockResult::CONTINUE;
     }
     return BlockResult::REPEAT;
@@ -65,7 +66,7 @@ SCRATCH_BLOCK(looks, think) {
     std::string message;
     if (!Scratch::getInputValueAs(block, "MESSAGE", thread, sprite, message)) return BlockResult::REPEAT;
 
-    speechManager->showSpeech(sprite, message, -1, "think");
+    if (speechManager) speechManager->showSpeech(sprite, message, -1, "think");
 
     return BlockResult::CONTINUE;
 }
@@ -73,7 +74,7 @@ SCRATCH_BLOCK_SIGNATURE(looks, think, {"MESSAGE", BytecodeStackKind::String});
 SCRATCH_BLOCK_POSITIONAL_S_VOID(looks, think) {
     if (!Render::createSpeechManager()) return;
     SpeechManager *speechManager = Render::getSpeechManager();
-    speechManager->showSpeech(sprite, str, -1, "think");
+    if (speechManager) speechManager->showSpeech(sprite, str, -1, "think");
 }
 
 SCRATCH_BLOCK(looks, thinkforsecs) {
@@ -89,13 +90,14 @@ SCRATCH_BLOCK(looks, thinkforsecs) {
         state->waitDuration = seconds * 1000; // convert to milliseconds
         state->waitTimer.start();
 
-        speechManager->showSpeech(sprite, message, state->waitDuration, "think");
+        if (speechManager) speechManager->showSpeech(sprite, message, seconds, "think");
         state->completedSteps = 1;
         return BlockResult::REPEAT;
     }
 
     if (state->waitTimer.hasElapsed(state->waitDuration)) {
         thread->eraseState(block);
+        if (speechManager) speechManager->showSpeech(sprite, "", 0.01, "think");
         return BlockResult::CONTINUE;
     }
 
@@ -178,8 +180,8 @@ static std::vector<uint64_t> triggerBackdropSwitchHats() {
     std::vector<uint64_t> startedThreads;
     const std::string &currentBackdrop = Scratch::stageSprite->costumes[Scratch::stageSprite->currentCostume].name;
     for (auto &spr : Scratch::sprites) {
-        if (spr->hats["event_whenbackdropswitchesto"].empty()) continue;
-        for (Block *hat : spr->hats["event_whenbackdropswitchesto"]) {
+        if (spr->hatsFor("event_whenbackdropswitchesto").empty()) continue;
+        for (Block *hat : spr->hatsFor("event_whenbackdropswitchesto")) {
             if (Math::caseInsensitiveEqual(Scratch::getFieldValue(*hat, "BACKDROP"), currentBackdrop)) {
                 startedThreads.push_back(BlockExecutor::startHat(spr, hat));
             }
@@ -214,7 +216,7 @@ SCRATCH_BLOCK_POSITIONAL_V_VOID(looks, switchbackdropto) {
         goto end;
     } else if (backdropString == "random backdrop") {
         if (Scratch::stageSprite->costumes.size() == 1) goto end;
-        int randomIndex = std::rand() % (Scratch::stageSprite->costumes.size() - 1);
+        int randomIndex = static_cast<int>(fastRandomIntBetween(0, Scratch::stageSprite->costumes.size() - 2));
         if (randomIndex >= Scratch::stageSprite->currentCostume) randomIndex++;
         Scratch::switchCostume(Scratch::stageSprite, randomIndex);
         goto end;
@@ -268,7 +270,7 @@ SCRATCH_BLOCK(looks, switchbackdroptoandwait) {
                     found = true;
                 } else if (backdropString == "random backdrop") {
                     if (Scratch::stageSprite->costumes.size() > 1) {
-                        int randomIndex = std::rand() % (Scratch::stageSprite->costumes.size() - 1);
+                        int randomIndex = static_cast<int>(fastRandomIntBetween(0, Scratch::stageSprite->costumes.size() - 2));
                         if (randomIndex >= Scratch::stageSprite->currentCostume) randomIndex++;
                         Scratch::switchCostume(Scratch::stageSprite, randomIndex);
                         found = true;
@@ -386,43 +388,8 @@ SCRATCH_BYTECODE_BLOCK(looks, gotofrontback) {
     return true;
 }
 
-void setClampedSize(Sprite *sprite, double requestedPercent) {
-    if (sprite->isStage) return;
-
-    if (!Scratch::fencing) {
-        sprite->size = requestedPercent;
-        Render::resizeSVGs(sprite);
-        return;
-    }
-
-    double minScale;
-    double maxScale;
-    if (sprite->spriteWidth < 1 || sprite->spriteHeight < 1) {
-        minScale = 0.01;
-        maxScale = 18.0;
-    } else {
-        const Costume &costume = sprite->costumes[sprite->currentCostume];
-        const double exactWidth = sprite->spriteWidthExact;
-        const double exactHeight = sprite->spriteHeightExact;
-#ifdef __XBOX__
-        const bool isHalved = Scratch::bitmapHalfQuality && !costume.isSVG && costume.bitmapResolution == 2;
-        const double sprWidth = isHalved ? exactWidth : exactWidth / costume.bitmapResolution;
-        const double sprHeight = isHalved ? exactHeight : exactHeight / costume.bitmapResolution;
-#else
-        const double sprWidth = exactWidth / costume.bitmapResolution;
-        const double sprHeight = exactHeight / costume.bitmapResolution;
-#endif
-        minScale = std::min(1.0, std::max(5.0 / sprWidth, 5.0 / sprHeight));
-        maxScale = std::min((1.5 * Scratch::projectWidth) / sprWidth, (1.5 * Scratch::projectHeight) / sprHeight);
-    }
-
-    sprite->size = std::clamp(requestedPercent / 100.0, minScale, maxScale) * 100.0;
-    Render::resizeSVGs(sprite);
-    if (sprite->visible) Scratch::forceRedraw = true;
-}
-
 SCRATCH_BLOCK_POSITIONAL_V_VOID(looks, setsizeto) {
-    setClampedSize(sprite, value.get<double>());
+    Scratch::setSize(sprite, value.get<double>());
 }
 SCRATCH_BLOCK(looks, setsizeto) {
     Value size;
@@ -433,7 +400,7 @@ SCRATCH_BLOCK(looks, setsizeto) {
 SCRATCH_BLOCK_SIGNATURE(looks, setsizeto, {"SIZE", BytecodeStackKind::Value});
 
 SCRATCH_BLOCK_POSITIONAL_V_VOID(looks, changesizeby) {
-    setClampedSize(sprite, sprite->size + value.get<double>());
+    Scratch::setSize(sprite, sprite->size + value.get<double>());
 }
 SCRATCH_BLOCK(looks, changesizeby) {
     Value size;
@@ -508,10 +475,10 @@ SCRATCH_BLOCK(looks, changeeffectby) {
         sprite->mosaicEffect += amount;
     } else if (effect == "BRIGHTNESS") {
         sprite->brightnessEffect += amount;
-        sprite->brightnessEffect = std::clamp(sprite->brightnessEffect, -100.0f, 100.0f);
+        sprite->brightnessEffect = std::clamp(sprite->brightnessEffect, -100.0, 100.0);
     } else if (effect == "GHOST") {
         sprite->ghostEffect += amount;
-        sprite->ghostEffect = std::clamp(sprite->ghostEffect, 0.0f, 100.0f);
+        sprite->ghostEffect = std::clamp(sprite->ghostEffect, 0.0, 100.0);
     }
 
     if (sprite->visible) Scratch::forceRedraw = true;

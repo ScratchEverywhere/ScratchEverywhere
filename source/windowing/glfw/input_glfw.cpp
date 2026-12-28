@@ -1,5 +1,6 @@
 #include "window_glfw.hpp"
 #include <blockExecutor.hpp>
+#include <gamepad_config.hpp>
 #include <input_glfw.hpp>
 #include <renderer.hpp>
 #include <string>
@@ -13,8 +14,7 @@ extern bool cloudProject;
 extern bool useCustomUsername;
 extern std::string customUsername;
 
-static bool g_inputActive = false;
-static std::string g_inputText = "";
+static bool g_textInputActive = false;
 
 static constexpr uint32_t GLFW_GAMEPAD_KEYS[] = {
     GLFW_GAMEPAD_BUTTON_DPAD_UP,
@@ -43,7 +43,9 @@ static constexpr uint32_t GLFW_GAMEPAD_KEYS[] = {
     NULL  // Right Analog Trigger
 };
 
-InputDevice_GLFW::InputDevice_GLFW() {}
+InputDevice_GLFW::InputDevice_GLFW() {
+    GamepadConfig::setBackendSupported(true);
+}
 InputDevice_GLFW::~InputDevice_GLFW() {}
 
 static GLFWwindow *inputWindow() {
@@ -55,6 +57,11 @@ static GLFWwindow *inputWindow() {
 std::array<int, 2> InputDevice_GLFW::getTouchPosition() {
     double x, y;
     glfwGetCursorPos(inputWindow(), &x, &y);
+    x *= Render::getPixelDensity();
+    y *= Render::getPixelDensity();
+
+    Input::mousePointer.rawX = x;
+    Input::mousePointer.rawY = y;
 
     std::array<int, 2> pos = {(int)x, (int)y};
     Input::applyInputViewportOffset(pos[0], pos[1]);
@@ -63,9 +70,14 @@ std::array<int, 2> InputDevice_GLFW::getTouchPosition() {
     return pos;
 }
 
+bool InputDevice_GLFW::supportsSampling() const {
+    return true;
+}
+
 void InputDevice_GLFW::getInput() {
     Input::inputButtons.clear();
     Input::inputKeys.clear();
+    Input::mousePointer.isMoving = false;
     Input::mousePointer.isPressed = (glfwGetMouseButton(inputWindow(), GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS);
     Input::mousePointer.mouseButton = Input::Mouse::LEFT; // TODO: support multiple mouse buttons
 
@@ -98,6 +110,7 @@ void InputDevice_GLFW::getInput() {
     checkKey(GLFW_KEY_PAGE_UP, "page up");
     checkKey(GLFW_KEY_PAGE_DOWN, "page down");
     checkKey(GLFW_KEY_CAPS_LOCK, "caps lock");
+    checkKey(GLFW_KEY_SCROLL_LOCK, "scroll lock");
     checkKey(GLFW_KEY_LEFT_SHIFT, "shift");
     checkKey(GLFW_KEY_RIGHT_SHIFT, "shift");
     checkKey(GLFW_KEY_LEFT_CONTROL, "control");
@@ -193,88 +206,33 @@ void InputDevice_GLFW::getInput() {
 
             Input::leftJoystick.first = state.axes[GLFW_GAMEPAD_AXIS_LEFT_X];
             Input::leftJoystick.second = state.axes[GLFW_GAMEPAD_AXIS_LEFT_Y];
+            Input::rightJoystick.first = state.axes[GLFW_GAMEPAD_AXIS_RIGHT_X];
+            Input::rightJoystick.second = state.axes[GLFW_GAMEPAD_AXIS_RIGHT_Y];
         }
     }
+
+    if (Input::sampling) GamepadConfig::sampleFromButtons();
+    else GamepadConfig::updateFromButtons();
 
     if (!Input::inputKeys.empty()) {
         Input::inputKeys.push_back("any");
     }
 
     BlockExecutor::executeKeyHats();
+    GamepadConfig::applyCursor();
     BlockExecutor::doSpriteClicking();
-}
-
-static void character_callback(GLFWwindow *window, unsigned int codepoint) {
-    if (g_inputActive && codepoint < 128) {
-        g_inputText += (char)codepoint;
-    }
-}
-
-std::string InputDevice_GLFW::openSoftwareKeyboard(const char *hintText) {
-    std::unique_ptr<TextObject> text = createTextObject(std::string(hintText), 0, 0);
-    text->setCenterAligned(true);
-    text->setColor(Math::color(0, 0, 0, 170));
-
-    std::unique_ptr<TextObject> enterText = createTextObject("ENTER TEXT:", 0, 0);
-    enterText->setCenterAligned(true);
-    enterText->setColor(Math::color(219, 145, 219, 255));
-
-    g_inputText = "";
-    g_inputActive = true;
-
-    GLFWwindow *ctx = inputWindow();
-    GLFWcharfun oldCharCallback = glfwSetCharCallback(ctx, character_callback);
-
-    bool backspacePressed = false;
-
-    while (g_inputActive && !glfwWindowShouldClose(ctx)) {
-        glfwPollEvents();
-
-        if (glfwGetKey(ctx, GLFW_KEY_ENTER) == GLFW_PRESS ||
-            glfwGetKey(ctx, GLFW_KEY_KP_ENTER) == GLFW_PRESS) {
-            g_inputActive = false;
-        }
-
-        if (glfwGetKey(ctx, GLFW_KEY_BACKSPACE) == GLFW_PRESS) {
-            if (!backspacePressed) {
-                if (!g_inputText.empty()) {
-                    g_inputText.pop_back();
-                }
-                backspacePressed = true;
-            }
-        } else {
-            backspacePressed = false;
-        }
-
-        if (glfwGetKey(ctx, GLFW_KEY_ESCAPE) == GLFW_PRESS) {
-            g_inputText = "";
-            g_inputActive = false;
-        }
-
-        if (g_inputText.empty()) {
-            text->setText(std::string(hintText));
-            text->setColor(Math::color(0, 0, 0, 170));
-        } else {
-            text->setText(g_inputText);
-            text->setColor(Math::color(255, 255, 255, 255));
-        }
-
-        text->setScale(1.0f);
-        if (text->getSize()[0] > Render::getWidth() * 0.95) {
-            float scale = (float)Render::getWidth() / (text->getSize()[0] * 1.05);
-            text->setScale(scale);
-        }
-
-        Render::beginFrame(0, 117, 77, 117);
-        text->render(Render::getWidth() / 2, Render::getHeight() * 0.25);
-        enterText->render(Render::getWidth() / 2, Render::getHeight() * 0.15);
-        Render::endFrame(false);
-    }
-
-    glfwSetCharCallback(ctx, oldCharCallback);
-    return g_inputText;
 }
 
 void InputDevice_GLFW::setClipboardText(const std::string &text) {
     glfwSetClipboardString(inputWindow(), text.c_str());
 }
+
+bool InputDevice_GLFW::getClipboardText(std::string &out) {
+    const char *clipboard = glfwGetClipboardString(inputWindow());
+    out = clipboard ? clipboard : "";
+    return true;
+}
+
+void InputDevice_GLFW::startTextInput(const std::string &, bool) { g_textInputActive = true; }
+bool InputDevice_GLFW::isTextInputActive() { return g_textInputActive; }
+void InputDevice_GLFW::endTextInput() { g_textInputActive = false; }

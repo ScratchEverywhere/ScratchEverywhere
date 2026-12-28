@@ -1,0 +1,52 @@
+name: Vibeguard
+
+on:
+  pull_request_target:
+    types: [opened, reopened, edited, synchronize]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Fetch the PR history (read only)
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: git fetch origin "+refs/pull/$PR_NUMBER/head:refs/remotes/vibeguard/pr"
+      - name: Scan commits, changes and PR body
+        env:
+          VIBEGUARD_POLICY: deprioritize
+          VIBEGUARD_LABEL: "Vibecoded"
+          VIBEGUARD_REPORT: ${{ runner.temp }}/vibeguard-report.md
+          VIBEGUARD_PR_BODY: ${{ github.event.pull_request.body }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          GH_TOKEN: ${{ github.token }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          rc=0
+          sh .github/vibeguard/scan.sh "$BASE_SHA" refs/remotes/vibeguard/pr || rc=$?
+          if [ -s "$VIBEGUARD_REPORT" ]; then
+            id=$(gh api --paginate "repos/$REPO/issues/$PR_NUMBER/comments" \
+              --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | contains("vibeguard-report"))) | .id' | head -n1)
+            if [ -n "$id" ]; then
+              gh api -X PATCH "repos/$REPO/issues/comments/$id" -F body=@"$VIBEGUARD_REPORT" >/dev/null
+            else
+              gh pr comment "$PR_URL" --body-file "$VIBEGUARD_REPORT"
+            fi
+            if [ -n "$VIBEGUARD_LABEL" ]; then
+              gh pr edit "$PR_URL" --add-label "$VIBEGUARD_LABEL" ||
+                echo "vibeguard: could not add the label (does it exist?)"
+            fi
+            if [ "$VIBEGUARD_POLICY" = ban ]; then
+              gh pr close "$PR_URL"
+            fi
+          fi
+          exit "$rc"

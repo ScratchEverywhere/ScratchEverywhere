@@ -32,8 +32,8 @@ void Image_VFlash::renderWithTexture(ImageRenderParams &params, SDL_Texture *tex
 
     const float baseW = params.subrect != nullptr ? static_cast<float>(params.subrect->w) : (imgData.width / imgData.scale);
     const float baseH = params.subrect != nullptr ? static_cast<float>(params.subrect->h) : (imgData.height / imgData.scale);
-    const float floatW = baseW * scale;
-    const float floatH = baseH * scale;
+    const float floatW = baseW * scale * params.stretchX;
+    const float floatH = baseH * scale * params.stretchY;
     const float floatX = centered ? x - (floatW / 2.0f) : x;
     const float floatY = centered ? y - (floatH / 2.0f) : y;
 

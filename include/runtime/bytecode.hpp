@@ -15,7 +15,7 @@
 using BytecodeIndex = uint32_t;
 inline constexpr BytecodeIndex invalidBytecodeIndex = std::numeric_limits<BytecodeIndex>::max();
 
-inline constexpr uint16_t bytecodeCacheVersion = 6;
+inline constexpr uint16_t bytecodeCacheVersion = 13;
 
 inline constexpr std::size_t MAX_CALL_DEPTH = 10000;
 inline constexpr unsigned int BYTECODE_MAX_LIST_ITEMS = 200000;
@@ -223,6 +223,8 @@ struct SE_EXPORT BytecodeChunk {
     mutable std::shared_ptr<BytecodeJitCode> jit;
     mutable std::vector<std::shared_ptr<BytecodeJitCode>> jitRegions;
     mutable std::vector<int32_t> jitEntryAt;
+    mutable std::vector<int8_t> pollScore;
+    mutable std::vector<uint8_t> pureNatives;
 #endif
 
     BytecodeIndex internString(const std::string &s) {
@@ -252,6 +254,9 @@ using BytecodePositionalFnS_Void = void (*)(Sprite *, const std::string &);
 using BytecodePositionalFnSN_Void = void (*)(Sprite *, const std::string &, double);
 using BytecodePositionalFnC_Void = void (*)(Sprite *, Color);
 
+using BytecodePositionalFnN_Yield = bool (*)(Sprite *, double);
+using BytecodePositionalFnNS_Yield = bool (*)(Sprite *, double, const std::string &);
+
 using BytecodePositionalFnSpriteS_N = double (*)(Sprite *, const std::string &);
 using BytecodePositionalFnSpriteS_B = bool (*)(Sprite *, const std::string &);
 
@@ -261,6 +266,7 @@ using BytecodePositionalFnSprite_S = std::string (*)(Sprite *);
 
 using BytecodePositionalFnV_Void = void (*)(Sprite *, const Value &);
 using BytecodePositionalFnV_B = bool (*)(const Value &);
+using BytecodePositionalFnSpriteV_B = bool (*)(Sprite *, const Value &);
 using BytecodePositionalFnSpriteSS_V = Value (*)(Sprite *, const std::string &, const std::string &);
 
 struct SE_EXPORT BytecodePositionalFn {
@@ -280,6 +286,9 @@ struct SE_EXPORT BytecodePositionalFn {
     BytecodePositionalFnSN_Void sn_void = nullptr;
     BytecodePositionalFnC_Void c_void = nullptr;
 
+    BytecodePositionalFnN_Yield n_yield = nullptr;
+    BytecodePositionalFnNS_Yield ns_yield = nullptr;
+
     BytecodePositionalFnSpriteS_N spriteS_n = nullptr;
     BytecodePositionalFnSpriteS_B spriteS_b = nullptr;
 
@@ -288,6 +297,7 @@ struct SE_EXPORT BytecodePositionalFn {
     BytecodePositionalFnSprite_S sprite_s = nullptr;
     BytecodePositionalFnV_Void v_void = nullptr;
     BytecodePositionalFnV_B v_b = nullptr;
+    BytecodePositionalFnSpriteV_B spriteV_b = nullptr;
     BytecodePositionalFnSpriteSS_V spriteSS_v = nullptr;
 };
 
@@ -306,6 +316,7 @@ enum class BytecodeMathOp : uint8_t {
     Log,
     Exp,
     Pow10,
+    NanToZero,
 };
 
 enum class BytecodeCompareKind : uint8_t {
@@ -330,13 +341,40 @@ struct List;
 struct Block;
 struct ScriptThread;
 
+template <typename T>
+class SharedVector {
+  public:
+    size_t size() const { return data_->size(); }
+    bool empty() const { return data_->empty(); }
+    const T &operator[](size_t index) const { return (*data_)[index]; }
+    const T *begin() const { return data_->data(); }
+    const T *end() const { return data_->data() + data_->size(); }
+    void reserve(size_t count) { mutableData().reserve(count); }
+    void push_back(const T &value) { mutableData().push_back(value); }
+    void push_back(T &&value) { mutableData().push_back(std::move(value)); }
+    void clear() {
+        if (data_.use_count() > 1) data_ = std::make_shared<std::vector<T>>();
+        else data_->clear();
+    }
+    size_t capacity() const { return data_->capacity(); }
+    const void *storage() const { return data_.get(); }
+
+  private:
+    std::vector<T> &mutableData() {
+        if (data_.use_count() > 1) data_ = std::make_shared<std::vector<T>>(*data_);
+        return *data_;
+    }
+    std::shared_ptr<std::vector<T>> data_ = std::make_shared<std::vector<T>>();
+};
+
 struct SE_EXPORT BytecodeLinkTable {
-    std::vector<const BlockFunc *> opcodes;
-    std::vector<BytecodePositionalFn> positional;
+    SharedVector<const BlockFunc *> opcodes;
+    SharedVector<BytecodePositionalFn> positional;
+    SharedVector<Block *> escapeBlocks;
+    SharedVector<Block *> scriptBlocks;
+
     std::vector<Variable *> variables;
     std::vector<List *> lists;
-    std::vector<Block *> escapeBlocks;
-    std::vector<Block *> scriptBlocks;
 };
 
 // runtime stuff:
@@ -388,14 +426,16 @@ struct SE_EXPORT BytecodeThread {
     std::vector<BytecodeCallFrame> callStack;
     BytecodeIndex pendingRecursiveCallPc = invalidBytecodeIndex;
 
-    Timer waitTimer;
+    double waitStartMs = 0.0;
     double sleepTimer = 0.0;
     bool isSleeping = false;
+    double heldFrameMs = -1.0;
 
     std::vector<uint64_t> waitHandle;
     bool isWaitingForBroadcast = false;
     bool isWaitingForSound = false;
     std::string soundName;
+    uint32_t soundStart = 0;
 
     std::shared_ptr<Block> blockingBlock;
 
@@ -416,4 +456,18 @@ struct SE_EXPORT BytecodeThread {
 };
 
 uint64_t fastRandomBelow(uint64_t bound);
+void fastRandomSeed(uint64_t seed);
+void fastRandomSeedSfc32(uint32_t seed);
+void fastRandomSaveState(uint64_t &state0, uint64_t &state1, uint32_t &a, uint32_t &b, uint32_t &c, uint32_t &d, bool &sfcActive);
+void fastRandomRestoreState(uint64_t state0, uint64_t state1, uint32_t a, uint32_t b, uint32_t c, uint32_t d, bool sfcActive);
+Variable *sensingOfVariable(const std::string &object, const std::string &value, Sprite *&target);
+Value sensingOfVariableValue(const Variable &variable);
+
+void bytecodeApplyEffect(Sprite *sprite, uint32_t effect, double amount, bool set);
+void bytecodeGoToFrontBack(Sprite *sprite, uint32_t mode);
+void bytecodeGoLayers(Sprite *sprite, double amount, uint32_t mode);
+void bytecodeSetMonitorVisible(BytecodeThread &thread, bool list, BytecodeIndex slot, bool visible);
+Value bytecodeListValue(BytecodeThread &thread, BytecodeIndex slot);
+double bytecodeCurrentDateTime(uint32_t which);
 double fastRandomDouble();
+double fastRandomIntBetween(double from, double to);

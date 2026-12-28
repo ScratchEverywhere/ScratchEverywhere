@@ -2,6 +2,7 @@
 
 #include <blockExecutor.hpp>
 #include <cmath>
+#include <gamepad_config.hpp>
 #include <input_strings.hpp>
 #include <padscore/kpad.h>
 #include <padscore/wpad.h>
@@ -108,6 +109,8 @@ void readExtensionControllers(PadState &state) {
 } // namespace
 
 InputDevice_WiiU::InputDevice_WiiU() {
+    Input::setControllerType(ControllerType::Nintendo);
+    GamepadConfig::setBackendSupported(true);
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wdeprecated-declarations"
     VPADInit();
@@ -160,10 +163,15 @@ void InputDevice_WiiU::getInput() {
         if (state.buttons[i]) Input::buttonPress(CONTROLLER_STRINGS[i]);
     }
 
+    GamepadConfig::updateFromButtons();
     if (!Input::inputKeys.empty()) Input::inputKeys.push_back("any");
     BlockExecutor::executeKeyHats();
 
     if (touching) {
+        const std::array<int, 2> pos = getTouchPosition();
+        Input::mousePointer.rawX = pos[0];
+        Input::mousePointer.rawY = pos[1];
+
         if (Render::renderMode == Render::BOTH_SCREENS) {
             Input::mousePointer.x = (lastTouch[0] / GAMEPAD_SCREEN_WIDTH) * Scratch::projectWidth - (Scratch::projectWidth / 2.0f);
             Input::mousePointer.y = -(lastTouch[1] / GAMEPAD_SCREEN_HEIGHT) * (Scratch::projectHeight / 2.0f);
@@ -177,5 +185,6 @@ void InputDevice_WiiU::getInput() {
         Input::mousePointer.isPressed = true;
         Input::mousePointer.isMoving = true;
     }
+    GamepadConfig::applyCursor();
     BlockExecutor::doSpriteClicking();
 }

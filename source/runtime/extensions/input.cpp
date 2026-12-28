@@ -14,10 +14,10 @@ void extensions::input::registerAPI(Extension *extension) {
         sol::state_view currentLua(luaState);
 
         if (key == "mouseX") {
-            return sol::make_object(luaState, Input::mousePointer.x);
+            return sol::make_object(luaState, Input::mouseX());
         }
         if (key == "mouseY") {
-            return sol::make_object(luaState, Input::mousePointer.y);
+            return sol::make_object(luaState, Input::mouseY());
         }
 
         return t.raw_get<sol::object>(key);

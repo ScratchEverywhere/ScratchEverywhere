@@ -108,8 +108,8 @@ void Renderer_Flatland::renderSprites() {
         flatland::SpriteTransform transform;
         transform.x = info.renderX;
         transform.y = info.renderY;
-        transform.width = image->getExactWidth() * info.renderScaleY * (flip ? -1.0 : 1.0);
-        transform.height = image->getExactHeight() * info.renderScaleY;
+        transform.width = image->getExactWidth() * info.renderScaleY * (std::abs(sprite->stretchX) * 0.01f) * (flip ? -1.0 : 1.0);
+        transform.height = image->getExactHeight() * info.renderScaleY * (std::abs(sprite->stretchY) * 0.01f);
         transform.rotation = Math::radiansToDegrees(info.renderRotation);
         transform.layer = ++layer;
 
@@ -133,7 +133,14 @@ void Renderer_Flatland::renderPenLayer() {}
 
 void Renderer_Flatland::drawBox(int w, int h, int x, int y, uint8_t colorR, uint8_t colorG, uint8_t colorB, uint8_t colorA) {}
 
-void Renderer_Flatland::drawRoundedBox(int w, int h, int x, int y, int radius, uint8_t colorR, uint8_t colorG, uint8_t colorB, uint8_t colorA) {}
+void Renderer_Flatland::drawRoundedBox(int w, int h, int x, int y, const CornerRadii &radii, uint8_t colorR, uint8_t colorG, uint8_t colorB, uint8_t colorA) {}
+
+// oh gradylink.gif
+void Renderer_Flatland::setClip(int x, int y, int w, int h) {
+}
+
+void Renderer_Flatland::clearClip() {
+}
 
 bool Renderer_Flatland::appShouldRun() {
     return true;

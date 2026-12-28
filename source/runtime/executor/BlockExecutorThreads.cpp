@@ -1,3 +1,6 @@
+#ifdef ENABLE_JS_EXTENSIONS
+#include <jsext/manager.hpp>
+#endif
 #include "blockExecutor.hpp"
 #include "bytecode_executor.hpp"
 #include <algorithm>
@@ -6,6 +9,7 @@
 #include <renderer.hpp>
 #include <runtime.hpp>
 #include <speech_manager.hpp>
+#include <unordered_map>
 #include <vector>
 
 uint64_t BlockExecutor::nextThreadId() {
@@ -28,24 +32,49 @@ bool BlockExecutor::isThreadRunning(uint64_t id) {
     return false;
 }
 
-uint64_t BlockExecutor::startHat(Sprite *sprite, Block *hat) {
-    if (BytecodeThread *t = BytecodeExecutor::startThread(sprite, hat, true)) {
+uint64_t BlockExecutor::startHat(Sprite *sprite, Block *hat, bool shouldRestart) {
+    if (BytecodeThread *t = BytecodeExecutor::startThread(sprite, hat, shouldRestart)) {
         return t->id;
     }
-    return BlockExecutor::startThread(sprite, hat)->id;
+    if (ScriptThread *t = BlockExecutor::startThread(sprite, hat, shouldRestart)) {
+        return t->id;
+    }
+    return 0;
 }
 
+namespace {
+std::string broadcastKey(const std::string &name) {
+    std::string key = Math::toLowerCaseJs(name);
+    for (size_t at = key.find("\xC3\x9F"); at != std::string::npos; at = key.find("\xC3\x9F", at + 2))
+        key.replace(at, 2, "ss");
+    return key;
+}
+} // namespace
+
 std::vector<uint64_t> BlockExecutor::startBroadcastHats(std::string broadcast) {
-    broadcast = Math::toLowerCaseJs(broadcast);
+    broadcast = broadcastKey(broadcast);
+
+    static const std::string receivedOpcode = "event_whenbroadcastreceived";
+    static const std::string optionField = "BROADCAST_OPTION";
+    struct LoweredOption {
+        std::string raw, lower;
+    };
+    static std::unordered_map<const Block *, LoweredOption> loweredOptions;
 
     std::vector<uint64_t> startedThreads;
     for (auto &spr : Scratch::sprites) {
-        if (spr->hats["event_whenbroadcastreceived"].empty()) continue;
-        for (Block *hat : spr->hats["event_whenbroadcastreceived"]) {
-            std::string broadcastOption = Scratch::getFieldValue(*hat, "BROADCAST_OPTION");
-            broadcastOption = Math::toLowerCaseJs(broadcastOption);
-
-            if (broadcastOption == broadcast) startedThreads.push_back(startHat(spr, hat));
+        const auto hatsIt = spr->hats.find(receivedOpcode);
+        if (hatsIt == spr->hats.end() || hatsIt->second.empty()) continue;
+        for (Block *hat : hatsIt->second) {
+            const ParsedField *field = Scratch::getField(*hat, optionField);
+            static const std::string noValue;
+            const std::string &raw = field != nullptr ? field->value : noValue;
+            LoweredOption &option = loweredOptions[hat];
+            if (option.lower.empty() || option.raw != raw) {
+                option.raw = raw;
+                option.lower = broadcastKey(raw);
+            }
+            if (option.lower == broadcast) startedThreads.push_back(startHat(spr, hat));
         }
     }
     return startedThreads;
@@ -81,6 +110,7 @@ ScriptThread *BlockExecutor::startThread(Sprite *sprite, Block *block, bool shou
     newThread->parentThread = nullptr;
     newThread->finished = false;
     newThread->id = nextThreadId();
+    newThread->originId = newThread->id;
     newThread->sprite = sprite;
 
     if (restartThreadIndex == -1) {
@@ -122,6 +152,20 @@ void BlockExecutor::runThreads() {
 }
 
 void BlockExecutor::cleanupSprites() {
+    if (spritesPendingDelete) {
+        spritesPendingDelete = false;
+        removeDeletedSprites();
+    }
+
+    if (sortSprites) {
+        for (unsigned int i = 0; i < Scratch::sprites.size(); i++) {
+            Scratch::sprites[i]->layer = (Scratch::sprites.size() - 1) - i;
+        }
+        sortSprites = false;
+    }
+}
+
+void BlockExecutor::removeDeletedSprites() {
     Scratch::sprites.erase(
         std::remove_if(Scratch::sprites.begin(), Scratch::sprites.end(),
                        [](Sprite *s) {
@@ -139,19 +183,15 @@ void BlockExecutor::cleanupSprites() {
                                SpeechManager *speechManager = Render::getSpeechManager();
                                if (speechManager) speechManager->clearSpeech(s);
                                sortSprites = true;
+#ifdef ENABLE_JS_EXTENSIONS
+                               jsext::emitTargetRemoved(s);
+#endif
                                delete s;
                                return true;
                            }
                            return false;
                        }),
         Scratch::sprites.end());
-
-    if (sortSprites) {
-        for (unsigned int i = 0; i < Scratch::sprites.size(); i++) {
-            Scratch::sprites[i]->layer = (Scratch::sprites.size() - 1) - i;
-        }
-        sortSprites = false;
-    }
 }
 
 BlockResult BlockExecutor::runThread(ScriptThread &thread, Sprite &sprite) {
@@ -215,10 +255,11 @@ void BlockExecutor::runAllBlocksByOpcode(const std::string &opcode, std::vector<
 }
 
 void BlockExecutor::runAllBlocksByOpcodeInSprite(const std::string &opcode, Sprite *sprite, std::vector<ScriptThread *> *out) {
-    if (sprite->hats[opcode].empty()) return;
-    std::vector<Block *> tempHats(sprite->hats[opcode].begin(), sprite->hats[opcode].end());
+    const std::vector<Block *> &found = sprite->hatsFor(opcode);
+    if (found.empty()) return;
+    std::vector<Block *> tempHats(found.begin(), found.end());
 
-    for (auto it = tempHats.rbegin(); it != tempHats.rend(); ++it) {
+    for (auto it = tempHats.begin(); it != tempHats.end(); ++it) {
         auto &hat = *it;
 
         if (out == nullptr && BytecodeExecutor::startThread(sprite, hat, true) != nullptr) continue;

@@ -1,8 +1,8 @@
 #pragma once
 #include "nonstd/expected.hpp"
+#include <cstdint>
 #include <renderer.hpp>
 #include <se_export.hpp>
-#include <cstdint>
 #include <vector>
 
 #ifndef AV_PACK_NONE
@@ -39,6 +39,11 @@
 #endif
 #ifndef NV097_BREAK_VERTEX_BUFFER_CACHE
 #define NV097_BREAK_VERTEX_BUFFER_CACHE 0x00001710
+#endif
+
+// Enable hybrid hue by default
+#ifndef SE_XBOX_NV2A_HYBRID_HUE
+#define SE_XBOX_NV2A_HYBRID_HUE 1
 #endif
 
 enum class NV2AScaleMode {
@@ -91,7 +96,6 @@ class SE_EXPORT Renderer_Xbox : public Renderer {
         bool supports720p = false;
         bool supports480p = false;
         bool supports1080i = false;
-        float overscanRatio = 0.05f;
         uint32_t avPackType = 0;
     };
 
@@ -102,27 +106,20 @@ class SE_EXPORT Renderer_Xbox : public Renderer {
     static VideoDisplaySettings getVideoDisplaySettings();
     static uint32_t getAVPackType();
     static const char *getAVPackName();
-    static void setOverscanRatio(float ratio);
-    static float getOverscanRatio();
     static bool isWidescreen();
     static bool supports720p();
     static bool supports480p();
     static bool supports1080i();
     static void getVideoMode(int &width, int &height, int &bpp, int &refresh);
-    static float getViewportScaleX();
-    static float getViewportScaleY();
-    static float getViewportOffsetX();
-    static float getViewportOffsetY();
     static bool isPenTargetActive();
 
-    void applyVideoSettings();
-    void applyOverscan(float overscanRatio);
     void applyAspectRatio(int logicalWidth, int logicalHeight, bool isWidescreen);
 
     // NV2A Direct GPU Texture Management
     // Disabling clearing requires complete caller initialization before binding.
     NV2ATexture *createTexture(int width, int height, uint32_t format, bool swizzled, bool clearStorage = true);
     void destroyTexture(NV2ATexture *&texture);
+    void reclaimRetiredTextures();
     bool updateTexture(NV2ATexture *texture, const void *pixels, int pitch);
     // Complete CPU writes to fresh or GPU-idle storage; does not wait for readers.
     void commitTextureUpload(NV2ATexture *texture);
@@ -176,7 +173,11 @@ class SE_EXPORT Renderer_Xbox : public Renderer {
     void renderPenLayer() override;
 
     void drawBox(int w, int h, int x, int y, uint8_t colorR = 0, uint8_t colorG = 0, uint8_t colorB = 0, uint8_t colorA = 255) override;
-    void drawRoundedBox(int w, int h, int x, int y, int radius, uint8_t colorR = 0, uint8_t colorG = 0, uint8_t colorB = 0, uint8_t colorA = 255) override;
+    void drawRotatedBox(int w, int h, int x, int y, float angleDeg, uint8_t colorR = 0, uint8_t colorG = 0, uint8_t colorB = 0, uint8_t colorA = 255) override;
+    void drawRoundedBox(int w, int h, int x, int y, const CornerRadii &radii, uint8_t colorR = 0, uint8_t colorG = 0, uint8_t colorB = 0, uint8_t colorA = 255) override;
+
+    void setClip(int x, int y, int w, int h) override;
+    void clearClip() override;
 
     bool appShouldRun() override;
 

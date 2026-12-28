@@ -62,3 +62,6 @@ float WindowNDS::getPixelDensity() const {
 void *WindowNDS::getHandle() {
     return nullptr;
 }
+
+void WindowNDS::setVsync(bool enable) {}
+bool WindowNDS::getVsync() const { return false; }

@@ -36,6 +36,9 @@ body:
               - Libretro
               - Original Xbox
               - V.Flash
+              - Xbox 360
+              - Ubuntu Touch
+              - Playdate
       validations:
           required: false
     - type: textarea

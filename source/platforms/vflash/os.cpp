@@ -89,3 +89,11 @@ void OS::deInitWifi() {
 std::string OS::getUsername() {
     return "Player";
 }
+
+bool OS::getMemoryStats(MemoryStats &out) {
+    out.totalBytes = vflash_arena_total();
+    out.processBytes = vflash_arena_used();
+    out.heapInUse = out.processBytes;
+    out.availableBytes = out.totalBytes - out.processBytes;
+    return true;
+}

@@ -13,6 +13,7 @@ ITCHY_PATH="itchy.svg"
 BG_PATH="background.png"
 LOGO_PATH="../menu/logo.svg"
 OUTLINED_LOGO_PATH="../menu/logo.svg"
+BW_LOGO_PATH="../playdate/src/logo.svg"
 GENERATION_PATH="generated"
 mkdir -p "$GENERATION_PATH"
 CENTER_COLOR=$(magick "$BG_PATH" -gravity center -crop 1x1+0+0 +repage -format "%[pixel:p{0,0}]" info:)
@@ -111,8 +112,11 @@ mkdir -p \
     ../vita/livearea/contents \
     ../ps4 \
     ../linux \
+    ../windows \
+    ../playdate/launcher \
     ../wii \
     ../wiiu \
+    ../ut \
     ../3ds
 
 # --- PSP ---
@@ -162,6 +166,47 @@ cp -f "$GENERATION_PATH/background-logo.png" ../ps4/pic1.png
 echo "[PLATFORMS]-> Linux"
 
 cp -f "$ITCHY_PATH" ../linux/scratch-everywhere.svg
+
+
+# --- Windows ---
+echo "[PLATFORMS]-> Windows"
+
+magick "$GENERATION_PATH/icon.png" \
+    -define icon:auto-resize=256,128,64,48,32,16 \
+    ../windows/icon.ico
+
+
+# --- Ubuntu Touch ---
+echo "[PLATFORMS]-> Ubuntu Touch"
+
+magick "$GENERATION_PATH/icon.png" \
+    -resize 256x256! \
+    ../ut/assets/logo.png
+
+
+echo "[PLATFORMS]-> Playdate"
+
+PD_CAT="-density 600 -background white $ITCHY_PATH -resize 1000x1000 -alpha remove -alpha off -colorspace Gray -threshold 85% -trim +repage"
+PD_LOGO="-density 600 -background white $BW_LOGO_PATH -resize 1000x -alpha remove -alpha off -colorspace Gray -threshold 50% -trim +repage"
+
+magick -size 32x32 xc:white +size \
+    \( -density 600 -background white $ITCHY_PATH -resize 1000x1000 -alpha remove -alpha off -colorspace Gray -trim +repage -resize 30x30 -threshold 88% \) \
+    -gravity center -compose darken -composite \
+    -type bilevel ../playdate/launcher/icon.png
+
+magick -size 350x155 xc:white +size \
+    \( $PD_CAT -resize x105 -threshold 50% \) \
+    -gravity west -geometry +16+0 -compose darken -composite \
+    \( $PD_LOGO -resize 180x -threshold 50% \) \
+    -gravity east -geometry +16+4 -compose darken -composite \
+    -type bilevel ../playdate/launcher/card.png
+
+magick -size 400x240 xc:white +size \
+    \( $PD_CAT -resize x72 -threshold 50% \) \
+    -gravity north -geometry +0+16 -compose darken -composite \
+    \( $PD_LOGO -resize 250x -threshold 50% \) \
+    -gravity south -geometry +0+20 -compose darken -composite \
+    -type bilevel ../playdate/launcher/launchImage.png
 
 
 # --- Wii ---
@@ -226,6 +271,47 @@ magick \
 magick "$GENERATION_PATH/icon.png" \
     -resize 48x48! \
     ../icon.png
+
+
+# --- macOS ---
+echo "[PLATFORMS]-> macOS"
+
+ICONSET_DIR="/tmp/ScratchEverywhere.iconset"
+rm -rf "$ICONSET_DIR"
+mkdir -p "$ICONSET_DIR"
+
+for base in 16 32 128 256 512; do
+    double=$((base * 2))
+    magick "$GENERATION_PATH/icon.png" \
+        -resize "${base}x${base}!" \
+        PNG32:"$ICONSET_DIR/icon_${base}x${base}.png"
+    magick "$GENERATION_PATH/icon.png" \
+        -resize "${double}x${double}!" \
+        PNG32:"$ICONSET_DIR/icon_${base}x${base}@2x.png"
+done
+
+if command -v iconutil >/dev/null 2>&1; then
+    iconutil -c icns "$ICONSET_DIR" -o ../macOS/Icon.icns
+else
+	# Small little python thingy to construct icns file format.
+    python3 - "$ICONSET_DIR" ../macOS/Icon.icns <<'PY'
+import struct, sys
+src, out = sys.argv[1:3]
+chunks = [
+    ("ic11", "icon_16x16@2x.png"), ("ic12", "icon_32x32@2x.png"),
+    ("ic07", "icon_128x128.png"), ("ic13", "icon_128x128@2x.png"),
+    ("ic08", "icon_256x256.png"), ("ic14", "icon_256x256@2x.png"),
+    ("ic09", "icon_512x512.png"), ("ic10", "icon_512x512@2x.png"),
+]
+body = b""
+for tag, name in chunks:
+    data = open(f"{src}/{name}", "rb").read()
+    body += tag.encode() + struct.pack(">I", len(data) + 8) + data
+open(out, "wb").write(b"icns" + struct.pack(">I", len(body) + 8) + body)
+PY
+fi
+
+rm -rf "$ICONSET_DIR"
 
 
 echo "[PLATFORMS] Done!"
