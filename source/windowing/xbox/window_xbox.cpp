@@ -1,4 +1,5 @@
 #include "window_xbox.hpp"
+#include "widescreen_signal.hpp"
 #include "input_xbox.hpp"
 #include "renderer_xbox.hpp"
 #include <input.hpp>
@@ -25,6 +26,7 @@ WindowXbox::WindowXbox(int width, int height, const std::string &title) {
             return;
         }
     }
+    if (vds.isWidescreen) signalWidescreenToTV();
     VIDEO_MODE vm = XVideoGetMode();
     this->width = Renderer_Xbox::getLogicalWidth(vm.width, vm.height);
     this->height = vm.height;
