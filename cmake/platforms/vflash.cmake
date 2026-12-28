@@ -87,7 +87,9 @@ macro(vflash_create_executable)
     endif()
 
     target_link_libraries(se-interface INTERFACE stdc++_nano m c_nano gcc)
+    # newlib-nano neither prints nor reads %f and %g unless its float support is linked in by name.
     target_link_options(scratch-everywhere PRIVATE
+        -Wl,-u,_printf_float -Wl,-u,_scanf_float
         -Wl,--wrap=malloc -Wl,--wrap=free -Wl,--wrap=calloc -Wl,--wrap=realloc
         -Wl,--wrap=_malloc_r -Wl,--wrap=_free_r -Wl,--wrap=_calloc_r -Wl,--wrap=_realloc_r
     )
