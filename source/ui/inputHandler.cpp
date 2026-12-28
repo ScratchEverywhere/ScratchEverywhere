@@ -117,7 +117,7 @@ void InputHandler::update(Pool &pool, bool keyboardNav, float uiScale) {
 
     processFieldInput(pool);
 
-    uint16_t activate = isEditingText() ? NONE : handleKeys(pool, keyboardNav, hovered);
+    uint16_t activate = isEditingText() ? NONE : handleKeys(pool, keyboardNav, hovered, uiScale);
 
     if (pointer.released && !endedDrag && hovered != NONE &&
         std::abs(pointer.x - pressX) < DRAG_ACTIVATION_PX && std::abs(pointer.y - pressY) < DRAG_ACTIVATION_PX)
@@ -269,7 +269,7 @@ void InputHandler::handleWheel(Pool &pool, const Pointer &pointer, float uiScale
     pool.resolveScroll();
 }
 
-uint16_t InputHandler::handleKeys(Pool &pool, bool keyboardNav, uint16_t hovered) {
+uint16_t InputHandler::handleKeys(Pool &pool, bool keyboardNav, uint16_t hovered, float uiScale) {
     if (!keyboardNav) return NONE;
 
     if (const std::optional<Direction> dir = Keys::direction()) {
@@ -280,6 +280,11 @@ uint16_t InputHandler::handleKeys(Pool &pool, bool keyboardNav, uint16_t hovered
         if (next != NONE) {
             setFocus(pool, next);
             pool.scrollIntoView(next);
+        } else if (focusedIndex != NONE && (*dir == Direction::Up || *dir == Direction::Down)) {
+            const uint16_t target = pool.scrollAncestor(focusedIndex);
+            const ScrollState *state = target == NONE ? nullptr : pool.findOrCreateScroll(pool.elements[target].id);
+            float applied;
+            if (state) pool.scrollTo(target, state->y + (*dir == Direction::Up ? -KEY_SCROLL_PX : KEY_SCROLL_PX) * uiScale, applied);
         }
         return NONE;
     }
