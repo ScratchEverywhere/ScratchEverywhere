@@ -150,7 +150,7 @@ bool NetStream::timedOut() const {
 }
 
 bool NetStream::waitReadable(int timeoutMs) {
-    return socket.waitReadable(timeoutMs);
+    return tls ? true : socket.waitReadable(timeoutMs);
 }
 
 void NetStream::close() {
