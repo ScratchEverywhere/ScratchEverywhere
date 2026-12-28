@@ -700,7 +700,7 @@ bool MenuManager::loadProject() {
     if (!Unzip::load()) {
         Log::logError("Could not load project: " + Unzip::filePath + ".");
         isProjectLoaded = false;
-        initMainMenu();
+        initMainMenu(); // TODO: maybe we should add a error handler screen in the future...
         return false;
     }
     isProjectLoaded = true;
