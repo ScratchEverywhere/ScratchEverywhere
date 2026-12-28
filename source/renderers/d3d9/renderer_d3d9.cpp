@@ -440,7 +440,7 @@ void penMove(double x1, double y1, double x2, double y2, Sprite *sprite) {
 
     penReadbackTiles.drew(std::min(x1, x2) - reach, std::min(y1, y2) - reach, std::max(x1, x2) + reach, std::max(y1, y2) + reach);
 
-    const ColorRGBA rgbColor = CSBT2RGBA(sprite->penData.color);
+    const ColorRGBA rgbColor = sprite->penData.color.rgb();
     const float alpha = (100.0f - static_cast<float>(sprite->penData.color.transparency)) / 100.0f;
     penBatch.push_back({static_cast<float>(x1), static_cast<float>(y1), static_cast<float>(x2), static_cast<float>(y2), static_cast<float>(radius), rgbColor.r / 255.0f, rgbColor.g / 255.0f, rgbColor.b / 255.0f, alpha});
     if (penBatch.size() >= kPenBatchFlushLines) {

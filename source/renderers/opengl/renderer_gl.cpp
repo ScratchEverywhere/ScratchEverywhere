@@ -325,7 +325,7 @@ void Renderer_GL::penDotFast(Sprite *sprite) {
 
 void Renderer_GL::penMoveAccurate(double x1, double y1, double x2, double y2, Sprite *sprite) {
     const double penOffset = Render::penAlignOffset(sprite);
-    const ColorRGBA rgbColor = CSBT2RGBA(sprite->penData.color);
+    const ColorRGBA rgbColor = sprite->penData.color.rgb();
     uint8_t alpha = (uint8_t)((100.0f - sprite->penData.color.transparency) / 100.0f * 255.0f);
 
     preparePenDrawing();
@@ -367,7 +367,7 @@ void Renderer_GL::penMoveAccurate(double x1, double y1, double x2, double y2, Sp
 
 void Renderer_GL::penDotAccurate(Sprite *sprite) {
     const double penOffset = Render::penAlignOffset(sprite);
-    const ColorRGBA rgbColor = CSBT2RGBA(sprite->penData.color);
+    const ColorRGBA rgbColor = sprite->penData.color.rgb();
     uint8_t alpha = (uint8_t)((100.0f - sprite->penData.color.transparency) / 100.0f * 255.0f);
 
     preparePenDrawing();

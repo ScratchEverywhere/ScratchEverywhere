@@ -891,7 +891,7 @@ void Renderer_GLCore::penMoveAccurate(double x1, double y1, double x2, double y2
         return;
     const float px1 = (float)dx1, py1 = (float)dy1, px2 = (float)dx2, py2 = (float)dy2;
 
-    const ColorRGBA rgbColor = CSBT2RGBA(sprite->penData.color);
+    const ColorRGBA rgbColor = sprite->penData.color.rgb();
     float alpha = (100.0f - (float)sprite->penData.color.transparency) / 100.0f;
     float r = rgbColor.r / 255.0f, g = rgbColor.g / 255.0f, b = rgbColor.b / 255.0f;
 
@@ -910,7 +910,7 @@ void Renderer_GLCore::penDotAccurate(Sprite *sprite) {
 
     if (!rectOverlapsPenCanvas(px - radius - 1.0f, py - radius - 1.0f, px + radius + 1.0f, py + radius + 1.0f)) return;
 
-    const ColorRGBA rgbColor = CSBT2RGBA(sprite->penData.color);
+    const ColorRGBA rgbColor = sprite->penData.color.rgb();
     float alpha = (100.0f - (float)sprite->penData.color.transparency) / 100.0f;
     float r = rgbColor.r / 255.0f, g = rgbColor.g / 255.0f, b = rgbColor.b / 255.0f;
 

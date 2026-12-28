@@ -546,6 +546,7 @@ void applySpriteRecord(Sprite *s, const SpriteRecord &r) {
     s->penData.color.saturation = r.penSaturation;
     s->penData.color.brightness = r.penBrightness;
     s->penData.color.transparency = r.penTransparency;
+    s->penData.color.changed();
     s->penData.shade = r.penShade;
     s->textToSpeechData.gender = r.ttsGender;
     s->textToSpeechData.language = r.ttsLanguage;

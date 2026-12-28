@@ -295,7 +295,7 @@ bool Renderer_SDL2::initPen() {
 
 #if SDL_HAS_GEOMETRY
 void Renderer_SDL2::penMoveFast(double x1, double y1, double x2, double y2, Sprite *sprite) {
-    const ColorRGBA rgbColor = CSBT2RGBA(sprite->penData.color);
+    const ColorRGBA rgbColor = sprite->penData.color.rgb();
     const uint8_t alpha = (100.0 - sprite->penData.color.transparency) / 100.0 * 255.0;
 
     const int penWidth = penTextureSize.x, penHeight = penTextureSize.y;
@@ -345,7 +345,7 @@ void Renderer_SDL2::penMoveFast(double x1, double y1, double x2, double y2, Spri
 }
 
 void Renderer_SDL2::penDotFast(Sprite *sprite) {
-    const ColorRGBA rgbColor = CSBT2RGBA(sprite->penData.color);
+    const ColorRGBA rgbColor = sprite->penData.color.rgb();
     const uint8_t alpha = (100.0 - sprite->penData.color.transparency) / 100.0 * 255.0;
 
     const int penWidth = penTextureSize.x, penHeight = penTextureSize.y;
@@ -385,7 +385,7 @@ void Renderer_SDL2::penDotFast(Sprite *sprite) {
 
 void Renderer_SDL2::penMoveAccurate(double x1, double y1, double x2, double y2, Sprite *sprite) {
     const double penOffset = Render::penAlignOffset(sprite);
-    const ColorRGBA rgbColor = CSBT2RGBA(sprite->penData.color);
+    const ColorRGBA rgbColor = sprite->penData.color.rgb();
     const uint8_t alpha = (100.0 - sprite->penData.color.transparency) / 100.0 * 255.0;
 
     const int penWidth = penTextureSize.x, penHeight = penTextureSize.y;
@@ -448,7 +448,7 @@ void Renderer_SDL2::penMoveAccurate(double x1, double y1, double x2, double y2, 
 
 void Renderer_SDL2::penDotAccurate(Sprite *sprite) {
     const double penOffset = Render::penAlignOffset(sprite);
-    const ColorRGBA rgbColor = CSBT2RGBA(sprite->penData.color);
+    const ColorRGBA rgbColor = sprite->penData.color.rgb();
     const uint8_t alpha = static_cast<Uint8>((100.0 - sprite->penData.color.transparency) / 100.0 * 255.0);
 
     const int penWidth = penTextureSize.x, penHeight = penTextureSize.y;

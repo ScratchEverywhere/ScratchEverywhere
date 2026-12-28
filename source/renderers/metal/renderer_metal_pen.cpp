@@ -208,7 +208,7 @@ void Renderer_Metal::appendPenLine(Sprite *sprite, float x0, float y0, float x1,
     const float maxX = std::max(x0, x1) + reach, maxY = std::max(y0, y1) + reach;
     if (!rectOverlapsCanvas(minX, minY, maxX, maxY, penWidth, penHeight)) return;
 
-    const ColorRGBA rgb = CSBT2RGBA(sprite->penData.color);
+    const ColorRGBA rgb = sprite->penData.color.rgb();
     const float alpha = (100.0f - static_cast<float>(sprite->penData.color.transparency)) / 100.0f;
 
     penBegin(minX, minY, maxX, maxY);
