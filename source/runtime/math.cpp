@@ -690,7 +690,8 @@ double Math::roundTrig(double value) {
     if (!(scaled < 4503599627370496.0)) return value;
     double digits = std::floor(scaled);
     const double half = (scaled - digits) - 0.5;
-    if (half > 0.0 || (half == 0.0 && std::fma(magnitude, 1e10, -scaled) >= 0.0)) digits += 1;
+    digits += static_cast<double>(half > 0.0);
+    if (half == 0.0 && std::fma(magnitude, 1e10, -scaled) >= 0.0) digits += 1;
     return std::copysign(digits / 1e10, value);
 }
 

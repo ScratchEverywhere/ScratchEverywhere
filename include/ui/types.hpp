@@ -117,14 +117,11 @@ class Scaling {
     }
 
     static float forViewport(int width, int height) {
-        const int effectiveHeight = std::min(height, (width * 3) / 4);
-        if (effectiveHeight <= 360) return std::clamp((effectiveHeight - 120) / 240.0f, 0.5f, 1.0f);
-        if (effectiveHeight <= 720) return 1.0f;
-        float scale = effectiveHeight / 720.0f;
-#if !defined(__3DS__) && !defined(__NDS__) && !defined(__PSP__)
-        scale *= Render::getPixelDensity();
-#endif
-        return scale;
+        float density = Render::getPixelDensity();
+        if (!(density > 0.0f)) density = 1.0f;
+        const float logicalHeight = std::min(height, (width * 3) / 4) / density;
+        if (logicalHeight <= 360.0f) return std::clamp((logicalHeight - 120.0f) / 240.0f, 0.5f, 1.0f) * density;
+        return std::max(logicalHeight / 720.0f, 1.0f) * density;
     }
 };
 

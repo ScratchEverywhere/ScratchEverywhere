@@ -35,8 +35,11 @@ class SE_EXPORT WindowGLFW : public WindowSE {
     bool openURL(const std::string &url) override;
 
   private:
+    void calculatePixelDensity();
+
     GLFWwindow *window = nullptr;
     int width = 0;
     int height = 0;
     bool vsync = true;
+    float pixelDensity = 1.0f;
 };
