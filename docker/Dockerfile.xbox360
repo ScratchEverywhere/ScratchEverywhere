@@ -7,9 +7,11 @@ WORKDIR /app
 # Match the Debian Trixie + GCC 15.3.0 / xsdk host build environment.
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
+    ccache \
     cmake \
     ninja-build \
     git \
+    patch \
     curl \
     ca-certificates \
     python3 \
@@ -24,17 +26,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     xz-utils && \
     rm -rf /var/lib/apt/lists/*
 
-ENV XSDK_ROOT=/opt/xsdk
-ENV XSDK_TOOLCHAIN=/opt/xsdk-gcc
-ENV PATH="/opt/xsdk-gcc/bin:$PATH"
-
-RUN git clone https://github.com/xenosworks/xsdk.git /opt/xsdk && \
-    cd /opt/xsdk && \
-    git checkout 9e6de98f6b5d737bce0fecd2864edae94bdd2637 && \
-    git submodule update --init --recursive && \
-    JOBS=${JOBS} PREFIX=/opt/xsdk-gcc WORK=/tmp/xsdk-gcc-work bash /opt/xsdk/tools/toolchain/build.sh && \
-    rm -rf /tmp/xsdk-gcc-work && \
-    make -C /opt/xsdk -j"${JOBS}" TOOLCHAIN=/opt/xsdk-gcc/bin/powerpc-xsdk-elf- build/libxsdk.a
+# Fetch xsdk and build its compiler with the script local builds use, which holds the pinned commit.
+# Only that file is copied, so this layer is rebuilt when the pin or the script changes and not before.
+ENV XSDK_CACHE=/opt/xsdk
+COPY cmake/xbox360-sdk.cmake /tmp/xbox360-sdk.cmake
+RUN cmake -P /tmp/xbox360-sdk.cmake
 
 FROM sdk_builder AS main_builder
 WORKDIR /app
@@ -43,18 +39,18 @@ WORKDIR /app
 RUN --mount=type=bind,target=/context \
     git -c safe.directory=/context clone --no-local --single-branch --no-tags /context /app && \
     git -C /app remote remove origin
-RUN cmake -S . -B build-xbox360 -G Ninja \
+RUN cmake -S . -B build/360 -G Ninja \
     -DCMAKE_TOOLCHAIN_FILE=cmake/xbox360-toolchain.cmake \
     -DCMAKE_BUILD_TYPE=Release && \
-    cmake --build build-xbox360 -j "$JOBS"
+    cmake --build build/360 -j "$JOBS"
 
 # Catalog source roots contain each dependency's distribution notices. Copy only
 # these top-level notices, never dependency binaries or development metadata.
 RUN mkdir -p /dist/licenses && \
-    cp build-xbox360/scratch-xbox360.xex build-xbox360/xsdk-LICENSE.txt build-xbox360/xsdk-THIRD_PARTY_NOTICES.md /dist/ && \
+    cp build/360/scratch-xbox360.xex build/360/xsdk-LICENSE.txt build/360/xsdk-THIRD_PARTY_NOTICES.md /dist/ && \
     cp LICENSE /dist/licenses/ScratchEverywhere-LICENSE.txt && \
     cp gfx/ingame/fonts/ScratchSavers-OFL.txt /dist/licenses/ && \
-    for source in build-xbox360/.cache/catalog/src_* build-xbox360/.cache/catalog/src_*/src; do \
+    for source in build/360/.cache/catalog/src_* build/360/.cache/catalog/src_*/src; do \
         [ -d "$source" ] || continue; \
         for notice in "$source"/LICENSE* "$source"/COPYING* "$source"/COPYRIGHT* "$source"/UNLICENSE*; do \
             [ -f "$notice" ] || continue; \
@@ -62,8 +58,8 @@ RUN mkdir -p /dist/licenses && \
             mkdir -p "$dest" && cp "$notice" "$dest/" || exit 1; \
         done; \
     done && \
-    cp build-xbox360/_deps_cache/lua-*/*/COPYRIGHT /dist/licenses/Lua-COPYRIGHT && \
-    cp build-xbox360/.cache/catalog/src_*/src/data/COPYING.naist-jdic /dist/licenses/
+    cp build/360/_deps_cache/lua-*/*/COPYRIGHT /dist/licenses/Lua-COPYRIGHT && \
+    cp build/360/.cache/catalog/src_*/src/data/COPYING.naist-jdic /dist/licenses/
 
 FROM scratch AS exporter
 COPY --from=main_builder /dist/ /

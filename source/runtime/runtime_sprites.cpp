@@ -13,8 +13,10 @@
 #include <input.hpp>
 #include <limits>
 #include <log.hpp>
+#include <memory>
 #include <renderer.hpp>
 #include <speech_manager.hpp>
+#include <timer.hpp>
 #include <utility>
 
 std::pair<float, float> Scratch::screenToScratchCoords(float screenX, float screenY, int windowWidth, int windowHeight) {
@@ -65,6 +67,7 @@ std::pair<float, float> Scratch::screenToScratchCoords(float screenX, float scre
 }
 
 void Scratch::cleanupSprites() {
+    stopProjectMemoryCount();
     SpeechManager *speechManager = Render::getSpeechManager();
     for (Sprite *sprite : Scratch::sprites) {
         if (sprite) {
@@ -442,12 +445,61 @@ size_t blockBytes(Block *root, std::unordered_set<const Block *> &seen) {
 }
 } // namespace
 
-size_t Scratch::projectMemoryBytes() {
-    size_t bytes = vectorBytes(sprites);
+namespace {
+/// Walks everything a project keeps in memory, in steps short enough to run between frames.
+class ProjectMemoryCounter {
+  public:
+    ProjectMemoryCounter() { start(); }
+
+    /// Begins a new count. Scripts don't change while a project runs, so they are only ever counted once.
+    void start() {
+        nextSprite = nextStringChunk = 0;
+        maskImages = {};
+        seenShared.clear();
+        masks.clear();
+        images.clear();
+        bytes = vectorBytes(Scratch::sprites) + Unzip::zipBuffer.capacity();
+        for (const auto &[name, image] : Scratch::costumeImages)
+            images.insert(image.get());
+    }
+
+    /// Counts for about budgetMs, or to the end if it's negative. Returns whether everything has been counted.
+    bool step(double budgetMs) {
+        Timer timer(true, true);
+        const auto spent = [&] { return budgetMs >= 0 && timer.getTimeMsDouble() >= budgetMs; };
+        while (nextSprite < Scratch::sprites.size()) {
+            countSprite(Scratch::sprites[nextSprite++]);
+            if (spent()) return false;
+        }
+        while (!scripts.empty()) {
+            Block *script = scripts.back();
+            scripts.pop_back();
+            scriptBytes += blockBytes(script, seenBlocks);
+            if (spent()) return false;
+        }
+        while (StringPool::memoryBytes(nextStringChunk, bytes)) {
+            if (spent()) return false;
+        }
+        bytes += scriptBytes;
+        return true;
+    }
+
+    size_t bytes = 0;
+    Scratch::ImageMemory maskImages;
+
+  private:
+    size_t nextSprite = 0;
+    size_t nextStringChunk = 0;
+    size_t scriptBytes = 0;
+    std::vector<Block *> scripts; // Owned by the project, so they outlive any clone.
+    // Sprites and images can be deleted between steps: these are only compared, never followed.
     std::unordered_set<const Block *> seenBlocks;
     std::unordered_set<const void *> seenShared;
     std::unordered_set<const CollisionMask *> masks;
-    for (const Sprite *sprite : sprites) {
+    std::unordered_set<const Image *> images;
+
+    void countSprite(const Sprite *sprite) {
+        if (!seenShared.insert(sprite).second) return; // A clone made since the last step moved it back in the list.
         bytes += sizeof(Sprite) + heapBytes(sprite->name);
         bytes += vectorBytes(sprite->collisionPoints);
 
@@ -455,7 +507,12 @@ size_t Scratch::projectMemoryBytes() {
         for (const Costume &costume : sprite->costumes) {
             bytes += heapBytes(costume.id) + heapBytes(costume.name) + heapBytes(costume.fullName) + heapBytes(costume.dataFormat);
             const CollisionMask *mask = costume.collisionMask.get();
-            if (mask && masks.insert(mask).second) bytes += sizeof(CollisionMask) + mask->alphaPixels.capacity() / 8;
+            if (!mask || !masks.insert(mask).second) continue;
+            bytes += sizeof(CollisionMask) + mask->alphaPixels.capacity() / 8;
+            if (mask->image && images.insert(mask->image.get()).second) {
+                maskImages.cpuBytes += mask->image->cpuBytes();
+                maskImages.gpuBytes += mask->image->gpuBytes();
+            }
         }
         if (seenShared.insert(sprite->sounds.storage()).second) {
             bytes += sharedBytes(sprite->sounds);
@@ -497,18 +554,45 @@ size_t Scratch::projectMemoryBytes() {
             bytes += heapBytes(key);
 
         if (countHats) {
-            for (const auto &[opcode, hats] : sprite->hats) {
-                for (Block *hat : hats)
-                    bytes += blockBytes(hat, seenBlocks);
-            }
+            for (const auto &[opcode, hats] : sprite->hats)
+                scripts.insert(scripts.end(), hats.begin(), hats.end());
         }
         for (const auto &[code, hat] : sprite->customHatBlock)
-            bytes += blockBytes(hat, seenBlocks);
+            scripts.push_back(hat);
 
         if (sprite->bytecode) bytes += chunkBytes(*sprite->bytecode);
         if (sprite->bytecodeLink) bytes += linkBytes(*sprite->bytecodeLink, seenShared);
     }
-    bytes += StringPool::memoryBytes();
-    bytes += Unzip::zipBuffer.capacity();
-    return bytes;
+};
+
+std::unique_ptr<ProjectMemoryCounter> memoryCounter;
+bool memoryCounted = false;
+size_t countedProjectBytes = 0;
+Scratch::ImageMemory countedMaskImages;
+} // namespace
+
+size_t Scratch::projectMemoryBytes() {
+    if (memoryCounted) return countedProjectBytes;
+    ProjectMemoryCounter counter;
+    counter.step(-1);
+    return counter.bytes;
+}
+
+bool Scratch::stepProjectMemoryCount(double budgetMs) {
+    if (!memoryCounter) memoryCounter = std::make_unique<ProjectMemoryCounter>();
+    if (!memoryCounter->step(budgetMs)) return false;
+    countedProjectBytes = memoryCounter->bytes;
+    countedMaskImages = memoryCounter->maskImages;
+    memoryCounted = true;
+    memoryCounter->start();
+    return true;
+}
+
+void Scratch::stopProjectMemoryCount() {
+    memoryCounter.reset();
+    memoryCounted = false;
+}
+
+const Scratch::ImageMemory *Scratch::countedMaskImageMemory() {
+    return memoryCounted ? &countedMaskImages : nullptr;
 }

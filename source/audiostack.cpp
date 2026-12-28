@@ -15,6 +15,9 @@
 #ifdef USE_BUNDLE
 #include <bundle_archives.hpp>
 #endif
+#ifdef __XBOX360__
+#include <platforms/xbox360/frame_times.hpp>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -421,6 +424,10 @@ SoundStream::SoundStream(std::string name, int (*callback)(SoundStream *strm, fl
 
 nonstd::expected<void, std::string> SoundStream::init(ZipArchive *zip, std::string path) {
 #ifdef ENABLE_AUDIO
+#ifdef __XBOX360__
+    const Xbox360FrameTimeScope loadTime(xbox360FrameTimes.soundsUs);
+    ++xbox360FrameTimes.sounds;
+#endif
     this->buffer = nullptr;
     this->buffer_size = 0;
 

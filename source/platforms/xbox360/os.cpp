@@ -1,12 +1,29 @@
 #include <cerrno>
+#include <cstdio>
 #include <filesystem.hpp>
 #include <log.hpp>
+#include <new>
 #include <os.hpp>
 #include <platforms/xbox360/diagnostics.hpp>
 #include <xsdk/kernel.h>
+#include <xsdk/log.h>
 #include <xsdk/net.h>
 #include <xsdk/thread.h>
 #include <xsdk/xam.h>
+
+namespace {
+/// Records where the title's memory went before operator new gives up. Must not allocate.
+void reportOutOfMemory() {
+    std::set_new_handler(nullptr);
+    MM_QUERY_STATISTICS_RESULT stats = {};
+    stats.size = sizeof(stats);
+    if (!NT_SUCCESS(MmQueryStatistics(&stats))) return;
+    const auto kib = [](uint32_t pages) { return static_cast<unsigned>(pages) * 4; };
+    xsdk_log_write("SE FATAL: out of memory: available=%u KB heap=%u KB gpu/physical=%u KB image=%u KB stack=%u KB",
+                   kib(stats.title.available_pages), kib(stats.title.heap_pages), kib(stats.title.physical_pages),
+                   kib(stats.title.image_pages), kib(stats.title.stack_pages));
+}
+} // namespace
 
 namespace OS {
 bool toExit = false;
@@ -15,6 +32,7 @@ std::string *customProjectsPath = nullptr;
 
 bool init() {
     toExit = false;
+    std::set_new_handler(reportOutOfMemory);
     Xbox360Diagnostics::open();
     const auto directory = FileSystem::createDirectory(getConfigFolderLocation());
     if (!directory) Log::logWarning("Configuration directory unavailable: " + directory.error());
@@ -22,7 +40,7 @@ bool init() {
     // Bounded non-blocking readiness check: skip sleeping if Ethernet link is absent.
     uint32_t link = 0;
     if (xsdk_net_link(&link) == 0 && (link & XSDK_NET_LINK_ACTIVE) != 0) {
-        struct in_addr addr{};
+        struct in_addr addr {};
         int addrErr = EAGAIN;
         for (int attempt = 0; attempt < 10; ++attempt) {
             addrErr = xsdk_net_address(&addr);
@@ -59,7 +77,7 @@ bool isOnline() {
     // XSDK/XAM owns the network for the title's lifetime. Socket references and
     // optional telemetry must not determine the availability reported to menus.
     uint32_t link = 0;
-    struct in_addr addr{};
+    struct in_addr addr {};
     return xsdk_net_link(&link) == 0 && (link & XSDK_NET_LINK_ACTIVE) != 0 &&
            xsdk_net_address(&addr) == 0;
 }
@@ -68,11 +86,12 @@ bool initWifi() {
     uint32_t link = 0;
     const int linkErr = xsdk_net_link(&link);
     if (linkErr != 0 || (link & XSDK_NET_LINK_ACTIVE) == 0) {
-        Log::logWarning("Xbox 360 network link unavailable (err=" + std::to_string(linkErr) +
-                        ", link=0x" + std::to_string(link) + ")");
+        char message[96];
+        snprintf(message, sizeof message, "Xbox 360 network link unavailable (err=%d, link=0x%08X)", linkErr, static_cast<unsigned>(link));
+        Log::logWarning(message);
         return false;
     }
-    struct in_addr addr{};
+    struct in_addr addr {};
     int addrErr = EAGAIN;
     for (int attempt = 0; attempt < 30; ++attempt) {
         addrErr = xsdk_net_address(&addr);

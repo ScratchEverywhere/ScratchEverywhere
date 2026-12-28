@@ -312,8 +312,10 @@ bool ZipProjectLoader::load(std::istream *file) {
                 return false;
             }
 
-            project_json = parseProjectJson(std::string(static_cast<const char *>(json_data), json_size));
+            // Drop the extracted copy first: holding both while parsing doubles the peak for large projects.
+            const std::string json(static_cast<const char *>(json_data), json_size);
             Unzip::zipArchive->freeHeap(json_data);
+            project_json = parseProjectJson(json);
 #endif
 
         } else {
@@ -373,8 +375,9 @@ bool ZipProjectLoader::load(std::istream *file) {
                 return false;
             }
 
-            project_json = parseProjectJson(std::string(static_cast<const char *>(json_data), json_size));
+            const std::string json(static_cast<const char *>(json_data), json_size);
             archive->freeHeap(json_data);
+            project_json = parseProjectJson(json);
 #endif
         }
     } else {
@@ -401,7 +404,7 @@ bool ZipProjectLoader::load(std::istream *file) {
     }
 
     if (!completeCache && (!project_json || project_json.root().empty())) {
-        Log::logCritical("Project.json is empty.", false);
+        Log::logCritical(project_json ? "Project.json is empty." : "Project.json could not be parsed (invalid JSON or out of memory).", false);
         return false;
     }
 
