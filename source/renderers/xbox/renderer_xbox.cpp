@@ -218,6 +218,31 @@ static int s_stageScissorY = 0;
 static int s_stageScissorW = 640;
 static int s_stageScissorH = 480;
 static bool s_stageScissorActive = false;
+// Back buffer pixels per logical pixel across the screen. Below 1 when the TV stretches a 4:3 mode to 16:9.
+static float s_outputScaleX = 1.0f;
+
+int Renderer_Xbox::getLogicalWidth(int modeWidth, int modeHeight) {
+    initVideo();
+    if (!s_nv2aVideoSettings.isWidescreen || modeWidth * 9 >= modeHeight * 16) return modeWidth;
+    return (modeHeight * 16 / 9 + 1) & ~1; // 480 lines: 854
+}
+
+// Squeezes logical coordinates into the back buffer. The pen target is never shown directly, so it is not scaled.
+static uint32_t *pushOutputScale(uint32_t *p, float scaleX) {
+    const float composite[16] = {
+        scaleX, 0.0f, 0.0f, 0.0f,
+        0.0f, 1.0f, 0.0f, 0.0f,
+        0.0f, 0.0f, 1.0f, 0.0f,
+        0.0f, 0.0f, 0.0f, 1.0f};
+    return xgu_set_composite_matrix(p, composite);
+}
+
+// Scissors the back buffer to a rectangle in logical coordinates.
+static uint32_t *pushScreenScissor(uint32_t *p, int x, int y, int w, int h) {
+    const int left = static_cast<int>(std::lround(x * s_outputScaleX));
+    const int right = static_cast<int>(std::lround((x + w) * s_outputScaleX));
+    return xgu_set_scissor_rect(p, false, left, y, right - left, h);
+}
 
 void Renderer_Xbox::applyAspectRatio(int logicalWidth, int logicalHeight, bool isWidescreen) {
     (void)logicalWidth;
@@ -529,6 +554,7 @@ Renderer_Xbox::Renderer_Xbox() {
     XVideoSetVideoEnable(true);
     pb_show_front_screen();
     pb_target_back_buffer();
+    s_outputScaleX = static_cast<float>(pb_back_buffer_width()) / static_cast<float>(window->getWidth());
 
     // Allocate vertex ring buffer in write-combined memory (3MB triple-buffered)
     s_vertexArena = static_cast<uint8_t *>(MmAllocateContiguousMemoryEx(VERTEX_ARENA_SIZE, 0, MAXRAM, 0, PAGE_WRITECOMBINE | PAGE_READWRITE));
@@ -562,7 +588,7 @@ Renderer_Xbox::Renderer_Xbox() {
     p = xgu_set_cull_face_enable(p, false);
     p = xgu_set_transform_execution_mode(p, XGU_FIXED, XGU_RANGE_MODE_PRIVATE);
     p = xgu_set_projection_matrix(p, m_identity);
-    p = xgu_set_composite_matrix(p, m_identity);
+    p = pushOutputScale(p, s_outputScaleX);
     p = xgu_set_viewport_offset(p, 0.0f, 0.0f, 0.0f, 0.0f);
     p = xgu_set_viewport_scale(p, 1.0f, 1.0f, 1.0f, 1.0f);
     p = xgu_set_scissor_rect(p, false, 0, 0, pb_back_buffer_width(), pb_back_buffer_height());
@@ -1158,9 +1184,9 @@ void Renderer_Xbox::setScissor(int x, int y, int w, int h) {
             int y2 = std::min(sy + sh, s_stageScissorY + s_stageScissorH);
             int fw = std::max(0, x2 - x1);
             int fh = std::max(0, y2 - y1);
-            p = xgu_set_scissor_rect(p, false, x1, y1, fw, fh);
+            p = pushScreenScissor(p, x1, y1, fw, fh);
         } else {
-            p = xgu_set_scissor_rect(p, false, sx, sy, sw, sh);
+            p = pushScreenScissor(p, sx, sy, sw, sh);
         }
     }
     pb_end(p);
@@ -1171,7 +1197,7 @@ void Renderer_Xbox::clearScissor() {
     if (s_penTargetActive) {
         p = xgu_set_scissor_rect(p, false, 0, 0, s_penTexture.texWidth, s_penTexture.texHeight);
     } else if (s_stageScissorActive) {
-        p = xgu_set_scissor_rect(p, false, s_stageScissorX, s_stageScissorY, s_stageScissorW, s_stageScissorH);
+        p = pushScreenScissor(p, s_stageScissorX, s_stageScissorY, s_stageScissorW, s_stageScissorH);
     } else {
         p = xgu_set_scissor_rect(p, false, 0, 0, pb_back_buffer_width(), pb_back_buffer_height());
     }
@@ -1333,8 +1359,9 @@ static void ensureMainTarget() {
     // TargetBackBuffer restores the SDK-owned DMA objects and surface layout.
     p = xgu_set_viewport_scale(p, 1.0f, 1.0f, 1.0f, 1.0f);
     p = xgu_set_viewport_offset(p, 0.0f, 0.0f, 0.0f, 0.0f);
+    p = pushOutputScale(p, s_outputScaleX);
     if (s_stageScissorActive) {
-        p = xgu_set_scissor_rect(p, false, s_stageScissorX, s_stageScissorY, s_stageScissorW, s_stageScissorH);
+        p = pushScreenScissor(p, s_stageScissorX, s_stageScissorY, s_stageScissorW, s_stageScissorH);
     } else {
         p = xgu_set_scissor_rect(p, false, 0, 0, pb_back_buffer_width(), pb_back_buffer_height());
     }
@@ -1374,6 +1401,7 @@ static void ensurePenTarget() {
                      XGU_MASK(NV097_SET_SURFACE_FORMAT_TYPE, NV097_SET_SURFACE_FORMAT_TYPE_PITCH));
     p = xgu_set_viewport_scale(p, 1.0f, 1.0f, 1.0f, 1.0f);
     p = xgu_set_viewport_offset(p, 0.0f, 0.0f, 0.0f, 0.0f);
+    p = pushOutputScale(p, 1.0f);
     p = xgu_set_scissor_rect(p, false, 0, 0, s_penTexture.texWidth, s_penTexture.texHeight);
     pb_end(p);
 
@@ -1991,7 +2019,7 @@ void Renderer_Xbox::renderPenLayer() {
         {{renderX + renderW, renderY + renderH}, {255, 255, 255, 255}, {u1, v1}},
         {{renderX, renderY + renderH}, {255, 255, 255, 255}, {u0, v1}}};
 
-    bindTexture(&s_penTexture, renderW < static_cast<float>(Scratch::projectWidth));
+    bindTexture(&s_penTexture, std::lround(renderW * s_outputScaleX) < s_penTexture.texWidth);
     setBlendMode(NV2ABlendMode::Blend);
     drawTriangles(quad, 6);
 }

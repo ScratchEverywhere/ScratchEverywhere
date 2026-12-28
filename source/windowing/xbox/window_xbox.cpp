@@ -26,12 +26,13 @@ WindowXbox::WindowXbox(int width, int height, const std::string &title) {
         }
     }
     VIDEO_MODE vm = XVideoGetMode();
-    this->width = vm.width;
+    this->width = Renderer_Xbox::getLogicalWidth(vm.width, vm.height);
     this->height = vm.height;
 
     Input::setGlobalInputDevice(new InputDevice_Xbox);
 
-    Log::log("WindowXbox initialized: " + std::to_string(this->width) + "x" + std::to_string(this->height));
+    Log::log("WindowXbox initialized: " + std::to_string(this->width) + "x" + std::to_string(this->height) +
+             " in a " + std::to_string(vm.width) + "x" + std::to_string(vm.height) + " video mode");
 }
 
 void WindowXbox::cleanup() {
