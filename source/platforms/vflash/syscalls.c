@@ -226,6 +226,17 @@ unsigned int __atomic_fetch_sub_4(volatile void *ptr, unsigned int val, int memo
     return old;
 }
 
+// Some builds of newlib-nano have a Thumb strlen, and V.Dream 2.0.0 runs its last instruction
+// (a 3-bit immediate subtract) as a shift, so every length came out wrong. Use an ARM one.
+// The attribute stops GCC from turning the loop back into a call to strlen.
+__attribute__((optimize("no-tree-loop-distribute-patterns"))) size_t strlen(const char *str) {
+    const char *end = str;
+    while (*end) {
+        ++end;
+    }
+    return (size_t)(end - str);
+}
+
 // Minimal wide-char stdio stubs for libstdc++_nano stdio_sync_filebuf<wchar_t>
 #undef putwc
 #undef getwc
