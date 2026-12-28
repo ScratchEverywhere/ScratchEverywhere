@@ -40,10 +40,28 @@
 #include <renderers/xbox/image_xbox.hpp>
 #endif
 #ifdef __VFLASH__
+#include <vflash/draw.h>
 #include <vflash/loading.h>
 #include <vflash/video.h>
 static bool s_vflashLoadingActive = false;
 static unsigned s_vflashLoadingProgress = 0;
+
+// The V.Flash build has no menu to fall back to, so a disc without a project stops here.
+[[noreturn]] static void showNoProjectScreen() {
+    const auto drawCentered = [](vflash_framebuffer_t &fb, const std::string &text, int y, uint32_t rgb, int scale) {
+        constexpr int glyphAdvance = 6;
+        draw_text(&fb, (VFLASH_WIDTH - static_cast<int>(text.size()) * glyphAdvance * scale) / 2, y, text.c_str(), rgb, scale);
+    };
+    vflash_framebuffer_t fb;
+    if (vflash_video_init(&fb)) {
+        draw_clear(&fb, 0x00184A);
+        drawCentered(fb, "No project on this disc", 100, 0xFFFFFF, 2);
+        drawCentered(fb, "Set SE_VFLASH_PROJECT when building it", 128, 0x90B0D0, 1);
+        vflash_video_present(&fb);
+    }
+    while (true) {
+    }
+}
 #endif
 
 #if defined(_WIN32) && !defined(__XBOX__)
@@ -533,6 +551,7 @@ bool Unzip::load() {
             vflash_loading_finish();
             s_vflashLoadingActive = false;
         }
+        if (Unzip::projectOpened == -3) showNoProjectScreen();
 #endif
         return false;
     }
