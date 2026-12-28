@@ -41,10 +41,11 @@ set_property(SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/source/log.cpp"
     APPEND PROPERTY COMPILE_DEFINITIONS "SE_XBOX_LOG_TO_DISK=$<BOOL:${SE_XBOX_LOG_TO_DISK}>")
 option(SE_NV2A_PROFILE "Enable NV2A profiling" OFF)
 option(SE_XBOX_NV2A_HARDWARE_COLOR_ADJUSTMENTS "NV2A color effects" ON)
-option(SE_XBOX_NV2A_HYBRID_HUE "Experimental hybrid hue" OFF)
-option(SE_XBOX_FORCE_480P "Force base video mode" OFF)
 option(SE_XBOX_ALLOW_EXPANDED_RAM "Allow expanded consoles to use their additional RAM" ON)
 option(SE_XBOX_TRACE_GAME_STATE "Log stage variables when opening the runtime pause menu" OFF)
+option(SE_XBOX_TRACE_MENU_INPUT "Log bounded Xbox menu handoff input snapshots" OFF)
+option(SE_XBOX_TRACE_RENDERER "Log render-cache statistics" OFF)
+
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/udp_trace_config.cmake")
 se_configure_udp_trace(XBOX
     OUT_ENABLED _XBOX_UDP_TRACE_ENABLED
@@ -54,8 +55,6 @@ se_configure_udp_trace(XBOX
         "${CMAKE_CURRENT_SOURCE_DIR}/source/runtime/udp_trace.cpp"
 )
 set(SE_XBOX_TRACE_WATCH_VARIABLES "" CACHE STRING "Optional comma-separated stage variables or sprite fields for live diagnostic samples")
-option(SE_XBOX_TRACE_MENU_INPUT "Log bounded Xbox menu handoff input snapshots" OFF)
-option(SE_XBOX_TRACE_RENDERER "Log render-cache statistics" OFF)
 
 if(NOT SE_XBOX_TRACE_WATCH_VARIABLES STREQUAL "")
     if(NOT _XBOX_UDP_TRACE_ENABLED)
@@ -92,7 +91,6 @@ if(SE_XBOX_TRACE_MENU_INPUT)
     set_property(SOURCE
         "${CMAKE_CURRENT_SOURCE_DIR}/source/menus/projectMenu.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/source/menus/pauseMenu.cpp"
-        "${CMAKE_CURRENT_SOURCE_DIR}/source/windowing/sdl3/input_sdl3.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/source/windowing/xbox/input_xbox.cpp"
         APPEND PROPERTY COMPILE_DEFINITIONS SE_XBOX_TRACE_MENU_INPUT)
 endif()
@@ -101,7 +99,6 @@ if(SE_XBOX_TRACE_RENDERER)
     set_property(SOURCE
         "${CMAKE_CURRENT_SOURCE_DIR}/source/renderers/xbox/renderer_xbox.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/source/renderers/xbox/image_xbox.cpp"
-        "${CMAKE_CURRENT_SOURCE_DIR}/source/windowing/sdl3/window_sdl3.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/source/windowing/xbox/window_xbox.cpp"
         APPEND PROPERTY COMPILE_DEFINITIONS SE_XBOX_TRACE_RENDERER)
 endif()
@@ -109,23 +106,6 @@ endif()
 if(SE_XBOX_TRACE_GAME_STATE)
     set_property(SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/source/menus/pauseMenu.cpp" APPEND PROPERTY
         COMPILE_DEFINITIONS SE_XBOX_TRACE_GAME_STATE)
-endif()
-
-if(SE_XBOX_FORCE_480P)
-    add_compile_definitions(SE_XBOX_FORCE_480P)
-endif()
-
-if(SE_XBOX_NV2A_HYBRID_HUE)
-    set_property(SOURCE
-        "${CMAKE_CURRENT_SOURCE_DIR}/source/renderers/xbox/renderer_xbox.cpp"
-        "${CMAKE_CURRENT_SOURCE_DIR}/source/renderers/xbox/image_xbox.cpp"
-        APPEND PROPERTY COMPILE_DEFINITIONS SE_XBOX_NV2A_HYBRID_HUE)
-endif()
-
-if(SE_XBOX_NV2A_HYBRID_HUE AND SE_XBOX_TRACE_RENDERER)
-    # Separate tracing macro: keep production color definitions source-specific.
-    set_property(SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/source/runtime/runtime_loop.cpp"
-        APPEND PROPERTY COMPILE_DEFINITIONS SE_XBOX_NV2A_PIPELINE_TRACE)
 endif()
 
 if(SE_XBOX_NV2A_HARDWARE_COLOR_ADJUSTMENTS)
@@ -163,7 +143,7 @@ list(APPEND SE_XBOX_HOT_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/source/audiostack.cpp"
 )
 set_property(SOURCE ${SE_XBOX_HOT_SOURCES} APPEND PROPERTY COMPILE_OPTIONS
-    "$<$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>>:-O2>")
+    "$<$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>>:-O3>")
 
 # These allocation boundaries preserve existing content when an upload runs out of memory.
 set_property(SOURCE
