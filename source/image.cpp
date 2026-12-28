@@ -611,7 +611,8 @@ nonstd::expected<unsigned char *, std::string> Image::loadSVGFromMemory(const ch
     if (!svgDocument) {
         return nonstd::make_unexpected("LunaSVG failed to parse SVG");
     }
-    svgViewOffset = scratch2 ? Scratch2Svg::normalizeMeasurements(*svgDocument) : svgViewBoxOrigin(*svgDocument);
+    const bool needsMeasuring = scratch2 || svgDocument->documentElement().getAttribute("viewBox").empty();
+    svgViewOffset = needsMeasuring ? Scratch2Svg::normalizeMeasurements(*svgDocument, svgData) : svgViewBoxOrigin(*svgDocument);
 
     float docW = svgDocument->width();
     float docH = svgDocument->height();
@@ -635,7 +636,8 @@ nonstd::expected<unsigned char *, std::string> Image::loadSVGFromMemory(const ch
     const std::string svgData = scratch2 ? Scratch2Svg::normalizeText(svgView) : std::string(svgView);
     svgDocument = lunasvg::Document::loadFromData(svgData.c_str());
     if (!svgDocument) return nonstd::make_unexpected("LunaSVG failed to parse SVG");
-    svgViewOffset = scratch2 ? Scratch2Svg::normalizeMeasurements(*svgDocument) : svgViewBoxOrigin(*svgDocument);
+    const bool needsMeasuring = scratch2 || svgDocument->documentElement().getAttribute("viewBox").empty();
+    svgViewOffset = needsMeasuring ? Scratch2Svg::normalizeMeasurements(*svgDocument, svgData) : svgViewBoxOrigin(*svgDocument);
 
     float docW = svgDocument->width();
     float docH = svgDocument->height();
@@ -838,6 +840,58 @@ bool Image::rasterizeSVGAlpha(unsigned int step, std::vector<bool> &out, unsigne
         for (unsigned int x = 0; x < outWidth; x++)
             out[y * outWidth + x] = (row[x * step] >> 24) != 0;
     }
+    return true;
+#else
+    return false;
+#endif
+}
+
+bool Image::silhouetteAlpha(float scale, std::vector<bool> &out, unsigned int &outWidth, unsigned int &outHeight) {
+#ifdef ENABLE_SVG
+    if (scale <= 0.0f || logicalWidth <= 0.0f || logicalHeight <= 0.0f) return false;
+
+    const int width = static_cast<int>(logicalWidth * scale);
+    const int height = static_cast<int>(logicalHeight * scale);
+
+    if (width <= 0 || height <= 0) {
+        outWidth = outHeight = 0;
+        out.clear();
+        return true;
+    }
+
+    if (svgDocument) {
+        Replay::DrawScope drawTime;
+        lunasvg::Bitmap bitmap(width, height);
+        if (!bitmap.valid()) return false;
+        bitmap.clear(0);
+        svgDocument->render(bitmap, lunasvg::Matrix(scale, 0, 0, scale, 0, 0));
+
+        out.assign(static_cast<size_t>(width) * height, false);
+        for (int y = 0; y < height; y++) {
+            const uint32_t *row = reinterpret_cast<const uint32_t *>(bitmap.data() + static_cast<size_t>(y) * bitmap.stride());
+            for (int x = 0; x < width; x++)
+                out[static_cast<size_t>(y) * width + x] = (row[x] >> 24) != 0;
+        }
+    } else {
+        if (imgData.scale < scale || !hasAlphaData()) return false;
+        const int sourceWidth = getPixelWidth();
+        const int sourceHeight = getPixelHeight();
+        const float ratio = imgData.scale / scale;
+
+        out.assign(static_cast<size_t>(width) * height, false);
+        for (int y = 0; y < sourceHeight; y++) {
+            const size_t row = static_cast<size_t>(y / ratio);
+            if (row >= static_cast<size_t>(height)) break;
+            for (int x = 0; x < sourceWidth; x++) {
+                const size_t column = static_cast<size_t>(x / ratio);
+                if (column >= static_cast<size_t>(width)) break;
+                if (getAlphaAt(x, y) != 0) out[row * width + column] = true;
+            }
+        }
+    }
+
+    outWidth = width;
+    outHeight = height;
     return true;
 #else
     return false;
@@ -1326,7 +1380,7 @@ ImageData Image::getPixels(ImageSubrect rect) {
 }
 
 namespace {
-constexpr uint8_t kCacheVersion = 2;
+constexpr uint8_t kCacheVersion = 3;
 constexpr uint32_t kMaxCachePayload = 64u * 1024u * 1024u;
 
 enum CacheFlags : uint8_t {

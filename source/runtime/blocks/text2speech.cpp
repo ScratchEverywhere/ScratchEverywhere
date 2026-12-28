@@ -108,6 +108,7 @@ SCRATCH_BLOCK(text2speech, speakAndWait) {
 
         Mixer::setAutoClean(tempFile, true);
         thread->eraseState(block);
+        return BlockResult::CONTINUE_IMMEDIATELY;
 #endif
     }
 #else

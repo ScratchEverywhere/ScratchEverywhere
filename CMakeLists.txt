@@ -1013,6 +1013,7 @@ endif()
 
 if(SE_SVG)
     cl_add_dep(se-interface lunasvg)
+    cl_add_dep(se-interface plutovg)
 endif()
 
 if(SE_BITMAP)

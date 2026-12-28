@@ -15,7 +15,7 @@
 using BytecodeIndex = uint32_t;
 inline constexpr BytecodeIndex invalidBytecodeIndex = std::numeric_limits<BytecodeIndex>::max();
 
-inline constexpr uint16_t bytecodeCacheVersion = 13;
+inline constexpr uint16_t bytecodeCacheVersion = 14;
 
 inline constexpr std::size_t MAX_CALL_DEPTH = 10000;
 inline constexpr unsigned int BYTECODE_MAX_LIST_ITEMS = 200000;
@@ -416,6 +416,7 @@ struct SE_EXPORT BytecodeThread {
     int finished = true;
     bool withoutScreenRefresh = false;
     bool jitSuppressOnce = false;
+    bool checkEdge = false;
 
     std::vector<double> numberStack;
     std::vector<std::string> stringStack;

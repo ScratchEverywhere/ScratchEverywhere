@@ -71,6 +71,7 @@ struct SE_EXPORT ScriptThread {
     std::unordered_map<Block *, BlockState *> states;
     int finished = true;
     bool withoutScreenRefresh = false;
+    bool checkEdge = false;
 
     std::string waitingSoundName;
 
@@ -398,7 +399,7 @@ struct SE_EXPORT Block {
     SmallStringMap<ParsedInput *> inputMap;
     SmallStringMap<ParsedField *> fieldMap;
 
-    bool recalculateInputs = false;
+    bool recalculateInputs = true;
 
     const BlockProcedureData &procedure() const {
         static const BlockProcedureData none;

@@ -173,7 +173,7 @@ SCRATCH_BYTECODE_BLOCK(control, stop) {
     if (Scratch::getFieldValue(*block, "STOP_OPTION") != "this script") return false;
 
     outFirstInstr = compiler.here();
-    compiler.emit(BytecodeOp::Halt);
+    compiler.emit(BytecodeOp::Halt, 1);
     return true;
 }
 
@@ -271,12 +271,12 @@ SCRATCH_BLOCK(control, repeat) {
     state->repeatTimes--;
 
     const ParsedInput *input = Scratch::getInput(block, "SUBSTACK");
-    if (input == nullptr) return thread->withoutScreenRefresh ? BlockResult::CONTINUE_IMMEDIATELY : BlockResult::REPEAT;
+    if (input == nullptr) return thread->withoutScreenRefresh ? BlockResult::CONTINUE : BlockResult::REPEAT;
 
     Block *substack = input->block;
     if (substack != nullptr)
         thread->nextBlock = substack;
-    else return thread->withoutScreenRefresh ? BlockResult::CONTINUE_IMMEDIATELY : BlockResult::REPEAT;
+    else return thread->withoutScreenRefresh ? BlockResult::CONTINUE : BlockResult::REPEAT;
 
     return BlockResult::CONTINUE_IMMEDIATELY;
 }

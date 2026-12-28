@@ -1,5 +1,6 @@
 #include "time.hpp"
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <ctime>
 
@@ -51,7 +52,7 @@ int TimeSE::getYear() {
 }
 
 double TimeSE::getDaysSince2000() {
-    if (virtualUnixMs >= 0) return (virtualUnixMs - 946684800000.0) / 86400000.0;
+    if (virtualUnixMs >= 0) return (std::floor(virtualUnixMs) - 946684800000.0) / 86400000.0;
     const auto now = std::chrono::system_clock::now();
 
     static const auto start = [] {

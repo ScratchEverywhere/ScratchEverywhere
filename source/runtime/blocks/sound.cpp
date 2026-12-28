@@ -107,8 +107,10 @@ SCRATCH_BLOCK(sound, playuntildone) {
     thread->waitingSoundName.clear();
 
     thread->eraseState(block);
-#endif
+    return BlockResult::CONTINUE_IMMEDIATELY;
+#else
     return BlockResult::CONTINUE;
+#endif
 }
 SCRATCH_BYTECODE_BLOCK(sound, playuntildone) {
     outFirstInstr = compiler.here();
@@ -193,7 +195,7 @@ static BlockResult soundEffectBlock(Block *block, ScriptThread *thread, Sprite *
     if (state->completedSteps != 0) {
         if (state->waitStartMs == BlockExecutor::frameClockMs) return BlockResult::REPEAT;
         thread->eraseState(block);
-        return BlockResult::CONTINUE;
+        return BlockResult::CONTINUE_IMMEDIATELY;
     }
 
     double amount;
@@ -248,7 +250,7 @@ SCRATCH_BLOCK(sound, changevolumeby) {
     if (state->completedSteps != 0) {
         if (state->waitStartMs == BlockExecutor::frameClockMs) return BlockResult::REPEAT;
         state->completedSteps = 0;
-        return BlockResult::CONTINUE;
+        return BlockResult::CONTINUE_IMMEDIATELY;
     }
 
     double volume;
@@ -271,7 +273,7 @@ SCRATCH_BLOCK(sound, setvolumeto) {
     if (state->completedSteps != 0) {
         if (state->waitStartMs == BlockExecutor::frameClockMs) return BlockResult::REPEAT;
         state->completedSteps = 0;
-        return BlockResult::CONTINUE;
+        return BlockResult::CONTINUE_IMMEDIATELY;
     }
 
     double volume;

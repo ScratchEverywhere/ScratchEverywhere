@@ -66,6 +66,8 @@ class SE_EXPORT BlockExecutor {
 
     static void executeKeyHats();
     static void executeEdgeHats();
+
+    static bool edgeHatFires(Sprite *sprite, Block *hat);
     static void resetEdgeHats();
     static void doSpriteClicking();
 
@@ -114,6 +116,7 @@ class SE_EXPORT BlockExecutor {
     static void runAllBlocksByOpcodeInSprite(const std::string &opcode, Sprite *sprite, std::vector<ScriptThread *> *out = nullptr);
 
     static Variable *getVariable(const std::string &variableId, Sprite *sprite);
+    static Variable &createVariable(const std::string &variableId, Sprite *sprite);
 
     /**
      * Gets the Value of the specified Scratch variable.

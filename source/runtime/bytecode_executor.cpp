@@ -309,11 +309,7 @@ Variable *resolveOrCreateVariable(BytecodeThread &thread, BytecodeIndex slot) {
     if (var != nullptr) return var;
     if (thread.sprite == nullptr || thread.link == nullptr) return nullptr;
 
-    const std::string &id = variableIdAt(thread, slot);
-    Variable &newVar = thread.sprite->variables[id];
-    newVar.id = id;
-    const auto named = Scratch::unresolvedVariableNames.find(id);
-    newVar.name = named != Scratch::unresolvedVariableNames.end() ? named->second : id;
+    Variable &newVar = BlockExecutor::createVariable(variableIdAt(thread, slot), thread.sprite);
     const_cast<BytecodeLinkTable *>(thread.link)->variables[slot] = &newVar;
     return &newVar;
 }
@@ -917,6 +913,40 @@ void fastRandomRestoreState(uint64_t state0, uint64_t state1, uint32_t a, uint32
     sfc32Active = sfcActive;
 }
 
+static inline void leaveProcedure(BytecodeThread &thread, bool returnsValue) {
+    const BytecodeCallFrame frame = thread.callStack.back();
+    thread.callStack.pop_back();
+
+    Value ret;
+    if (returnsValue && frame.wantsValue && !thread.valueStack.empty()) {
+        ret = std::move(thread.valueStack.back());
+        thread.valueStack.pop_back();
+    }
+    thread.withoutScreenRefresh = frame.previousWarp;
+
+    const size_t base = frame.stackBase >= frame.argCount ? static_cast<size_t>(frame.stackBase - frame.argCount) : 0;
+    if (thread.valueStack.size() > base) thread.valueStack.resize(base);
+
+    if (frame.wantsValue) thread.valueStack.push_back(std::move(ret));
+    thread.pc = frame.returnInstruction;
+}
+
+static void resumeAfterWait(BytecodeThread &thread) {
+    thread.pc++;
+    const auto &instructions = thread.chunk->instructions;
+    BytecodeIndex next = thread.pc;
+    size_t depth = thread.callStack.size();
+    for (int jumps = 0; next < instructions.size();) {
+        if (instructions[next].op == BytecodeOp::Jump && jumps++ < 16) next = instructions[next].a;
+        else if (instructions[next].op == BytecodeOp::Halt && instructions[next].a != 1 && depth > 0 && !thread.callStack[depth - 1].wantsValue) next = thread.callStack[--depth].returnInstruction;
+        else break;
+    }
+    if (next >= instructions.size() || instructions[next].op != BytecodeOp::Yield) return;
+    while (thread.callStack.size() > depth)
+        leaveProcedure(thread, false);
+    thread.pc = next + 1;
+}
+
 void BytecodeExecutor::runThread(BytecodeThread &thread) {
     if (thread.finished || thread.escapedToLegacy || thread.heldFrameMs == BlockExecutor::frameClockMs) return;
 
@@ -1263,11 +1293,12 @@ void BytecodeExecutor::runThread(BytecodeThread &thread) {
                 const BytecodeIndex opSlot = instr.a;
                 bool waits = false;
                 if (thread.blockingBlock == nullptr && instr.op == BytecodeOp::CallNativeBlocking && tryPositionalYield(thread, opSlot, waits)) {
-                    thread.pc++;
                     if (waits) {
+                        resumeAfterWait(thread);
                         thread.heldFrameMs = BlockExecutor::frameClockMs;
                         goto done;
                     }
+                    thread.pc++;
                     SE_NEXT();
                 }
                 const BlockFunc *handler = (thread.link && opSlot < thread.link->opcodes.size()) ? thread.link->opcodes[opSlot] : nullptr;
@@ -1296,7 +1327,8 @@ void BytecodeExecutor::runThread(BytecodeThread &thread) {
                     thread.finished = true;
                     goto done;
                 }
-                thread.pc++;
+                if (handlerResult == BlockResult::CONTINUE_IMMEDIATELY) resumeAfterWait(thread);
+                else thread.pc++;
                 SE_NEXT();
             }
 
@@ -1340,21 +1372,7 @@ void BytecodeExecutor::runThread(BytecodeThread &thread) {
                     goto done;
                 }
 
-                const BytecodeCallFrame frame = thread.callStack.back();
-                thread.callStack.pop_back();
-
-                Value ret;
-                if (frame.wantsValue && !thread.valueStack.empty()) {
-                    ret = std::move(thread.valueStack.back());
-                    thread.valueStack.pop_back();
-                }
-                thread.withoutScreenRefresh = frame.previousWarp;
-
-                const size_t base = frame.stackBase >= frame.argCount ? static_cast<size_t>(frame.stackBase - frame.argCount) : 0;
-                if (thread.valueStack.size() > base) thread.valueStack.resize(base);
-
-                if (frame.wantsValue) thread.valueStack.push_back(std::move(ret));
-                thread.pc = frame.returnInstruction;
+                leaveProcedure(thread, true);
                 SE_NEXT();
             }
 
@@ -1697,11 +1715,13 @@ void BytecodeExecutor::runThread(BytecodeThread &thread) {
                 Mixer::setAutoClean(thread.soundName, true);
                 thread.soundName.clear();
                 thread.isWaitingForSound = false;
+                resumeAfterWait(thread);
+                SE_NEXT();
 #else
                 thread.valueStack.pop_back();
-#endif
                 thread.pc++;
                 SE_NEXT();
+#endif
             }
 
             SE_CASE(LetterOf) {
@@ -1960,15 +1980,7 @@ void BytecodeExecutor::runThread(BytecodeThread &thread) {
 
             SE_CASE(Halt)
             if (!thread.callStack.empty()) {
-                const BytecodeCallFrame frame = thread.callStack.back();
-                thread.callStack.pop_back();
-                thread.withoutScreenRefresh = frame.previousWarp;
-
-                const size_t base = frame.stackBase >= frame.argCount ? static_cast<size_t>(frame.stackBase - frame.argCount) : 0;
-                if (thread.valueStack.size() > base) thread.valueStack.resize(base);
-                if (frame.wantsValue) thread.valueStack.push_back(Value());
-
-                thread.pc = frame.returnInstruction;
+                leaveProcedure(thread, false);
                 SE_NEXT();
             }
             thread.finished = true;
@@ -2095,8 +2107,8 @@ BytecodeThread *BytecodeExecutor::startThread(Sprite *sprite, Block *hat, bool s
     if (existing != threadIndex.end()) {
         BytecodeThread *t = existing->second;
         const bool threadDone = t->escapedToLegacy ? legacyThreadFinished(t->legacyThreadId) : t->finished;
-        if (!threadDone) {
-            if (!shouldRestart) return nullptr;
+        if (!threadDone && !shouldRestart) return nullptr;
+        if (shouldRestart) {
             const auto pos = std::find(threads.begin(), threads.end(), t);
             if (pos != threads.end()) restartIndex = static_cast<size_t>(pos - threads.begin());
         }
@@ -2195,11 +2207,13 @@ void BytecodeExecutor::runThreads() {
             }
         }
 
+        if (!thread->finished && thread->checkEdge) {
+            thread->checkEdge = false;
+            if (!BlockExecutor::edgeHatFires(thread->sprite, thread->hatBlock)) thread->finished = true;
+        }
+
         if (thread->finished) {
-            if (thread->bridgeThread) releaseScriptThread(thread->bridgeThread);
-            unindexThread(thread);
-            delete thread;
-            threads.erase(threads.begin() + i);
+            i++;
             continue;
         }
 
@@ -2218,6 +2232,16 @@ void BytecodeExecutor::runThreads() {
         if (Scratch::shouldStop) return;
         i++;
     }
+
+    threads.erase(std::remove_if(threads.begin(), threads.end(),
+                                 [](BytecodeThread *thread) {
+                                     if (!thread->finished || thread->escapedToLegacy) return false;
+                                     if (thread->bridgeThread) releaseScriptThread(thread->bridgeThread);
+                                     unindexThread(thread);
+                                     delete thread;
+                                     return true;
+                                 }),
+                  threads.end());
 }
 
 size_t bytecodeResolveListIndex(const Value &index, size_t size) {

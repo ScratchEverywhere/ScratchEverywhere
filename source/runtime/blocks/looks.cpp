@@ -1,9 +1,9 @@
 #include "blockExecutor.hpp"
 #include "blockUtils.hpp"
-#include <bytecode.hpp>
 #include "math.hpp"
 #include "runtime.hpp"
 #include <algorithm>
+#include <bytecode.hpp>
 #include <cmath>
 #include <cstddef>
 #include <image.hpp>
@@ -53,7 +53,7 @@ SCRATCH_BLOCK(looks, sayforsecs) {
     if (state->waitTimer.getTimeMs() >= state->waitDuration) {
         thread->eraseState(block);
         if (speechManager) speechManager->showSpeech(sprite, "", 0.01, "say");
-        return BlockResult::CONTINUE;
+        return BlockResult::CONTINUE_IMMEDIATELY;
     }
     return BlockResult::REPEAT;
 }
@@ -98,7 +98,7 @@ SCRATCH_BLOCK(looks, thinkforsecs) {
     if (state->waitTimer.hasElapsed(state->waitDuration)) {
         thread->eraseState(block);
         if (speechManager) speechManager->showSpeech(sprite, "", 0.01, "think");
-        return BlockResult::CONTINUE;
+        return BlockResult::CONTINUE_IMMEDIATELY;
     }
 
     return BlockResult::REPEAT;

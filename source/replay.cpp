@@ -51,6 +51,12 @@ std::string browserToScratchKey(const std::string &key) {
     return lower;
 }
 
+bool isScratchKey(const std::string &name) {
+    static const std::set<std::string> named = {"space", "up arrow", "down arrow", "left arrow", "right arrow", "enter"};
+    const auto characters = std::count_if(name.begin(), name.end(), [](char c) { return (c & 0xC0) != 0x80; });
+    return characters == 1 || named.count(name) != 0;
+}
+
 void scratchToBrowserKey(const std::string &name, std::string &key, int &code) {
     for (const auto &k : SPECIAL_KEYS) {
         if (name == k.scratch) {
@@ -128,7 +134,9 @@ class Lock {
 };
 
 std::set<std::string> heldKeys;
-std::set<std::string> pulseKeys;
+int wheelTicks = 0;
+std::vector<std::string> keyEvents;
+bool knowsKeyRepeats = true;
 
 bool begun = false;
 bool armed = false;
@@ -405,7 +413,6 @@ class ReplayInput : public InputDevice {
                 holdingStart = false;
             }
             Input::mousePointer = mouse;
-            Input::mouseScrollDelta = 0;
             Input::mouseScrollPrecise = 0;
             Input::leftJoystick = {0, 0};
             Input::rightJoystick = {0, 0};
@@ -415,11 +422,13 @@ class ReplayInput : public InputDevice {
         Input::inputButtons.clear();
         for (const auto &k : heldKeys)
             Input::inputKeys.push_back(k);
-        for (const auto &k : pulseKeys)
-            if (!heldKeys.count(k)) Input::inputKeys.push_back(k);
-        pulseKeys.clear();
-        if (!Input::inputKeys.empty()) Input::inputKeys.push_back("any");
+        Input::mouseScrollDelta = wheelTicks;
+        wheelTicks = 0;
+        if (std::any_of(Input::inputKeys.begin(), Input::inputKeys.end(), isScratchKey)) Input::inputKeys.push_back("any");
+        if (knowsKeyRepeats) Input::keyEvents = &keyEvents;
         BlockExecutor::executeKeyHats();
+        Input::keyEvents = nullptr;
+        keyEvents.clear();
         BlockExecutor::doSpriteClicking();
     }
 
@@ -451,8 +460,13 @@ void applyEvent(const sejson::Value &e) {
         Scratch::turbo = e.value("on", false);
     } else if (type == "key") {
         const std::string name = browserToScratchKey(e.value("key", ""));
-        if (e.value("down", false)) heldKeys.insert(name);
-        else heldKeys.erase(name);
+        if (e.value("down", false)) {
+            heldKeys.insert(name);
+            keyEvents.push_back(name);
+            if (isScratchKey(name)) keyEvents.push_back("any");
+        } else {
+            heldKeys.erase(name);
+        }
     } else if (type == "mouse") {
         if (e.contains("x") || e.contains("y")) Input::mousePointer.isUnplaced = false;
         if (e.contains("x")) {
@@ -480,8 +494,7 @@ void applyEvent(const sejson::Value &e) {
         }
     } else if (type == "wheel") {
         const double dy = e.value("dy", 0.0);
-        if (dy < 0) pulseKeys.insert("up arrow");
-        else if (dy > 0) pulseKeys.insert("down arrow");
+        if (dy != 0) wheelTicks = dy < 0 ? 1 : -1;
     } else if (type == "variable") {
         Sprite *target = Scratch::stageSprite;
         if (!e["target"].is_null()) {
@@ -558,6 +571,7 @@ void writeRecording() {
     out["seed"] = seed;
     out["checks"] = recChecks;
     out["reads"] = recReads;
+    out["keyRepeats"] = true;
     if (recUsernameSeen) out["username"] = recUsername;
     out["timer"] = recTimer;
     sejson::Mut unpolled = out["unpolled"].set_array();
@@ -593,7 +607,8 @@ void resetState() {
     finalHash = "unfinished";
     checkpoints.clear();
     heldKeys.clear();
-    pulseKeys.clear();
+    keyEvents.clear();
+    wheelTicks = 0;
     begun = interactive = realTime = false;
     pendingKey.clear();
     pauseRequested = suppressHats = false;
@@ -977,6 +992,7 @@ bool begin() {
         }
     }
     replayUsername = rec.value("username", std::string());
+    knowsKeyRepeats = !rec["reads"].is_array() || rec["keyRepeats"].get<bool>();
     if (rec["reads"].is_array()) {
         haveReads = true;
         for (const sejson::Value entry : rec["reads"]) {
@@ -1266,7 +1282,7 @@ void recordFrameInputs(bool polled) {
     for (const auto &k : Input::inputKeys)
         if (k != "any") now.insert(k);
     for (const auto &k : now) {
-        if (recKeys.count(k)) continue;
+        if (recKeys.count(k) && !Input::keyPressedOrRepeated(k)) continue;
         std::string key;
         int code;
         scratchToBrowserKey(k, key, code);

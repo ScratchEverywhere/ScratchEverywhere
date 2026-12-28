@@ -109,6 +109,8 @@ class SE_EXPORT Input {
     static std::map<std::string, std::string> inputControls;
     static std::vector<std::string> inputBuffer;
     static std::unordered_map<std::string, int> keyHeldDuration;
+    static bool keyPressedOrRepeated(const std::string &key);
+    static const std::vector<std::string> *keyEvents;
     static std::unordered_set<Block *> codePressedBlockOpcodes;
 
     static std::string inputText;

@@ -134,7 +134,7 @@ void Scratch::fenceSpriteWithinBounds(Sprite *sprite, double &x, double &y) {
 
     const double drawnX = std::floor(sprite->xPosition + 0.5);
     const double drawnY = std::floor(sprite->yPosition + 0.5);
-    const collision::AABB bounds = collision::getFenceBounds(sprite, drawnX, drawnY);
+    const collision::ExactBounds bounds = collision::getFenceBounds(sprite, drawnX, drawnY);
     constexpr double fenceWidth = 15.0;
 
     const double width = bounds.right - bounds.left;
