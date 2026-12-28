@@ -655,6 +655,7 @@ class Emitter {
     std::vector<uint8_t> condLeaf_;
     std::deque<CondLabel> condLabels_;
     bool conditionOperandOk(BytecodeIndex pc) const;
+    bool drawsRandom(const BytecodeInstruction &instr) const;
     void buildConditions();
     bool parseCondition(BytecodeIndex jump, CondTree &tree, BytecodeIndex &start) const;
     void emitCondition(const CondTree &tree, BytecodeIndex start);

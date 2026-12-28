@@ -220,6 +220,13 @@ bool Emitter::conditionOperandOk(BytecodeIndex pc) const {
     }
 }
 
+bool Emitter::drawsRandom(const BytecodeInstruction &instr) const {
+    if (instr.op == BytecodeOp::RandomInt) return true;
+    if (instr.op != BytecodeOp::PushConstValue || instr.a >= chunk_.constants.size() || !chunk_.constants[instr.a].isString()) return false;
+    const std::string_view text = chunk_.constants[instr.a].asStringView();
+    return text == "random" || text == "any";
+}
+
 bool Emitter::parseCondition(BytecodeIndex jump, CondTree &tree, BytecodeIndex &start) const {
     BytecodeAbstractState end;
     if (!analysis_.stateBefore(jump, end) || end.booleans == 0) return false;
@@ -296,6 +303,7 @@ bool Emitter::parseCondition(BytecodeIndex jump, CondTree &tree, BytecodeIndex &
         }
         default:
             if (!conditionOperandOk(pc)) return false;
+            if (!tree.nodes.empty() && drawsRandom(instr)) return false;
             break;
         }
     }

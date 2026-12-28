@@ -100,7 +100,7 @@ void BlockExecutor::executeKeyHats() {
             for (Block *block : keyHats) {
                 std::string key = Scratch::getFieldValue(*block, "KEY_OPTION");
                 if (Input::keyHeldDuration.find(key) != Input::keyHeldDuration.end() && (Input::keyHeldDuration.find(key)->second == 1 || Input::keyHeldDuration.find(key)->second > 15 * (Scratch::FPS / 30.0f))) {
-                    BlockExecutor::startThread(currentSprite, block, false);
+                    BlockExecutor::startHat(currentSprite, block, false);
                 }
             }
         }
