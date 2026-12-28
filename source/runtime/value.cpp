@@ -481,32 +481,19 @@ bool Value::equalsSlow(const Value &other) const {
     if (isColor() && other.isColor())
         return storage.colorId == other.storage.colorId || ColorPool::get(storage.colorId) == ColorPool::get(other.storage.colorId);
 
-    if (isString() && other.isString() && storage.stringId == other.storage.stringId)
-        return true;
-
-    double number;
-    if (isDouble() && !isNaN() && other.isString() && other.plainNumber(number)) return storage.d == number;
-    if (other.isDouble() && !other.isNaN() && isString() && plainNumber(number)) return number == other.storage.d;
-
-    const auto cannotBeNumberText = [](std::string_view text) {
-        if (text.empty()) return true;
-        const unsigned char first = static_cast<unsigned char>(text.front());
-        return !((first >= '0' && first <= '9') || first == '-' || first == 'I' || first == 'i');
-    };
-    if (isDouble() && !isNaN() && other.isString() && !other.isNumeric() && cannotBeNumberText(StringPool::get(other.storage.stringId))) return false;
-    if (other.isDouble() && !other.isNaN() && isString() && !isNumeric() && cannotBeNumberText(StringPool::get(storage.stringId))) return false;
-
-    std::string scratchA, scratchB;
-    std::string_view svA = asStringView(scratchA);
-    std::string_view svB = other.asStringView(scratchB);
-
-    if (isNumeric() && other.isNumeric() && !isNaN() && !other.isNaN() &&
-        !std::all_of(svA.begin(), svA.end(), [](unsigned char c) { return (std::isspace(c) && c != '\t'); }) &&
-        !std::all_of(svB.begin(), svB.end(), [](unsigned char c) { return (std::isspace(c) && c != '\t'); })) {
-        return asDouble() == other.asDouble();
+    if (isString() && other.isString()) {
+        if (storage.stringId == other.storage.stringId) return true;
+        if (isNumeric() && other.isNumeric()) return asDouble() == other.asDouble();
+        return caseInsensitiveEqual(StringPool::get(storage.stringId), StringPool::get(other.storage.stringId));
     }
 
-    return caseInsensitiveEqual(svA, svB);
+    if (isDouble() && std::isfinite(storage.d) && other.isString()) return other.isNumeric() && storage.d == other.asDouble();
+    if (other.isDouble() && std::isfinite(other.storage.d) && isString()) return isNumeric() && asDouble() == other.storage.d;
+
+    if (isNumeric() && other.isNumeric() && !isNaN() && !other.isNaN()) return asDouble() == other.asDouble();
+
+    std::string scratchA, scratchB;
+    return caseInsensitiveEqual(asStringView(scratchA), other.asStringView(scratchB));
 }
 
 bool Value::operator<(const Value &other) const {

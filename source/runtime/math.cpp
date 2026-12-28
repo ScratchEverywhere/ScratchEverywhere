@@ -471,26 +471,18 @@ namespace {
 constexpr unsigned char asciiLower(unsigned char c) {
     return (c >= 'A' && c <= 'Z') ? static_cast<unsigned char>(c + ('a' - 'A')) : c;
 }
-
-bool isAscii(std::string_view s) {
-    for (unsigned char c : s) {
-        if (c & 0x80) return false;
-    }
-    return true;
-}
 } // namespace
 
 bool Math::caseInsensitiveEqual(std::string_view a, std::string_view b) {
-    if (a.size() == b.size()) {
+    {
+        const size_t n = std::min(a.size(), b.size());
         size_t i = 0;
-        for (; i < a.size(); i++) {
+        for (; i < n; i++) {
             const unsigned char x = static_cast<unsigned char>(a[i]), y = static_cast<unsigned char>(b[i]);
             if ((x | y) & 0x80) break;
             if (x != y && asciiLower(x) != asciiLower(y)) return false;
         }
-        if (i == a.size()) return true;
-    } else if (isAscii(a) && isAscii(b)) {
-        return false;
+        if (i == n) return a.size() == b.size();
     }
 
     LowerCaseCursor ca(a), cb(b);

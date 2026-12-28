@@ -449,21 +449,17 @@ size_t findInList(const ValueList &items, const Value &target) {
             }
             return items.size();
         }
-        const unsigned char first = text.empty() ? 0 : static_cast<unsigned char>(text.front());
-        const bool plainText = (first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z');
-        if (plainText && first != 'i' && first != 'I' && first != 'n' && first != 'N') {
-            for (size_t i = 0; i < items.size(); i++) {
-                const Value &existing = items.get(i);
-                if (existing.isString()) {
-                    if (existing.stringId() == target.stringId() || Math::caseInsensitiveEqual(StringPool::get(existing.stringId()), text)) return i;
-                } else if (existing.isDouble()) {
-                    continue;
-                } else if (existing == target) {
-                    return i;
-                }
+        for (size_t i = 0; i < items.size(); i++) {
+            const Value &existing = items.get(i);
+            if (existing.isString()) {
+                if (existing.stringId() == target.stringId() || Math::caseInsensitiveEqual(StringPool::get(existing.stringId()), text)) return i;
+            } else if (existing.isDouble() && std::isfinite(existing.numberRaw())) {
+                continue;
+            } else if (existing == target) {
+                return i;
             }
-            return items.size();
         }
+        return items.size();
     }
     for (size_t i = 0; i < items.size(); i++) {
         if (items.get(i) == target) return i;
@@ -2228,6 +2224,6 @@ size_t bytecodeResolveListIndex(const Value &index, size_t size) {
     return resolveListIndex(index, size);
 }
 
-//size_t bytecodeFindInList(const ValueList &items, const Value &target) {
-//    return findInList(items, target);
-//}
+// size_t bytecodeFindInList(const ValueList &items, const Value &target) {
+//     return findInList(items, target);
+// }
