@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <log.hpp>
 #include <math.hpp>
+#include <replay.hpp>
 #include <types.hpp>
 #include <unordered_map>
 #include <unordered_set>
@@ -89,6 +90,11 @@ SCRATCH_BLOCK(sound, playuntildone) {
         Value soundValue;
         if (!Scratch::getInputValue(block, "SOUND_MENU", thread, sprite, soundValue)) return BlockResult::REPEAT;
 
+        if (Replay::soundOff()) {
+            thread->eraseState(block);
+            return BlockResult::CONTINUE;
+        }
+
         std::string soundName;
         if (!Scratch::resolveSoundName(sprite, soundValue, state->name, soundName)) {
             thread->eraseState(block);
@@ -123,6 +129,7 @@ SCRATCH_BLOCK(sound, play) {
 #ifdef ENABLE_AUDIO
     Value soundValue;
     if (!Scratch::getInputValue(block, "SOUND_MENU", thread, sprite, soundValue)) return BlockResult::REPEAT;
+    if (Replay::soundOff()) return BlockResult::CONTINUE;
 
     std::string soundFullName, soundName;
     const bool soundFound = Scratch::resolveSoundName(sprite, soundValue, soundFullName, soundName);

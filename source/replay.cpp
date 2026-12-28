@@ -764,6 +764,11 @@ void onFastPass(uint64_t taken) {
 bool replaying() { return replayActive; }
 bool replayingBaseRecording() { return replayActive && frameTimesMs.empty(); }
 bool recording() { return recordActive; }
+bool soundOff() {
+    if (!replayActive) return false;
+    if (!interactive || !realTime) return true;
+    return !Mixer::audioEnabled && frameTimesMs.empty();
+}
 bool suppressingRealInput() { return suppressHats; }
 
 void configure(const std::string &file, const std::string &id, double budget, const std::string &record) {

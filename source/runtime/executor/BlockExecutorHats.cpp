@@ -163,7 +163,7 @@ bool BlockExecutor::edgeHatFires(Sprite *sprite, Block *hat) {
         double threshold = 0;
         Scratch::getInputValueAs(hat, "VALUE", &conditionThread, sprite, threshold);
         if (menu == "timer") nowTrue = BlockExecutor::timerSeconds() > threshold;
-        else if (menu == "loudness") nowTrue = SoundPlayer::getLoudness() > threshold;
+        else if (menu == "loudness") nowTrue = !Replay::replaying() && SoundPlayer::getLoudness() > threshold;
     } else {
         std::string target;
         Scratch::getInputValueAs(hat, "TOUCHINGOBJECTMENU", &conditionThread, sprite, target);

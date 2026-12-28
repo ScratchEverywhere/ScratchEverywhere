@@ -11,6 +11,7 @@
 #include "value.hpp"
 #include <filesystem.hpp>
 #include <log.hpp>
+#include <replay.hpp>
 #include <string>
 
 SCRATCH_SHADOW_BLOCK(text2speech_menu_voices, voices)
@@ -20,6 +21,10 @@ SCRATCH_SHADOW_BLOCK(text2speech_menu_languages, languages)
 
 SCRATCH_BLOCK(text2speech, speakAndWait) {
 #ifdef ENABLE_AUDIO
+    if (Replay::soundOff()) {
+        std::string words;
+        return Scratch::getInputValueAs(block, "WORDS", thread, sprite, words) ? BlockResult::CONTINUE : BlockResult::REPEAT;
+    }
 #ifdef ENABLE_DOWNLOAD
     bool forceDectalk = false;
 #elif defined(ENABLE_DECTALK)

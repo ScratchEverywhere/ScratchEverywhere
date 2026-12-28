@@ -1703,7 +1703,7 @@ void BytecodeExecutor::runThread(BytecodeThread &thread) {
                     thread.valueStack.pop_back();
 
                     std::string soundName;
-                    if (Scratch::resolveSoundName(thread.sprite, soundValue, thread.soundName, soundName)) {
+                    if (!Replay::soundOff() && Scratch::resolveSoundName(thread.sprite, soundValue, thread.soundName, soundName)) {
                         thread.soundStart = Scratch::startSoundUntilDone(thread.sprite, thread.soundName, soundName);
                         thread.isWaitingForSound = true;
                         goto done;

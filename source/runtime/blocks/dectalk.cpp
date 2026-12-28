@@ -11,6 +11,7 @@
 #include "value.hpp"
 #include <filesystem.hpp>
 #include <log.hpp>
+#include <replay.hpp>
 #include <string>
 
 #if defined(ENABLE_DECTALK) && defined(ENABLE_AUDIO)
@@ -97,6 +98,10 @@ static int dtc_callback(SoundStream *strm, float *iwave, int length) {
 SCRATCH_BLOCK(nishiowoDectalk, speakAndWait) {
 #ifdef ENABLE_AUDIO
 #ifdef ENABLE_DECTALK
+    if (Replay::soundOff()) {
+        std::string words;
+        return Scratch::getInputValueAs(block, "WORDS", thread, sprite, words) ? BlockResult::CONTINUE : BlockResult::REPEAT;
+    }
 #define STREAM SoundStream *strm = new SoundStream("dtc:" + name, dtc_callback, 1, 11025)
 
     BlockState *state = thread->getState(block);
