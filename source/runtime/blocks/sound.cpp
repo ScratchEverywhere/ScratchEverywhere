@@ -30,7 +30,7 @@ bool Scratch::resolveSoundName(Sprite *sprite, const Value &soundValue, std::str
     const long long parsed = std::strtoll(begin, &end, 10);
     if (end == begin) return false;
     const double index = static_cast<double>(parsed);
-    double soundIndex = index - (std::floor((index - 1) / sprite->sounds.size()) * sprite->sounds.size()) - 1;
+    const size_t soundIndex = Math::wrapIndex(index - 1, sprite->sounds.size());
     outFullName = sprite->sounds[soundIndex].fullName;
     outName = sprite->sounds[soundIndex].name;
     return true;
