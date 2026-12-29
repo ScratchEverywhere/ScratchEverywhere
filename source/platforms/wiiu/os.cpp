@@ -7,6 +7,8 @@
 #include <whb/log_udp.h>
 #include <whb/sdcard.h>
 
+#include <vpad/input.h>
+
 namespace OS {
 bool toExit = false;
 bool loadedSettings = false;
@@ -72,6 +74,15 @@ std::string OS::getUsername() {
     nn::act::GetMiiName(miiName);
     return std::string(miiName, miiName + sizeof(miiName) / sizeof(miiName[0]));
 }
+
+float OS::getDeviceBatteryLevel() {
+    VPADStatus status;
+    VPADReadError error = VPAD_READ_SUCCESS;
+    if (VPADRead(VPAD_CHAN_0, &status, 1, &error) < 1 || error != VPAD_READ_SUCCESS) return -1.0f;
+
+    return static_cast<float>(status.battery) / 6.0f;
+}
+
 bool OS::getMemoryStats(MemoryStats &out) {
     MEMHeapHandle mem2 = MEMGetBaseHeapHandle(MEM_BASE_HEAP_MEM2);
     if (!mem2) return false;

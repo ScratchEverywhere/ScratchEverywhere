@@ -18,6 +18,7 @@
 #include <sys/types.h>
 #include <unistd.h>
 #if defined(__HAIKU__)
+#include <apps/powerstatus/ACPIDriverInterface.h>
 #include <haiku.h>
 #include <kits/user/User.h>
 #endif
@@ -31,6 +32,7 @@
 #include <cstdio>
 #endif
 #if defined(__linux__) || defined(__FreeBSD__) || defined(__NetBSD__) || defined(__OpenBSD__) || defined(__DragonFly__) || (defined(__sun) && defined(__SVR4))
+#include <fstream>
 #include <sstream>
 #endif
 
@@ -274,6 +276,52 @@ bool OS::initWifi() {
 }
 
 void OS::deInitWifi() {
+}
+
+float OS::getDeviceBatteryLevel() {
+#if defined(_WIN32) || defined(_WIN64)
+    LPSYSTEM_POWER_STATUS lpSystemPowerStatus;
+    if (!GetSystemPowerStatus(lpSystemPowerStatus) || lpSystemPowerStatus->BatteryLifePercent == 255) {
+        return -1.0f;
+    }
+
+    return static_cast<float>(lpSystemPowerStatus->BatteryLifePercent) / 100.0f;
+
+#elif defined(__APPLE__)
+    return -1.0f; // Someone smarter than me needs to take the wheels.
+#elif defined(__HAIKU__)
+    battery_info info;
+    Battery battery = Battery(0); // I don't know enough to actually do it properly. Someone help plsss!!!
+    if (!battery.UpdateBatteryInfo() && !battery.GetBatteryInfoCached(&info)) {
+        return -1.0f;
+    }
+
+    float battery_percent = static_cast<float>(info.capacity) / static_cast<float>(info.full_capacity);
+
+    return battery_percent;
+#elif defined(__linux__) || defined(__FreeBSD__) || defined(__NetBSD__) || defined(__OpenBSD__) || defined(__DragonFly__) || (defined(__sun) && defined(__SVR4))
+    std::filesystem::path main_path = "/sys/class/power_supply/BAT0";
+    if (!std::filesystem::exists(main_path)) {
+        return -1.0f;
+    }
+
+    std::ifstream capacity_file(main_path.string() + "/capacity", std::ifstream::in);
+    if (!capacity_file.good()) {
+        return -1.0f;
+    }
+
+    // Worst Idea I've Ever HAD!!! HAHAHAHAHHAHAH
+    std::string value;
+    char c;
+    while (capacity_file.get(c)) {
+        value += c;
+    }
+
+    float battery_percent = std::stof(value) / 100.0f;
+    Log::log("Battery Percent: " + std::to_string(battery_percent));
+
+    return battery_percent;
+#endif
 }
 
 std::string OS::getUsername() {

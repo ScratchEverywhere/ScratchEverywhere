@@ -50,8 +50,7 @@ void generate_swizzle_masks(unsigned int width,
                             unsigned int depth,
                             uint32_t *mask_x,
                             uint32_t *mask_y,
-                            uint32_t *mask_z)
-{
+                            uint32_t *mask_z) {
     uint32_t x = 0, y = 0, z = 0;
     uint32_t bit = 1;
     uint32_t mask_bit = 1;
@@ -89,8 +88,7 @@ static inline void swizzle_box_internal(
     uint8_t *dst_buf,
     unsigned int row_pitch,
     unsigned int slice_pitch,
-    unsigned int bytes_per_pixel)
-{
+    unsigned int bytes_per_pixel) {
     uint32_t mask_x, mask_y, mask_z;
     generate_swizzle_masks(width, height, depth, &mask_x, &mask_y, &mask_z);
 
@@ -135,8 +133,7 @@ static inline void unswizzle_box_internal(
     uint8_t *dst_buf,
     unsigned int row_pitch,
     unsigned int slice_pitch,
-    unsigned int bytes_per_pixel)
-{
+    unsigned int bytes_per_pixel) {
     uint32_t mask_x, mask_y, mask_z;
     generate_swizzle_masks(width, height, depth, &mask_x, &mask_y, &mask_z);
 
@@ -169,8 +166,7 @@ static inline void unswizzle_box_internal(
 #define MULTIVERSION(m)                                                     \
     void m(const uint8_t *src_buf, unsigned int width, unsigned int height, \
            unsigned int depth, uint8_t *dst_buf, unsigned int row_pitch,    \
-           unsigned int slice_pitch, unsigned int bytes_per_pixel)          \
-    {                                                                       \
+           unsigned int slice_pitch, unsigned int bytes_per_pixel) {        \
         switch (bytes_per_pixel) {                                          \
         case 1:                                                             \
             C(m, 1);                                                        \
@@ -203,8 +199,7 @@ void swizzle_subrect(
     unsigned int dst_height,
     uint8_t *dst_buf,
     unsigned int row_pitch,
-    unsigned int bytes_per_pixel)
-{
+    unsigned int bytes_per_pixel) {
     uint32_t mask_x, mask_y, mask_z;
     generate_swizzle_masks(dst_width, dst_height, 1, &mask_x, &mask_y, &mask_z);
 

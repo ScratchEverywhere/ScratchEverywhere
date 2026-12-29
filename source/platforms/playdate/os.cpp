@@ -62,6 +62,10 @@ std::string OS::getUsername() {
     return "Player";
 }
 
+float OS::getDeviceBatteryLevel() {
+    return se_pd->system->getBatteryPercentage() / 100.0f;
+}
+
 #if TARGET_PLAYDATE
 #include <malloc.h>
 
