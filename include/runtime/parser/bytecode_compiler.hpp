@@ -15,6 +15,8 @@ class SE_EXPORT BytecodeCompiler {
 
     static void setReservedLiterals(std::unordered_set<std::string> names);
     static void clearReservedLiterals();
+    static const std::unordered_set<std::string> &getReservedLiterals();
+    static Value savedListItem(const sejson::Value &item, const std::unordered_set<std::string> &reserved);
 
     explicit BytecodeCompiler(Sprite *sprite) : sprite_(sprite) {}
 
