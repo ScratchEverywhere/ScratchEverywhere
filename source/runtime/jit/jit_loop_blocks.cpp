@@ -542,7 +542,7 @@ bool LoopCompiler::planStretch(BlockId id, size_t first, size_t last) {
     stretch.last = last;
     stretch.before = shapeNow();
     const bool always = levels_[level_].always[orderOf_.at(id)];
-    stretch.weight = always ? weight_ : std::max(1u, weight_ / 2);
+    stretch.weight = always ? weight_ : std::max<uint32_t>(1u, weight_ / 2);
     interrupted_ += stretch.weight;
     for (const Entry &entry : stretch.before.entries) {
         if (entry.how == Entry::Store) hold(entry.num, weight_);
