@@ -262,6 +262,10 @@ struct alignas(64) Context {
     uint8_t plainLoaded[maxPromoted];
     uint8_t numericTagged[maxPromoted];
     double pool[constantPoolSize];
+    static constexpr size_t maxLoopLists = 8;
+    intptr_t loopLists[maxLoopLists * 2];
+    intptr_t loopWords[10];
+    double loopFloats[24];
 };
 
 struct Code {
@@ -275,6 +279,7 @@ struct Code {
 
     std::vector<EntryDescriptor> entries;
     std::deque<ExitDescriptor> exits;
+    std::deque<uint32_t> loopExits;
     std::deque<ListOpDescriptor> listOps;
     std::deque<ValueCallDescriptor> valueCalls;
     std::deque<ShadowDescriptor> shadows;

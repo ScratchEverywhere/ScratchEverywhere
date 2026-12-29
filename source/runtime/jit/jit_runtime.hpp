@@ -230,6 +230,9 @@ void LIR_FUNC jitStoreBoolean(Context *ctx, BytecodeJitLir::Word k, BytecodeJitL
 BytecodeJitLir::Word LIR_FUNC jitPushVarBoolean(Context *ctx, BytecodeJitLir::Word k);
 BytecodeJitLir::Word LIR_FUNC jitCompareValues(Context *ctx, const CompareDescriptor *compare);
 void LIR_FUNC jitListReplace(Context *ctx, const ListOpDescriptor *op);
+void LIR_FUNC jitLoopReplaceText(Value *item, double number);
+BytecodeJitLir::Word LIR_FUNC jitLoopVariable(Context *ctx, BytecodeJitLir::Word request);
+BytecodeJitLir::Word LIR_FUNC jitLoopArgument(Context *ctx, BytecodeJitLir::Word request);
 void LIR_FUNC jitListAdd(Context *ctx, const ListOpDescriptor *op);
 void LIR_FUNC jitListInsert(Context *ctx, const ListOpDescriptor *op);
 void LIR_FUNC jitListDelete(Context *ctx, const ListOpDescriptor *op);

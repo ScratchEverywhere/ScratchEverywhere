@@ -190,7 +190,14 @@ bool Emitter::emit() {
 
     findRegions();
     const bool secondInRegisters = secondListInRegisters && std::any_of(regions_.begin(), regions_.end(), [](const Region &region) { return region.secondList >= 0; });
-    lir::emitEnter(c_, LIR_ARGS2(W, P, W), 5, secondInRegisters ? 8 : 6, firstPin + maxPins + 1, 0);
+    planLoops();
+    lir::Int scratchRegisters = 5, savedRegisters = secondInRegisters ? 8 : 6, floatRegisters = firstPin + maxPins + 1;
+    for (const auto &[head, loop] : loops_) {
+        scratchRegisters = std::max(scratchRegisters, loop.scratchRegisters);
+        savedRegisters = std::max(savedRegisters, loop.savedRegisters);
+        floatRegisters = std::max(floatRegisters, loop.floatRegisters);
+    }
+    lir::emitEnter(c_, LIR_ARGS2(W, P, W), scratchRegisters, savedRegisters, floatRegisters, 0);
 
     lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::S0, 0);
     lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::S1, 0);
@@ -240,6 +247,11 @@ bool Emitter::emit() {
         const BytecodeJitIR::Block &block = hir_.function.blocks[blockId];
         if (!block.reachable) continue;
         if (blockId < lowerSkip_.size() && lowerSkip_[blockId]) continue;
+        if (const auto loop = loops_.find(block.startPc); loop != loops_.end()) {
+            active_ = nullptr;
+            loop->second.emit();
+            havePrevious = false;
+        }
         if (lowerBlock(blockId)) {
             lowered_++;
             havePrevious = false;
@@ -276,6 +288,12 @@ bool Emitter::emit() {
                 havePrevious = false;
             }
         }
+    }
+
+    for (auto &[head, loop] : loops_) {
+        lir::Label *&label = blockLabels_[blockStartingAt(head)];
+        loop.normal = label;
+        label = loop.entry;
     }
 
     if (stateUnknown_) {
@@ -315,6 +333,9 @@ bool Emitter::emit() {
         }
         lir::setLabel(jump, blockLabels_[target]);
     }
+
+    for (auto &[jump, head] : pendingNormal_)
+        lir::setLabel(jump, loops_.at(head).normal);
 
     for (auto &[jump, region] : pendingBody_)
         lir::setLabel(jump, region->body);

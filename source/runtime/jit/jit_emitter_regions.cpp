@@ -332,6 +332,26 @@ void Emitter::findRegions() {
     }
 }
 
+void Emitter::planLoops() {
+    if (!LoopCompiler::enabled()) return;
+    const size_t count = chunk_.instructions.size();
+    std::map<BytecodeIndex, BytecodeIndex> tails;
+    for (BytecodeIndex pc = 0; pc < count; pc++) {
+        const BytecodeInstruction &instr = chunk_.instructions[pc];
+        if (plan_.supported[pc] && isJump(instr.op) && instr.a <= pc && analysis_.isReachable(pc)) tails[instr.a] = pc;
+    }
+    const char *log = std::getenv("SE_JIT_LOG");
+    const bool logLoops = log != nullptr && std::string(log) == "2";
+    for (auto loop = tails.begin(); loop != tails.end(); ++loop) {
+        const auto inner = std::next(loop);
+        if (inner != tails.end() && inner->first <= loop->second) continue;
+        const auto compiler = loops_.try_emplace(loop->first, *this, loop->first, loop->second).first;
+        const bool ok = compiler->second.plan();
+        if (logLoops) Log::log("[jit loop] " + std::to_string(loop->first) + ".." + std::to_string(loop->second) + (ok ? " compiled: " + compiler->second.describe() : " rejected: " + compiler->second.why()));
+        if (!ok) loops_.erase(compiler);
+    }
+}
+
 } // namespace BytecodeJitInternal
 
 #endif

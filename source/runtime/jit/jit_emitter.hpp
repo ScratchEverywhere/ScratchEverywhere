@@ -7,6 +7,7 @@
 #include "bytecode_analysis.hpp"
 #include "ir/hir.hpp"
 #include "ir/lir.hpp"
+#include "jit_loop.hpp"
 #include "jit_planner.hpp"
 #include "jit_runtime.hpp"
 #include "jit_types.hpp"
@@ -90,6 +91,8 @@ class Emitter {
     }
 
   private:
+    friend class LoopCompiler;
+
     const BytecodeChunk &chunk_;
     const BytecodeLinkTable &link_;
     BytecodeAnalysis &analysis_;
@@ -527,6 +530,9 @@ class Emitter {
         emitReload();
     }
     void findRegions();
+    void planLoops();
+    std::map<BytecodeIndex, LoopCompiler> loops_;
+    std::vector<std::pair<lir::Jump *, BytecodeIndex>> pendingNormal_;
     bool leavesScript(BytecodeIndex pc, BytecodeIndex tail) const;
 
     void resetState(BytecodeIndex pc);
