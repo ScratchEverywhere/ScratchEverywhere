@@ -231,7 +231,7 @@ bool Renderer_C2D::initPen() {
 }
 
 void Renderer_C2D::penMoveFast(double x1, double y1, double x2, double y2, Sprite *sprite) {
-    const ColorRGBA rgbColor = CSBT2RGBA(sprite->penData.color);
+    const ColorRGBA rgbColor = sprite->penData.color.rgb();
     uint8_t alpha = static_cast<uint8_t>((100.0 - sprite->penData.color.transparency) / 100.0 * 255.0);
 
     const int width = getWidth();
@@ -255,7 +255,7 @@ void Renderer_C2D::penMoveFast(double x1, double y1, double x2, double y2, Sprit
 void Renderer_C2D::penDotFast(Sprite *sprite) {
     const int PEN_Y_OFFSET = Render::renderMode != Render::BOTH_SCREENS ? 16 : (screenHeight * 0.5) + 32;
 
-    const ColorRGBA rgbColor = CSBT2RGBA(sprite->penData.color);
+    const ColorRGBA rgbColor = sprite->penData.color.rgb();
     uint8_t alpha = static_cast<uint8_t>((100.0 - sprite->penData.color.transparency) / 100.0 * 255.0);
 
     const u32 color = C2D_Color32(rgbColor.r, rgbColor.g, rgbColor.b, alpha);
@@ -268,7 +268,7 @@ void Renderer_C2D::penDotFast(Sprite *sprite) {
 }
 
 void Renderer_C2D::penMoveAccurate(double x1, double y1, double x2, double y2, Sprite *sprite) {
-    const ColorRGBA rgbColor = CSBT2RGBA(sprite->penData.color);
+    const ColorRGBA rgbColor = sprite->penData.color.rgb();
     uint8_t alpha = static_cast<uint8_t>((100.0 - sprite->penData.color.transparency) / 100.0 * 255.0);
 
     startFrame();
@@ -297,7 +297,7 @@ void Renderer_C2D::penMoveAccurate(double x1, double y1, double x2, double y2, S
 }
 
 void Renderer_C2D::penDotAccurate(Sprite *sprite) {
-    const ColorRGBA rgbColor = CSBT2RGBA(sprite->penData.color);
+    const ColorRGBA rgbColor = sprite->penData.color.rgb();
     startFrame();
     C2D_SceneBegin(penRenderTarget);
     C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);

@@ -321,7 +321,7 @@ std::pair<bool, bool> Scratch::stepScratchProject(ScriptThread &monitorDisplayTh
 #endif
 
         if (shouldStop) {
-            if (projectType != ProjectType::UNEMBEDDED && !(projectType == ProjectType::UNZIPPED && Unzip::UnpackedInSD)) {
+            if (!Scratch::nextProject && projectType != ProjectType::UNEMBEDDED && !(projectType == ProjectType::UNZIPPED && Unzip::UnpackedInSD)) {
                 OS::toExit = true;
                 cleanupScratchProject();
                 return std::make_pair(false, false);

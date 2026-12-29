@@ -218,7 +218,7 @@ void Renderer_SDL3::penMoveAccurate(double x1, double y1, double x2, double y2, 
     if (!penTexture) return;
     SDL3Batch::setTarget(penTexture);
 
-    const ColorRGBA rgbColor = CSBT2RGBA(sprite->penData.color);
+    const ColorRGBA rgbColor = sprite->penData.color.rgb();
     const float alpha = (100.0f - sprite->penData.color.transparency) / 100.0f;
 
     float penWidth = 640.0f;
@@ -275,7 +275,7 @@ void Renderer_SDL3::penDotAccurate(Sprite *sprite) {
     if (!penTexture) return;
     SDL3Batch::setTarget(penTexture);
 
-    const ColorRGBA rgbColor = CSBT2RGBA(sprite->penData.color);
+    const ColorRGBA rgbColor = sprite->penData.color.rgb();
     const float alpha = (100.0f - sprite->penData.color.transparency) / 100.0f;
 
     float penWidth = 640.0f;
@@ -306,7 +306,7 @@ void Renderer_SDL3::penMoveFast(double x1, double y1, double x2, double y2, Spri
     if (!penTexture) return;
     SDL3Batch::setTarget(penTexture);
 
-    const ColorRGBA rgbColor = CSBT2RGBA(sprite->penData.color);
+    const ColorRGBA rgbColor = sprite->penData.color.rgb();
     const float alpha = (100.0f - sprite->penData.color.transparency) / 100.0f;
 
     float penWidth = 640;
@@ -347,7 +347,7 @@ void Renderer_SDL3::penDotFast(Sprite *sprite) {
     if (!penTexture) return;
     SDL3Batch::setTarget(penTexture);
 
-    const ColorRGBA rgbColor = CSBT2RGBA(sprite->penData.color);
+    const ColorRGBA rgbColor = sprite->penData.color.rgb();
     const float alpha = (100.0f - sprite->penData.color.transparency) / 100.0f;
 
     float penWidth = 640;

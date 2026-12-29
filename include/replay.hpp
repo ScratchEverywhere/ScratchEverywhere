@@ -15,6 +15,8 @@ bool replaying();
 bool replayingBaseRecording();
 bool recording();
 
+bool soundOff();
+
 void configure(const std::string &replayFile, const std::string &id, double budgetMs, const std::string &recordFile);
 void setCliRealTime(bool realTime);
 

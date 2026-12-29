@@ -2,6 +2,7 @@
 #include "audiostack.hpp"
 #include "log.hpp"
 #include "renderer.hpp"
+#include "replay.hpp"
 #include "settings.hpp"
 #ifdef AUDIO_FLATLAND
 #include "audio_flatland.hpp"
@@ -323,6 +324,7 @@ bool SoundPlayer::init() {
 }
 
 int SoundPlayer::getLoudness() {
+    if (Replay::replaying()) return -1;
     if (globalSoundDevice) return globalSoundDevice->getLoudness();
     return -1;
 }

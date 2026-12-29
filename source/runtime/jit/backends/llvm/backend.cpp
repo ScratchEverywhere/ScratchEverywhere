@@ -507,7 +507,7 @@ class Translator {
         llvm::BasicBlock *entry = llvm::BasicBlock::Create(module_.getContext(), "entry", function_);
         ir_.SetInsertPoint(entry);
         context_ = function_->getArg(0);
-        for (int index = 0; index < 13; index++) {
+        for (int index = 0; index < 14; index++) {
             if (index == 6) continue;
             gpr_[index] = ir_.CreateAlloca(i64_);
             ir_.CreateStore(constant64(0), gpr_[index]);

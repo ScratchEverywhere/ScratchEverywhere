@@ -24,6 +24,17 @@ std::vector<std::string> Input::inputKeys;
 std::map<std::string, std::string> Input::inputControls;
 std::vector<std::string> Input::inputBuffer;
 std::unordered_map<std::string, int> Input::keyHeldDuration;
+const std::vector<std::string> *Input::keyEvents = nullptr;
+
+bool Input::keyPressedOrRepeated(const std::string &key) {
+    const auto held = keyHeldDuration.find(key);
+    if (held == keyHeldDuration.end()) return false;
+    if (held->second == 1) return true;
+    const float framesPerRepeat = std::max(1.0f, Scratch::FPS / 30.0f);
+    const float repeating = held->second - 15 * framesPerRepeat;
+    return repeating > 0 && std::floor(repeating / framesPerRepeat) != std::floor((repeating - 1) / framesPerRepeat);
+}
+
 std::unordered_set<Block *> Input::codePressedBlockOpcodes;
 Input::Mouse Input::mousePointer;
 Sprite *Input::draggingSprite = nullptr;

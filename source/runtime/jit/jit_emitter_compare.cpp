@@ -655,7 +655,7 @@ void Emitter::emitItemStringChecks(const AbsValue &item, uint32_t position, cons
     const std::string_view text = StringPool::get(constant.stringId());
     const bool numberFalse = !constant.isNumeric() && (text.empty() || !((text.front() >= '0' && text.front() <= '9') || text.front() == '-' || text.front() == 'I' || text.front() == 'i'));
     std::vector<lir::Jump *> emptyJumps;
-    emitListItemAddress(item.constant, Operand{false, valueSlot(position), 0}, emptyJumps);
+    emitListItemAddress(item.constant, itemIndex(item, valueSlot(position)), emptyJumps);
     lir::emitOp1(c_, lir::MOV_U16, lir::R2, 0, lir::MEM1(lir::R1), layout.tag);
     if (numberFalse) {
         lir::Jump *notNumber = lir::emitCmp(c_, lir::NOT_EQUAL, lir::R2, 0, lir::IMM, layout.numberTag);
@@ -1060,7 +1060,7 @@ void Emitter::emitCondition(const CondTree &tree, BytecodeIndex start) {
 
 void Emitter::guardListItemNumber(const AbsValue &entry, uint32_t position, std::vector<lir::Jump *> &notPlain, ItemShortcut *shortcut) {
     const Runtime::ListLayout &layout = Runtime::listLayout();
-    emitListItemAddress(entry.constant, Operand{false, valueSlot(position), 0}, shortcut != nullptr ? shortcut->empty : notPlain);
+    emitListItemAddress(entry.constant, itemIndex(entry, valueSlot(position)), shortcut != nullptr ? shortcut->empty : notPlain);
     lir::emitOp1(c_, lir::MOV_U8, lir::R2, 0, lir::MEM1(lir::R1), layout.tag);
     lir::Jump *other = lir::emitCmp(c_, lir::NOT_EQUAL, lir::R2, 0, lir::IMM, layout.numberTag);
     if (shortcut != nullptr) shortcut->jump = other;
@@ -1116,7 +1116,7 @@ bool Emitter::guardPlainNumber(const AbsValue &entry, uint32_t position, std::ve
         const uint16_t endianProbe = 1;
         const bool little = *reinterpret_cast<const uint8_t *>(&endianProbe) == 1;
         if (!layout.ok || layout.flags != layout.tag + 1 || !little) return false;
-        emitListItemAddress(entry.constant, Operand{false, valueSlot(position), 0}, shortcut != nullptr ? shortcut->empty : notPlain);
+        emitListItemAddress(entry.constant, itemIndex(entry, valueSlot(position)), shortcut != nullptr ? shortcut->empty : notPlain);
         lir::emitOp1(c_, lir::MOV_U8, lir::R2, 0, lir::MEM1(lir::R1), layout.tag);
         lir::Jump *other = lir::emitCmp(c_, lir::NOT_EQUAL, lir::R2, 0, lir::IMM, layout.numberTag);
         if (shortcut != nullptr) shortcut->jump = other;

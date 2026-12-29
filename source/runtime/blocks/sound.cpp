@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <log.hpp>
 #include <math.hpp>
+#include <replay.hpp>
 #include <types.hpp>
 #include <unordered_map>
 #include <unordered_set>
@@ -89,6 +90,11 @@ SCRATCH_BLOCK(sound, playuntildone) {
         Value soundValue;
         if (!Scratch::getInputValue(block, "SOUND_MENU", thread, sprite, soundValue)) return BlockResult::REPEAT;
 
+        if (Replay::soundOff()) {
+            thread->eraseState(block);
+            return BlockResult::CONTINUE;
+        }
+
         std::string soundName;
         if (!Scratch::resolveSoundName(sprite, soundValue, state->name, soundName)) {
             thread->eraseState(block);
@@ -107,8 +113,10 @@ SCRATCH_BLOCK(sound, playuntildone) {
     thread->waitingSoundName.clear();
 
     thread->eraseState(block);
-#endif
+    return BlockResult::CONTINUE_IMMEDIATELY;
+#else
     return BlockResult::CONTINUE;
+#endif
 }
 SCRATCH_BYTECODE_BLOCK(sound, playuntildone) {
     outFirstInstr = compiler.here();
@@ -121,6 +129,7 @@ SCRATCH_BLOCK(sound, play) {
 #ifdef ENABLE_AUDIO
     Value soundValue;
     if (!Scratch::getInputValue(block, "SOUND_MENU", thread, sprite, soundValue)) return BlockResult::REPEAT;
+    if (Replay::soundOff()) return BlockResult::CONTINUE;
 
     std::string soundFullName, soundName;
     const bool soundFound = Scratch::resolveSoundName(sprite, soundValue, soundFullName, soundName);
@@ -193,7 +202,7 @@ static BlockResult soundEffectBlock(Block *block, ScriptThread *thread, Sprite *
     if (state->completedSteps != 0) {
         if (state->waitStartMs == BlockExecutor::frameClockMs) return BlockResult::REPEAT;
         thread->eraseState(block);
-        return BlockResult::CONTINUE;
+        return BlockResult::CONTINUE_IMMEDIATELY;
     }
 
     double amount;
@@ -248,7 +257,7 @@ SCRATCH_BLOCK(sound, changevolumeby) {
     if (state->completedSteps != 0) {
         if (state->waitStartMs == BlockExecutor::frameClockMs) return BlockResult::REPEAT;
         state->completedSteps = 0;
-        return BlockResult::CONTINUE;
+        return BlockResult::CONTINUE_IMMEDIATELY;
     }
 
     double volume;
@@ -271,7 +280,7 @@ SCRATCH_BLOCK(sound, setvolumeto) {
     if (state->completedSteps != 0) {
         if (state->waitStartMs == BlockExecutor::frameClockMs) return BlockResult::REPEAT;
         state->completedSteps = 0;
-        return BlockResult::CONTINUE;
+        return BlockResult::CONTINUE_IMMEDIATELY;
     }
 
     double volume;

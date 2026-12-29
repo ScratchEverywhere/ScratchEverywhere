@@ -17,7 +17,7 @@ void BlockExecutor::setVariableValue(const std::string &variableId, const Value 
         std::visit([&newValue, &var](auto &&current) {
             using T = std::decay_t<decltype(current)>;
             if constexpr (std::is_same_v<T, double>) {
-                var.value = newValue.asDouble();
+                var.value = newValue.numberRaw();
             } else if constexpr (std::is_same_v<T, std::shared_ptr<const std::string>>) {
                 if (newValue.isString()) var.value = newValue.getStringPtr();
                 else var.value = std::make_shared<std::string>(newValue.asString());
@@ -50,8 +50,16 @@ void BlockExecutor::setVariableValue(const std::string &variableId, const Value 
     }
 
     if (sprite != nullptr) {
-        sprite->variables[variableId].value = newValue;
+        createVariable(variableId, sprite).value = newValue;
     }
+}
+
+Variable &BlockExecutor::createVariable(const std::string &variableId, Sprite *sprite) {
+    Variable &variable = sprite->variables[variableId];
+    variable.id = variableId;
+    const auto named = Scratch::unresolvedVariableNames.find(variableId);
+    variable.name = named != Scratch::unresolvedVariableNames.end() ? named->second : variableId;
+    return variable;
 }
 
 Variable *BlockExecutor::getVariable(const std::string &variableId, Sprite *sprite) {
@@ -117,8 +125,9 @@ T BlockExecutor::getVariableValueAs(const std::string &variableId, Sprite *sprit
     }
 
     if (sprite != nullptr) {
-        sprite->variables[variableId].value = Value(0);
-        return getVariableValueAs<T>(&sprite->variables[variableId]);
+        Variable &variable = createVariable(variableId, sprite);
+        variable.value = Value(0);
+        return getVariableValueAs<T>(&variable);
     }
 
     return getVariableValueAs<T>(nullptr);

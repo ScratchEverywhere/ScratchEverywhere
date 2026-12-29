@@ -14,10 +14,10 @@ SCRATCH_BLOCK(sceneManager, openSB3) {
 
     Log::log("[SceneManager] Open next Project with Block");
     Scratch::nextProject = true;
-    if (Unzip::filePath.rfind("sd:", 0) == 0) {
+    if (Unzip::filePath.rfind("sd/", 0) == 0) {
         const std::string drivePrefix = OS::getFilesystemRootPrefix();
         Unzip::filePath.replace(0, 3, drivePrefix);
-    } else if (Unzip::filePath.rfind("romfs:", 0) == 0) {
+    } else if (Unzip::filePath.rfind("romfs/", 0) == 0) {
         const std::string drivePrefix = OS::getRomFSLocation();
         Unzip::filePath.replace(0, 6, drivePrefix);
     } else {
@@ -43,10 +43,10 @@ SCRATCH_BLOCK(sceneManager, openSB3withData) {
 
     Log::log("[SceneManager] Open next Project with Block and data");
     Scratch::nextProject = true;
-    if (Unzip::filePath.rfind("sd:", 0) == 0) {
+    if (Unzip::filePath.rfind("sd/", 0) == 0) {
         const std::string drivePrefix = OS::getFilesystemRootPrefix();
         Unzip::filePath.replace(0, 3, drivePrefix);
-    } else if (Unzip::filePath.rfind("romfs:", 0) == 0) {
+    } else if (Unzip::filePath.rfind("romfs/", 0) == 0) {
         const std::string drivePrefix = OS::getRomFSLocation();
         Unzip::filePath.replace(0, 6, drivePrefix);
     } else {

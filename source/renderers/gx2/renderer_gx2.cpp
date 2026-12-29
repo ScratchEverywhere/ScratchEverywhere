@@ -383,7 +383,7 @@ void Renderer_GX2::penMoveAccurate(double x1, double y1, double x2, double y2, S
     const float px1 = static_cast<float>(dx1), py1 = static_cast<float>(dy1);
     const float px2 = static_cast<float>(dx2), py2 = static_cast<float>(dy2);
 
-    const ColorRGBA rgbColor = CSBT2RGBA(sprite->penData.color);
+    const ColorRGBA rgbColor = sprite->penData.color.rgb();
     float alpha = (100.0f - static_cast<float>(sprite->penData.color.transparency)) / 100.0f;
     float r = rgbColor.r / 255.0f, g = rgbColor.g / 255.0f, b = rgbColor.b / 255.0f;
 
@@ -402,7 +402,7 @@ void Renderer_GX2::penDotAccurate(Sprite *sprite) {
 
     if (!rectOverlapsPenCanvas(px - radius - 1.0f, py - radius - 1.0f, px + radius + 1.0f, py + radius + 1.0f)) return;
 
-    const ColorRGBA rgbColor = CSBT2RGBA(sprite->penData.color);
+    const ColorRGBA rgbColor = sprite->penData.color.rgb();
     float alpha = (100.0f - static_cast<float>(sprite->penData.color.transparency)) / 100.0f;
     float r = rgbColor.r / 255.0f, g = rgbColor.g / 255.0f, b = rgbColor.b / 255.0f;
 

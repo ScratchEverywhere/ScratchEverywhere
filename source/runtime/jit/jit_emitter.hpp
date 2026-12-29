@@ -35,6 +35,8 @@ namespace lir = BytecodeJitLir;
 struct AbsValue {
     ValueEntry::Kind kind = ValueEntry::Opaque;
     uint32_t constant = 0;
+    bool wholeIndex = false;
+    int64_t indexOffset = 0;
 };
 
 struct FrameLocation {
@@ -105,6 +107,7 @@ class Emitter {
         int64_t counterSlot = -1;
         int64_t shadowSlot = -1;
         int64_t hoistList = -1;
+        int64_t secondList = -1;
         bool span = false;
         int liveHead = -1;
         lir::Label *body = nullptr;
@@ -113,7 +116,8 @@ class Emitter {
     static constexpr size_t maxPins = std::min<size_t>(10, lir::floatRegisters - firstPin - 1);
     static constexpr size_t maxSpanPins = std::min<size_t>(6, maxPins);
     static_assert(lir::floatRegisters >= firstPin + 2, "the JIT needs four scratch floating point registers, one pin and one temporary");
-    static_assert(lir::savedRegisters >= 6, "the JIT keeps the context, poll counter, repeat counter, shadow and list base and limit in saved registers");
+    static_assert(lir::savedRegisters >= 6, "the JIT keeps the context, poll counter, repeat counter, shadow and list base and length in saved registers");
+    static constexpr bool secondListInRegisters = lir::savedRegisters >= 8 && lir::integerRegisters >= 14;
     static_assert(offsetof(Context, slots) % 8 == 0, "number slots must be naturally aligned");
 
     static constexpr uint32_t minSpanInstructions = 4;
@@ -158,26 +162,51 @@ class Emitter {
         }
         return -1;
     }
-    void emitListEnd(lir::Int dst, const Runtime::ListLayout &layout) {
-        const lir::Word pointer = static_cast<lir::Word>(sizeof(void *));
-        lir::emitOp1(c_, lir::MOV, dst, 0, lir::MEM1(lir::R0), layout.items + pointer);
+    void emitListExtent(lir::Int base, lir::Int count) {
+        const Runtime::ListLayout &layout = Runtime::listLayout();
+        lir::emitOp1(c_, lir::MOV, base, 0, lir::MEM1(lir::R0), layout.items);
+        lir::emitOp1(c_, lir::MOV, count, 0, lir::MEM1(lir::R0), layout.items + static_cast<lir::Word>(sizeof(void *)));
+        lir::emitOp2(c_, lir::SUB, count, 0, count, 0, base, 0);
+        lir::emitOp2(c_, lir::LSHR, count, 0, count, 0, lir::IMM, layout.valueShift);
+    }
+
+    struct ListHome {
+        lir::Int base = 0, count = 0;
+        lir::Word baseOffset = 0, countOffset = 0;
+    };
+    static ListHome firstListHome() { return {lir::S4, lir::S5, 0, 0}; }
+    static ListHome secondListHome() {
+        if (secondListInRegisters) return {lir::S6, lir::S7, 0, 0};
+        return {lir::MEM1(lir::S0), lir::MEM1(lir::S0), static_cast<lir::Word>(offsetof(Context, secondListBase)), static_cast<lir::Word>(offsetof(Context, secondListCount))};
+    }
+    bool hoistedList(uint32_t list, ListHome &home) const {
+        if (active_ == nullptr) return false;
+        const bool second = active_->secondList == static_cast<int64_t>(list);
+        if (!second && active_->hoistList != static_cast<int64_t>(list)) return false;
+        home = second ? secondListHome() : firstListHome();
+        return true;
     }
 
     void emitHoistLoad() {
-        if (active_ == nullptr || active_->hoistList < 0) return;
-        const Runtime::ListLayout &layout = Runtime::listLayout();
+        if (active_ == nullptr) return;
+        emitHoistLoad(active_->hoistList, firstListHome());
+        emitHoistLoad(active_->secondList, secondListHome());
+    }
+    void emitHoistLoad(int64_t list, const ListHome &home) {
+        if (list < 0) return;
         lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::MEM1(lir::S0), offsetof(Context, lists));
         lir::Jump *none = lir::emitCmp(c_, lir::EQUAL, lir::R0, 0, lir::IMM, 0);
-        lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::MEM1(lir::R0), static_cast<lir::Word>(active_->hoistList) * static_cast<lir::Word>(sizeof(void *)));
+        lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::MEM1(lir::R0), static_cast<lir::Word>(list) * static_cast<lir::Word>(sizeof(void *)));
         lir::Jump *missing = lir::emitCmp(c_, lir::EQUAL, lir::R0, 0, lir::IMM, 0);
-        emitListEnd(lir::S5, layout);
-        lir::emitOp1(c_, lir::MOV, lir::S4, 0, lir::MEM1(lir::R0), layout.items);
+        emitListExtent(lir::R1, lir::R2);
+        lir::emitOp1(c_, lir::MOV, home.base, home.baseOffset, lir::R1, 0);
+        lir::emitOp1(c_, lir::MOV, home.count, home.countOffset, lir::R2, 0);
         lir::Jump *loaded = lir::emitJump(c_, lir::JUMP);
         lir::Label *zero = lir::emitLabel(c_);
         lir::setLabel(none, zero);
         lir::setLabel(missing, zero);
-        lir::emitOp1(c_, lir::MOV, lir::S4, 0, lir::IMM, 0);
-        lir::emitOp1(c_, lir::MOV, lir::S5, 0, lir::IMM, 0);
+        lir::emitOp1(c_, lir::MOV, home.base, home.baseOffset, lir::IMM, 0);
+        lir::emitOp1(c_, lir::MOV, home.count, home.countOffset, lir::IMM, 0);
         lir::setLabel(loaded, lir::emitLabel(c_));
     }
 
@@ -573,6 +602,9 @@ class Emitter {
         double value = 0;
         int reg = -1;
         bool ordered = false;
+        bool wholeIndex = false;
+        int64_t indexOffset = 0;
+        bool slowIsEmpty = false;
     };
     struct ItemShortcut {
         lir::Jump *jump = nullptr;
@@ -677,6 +709,15 @@ class Emitter {
     void emitInlineMod(const BytecodeInstruction &instr);
     bool guardPlainNumber(const AbsValue &entry, uint32_t position, std::vector<lir::Jump *> &notPlain, ItemShortcut *shortcut = nullptr, bool allowBoolean = false);
     bool numericConstantEntry(const AbsValue &entry) const;
+    static Operand itemIndex(const AbsValue &item, uint32_t slot) { return {false, slot, 0, -1, false, item.wholeIndex, item.indexOffset, true}; }
+    struct IndexTerm {
+        int64_t variable = -1;
+        int64_t offset = 0;
+        BytecodeIndex start = 0;
+    };
+    bool parseIndexTerm(BytecodeIndex end, int depth, IndexTerm &out) const;
+    bool parseIndex(BytecodeIndex user, IndexTerm &out) const { return user > 0 && !analysis_.isBlockStart(user) && parseIndexTerm(user - 1, 0, out) && out.variable >= 0; }
+    bool wholeIndexAt(BytecodeIndex user, int64_t &offset) const;
     void emitListItemAddress(uint32_t slot, const Operand &index, std::vector<lir::Jump *> &slow);
     bool valueToStringFeedsLetterOfJoin(BytecodeIndex pc) const;
     bool listItemConsumedByCompare(BytecodeIndex item) const {
@@ -726,11 +767,12 @@ class Emitter {
         Operand ignored;
         return push + 1 < chunk_.instructions.size() && indexFed(push + 1, 0, ignored);
     }
-    bool emitInlineListItem(const ListOpDescriptor &op, const std::vector<lir::Jump *> &notPlain = {}, void *helper = nullptr, const Operand *index = nullptr, bool carry = false);
+    bool emitInlineListItem(const ListOpDescriptor &op, const std::vector<lir::Jump *> &notPlain, void *helper, const Operand &index, bool indexNotStored, bool carry);
     bool convertCarries(BytecodeIndex convert) const {
         return convert < chunk_.instructions.size() && chunk_.instructions[convert].op == BytecodeOp::ConvertValueToNumber && plan_.supported[convert] && !analysis_.isBlockStart(convert) && plan_.entryOf[convert] < 0;
     }
-    bool emitInlineListReplace(const ListOpDescriptor &op, const AbsValue &item);
+    bool emitInlineListLength(ListOpDescriptor &op);
+    bool emitInlineListReplace(const ListOpDescriptor &op, const AbsValue &item, const Operand &index);
     bool emitInlineListAdd(const ListOpDescriptor &op, const AbsValue &item);
     bool emitConstantMod(const BytecodeInstruction &instr, double divisor);
     BytecodeIndex currentPc_ = 0;

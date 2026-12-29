@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <audio.hpp>
 #include <input.hpp>
+#include <math.hpp>
 #include <renderer.hpp>
 #include <replay.hpp>
 #ifdef ENABLE_MENU
@@ -93,19 +94,24 @@ void BlockExecutor::executeKeyHats() {
     if (!hatPresence.known) scanHatPresence();
     if (!hatPresence.keyPressed && !hatPresence.makeyKeyPressed && !hatPresence.makeyCodePressed) return;
 
-    for (Sprite *currentSprite : Scratch::sprites) {
-        if (!hatPresence.keyPressed && !hatPresence.makeyKeyPressed) break;
-        const std::vector<Block *> &keyHats = currentSprite->hatsFor(whenKeyPressed);
-        if (!keyHats.empty()) {
-            for (Block *block : keyHats) {
-                std::string key = Scratch::getFieldValue(*block, "KEY_OPTION");
-                if (Input::keyHeldDuration.find(key) != Input::keyHeldDuration.end() && (Input::keyHeldDuration.find(key)->second == 1 || Input::keyHeldDuration.find(key)->second > 15 * (Scratch::FPS / 30.0f))) {
-                    BlockExecutor::startHat(currentSprite, block, false);
-                }
+    const char *const scrollKey = Input::mouseScrollDelta > 0 ? "up arrow" : Input::mouseScrollDelta < 0 ? "down arrow"
+                                                                                                         : nullptr;
+    const auto keyFires = [scrollKey](const std::string &key) {
+        if (scrollKey != nullptr && key == scrollKey) return true;
+        if (Input::keyEvents == nullptr) return Input::keyPressedOrRepeated(key);
+        return std::find(Input::keyEvents->begin(), Input::keyEvents->end(), key) != Input::keyEvents->end();
+    };
+
+    for (const bool anyKey : {false, true}) {
+        if (!hatPresence.keyPressed || (scrollKey == nullptr && (Input::keyEvents != nullptr ? Input::keyEvents->empty() : Input::inputKeys.empty()))) break;
+        for (Sprite *currentSprite : Scratch::sprites) {
+            for (Block *block : currentSprite->hatsFor(whenKeyPressed)) {
+                const std::string key = Math::toLowerCaseJs(Scratch::getFieldValue(*block, "KEY_OPTION"));
+                if ((key == "any") == anyKey && keyFires(key)) BlockExecutor::startHat(currentSprite, block, false);
             }
         }
-        BlockExecutor::runAllBlocksByOpcodeInSprite(whenMakeyKeyPressed, currentSprite);
     }
+    if (hatPresence.makeyKeyPressed) BlockExecutor::runAllBlocksByOpcode(whenMakeyKeyPressed);
     BlockExecutor::runAllBlocksByOpcode(whenCodePressed);
 }
 
@@ -127,49 +133,47 @@ void BlockExecutor::resetEdgeHats() {
     hatPresence.known = false;
 }
 
+static const std::string whenGreaterThan("event_whengreaterthan");
+static const std::string whenTouching("event_whentouchingobject");
+
 void BlockExecutor::executeEdgeHats() {
-    static ScriptThread conditionThread;
-    static const std::string whenGreaterThan("event_whengreaterthan"); // storing this makes this skip an allocation every frame
-    static const std::string whenTouching("event_whentouchingobject");
     if (!hatPresence.known) scanHatPresence();
     if (!hatPresence.edge) return;
 
-    const auto update = [](Sprite *sprite, Block *block, bool nowTrue) {
-        bool &wasTrue = sprite->edgeHatValues[block];
-        const bool fire = nowTrue && !wasTrue;
-        wasTrue = nowTrue;
-        if (fire) BlockExecutor::startHat(sprite, block);
-    };
-
     for (Sprite *currentSprite : Scratch::sprites) {
-        for (Block *block : currentSprite->hatsFor(whenGreaterThan)) {
-            if (hatRunning(currentSprite, block)) continue;
-
-            std::string menu = Scratch::getFieldValue(*block, "WHENGREATERTHANMENU");
-            std::transform(menu.begin(), menu.end(), menu.begin(), ::tolower);
-
-            double current = 0;
-            if (menu == "timer") current = BlockExecutor::timerSeconds();
-            else if (menu == "loudness") current = SoundPlayer::getLoudness();
-            else continue;
-
-            double threshold = 0;
-            Scratch::getInputValueAs(block, "VALUE", &conditionThread, currentSprite, threshold);
-            Scratch::resetInput(block, "VALUE");
-
-            update(currentSprite, block, current > threshold);
-        }
-
-        for (Block *block : currentSprite->hatsFor(whenTouching)) {
-            if (hatRunning(currentSprite, block)) continue;
-
-            std::string target;
-            Scratch::getInputValueAs(block, "TOUCHINGOBJECTMENU", &conditionThread, currentSprite, target);
-            Scratch::resetInput(block, "TOUCHINGOBJECTMENU");
-
-            update(currentSprite, block, Scratch::isTouchingObject(currentSprite, target));
+        for (const std::string *opcode : {&whenGreaterThan, &whenTouching}) {
+            for (Block *block : currentSprite->hatsFor(*opcode)) {
+                if (hatRunning(currentSprite, block)) continue;
+                if (BytecodeThread *thread = BytecodeExecutor::startThread(currentSprite, block, false)) thread->checkEdge = true;
+                else if (ScriptThread *thread = BlockExecutor::startThread(currentSprite, block, false)) thread->checkEdge = true;
+            }
         }
     }
+}
+
+bool BlockExecutor::edgeHatFires(Sprite *sprite, Block *hat) {
+    static ScriptThread conditionThread;
+    bool nowTrue = false;
+    Scratch::resetInput(hat);
+
+    if (hat->opcode == whenGreaterThan) {
+        std::string menu = Scratch::getFieldValue(*hat, "WHENGREATERTHANMENU");
+        std::transform(menu.begin(), menu.end(), menu.begin(), ::tolower);
+
+        double threshold = 0;
+        Scratch::getInputValueAs(hat, "VALUE", &conditionThread, sprite, threshold);
+        if (menu == "timer") nowTrue = BlockExecutor::timerSeconds() > threshold;
+        else if (menu == "loudness") nowTrue = !Replay::replaying() && SoundPlayer::getLoudness() > threshold;
+    } else {
+        std::string target;
+        Scratch::getInputValueAs(hat, "TOUCHINGOBJECTMENU", &conditionThread, sprite, target);
+        nowTrue = Scratch::isTouchingObject(sprite, target);
+    }
+
+    bool &wasTrue = sprite->edgeHatValues[hat];
+    const bool fires = nowTrue && !wasTrue;
+    wasTrue = nowTrue;
+    return fires;
 }
 
 void BlockExecutor::doSpriteClicking() {
@@ -200,31 +204,26 @@ void BlockExecutor::doSpriteClicking() {
         }
 #endif
 
-        if (!blockedByMonitor) {
-            bool hasClicked = false;
+        if (!blockedByMonitor && Input::mousePointer.heldFrames < 2) {
             for (auto &sprite : Scratch::sprites) {
-                if (!sprite->visible || sprite->ghostEffect == 100.0) continue;
-
-                // click a sprite
-                if (sprite->shouldDoSpriteClick) {
-                    bool colliding;
-                    if (Scratch::accurateCollision) colliding = collision::pointInSprite(sprite, Input::mouseTouchX(), Input::mouseTouchY(), true);
+                bool colliding = sprite->isStage;
+                if (!colliding) {
+                    if (!sprite->visible || sprite->ghostEffect >= 100.0) continue;
+                    if (Scratch::accurateCollision) colliding = collision::pointInSprite(sprite, Input::mouseTouchX(), Input::mouseTouchY());
                     else colliding = collision::pointInSpriteFast(sprite, Input::mouseTouchX(), Input::mouseTouchY());
-                    if (Input::mousePointer.heldFrames < 2 && colliding) {
-
-                        // run all "when this sprite clicked" blocks in the sprite
-                        hasClicked = true;
-                        BlockExecutor::runAllBlocksByOpcodeInSprite("event_whenthisspriteclicked", sprite);
-                        if (sprite->isStage) BlockExecutor::runAllBlocksByOpcodeInSprite("event_whenstageclicked", sprite);
-                    }
                 }
-                // start dragging a sprite
-                if (Input::draggingSprite == nullptr && Input::mousePointer.heldFrames < 2 && sprite->draggable && Scratch::isColliding("mouse", sprite)) {
+                if (!colliding) continue;
+
+                if (sprite->draggable && Input::draggingSprite == nullptr) {
                     Input::draggingSprite = sprite;
                     dragPositionOffsetX = Input::mousePointer.x - sprite->xPosition;
                     dragPositionOffsetY = Input::mousePointer.y - sprite->yPosition;
                 }
-                if (hasClicked) break;
+                if (sprite->shouldDoSpriteClick) {
+                    BlockExecutor::runAllBlocksByOpcodeInSprite("event_whenthisspriteclicked", sprite);
+                    if (sprite->isStage) BlockExecutor::runAllBlocksByOpcodeInSprite("event_whenstageclicked", sprite);
+                }
+                break;
             }
         }
     }

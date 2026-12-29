@@ -195,7 +195,7 @@ bool Renderer_Playdate::appShouldRun() {
 
 void Renderer_Playdate::penLine(double x1, double y1, double x2, double y2, Sprite *sprite) {
     if (!penBitmap) return;
-    const ColorRGBA rgb = CSBT2RGBA(sprite->penData.color);
+    const ColorRGBA rgb = sprite->penData.color.rgb();
     const uint8_t alpha = static_cast<uint8_t>(std::clamp((100.0 - sprite->penData.color.transparency) / 100.0 * 255.0, 0.0, 255.0));
     if (alpha == 0) return;
 
@@ -211,7 +211,7 @@ void Renderer_Playdate::penLine(double x1, double y1, double x2, double y2, Spri
 
 void Renderer_Playdate::penDot(Sprite *sprite) {
     if (!penBitmap) return;
-    const ColorRGBA rgb = CSBT2RGBA(sprite->penData.color);
+    const ColorRGBA rgb = sprite->penData.color.rgb();
     const uint8_t alpha = static_cast<uint8_t>(std::clamp((100.0 - sprite->penData.color.transparency) / 100.0 * 255.0, 0.0, 255.0));
     if (alpha == 0) return;
 

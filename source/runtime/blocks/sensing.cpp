@@ -39,7 +39,7 @@ SCRATCH_BLOCK(sensing, askandwait) {
         if (speechManager) speechManager->showSpeech(sprite, "", 0.01, "say");
         Scratch::answer = Input::inputText;
         Input::inputText.clear();
-        return BlockResult::CONTINUE;
+        return BlockResult::CONTINUE_IMMEDIATELY;
     }
     return BlockResult::REPEAT;
 }

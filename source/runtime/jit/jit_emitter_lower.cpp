@@ -243,10 +243,9 @@ bool Emitter::lowerBlock(BytecodeJitIR::BlockId blockId) {
     for (size_t i = 0; i < pointers.size(); i++) {
         const lir::Int pointer = lir::R3 + static_cast<lir::Int>(i);
         lir::emitOp2(c_, lir::ADD, pointer, 0, lir::S1, 0, lir::IMM, static_cast<lir::Word>(pointers[i] - 1));
-        slow.push_back(lir::emitCmp(c_, lir::GREATER_EQUAL, pointer, 0, lir::IMM, static_cast<lir::Word>(BYTECODE_MAX_LIST_ITEMS)));
-        lir::emitOp2(c_, lir::MUL, pointer, 0, pointer, 0, lir::IMM, layout.valueSize);
-        lir::emitOp2(c_, lir::ADD, pointer, 0, pointer, 0, lir::S4, 0);
         slow.push_back(lir::emitCmp(c_, lir::GREATER_EQUAL, pointer, 0, lir::S5, 0));
+        lir::emitOp2(c_, lir::SHL, pointer, 0, pointer, 0, lir::IMM, layout.valueShift);
+        lir::emitOp2(c_, lir::ADD, pointer, 0, pointer, 0, lir::S4, 0);
         lir::emitOp1(c_, lir::MOV_U16, lir::R2, 0, lir::MEM1(pointer), layout.tag);
         slow.push_back(lir::emitCmp(c_, lir::NOT_EQUAL, lir::R2, 0, lir::IMM, expectedTag));
     }

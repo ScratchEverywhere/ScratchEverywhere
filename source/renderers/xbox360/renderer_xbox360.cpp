@@ -884,8 +884,8 @@ void Renderer_Xbox360::renderPenLayer() {
 
 void Renderer_Xbox360::penMoveFast(double x1, double y1, double x2, double y2, Sprite *sprite) {
     if (!penInitialized_ && !initPen()) return;
-    const ColorRGBA col = CSBT2RGBA(sprite->penData.color);
-    const float a = std::clamp((100.0f - sprite->penData.color.transparency) / 100.0f, 0.0f, 1.0f);
+    const ColorRGBA col = sprite->penData.color.rgb();
+    const float a = std::clamp((100.0f - static_cast<float>(sprite->penData.color.transparency)) / 100.0f, 0.0f, 1.0f);
     const float r = std::clamp(col.r, 0.0f, 255.0f) / 255.0f;
     const float g = std::clamp(col.g, 0.0f, 255.0f) / 255.0f;
     const float b = std::clamp(col.b, 0.0f, 255.0f) / 255.0f;
@@ -908,8 +908,8 @@ void Renderer_Xbox360::penMoveFast(double x1, double y1, double x2, double y2, S
 void Renderer_Xbox360::penMoveAccurate(double x1, double y1, double x2, double y2, Sprite *sprite) {
     if (!penInitialized_ && !initPen()) return;
     penMoveFast(x1, y1, x2, y2, sprite);
-    const ColorRGBA col = CSBT2RGBA(sprite->penData.color);
-    const float a = std::clamp((100.0f - sprite->penData.color.transparency) / 100.0f, 0.0f, 1.0f);
+    const ColorRGBA col = sprite->penData.color.rgb();
+    const float a = std::clamp((100.0f - static_cast<float>(sprite->penData.color.transparency)) / 100.0f, 0.0f, 1.0f);
     const float r = std::clamp(col.r, 0.0f, 255.0f) / 255.0f;
     const float g = std::clamp(col.g, 0.0f, 255.0f) / 255.0f;
     const float b = std::clamp(col.b, 0.0f, 255.0f) / 255.0f;
@@ -924,8 +924,8 @@ void Renderer_Xbox360::penMoveAccurate(double x1, double y1, double x2, double y
 
 void Renderer_Xbox360::penDotFast(Sprite *sprite) {
     if (!penInitialized_ && !initPen()) return;
-    const ColorRGBA col = CSBT2RGBA(sprite->penData.color);
-    const float a = std::clamp((100.0f - sprite->penData.color.transparency) / 100.0f, 0.0f, 1.0f);
+    const ColorRGBA col = sprite->penData.color.rgb();
+    const float a = std::clamp((100.0f - static_cast<float>(sprite->penData.color.transparency)) / 100.0f, 0.0f, 1.0f);
     const float r = std::clamp(col.r, 0.0f, 255.0f) / 255.0f;
     const float g = std::clamp(col.g, 0.0f, 255.0f) / 255.0f;
     const float b = std::clamp(col.b, 0.0f, 255.0f) / 255.0f;
@@ -940,8 +940,8 @@ void Renderer_Xbox360::penDotFast(Sprite *sprite) {
 
 void Renderer_Xbox360::penDotAccurate(Sprite *sprite) {
     if (!penInitialized_ && !initPen()) return;
-    const ColorRGBA col = CSBT2RGBA(sprite->penData.color);
-    const float a = std::clamp((100.0f - sprite->penData.color.transparency) / 100.0f, 0.0f, 1.0f);
+    const ColorRGBA col = sprite->penData.color.rgb();
+    const float a = std::clamp((100.0f - static_cast<float>(sprite->penData.color.transparency)) / 100.0f, 0.0f, 1.0f);
     const float r = std::clamp(col.r, 0.0f, 255.0f) / 255.0f;
     const float g = std::clamp(col.g, 0.0f, 255.0f) / 255.0f;
     const float b = std::clamp(col.b, 0.0f, 255.0f) / 255.0f;

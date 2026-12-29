@@ -197,7 +197,7 @@ void Renderer_GDI::penDotFast(Sprite *sprite) {
 
 /* this thing cannot draw transparent pens but oh well... */
 void Renderer_GDI::penMoveAccurate(double x1, double y1, double x2, double y2, Sprite *sprite) {
-    const ColorRGBA rgbColor = CSBT2RGBA(sprite->penData.color);
+    const ColorRGBA rgbColor = sprite->penData.color.rgb();
     COLORREF rgb = RGB((DWORD)rgbColor.r, (DWORD)rgbColor.g, (DWORD)rgbColor.b);
     HPEN pen;
     double scale = (this->getHeight() < this->getWidth()) ? ((float)Scratch::projectHeight / this->getHeight()) : ((float)Scratch::projectWidth / this->getWidth());

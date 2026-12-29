@@ -624,6 +624,8 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
         if (plan_.topValuesAreNumeric(pc, 1)) {
             Operand source;
             const bool fed = indexFed(pc, state_.numbers, source);
+            if (!fed) source = {false, valueSlot(depth - 1), 0};
+            source.wholeIndex = wholeIndexAt(pc, source.indexOffset);
             if (listItemConsumedByCompare(pc)) {
                 if (fed) {
                     loadOperand(lir::FR0, source);
@@ -632,9 +634,11 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
                 code_.listOps.pop_back();
                 state_.values.back().kind = ValueEntry::ListItem;
                 state_.values.back().constant = instr.a;
+                state_.values.back().wholeIndex = source.wholeIndex;
+                state_.values.back().indexOffset = source.indexOffset;
                 return;
             }
-            if (emitInlineListItem(op, {}, nullptr, fed ? &source : nullptr, convertCarries(pc + 1))) fr0ItemPc_ = pc;
+            if (emitInlineListItem(op, {}, nullptr, source, fed, convertCarries(pc + 1))) fr0ItemPc_ = pc;
             else callListHelper(reinterpret_cast<void *>(&Runtime::jitListItem), op, LIR_ARGS2V(P, P));
         } else {
             op.item = describe(state_.values[depth - 1]);
@@ -662,7 +666,9 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
             bool inlined = false;
             if (guardable) {
                 guardPlainNumber(index, depth - 1, notPlain);
-                inlined = emitInlineListItem(op, notPlain, reinterpret_cast<void *>(&Runtime::jitListItemAny), nullptr, convertCarries(pc + 1));
+                Operand source{false, valueSlot(depth - 1), 0};
+                source.wholeIndex = wholeIndexAt(pc, source.indexOffset);
+                inlined = emitInlineListItem(op, notPlain, reinterpret_cast<void *>(&Runtime::jitListItemAny), source, false, convertCarries(pc + 1));
                 if (inlined) fr0ItemPc_ = pc;
             }
             if (!inlined) callListHelper(reinterpret_cast<void *>(&Runtime::jitListItemAny), op, LIR_ARGS2V(P, P));
@@ -681,7 +687,9 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
         const bool replace = instr.op == BytecodeOp::ReplaceInList;
         void *helper;
         if (plan_.topValuesAreNumeric(pc, 1)) {
-            if (replace && emitInlineListReplace(op, state_.values[depth - 2])) {
+            Operand index{false, valueSlot(depth - 1), 0};
+            index.wholeIndex = wholeIndexAt(pc, index.indexOffset);
+            if (replace && emitInlineListReplace(op, state_.values[depth - 2], index)) {
                 state_.values.pop_back();
                 state_.values.pop_back();
                 return;
@@ -727,7 +735,7 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
     case BytecodeOp::LengthOfList: {
         ListOpDescriptor &op = code_.listOps.emplace_back();
         op.list = instr.a;
-        callListHelper(reinterpret_cast<void *>(&Runtime::jitListLength), op, LIR_ARGS2(F64, P, P));
+        if (!emitInlineListLength(op)) callListHelper(reinterpret_cast<void *>(&Runtime::jitListLength), op, LIR_ARGS2(F64, P, P));
         storeF(numberSlot(state_.numbers), lir::FR0);
         state_.numbers++;
         maxNumbers_ = std::max(maxNumbers_, state_.numbers);

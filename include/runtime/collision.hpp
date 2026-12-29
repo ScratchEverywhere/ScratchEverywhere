@@ -21,6 +21,8 @@ struct SE_EXPORT CollisionMask {
     unsigned int height = 0;
     float scaleFactor = 0;
     float sourceScale = -1.0f;
+    float silhouetteScale = 0;
+    double largestSize = 0;
 
     std::vector<bool> alphaPixels;
     std::shared_ptr<Image> image;
@@ -55,9 +57,9 @@ struct SE_EXPORT CollisionMask {
 };
 
 namespace collision {
-SE_EXPORT std::shared_ptr<CollisionMask> generateCollisionMask(Sprite *sprite, unsigned int scaleFactor = bitmaskScaleFactor);
+SE_EXPORT std::shared_ptr<CollisionMask> generateCollisionMask(Sprite *sprite, unsigned int scaleFactor = bitmaskScaleFactor, float atLeast = 0.0f);
 SE_EXPORT std::shared_ptr<CollisionMask> currentMask(Sprite *sprite);
-SE_EXPORT bool pointInSprite(Sprite *sprite, float x, float y, bool clickMode = false);
+SE_EXPORT bool pointInSprite(Sprite *sprite, float x, float y);
 SE_EXPORT bool spriteInSprite(Sprite *a, Sprite *b);
 SE_EXPORT bool spriteOnEdge(Sprite *sprite);
 
@@ -65,9 +67,13 @@ struct SE_EXPORT AABB {
     float left, right, top, bottom;
 };
 
+struct ExactBounds {
+    double left, right, top, bottom;
+};
+
 SE_EXPORT AABB getSpriteBounds(Sprite *sprite);
 SE_EXPORT AABB getFenceBounds(Sprite *sprite);
-AABB getFenceBounds(Sprite *sprite, double originX, double originY);
+ExactBounds getFenceBounds(Sprite *sprite, double originX, double originY);
 SE_EXPORT AABB getDrawnBounds(Sprite *sprite);
 
 SE_EXPORT bool pointInSpriteFast(Sprite *sprite, float x, float y);

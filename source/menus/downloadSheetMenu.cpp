@@ -6,10 +6,70 @@
 #include "projectSettings.hpp"
 #include "theme.hpp"
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <filesystem.hpp>
 #include <install_index.hpp>
 #include <log.hpp>
 #include <translation.hpp>
+
+struct MotionPoint {
+    float x;
+    float y;
+};
+
+struct MotionSample {
+    float distance;
+    MotionPoint point;
+};
+
+constexpr std::array<MotionPoint, 7> DOWNLOAD_PATH_POINTS = {{{-72, 52}, {-55, 35}, {-20, 24}, {20, 20}, {60, 26}, {95, 45}, {120, 50}}};
+
+class DownloadMotionPath {
+  public:
+    DownloadMotionPath() {
+        constexpr int samplesPerSegment = 48;
+        MotionPoint previous = DOWNLOAD_PATH_POINTS.front();
+        samples[0] = {0.0f, previous};
+        size_t index = 1;
+        for (size_t segment = 0; segment + 1 < DOWNLOAD_PATH_POINTS.size(); ++segment) {
+            const MotionPoint p0 = DOWNLOAD_PATH_POINTS[segment == 0 ? 0 : segment - 1];
+            const MotionPoint p1 = DOWNLOAD_PATH_POINTS[segment];
+            const MotionPoint p2 = DOWNLOAD_PATH_POINTS[segment + 1];
+            const MotionPoint p3 = DOWNLOAD_PATH_POINTS[std::min(segment + 2, DOWNLOAD_PATH_POINTS.size() - 1)];
+            for (int step = 1; step <= samplesPerSegment; ++step) {
+                const float t = static_cast<float>(step) / samplesPerSegment;
+                const float t2 = t * t, t3 = t2 * t;
+                MotionPoint point{
+                    0.5f * (2 * p1.x + (-p0.x + p2.x) * t + (2 * p0.x - 5 * p1.x + 4 * p2.x - p3.x) * t2 + (-p0.x + 3 * p1.x - 3 * p2.x + p3.x) * t3),
+                    0.5f * (2 * p1.y + (-p0.y + p2.y) * t + (2 * p0.y - 5 * p1.y + 4 * p2.y - p3.y) * t2 + (-p0.y + 3 * p1.y - 3 * p2.y + p3.y) * t3)};
+                length += std::hypot(point.x - previous.x, point.y - previous.y);
+                samples[index++] = {length, point};
+                previous = point;
+            }
+        }
+    }
+
+    float getLength() const { return length; }
+
+    MotionPoint at(float travelled) const {
+        const float distance = std::fmod(std::fmod(travelled, length) + length, length);
+        const auto next = std::lower_bound(samples.begin(), samples.end(), distance,
+                                           [](const MotionSample &sample, float value) { return sample.distance < value; });
+        if (next == samples.begin()) return next->point;
+        if (next == samples.end()) return samples.back().point;
+        const MotionSample &a = *(next - 1);
+        const MotionSample &b = *next;
+        const float t = (distance - a.distance) / (b.distance - a.distance);
+        return {a.point.x + (b.point.x - a.point.x) * t, a.point.y + (b.point.y - a.point.y) * t};
+    }
+
+  private:
+    std::array<MotionSample, (DOWNLOAD_PATH_POINTS.size() - 1) * 48 + 1> samples{};
+    float length = 0.0f;
+};
+
+const DownloadMotionPath downloadMotionPath;
 
 DownloadSheetMenu::DownloadSheetMenu(const RemoteProject &project, bool autoStart) : project(project) {
     mutex.init();
@@ -157,6 +217,52 @@ void DownloadSheetMenu::build(UI::Builder &b) {
                                 if (phase == Phase::Downloading) {
                                     const long done = progress.done();
                                     const long total = progress.total();
+                                    constexpr uint16_t slotWidth = 64;
+                                    constexpr uint16_t stageHeight = 88;
+                                    constexpr float motionSpeed = 65.0f;
+                                    const float traveled = static_cast<float>(pulse.getTimeMs()) * motionSpeed / 1000.0f;
+                                    b.element({.w = UI::Size::fit(),
+                                               .h = UI::Size::fixed(stageHeight),
+                                               .childDirection = UI::ChildDir::LeftRight,
+                                               .hAlign = UI::Align::Center,
+                                               .vAlign = UI::Align::Center,
+                                               .shiftX = 36},
+                                              [&] {
+                                                  const auto stationaryImage = [&](const std::string &path, uint16_t fitSize, int16_t shiftX = 0, int16_t shiftY = 0) {
+                                                      b.element({.w = UI::Size::fixed(72),
+                                                                 .h = UI::Size::fixed(stageHeight),
+                                                                 .hAlign = UI::Align::Center,
+                                                                 .vAlign = UI::Align::Center,
+                                                                 .shiftX = shiftX,
+                                                                 .shiftY = shiftY},
+                                                                [&] { b.image({.imagePath = path, .fitSize = fitSize, .hAlign = UI::Align::Center}); });
+                                                  };
+                                                  stationaryImage("gfx/menu/download/folder_bottom.svg", 68, 224);
+                                                  b.element({.w = UI::Size::fixed(slotWidth * 3),
+                                                             .h = UI::Size::fixed(stageHeight),
+                                                             .childDirection = UI::ChildDir::LeftRight},
+                                                            [&] {
+                                                                const std::array<const char *, 3> paths = {
+                                                                    "gfx/menu/download/block.svg",
+                                                                    "gfx/menu/download/audio.svg",
+                                                                    "gfx/menu/download/img.svg"};
+                                                                for (size_t i = 0; i < paths.size(); ++i) {
+                                                                    const float phaseDistance = std::fmod(traveled + downloadMotionPath.getLength() * static_cast<float>(i) / paths.size(), downloadMotionPath.getLength());
+                                                                    const MotionPoint point = downloadMotionPath.at(phaseDistance);
+                                                                    const int16_t shiftX = static_cast<int16_t>(std::lround(point.x + 80.0f - (static_cast<float>(i) + 0.5f) * slotWidth));
+                                                                    const int16_t shiftY = static_cast<int16_t>(std::lround(point.y - stageHeight / 2.0f));
+                                                                    b.element({.w = UI::Size::fixed(slotWidth),
+                                                                               .h = UI::Size::fixed(stageHeight),
+                                                                               .hAlign = UI::Align::Center,
+                                                                               .vAlign = UI::Align::Center,
+                                                                               .shiftX = shiftX,
+                                                                               .shiftY = shiftY},
+                                                                              [&] { b.image({.imagePath = paths[i], .fitSize = 36, .hAlign = UI::Align::Center}); });
+                                                                }
+                                                            });
+                                                  stationaryImage("gfx/menu/download/internet.svg", 64, -224);
+                                                  stationaryImage("gfx/menu/download/folder_top.svg", 75, -108, 7);
+                                              });
                                     constexpr int barWidth = 300;
                                     const float fraction = total > 0 ? std::min(1.0f, static_cast<float>(done) / static_cast<float>(total)) : 0.0f;
                                     constexpr int minFill = 12;

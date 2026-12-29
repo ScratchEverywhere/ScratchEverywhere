@@ -20,6 +20,7 @@ SCRATCH_BLOCK(procedures, call) {
             state->myBlockThread = nullptr;
 
             thread->eraseState(block);
+            if (result == BlockResult::CONTINUE_IMMEDIATELY) return BlockResult::CONTINUE_IMMEDIATELY;
             return BlockResult::CONTINUE;
         }
         return BlockResult::REPEAT;
@@ -154,7 +155,7 @@ SCRATCH_BLOCK(procedures, prototype) {
                                                      : Value();
         }
     }
-    return BlockResult::CONTINUE_IMMEDIATELY;
+    return BlockResult::CONTINUE;
 }
 
 BlockResult block_procedures_return_(Block *block, ScriptThread *thread, Sprite *sprite, Value *outValue);

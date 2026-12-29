@@ -1757,7 +1757,7 @@ void Renderer_Xbox::clearClip() {
 void Renderer_Xbox::penMoveFast(double x1, double y1, double x2, double y2, Sprite *sprite) {
     if (!s_hasPenTexture) return;
     s_lastCapValid = false;
-    const ColorRGBA col = CSBT2RGBA(sprite->penData.color);
+    const ColorRGBA col = sprite->penData.color.rgb();
     float alpha = (100.0f - sprite->penData.color.transparency) / 100.0f;
 
     const double scale = s_penScaleY;
@@ -1789,7 +1789,7 @@ void Renderer_Xbox::penMoveFast(double x1, double y1, double x2, double y2, Spri
 
 void Renderer_Xbox::penMoveAccurate(double x1, double y1, double x2, double y2, Sprite *sprite) {
     if (!s_hasPenTexture) return;
-    const ColorRGBA col = CSBT2RGBA(sprite->penData.color);
+    const ColorRGBA col = sprite->penData.color.rgb();
     float alpha = (100.0f - sprite->penData.color.transparency) / 100.0f;
     uint8_t ca = static_cast<uint8_t>(alpha * 255);
     uint8_t cr = static_cast<uint8_t>(std::clamp(col.r, 0.0f, 255.0f));
@@ -1853,7 +1853,7 @@ void Renderer_Xbox::penMoveAccurate(double x1, double y1, double x2, double y2, 
 void Renderer_Xbox::penDotFast(Sprite *sprite) {
     if (!s_hasPenTexture) return;
     s_lastCapValid = false;
-    const ColorRGBA col = CSBT2RGBA(sprite->penData.color);
+    const ColorRGBA col = sprite->penData.color.rgb();
     float alpha = (100.0f - sprite->penData.color.transparency) / 100.0f;
     uint8_t ca = static_cast<uint8_t>(alpha * 255);
     uint8_t cr = static_cast<uint8_t>(std::clamp(col.r, 0.0f, 255.0f));
@@ -1876,7 +1876,7 @@ void Renderer_Xbox::penDotFast(Sprite *sprite) {
 void Renderer_Xbox::penDotAccurate(Sprite *sprite) {
     if (!s_hasPenTexture) return;
     s_lastCapValid = false;
-    const ColorRGBA col = CSBT2RGBA(sprite->penData.color);
+    const ColorRGBA col = sprite->penData.color.rgb();
     float alpha = (100.0f - sprite->penData.color.transparency) / 100.0f;
     uint8_t ca = static_cast<uint8_t>(alpha * 255);
     uint8_t cr = static_cast<uint8_t>(std::clamp(col.r, 0.0f, 255.0f));

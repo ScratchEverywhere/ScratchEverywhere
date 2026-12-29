@@ -35,7 +35,8 @@ struct SE_EXPORT ColorRGBA {
 
 inline ColorRGBA CSBT2RGBA(const Color &color) {
     const float C = (color.saturation / 100) * (color.brightness / 100);
-    const float X = C * (1 - fabs(fmod(color.hue * 0.06, 2) - 1));
+    const double sector = color.hue * 0.06;
+    const float X = C * (1 - std::fabs(sector - 2 * std::trunc(sector / 2) - 1));
     const float m = color.brightness / 100 - C;
 
     if (color.hue >= 0 && color.hue < 50.0 / 3) return {(C + m) * 255, (X + m) * 255, m * 255};
@@ -72,20 +73,92 @@ end:
     return {0, s, cmax * 100, a};
 }
 
-inline Color legacyUpdatePenColor(const Color &color, const double &shade) {
-    ColorRGBA rgba = CSBT2RGBA({color.hue, 100.0, 100.0, color.transparency});
-    const double penShade = (shade > 100) ? 200 - shade : shade;
-    if (penShade < 50) {
-        rgba.r = rgba.r * (10 + penShade) / 60;
-        rgba.g = rgba.g * (10 + penShade) / 60;
-        rgba.b = rgba.b * (10 + penShade) / 60;
-    } else {
-        rgba.r = rgba.r * (1 - (penShade - 50) / 60) + 255 * (penShade - 50) / 60;
-        rgba.g = rgba.g * (1 - (penShade - 50) / 60) + 255 * (penShade - 50) / 60;
-        rgba.b = rgba.b * (1 - (penShade - 50) / 60) + 255 * (penShade - 50) / 60;
+struct SE_EXPORT PenColor {
+#if defined(__PSP__) || defined(__PLAYDATE__) || defined(__NDS__)
+    using Number = float;
+#else
+    using Number = double;
+#endif
+
+    Number hue = 66.66;
+    Number saturation = 100;
+    Number brightness = 100;
+    Number transparency = 0;
+
+    void changed() { isStale = true; }
+
+    const ColorRGBA &rgb() {
+        if (isStale) drawn = toRGB(hue, saturation / 100, brightness / 100);
+        isStale = false;
+        return drawn;
     }
 
-    const Color penColor = RGBA2CSBO(rgba);
+    void set(const Color &color) {
+        const ColorRGBA from = CSBT2RGBA(color);
+        hue = setFromRGB(std::round(from.r), std::round(from.g), std::round(from.b)) / 360 * 100;
+        transparency = color.transparency;
+        changed();
+    }
 
-    return {penColor.hue, penColor.saturation, penColor.brightness, color.transparency};
-}
+    void setShade(Number shade) {
+        const ColorRGBA full = toRGB(hue, 1, 1);
+        if (shade > 100) shade = 200 - shade;
+        const bool dark = shade < 50;
+        const Number amount = dark ? (10 + shade) / 60 : (shade - 50) / 60;
+        const auto mix = [&](Number channel) {
+            return dark ? amount * channel : (1 - amount) * channel + amount * 255;
+        };
+        hue = 100 * setFromRGB(mix(full.r), mix(full.g), mix(full.b)) / 360;
+        changed();
+    }
+
+  private:
+    ColorRGBA drawn = {0, 0, 255, 255};
+    bool isStale = false;
+
+    Number setFromRGB(Number red, Number green, Number blue) {
+        const Number r = red / 255, g = green / 255, b = blue / 255;
+        const Number low = std::min(std::min(r, g), b), high = std::max(std::max(r, g), b);
+        Number degrees = 0, s = 0;
+        if (low != high) {
+            const Number difference = r == low ? g - b : g == low ? b - r
+                                                                  : r - g;
+            const Number sector = r == low ? 3 : g == low ? 5
+                                                          : 1;
+            degrees = (sector - difference / (high - low)) * 60;
+            if (degrees >= 360) degrees -= 360;
+            s = (high - low) / high;
+        }
+        saturation = s * 100;
+        brightness = high * 100;
+        return degrees;
+    }
+
+    static ColorRGBA toRGB(Number hue, Number s, Number v) {
+        s = std::min<Number>(s, 1);
+        v = std::min<Number>(v, 1);
+        Number degrees = hue * 360 / 100;
+        if (!(degrees >= 0 && degrees < 720)) degrees = 0;
+        if (degrees >= 360) degrees -= 360;
+        const Number position = degrees / 60;
+        const int sector = static_cast<int>(position);
+        const Number f = position - sector;
+        const auto channel = [](Number value) { return static_cast<float>(std::floor(value * 255)); };
+        const float high = channel(v), low = channel(v * (1 - s));
+        const float falling = channel(v * (1 - s * f)), rising = channel(v * (1 - s * (1 - f)));
+        switch (sector) {
+        case 1:
+            return {falling, high, low, 255};
+        case 2:
+            return {low, high, rising, 255};
+        case 3:
+            return {low, falling, high, 255};
+        case 4:
+            return {rising, low, high, 255};
+        case 5:
+            return {high, low, falling, 255};
+        default:
+            return {high, rising, low, 255};
+        }
+    }
+};

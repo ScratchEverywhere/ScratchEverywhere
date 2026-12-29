@@ -12,6 +12,7 @@ inline constexpr int floatRegisters = SLJIT_NUMBER_OF_FLOAT_REGISTERS - 2 < 13 ?
 inline constexpr int floatRegisters = SLJIT_NUMBER_OF_FLOAT_REGISTERS;
 #endif
 inline constexpr int savedRegisters = SLJIT_NUMBER_OF_SAVED_REGISTERS;
+inline constexpr int integerRegisters = SLJIT_NUMBER_OF_REGISTERS;
 inline constexpr bool hasSqrt =
 #if defined(SE_SLJIT_SOFT_F64)
     false;
