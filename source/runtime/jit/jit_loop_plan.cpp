@@ -20,19 +20,46 @@ namespace {
 constexpr size_t maxLoopInstructions = 600;
 constexpr size_t minWorkPerInterruption = 12;
 constexpr double maxOffset = 1048576.0;
-constexpr double smallBound = 33554432.0, narrowBound = 8589934592.0, wideBound = 1125899906842624.0, exactBound = 4503599627370496.0;
-constexpr double maxSmallDrift = 4096.0;
+constexpr double smallBound = wide ? 33554432.0 : 16384.0;
+constexpr double mediumBound = wide ? smallBound : 1048576.0;
+constexpr double narrowBound = wide ? 8589934592.0 : 536870912.0;
+constexpr double wideBound = wide ? 1125899906842624.0 : 1073741824.0;
+constexpr double exactBound = wide ? 4503599627370496.0 : 2147483648.0;
+constexpr double maxSmallDrift = wide ? 4096.0 : 8.0, maxMediumDrift = wide ? maxSmallDrift : 512.0, maxDrift = wide ? HUGE_VAL : 131072.0;
+constexpr double maxSelfChange = 262144.0, maxRepeats = 1073741824.0;
 constexpr size_t maxCopied = 200;
 constexpr int highestFloat = lir::floatRegisters < 22 ? lir::floatRegisters : 22;
-constexpr int scratchWords = std::min(10, lir::integerRegisters - lir::savedRegisters);
+constexpr int savedWords = std::min({8, lir::savedRegisters, lir::integerRegisters - 5});
+#ifdef SE_SLJIT_SOFT_F64
+constexpr int mostScratch = 6;
+#else
+constexpr int mostScratch = 10;
+#endif
+constexpr int scratchWords = std::min(mostScratch, lir::integerRegisters - savedWords);
+#if defined(SLJIT_CONFIG_X86_32) && SLJIT_CONFIG_X86_32
+constexpr bool scratchInMemory = true;
+#else
+constexpr bool scratchInMemory = false;
+#endif
+
+#if defined(JIT_BACKEND_WASM)
+constexpr bool loopsSupported = false;
+#else
+constexpr bool loopsSupported = scratchWords >= 4 && highestFloat >= 7;
+#endif
+#if defined(__3DS__) || defined(__PSP__) || defined(__PLAYDATE__) || defined(__OGC__) || defined(GAMECUBE) || defined(__XBOX__)
+constexpr bool loopsByDefault = false;
+#else
+constexpr bool loopsByDefault = true;
+#endif
 } // namespace
 
 bool LoopCompiler::enabled() {
     static const bool on = [] {
         const char *value = std::getenv("SE_JIT_LOOPS");
-        return value == nullptr || std::string(value) != "0";
+        return value == nullptr ? loopsByDefault : std::string(value) != "0";
     }();
-    return wide && on && scratchWords >= 4 && highestFloat >= 12;
+    return loopsSupported && on;
 }
 
 long LoopCompiler::forcedExitEvery() {
@@ -279,6 +306,17 @@ bool LoopCompiler::combine(IR::ArithKind kind, const Num &left, const Num &right
     return std::all_of(out.terms.begin(), out.terms.end(), [](const PolyTerm &term) { return term.magnitude <= maxOffset; });
 }
 
+double LoopCompiler::boundOf(const WordHome &home) {
+    if (home.small && (wide || home.multiplied)) return smallBound;
+    return home.medium ? mediumBound : home.narrow ? narrowBound
+                                                   : wideBound;
+}
+
+double LoopCompiler::limitOf(const WordHome &home) {
+    if (wide) return home.small ? 16777216.0 : 1073741824.0;
+    return std::min(boundOf(home), narrowBound) / 2;
+}
+
 double LoopCompiler::bound(const Poly &poly) const {
     double total = poly.magnitude;
     for (const PolyTerm &term : poly.terms) {
@@ -286,8 +324,7 @@ double LoopCompiler::bound(const Poly &poly) const {
         for (const int32_t home : {term.a, term.b}) {
             if (home < 0) continue;
             if (!words_[home].whole || (term.b >= 0 && !words_[home].small)) return HUGE_VAL;
-            size *= words_[home].small ? smallBound : words_[home].narrow ? narrowBound
-                                                                          : wideBound;
+            size *= boundOf(words_[home]);
         }
         total += size;
     }
@@ -453,6 +490,12 @@ void LoopCompiler::chooseRanges() {
             return true;
         });
         if (!steady) continue;
+        double change = 0.0;
+        for (size_t i = 0; i < plan.terms.size(); i++)
+            change += std::fabs(static_cast<double>(range.steps[i])) * (plan.terms[i].fixed >= 0 ? bound(fixedWords_[plan.terms[i].fixed].value) : std::fabs(static_cast<double>(plan.terms[i].factor)));
+        const double passes = std::min(16777216.0, std::floor((wide ? 4611686018427387904.0 : wideBound) / std::max(1.0, change)));
+        if (passes < 64.0) continue;
+        level.mostPasses = std::min(level.mostPasses, static_cast<lir::Word>(passes));
         ranged_.insert(access.instr);
         range.low = range.high = plan.constant + shift;
         range.plan.constant = 0;
@@ -844,6 +887,7 @@ bool LoopCompiler::planEdges(BlockId id) {
                     if (levels_[level].counted) {
                         carried--;
                         if (!use(edge.args[carried])) return reject("repeat count");
+                        if (!wide && number(edge.args[carried]).kind == Num::Constant && number(edge.args[carried]).value >= maxRepeats) return reject("repeat count");
                         if (!startValue_.emplace(id, edge.args[carried]).second) return reject("two loops start at once");
                         if (number(edge.args[carried]).kind == Num::Constant) literal(number(edge.args[carried]).value);
                     }
@@ -1060,7 +1104,37 @@ void LoopCompiler::chooseWords() {
     for (const IndexUse &index : indexUses_)
         want(index.value);
     wantSources();
+    if (!wide) {
+        for (const IndexUse &index : indexUses_)
+            for (const PolyTerm &term : index.value.terms)
+                if (term.b >= 0) words_[term.a].multiplied = words_[term.b].multiplied = true;
+        for (size_t i = 0; i < words_.size(); i++) {
+            for (const WordWrite &write : words_[i].writes) {
+                const bool own = std::any_of(write.value.terms.begin(), write.value.terms.end(), [i](const PolyTerm &term) { return term.a == static_cast<int32_t>(i) && term.b < 0; });
+                for (const PolyTerm &term : write.value.terms) {
+                    if (term.b >= 0) words_[term.a].multiplied = words_[term.b].multiplied = true;
+                    else if (own && term.a != static_cast<int32_t>(i)) words_[term.a].multiplied = true;
+                }
+            }
+        }
+        for (bool changed = true; changed;) {
+            changed = false;
+            for (const WordHome &home : words_) {
+                uint32_t source;
+                int64_t offset;
+                for (const WordWrite &write : home.writes) {
+                    if (!home.multiplied || !write.whole || !singleHome(write.value, source, offset) || words_[source].multiplied) continue;
+                    words_[source].multiplied = changed = true;
+                }
+            }
+        }
+    }
     double drift = 0.0;
+    size_t sums = 0;
+    for (const WordHome &home : words_)
+        for (const WordWrite &write : home.writes)
+            if (write.value.terms.size() > 1) sums++;
+    const double maxChange = wide ? 2 * narrowBound : maxSelfChange / static_cast<double>(std::max<size_t>(1, sums));
     for (WordHome &home : words_) {
         for (const WordWrite &write : home.writes)
             if (home.wanted && write.whole && !write.value.terms.empty()) drift += write.value.magnitude;
@@ -1068,30 +1142,38 @@ void LoopCompiler::chooseWords() {
     }
     const auto settle = [&](size_t index) {
         WordHome &home = words_[index];
-        const bool whole = home.whole, narrow = home.narrow, small = home.small;
+        const bool whole = home.whole, narrow = home.narrow, medium = home.medium, small = home.small;
         home.small &= drift <= maxSmallDrift;
+        home.medium &= drift <= maxMediumDrift;
+        home.whole &= drift <= maxDrift;
         for (const WordWrite &write : home.writes) {
             if (!write.whole) home.whole = false;
             if (!home.whole) break;
             uint32_t source;
             int64_t offset;
-            if (write.value.terms.empty()) continue;
+            if (write.value.terms.empty()) {
+                if (wide) continue;
+                home.small &= write.value.magnitude <= smallBound / 2;
+                home.medium &= write.value.magnitude <= mediumBound / 2;
+                continue;
+            }
             if (singleHome(write.value, source, offset)) {
                 home.whole &= words_[source].whole;
                 home.narrow &= words_[source].narrow;
+                home.medium &= words_[source].medium;
                 home.small &= words_[source].small;
                 continue;
             }
-            home.narrow = home.small = false;
+            home.narrow = home.medium = home.small = false;
             Poly rest = write.value;
             const auto self = std::find_if(rest.terms.begin(), rest.terms.end(), [&](const PolyTerm &term) { return term.a == static_cast<int32_t>(index) && term.b < 0; });
             if (self != rest.terms.end() && self->magnitude == 1.0) {
                 rest.terms.erase(self);
-                home.whole &= bound(rest) <= 2 * narrowBound;
+                home.whole &= bound(rest) <= maxChange;
             } else home.whole &= bound(rest) < wideBound / 2;
         }
-        if (!home.whole) home.narrow = home.small = false;
-        return whole != home.whole || narrow != home.narrow || small != home.small;
+        if (!home.whole) home.narrow = home.medium = home.small = false;
+        return whole != home.whole || narrow != home.narrow || medium != home.medium || small != home.small;
     };
     for (bool changed = true; changed;) {
         changed = false;
@@ -1126,10 +1208,12 @@ void LoopCompiler::allocateWords(bool again) {
         lir::Int *reg;
     };
     std::vector<lir::Int> words = {lir::S3, lir::S1, lir::S4, lir::S5};
-    if (lir::savedRegisters >= 8) words.insert(words.end(), {lir::S6, lir::S7});
-    for (int i = 3; i < scratchWords; i++)
+    if (scratchInMemory) std::swap(words[0], words[1]);
+    for (int i = 6; i < savedWords; i++)
+        words.push_back(lir::S0 + i);
+    const size_t saved = words.size();
+    for (int i = 3; i < scratchWords && !scratchInMemory; i++)
         words.push_back(lir::R0 + i);
-    const size_t saved = words.size() - static_cast<size_t>(std::max(0, scratchWords - 3));
     size_t used = 0;
     std::vector<Candidate> candidates;
     for (Level &level : levels_) {
@@ -1165,7 +1249,7 @@ void LoopCompiler::allocateWords(bool again) {
     savedRegisters = 6;
     liveWords_.clear();
     for (size_t i = 0; i < used; i++) {
-        if (words[i] >= lir::S6) savedRegisters = 8;
+        if (words[i] >= lir::S6) savedRegisters = std::max(savedRegisters, wide ? 8 : words[i] - lir::S0 + 1);
         if (words[i] < lir::S0) {
             scratchRegisters = std::max(scratchRegisters, words[i] - lir::R0 + 1);
             liveWords_.push_back(words[i]);
@@ -1242,8 +1326,10 @@ bool LoopCompiler::analyse(bool reuse) {
     steps_.clear();
     accesses_.clear();
     ranged_.clear();
-    for (Level &level : levels_)
+    for (Level &level : levels_) {
         level.ranges.clear();
+        level.mostPasses = 1 << 24;
+    }
     if (!reuse) indexUses_.clear();
     base_ = 0;
     for (ListUse &list : lists_)

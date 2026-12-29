@@ -329,11 +329,11 @@ void LIR_FUNC jitLoopReplaceText(Value *item, double number) {
     *item = Value(number);
 }
 
-void LIR_FUNC jitLoopAdd(Context *ctx, BytecodeJitLir::Word request, double number) {
-    List *list = listAt(*ctx->thread, static_cast<uint32_t>(static_cast<uint64_t>(request) >> 32));
+void LIR_FUNC jitLoopAdd(Context *ctx, double number, BytecodeJitLir::Word descriptor) {
+    const ListOpDescriptor *op = reinterpret_cast<const ListOpDescriptor *>(descriptor);
+    List *list = listAt(*ctx->thread, op->list);
     if (list == nullptr || list->items.size() >= BYTECODE_MAX_LIST_ITEMS) return;
-    const uint32_t constant = static_cast<uint32_t>(request);
-    if (constant != 0) list->items.push_back(ctx->chunk->constants[constant - 1]);
+    if (op->item.kind == ValueEntry::Constant) list->items.push_back(ctx->chunk->constants[op->item.constant]);
     else list->items.push_back(Value(number));
 }
 

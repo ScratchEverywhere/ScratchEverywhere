@@ -883,15 +883,18 @@ void LoopCompiler::emitAdd(const IR::Instr &instr) {
     for (const ListUse &list : lists_)
         if (sameList(list.list, instr.a)) lir::emitOp2(c, lir::ADD, list.count, list.countOffset, list.count, list.countOffset, lir::IMM, 1);
     lir::Label *done = lir::emitLabel(c);
-    const lir::Word request = static_cast<lir::Word>((static_cast<uint64_t>(instr.a) << 32) | (item.typed ? item.reference + 1 : 0));
-    addCold([this, c, slow, done, value, request, changed = instr.a]() {
+    ListOpDescriptor &op = e_.code_.listOps.emplace_back();
+    op.list = instr.a;
+    op.item.kind = item.typed ? ValueEntry::Constant : ValueEntry::Number;
+    op.item.constant = item.typed ? item.reference : 0;
+    addCold([this, c, slow, done, value, &op, changed = instr.a]() {
         lir::Label *here = lir::emitLabel(c);
         for (lir::Jump *jump : slow)
             lir::setLabel(jump, here);
         lir::emitOp1(c, lir::MOV, lir::R0, 0, lir::S0, 0);
-        lir::emitOp1(c, lir::MOV, lir::R1, 0, lir::IMM, request);
+        lir::emitOp1(c, lir::MOV, lir::R1, 0, lir::IMM, reinterpret_cast<lir::Word>(&op));
         lir::emitFOp1(c, lir::MOV_F64, lir::FR0, 0, value, 0);
-        emitCall(reinterpret_cast<void *>(&Runtime::jitLoopAdd), LIR_ARGS3V(P, W, F64));
+        emitCall(reinterpret_cast<void *>(&Runtime::jitLoopAdd), LIR_ARGS3V(P, F64, W));
         for (const ListUse &list : lists_)
             if (sameList(list.list, changed)) e_.emitHoistLoad(static_cast<int64_t>(list.list), {list.base, list.count, list.baseOffset, list.countOffset});
         lir::setLabel(lir::emitJump(c, lir::JUMP), done);

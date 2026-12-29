@@ -79,6 +79,7 @@ class LoopCompiler {
         Door door;
         std::vector<lir::Jump *> inRange;
         std::vector<Range> ranges;
+        lir::Word mostPasses = 0;
     };
     std::vector<Door *> doors();
 
@@ -126,7 +127,8 @@ class LoopCompiler {
     };
     struct WordHome {
         uint32_t uses = 0, writeWeight = 0;
-        bool whole = true, narrow = true, small = true;
+        bool whole = true, narrow = true, medium = true, small = true;
+        bool multiplied = false;
         bool wanted = false, chosen = false;
         std::vector<WordWrite> writes;
     };
@@ -391,6 +393,8 @@ class LoopCompiler {
     bool polyOf(const Num &number, Poly &out) const;
     bool combine(BytecodeJitIR::ArithKind kind, const Num &left, const Num &right, Poly &out) const;
     double bound(const Poly &poly) const;
+    static double boundOf(const WordHome &home);
+    static double limitOf(const WordHome &home);
     static bool bare(const Poly &poly) { return poly.constant == 0 && poly.terms.size() == 1 && poly.terms[0].b < 0 && poly.terms[0].factor == 1; }
     bool planIndex(const BytecodeJitIR::Instr &instr, const Num &index, int32_t level);
     int32_t fixedWord(const Poly &poly, int32_t level, bool exact, int64_t &extra);

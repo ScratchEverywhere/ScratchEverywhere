@@ -18,7 +18,7 @@ namespace {
 
 constexpr uint32_t maxExits = 128;
 constexpr double exactLimit = 4503599627370496.0;
-constexpr lir::Word fewestPasses = 3, mostPasses = 1 << 24;
+constexpr lir::Word fewestPasses = 3;
 
 constexpr lir::Word fixedOffset(uint32_t index) { return static_cast<lir::Word>(offsetof(Context, loopFixed)) + static_cast<lir::Word>(index) * 8; }
 constexpr lir::Word fixedWordOffset(size_t index) { return static_cast<lir::Word>(offsetof(Context, loopFixedWords)) + static_cast<lir::Word>(index * sizeof(intptr_t)); }
@@ -206,7 +206,7 @@ void LoopCompiler::emitLoad(Door &door) {
         if (!check) continue;
         lir::emitFOp1(c, lir::CONV_F64_FROM_SW, lir::FR1, 0, word, 0);
         decline.push_back(lir::emitFCmp(c, lir::UNORDERED_OR_NOT_EQUAL, from, 0, lir::FR1, 0));
-        const lir::Word limit = words_[i].small ? 0x1000000 : 0x40000000;
+        const lir::Word limit = static_cast<lir::Word>(limitOf(words_[i]));
         lir::emitOp2(c, lir::ADD, lir::R0, 0, word, 0, lir::IMM, limit);
         decline.push_back(lir::emitCmp(c, lir::GREATER_EQUAL, lir::R0, 0, lir::IMM, 2 * limit - 1));
     }
@@ -400,7 +400,7 @@ void LoopCompiler::emitRangeCheck(int32_t index) {
     std::vector<lir::Jump *> checked;
     passes();
     lir::emitOp2(c, lir::SUB, lir::R1, 0, lir::R0, 0, lir::IMM, fewestPasses);
-    checked.push_back(lir::emitCmp(c, lir::GREATER_EQUAL, lir::R1, 0, lir::IMM, mostPasses));
+    checked.push_back(lir::emitCmp(c, lir::GREATER_EQUAL, lir::R1, 0, lir::IMM, level.mostPasses));
     for (const Range &range : level.ranges) {
         const ListUse &list = lists_[listFor(range.list)];
         const auto within = [&]() {
@@ -570,7 +570,7 @@ void LoopCompiler::emitRounding(lir::Int out, int kind, std::function<void()> ge
         unrepresentable = lir::emitCmp(c, lir::EQUAL, lir::R0, 0, lir::IMM, static_cast<lir::Word>(static_cast<lir::UWord>(1) << (sizeof(lir::Word) * 8 - 1)));
     } else {
         lir::emitFOp1(c, lir::ABS_F64, lir::FR1, 0, lir::FR0, 0);
-        lir::emitFSet64(c, lir::FR2, 4503599627370496.0);
+        lir::emitFSet64(c, lir::FR2, wide ? 4503599627370496.0 : 1073741824.0);
         unrepresentable = lir::emitFCmp(c, lir::UNORDERED_OR_GREATER_EQUAL, lir::FR1, 0, lir::FR2, 0);
         lir::emitFOp1(c, lir::CONV_SW_FROM_F64, lir::R0, 0, lir::FR0, 0);
     }
@@ -615,7 +615,7 @@ void LoopCompiler::emitMod(const IR::Instr &instr, lir::Int out) {
     lir::emitFOp1(c, lir::CONV_F64_FROM_S32, lir::FR2, 0, lir::R0, 0);
     slow.push_back(lir::emitFCmp(c, lir::UNORDERED_OR_NOT_EQUAL, lir::FR0, 0, lir::FR2, 0));
     double divisor;
-    if (constantDivisor(instr, divisor) && divisor > 0) {
+    if (wide && constantDivisor(instr, divisor) && divisor > 0) {
         const uint64_t d = static_cast<uint64_t>(divisor);
         lir::emitOp1(c, lir::MOV_S32, lir::R0, 0, lir::R0, 0);
         slow.push_back(lir::emitCmp(c, lir::SIG_LESS_EQUAL, lir::R0, 0, lir::IMM, 0));
@@ -823,7 +823,7 @@ void LoopCompiler::emitBranch(const Condition &condition, bool when, std::vector
         if (condition.value == when) out.push_back(lir::emitJump(c, lir::JUMP));
         return;
     case Condition::Slot:
-        out.push_back(lir::emitCmp(c, when ? lir::NOT_EQUAL : lir::EQUAL, lir::MEM1(lir::S0), Emitter::slotOffset(condition.slot), lir::IMM, 0));
+        out.push_back(lir::emitCmp(c, when ? lir::NOT_EQUAL : lir::EQUAL, lir::MEM1(lir::S0), lowWord(Emitter::slotOffset(condition.slot)), lir::IMM, 0));
         return;
     case Condition::Not:
         emitBranch(conditions_[condition.a], !when, out);
