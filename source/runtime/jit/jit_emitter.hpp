@@ -35,6 +35,8 @@ namespace lir = BytecodeJitLir;
 struct AbsValue {
     ValueEntry::Kind kind = ValueEntry::Opaque;
     uint32_t constant = 0;
+    bool wholeIndex = false;
+    int64_t indexOffset = 0;
 };
 
 struct FrameLocation {
@@ -576,6 +578,9 @@ class Emitter {
         double value = 0;
         int reg = -1;
         bool ordered = false;
+        bool wholeIndex = false;
+        int64_t indexOffset = 0;
+        bool slowIsEmpty = false;
     };
     struct ItemShortcut {
         lir::Jump *jump = nullptr;
@@ -680,6 +685,15 @@ class Emitter {
     void emitInlineMod(const BytecodeInstruction &instr);
     bool guardPlainNumber(const AbsValue &entry, uint32_t position, std::vector<lir::Jump *> &notPlain, ItemShortcut *shortcut = nullptr, bool allowBoolean = false);
     bool numericConstantEntry(const AbsValue &entry) const;
+    static Operand itemIndex(const AbsValue &item, uint32_t slot) { return {false, slot, 0, -1, false, item.wholeIndex, item.indexOffset, true}; }
+    struct IndexTerm {
+        int64_t variable = -1;
+        int64_t offset = 0;
+        BytecodeIndex start = 0;
+    };
+    bool parseIndexTerm(BytecodeIndex end, int depth, IndexTerm &out) const;
+    bool parseIndex(BytecodeIndex user, IndexTerm &out) const { return user > 0 && !analysis_.isBlockStart(user) && parseIndexTerm(user - 1, 0, out) && out.variable >= 0; }
+    bool wholeIndexAt(BytecodeIndex user, int64_t &offset) const;
     void emitListItemAddress(uint32_t slot, const Operand &index, std::vector<lir::Jump *> &slow);
     bool valueToStringFeedsLetterOfJoin(BytecodeIndex pc) const;
     bool listItemConsumedByCompare(BytecodeIndex item) const {
@@ -729,12 +743,12 @@ class Emitter {
         Operand ignored;
         return push + 1 < chunk_.instructions.size() && indexFed(push + 1, 0, ignored);
     }
-    bool emitInlineListItem(const ListOpDescriptor &op, const std::vector<lir::Jump *> &notPlain = {}, void *helper = nullptr, const Operand *index = nullptr, bool carry = false);
+    bool emitInlineListItem(const ListOpDescriptor &op, const std::vector<lir::Jump *> &notPlain, void *helper, const Operand &index, bool indexNotStored, bool carry);
     bool convertCarries(BytecodeIndex convert) const {
         return convert < chunk_.instructions.size() && chunk_.instructions[convert].op == BytecodeOp::ConvertValueToNumber && plan_.supported[convert] && !analysis_.isBlockStart(convert) && plan_.entryOf[convert] < 0;
     }
     bool emitInlineListLength(ListOpDescriptor &op);
-    bool emitInlineListReplace(const ListOpDescriptor &op, const AbsValue &item);
+    bool emitInlineListReplace(const ListOpDescriptor &op, const AbsValue &item, const Operand &index);
     bool emitInlineListAdd(const ListOpDescriptor &op, const AbsValue &item);
     bool emitConstantMod(const BytecodeInstruction &instr, double divisor);
     BytecodeIndex currentPc_ = 0;

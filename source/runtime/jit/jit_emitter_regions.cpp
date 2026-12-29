@@ -248,19 +248,27 @@ void Emitter::findRegions() {
             const double divisor = chunk_.numberConstants[chunk_.instructions[pc - 1].a];
             if (divisor >= 2.0 && divisor < 2147483648.0 && divisor == std::floor(divisor)) moddedByConstant.insert(chunk_.instructions[pc - 2].a);
         }
+        std::map<uint32_t, int> indexUses;
+        for (BytecodeIndex pc = head; pc <= tail; pc++) {
+            const BytecodeOp op = chunk_.instructions[pc].op;
+            IndexTerm term;
+            if ((op == BytecodeOp::ItemOfList || op == BytecodeOp::ReplaceInList) && analysis_.isReachable(pc) && parseIndex(pc, term)) indexUses[static_cast<uint32_t>(term.variable)]++;
+        }
         const bool tinyBody = tail - head + 1 <= 12;
         const bool indexShadow = readsItems && !listsChange;
         if (shadowSupported && (!readsItems || indexShadow) && hotCalls == 0) {
-            int best = 0;
+            std::pair<int, int> best{0, 0};
             bool bestBenefits = false;
             for (const auto &[variable, info] : shadow) {
                 const bool benefits = comparedWithConstant.count(variable) != 0 || moddedByConstant.count(variable) != 0 || indexShadow;
+                const auto indexed = indexUses.find(variable);
+                const std::pair<int, int> score{indexed != indexUses.end() ? indexed->second : 0, info.second};
                 if (!tinyBody && !benefits) continue;
                 if (bestBenefits && !benefits) continue;
-                if (!info.first || (benefits == bestBenefits && info.second <= best) || disqualified.count(variable) || variable >= promotedIndex_.size() || promotedIndex_[variable] < 0 || stringWritten_[variable]) continue;
+                if (!info.first || (benefits == bestBenefits && score <= best) || disqualified.count(variable) || variable >= promotedIndex_.size() || promotedIndex_[variable] < 0 || stringWritten_[variable]) continue;
                 const uint32_t slot = variableSlot(static_cast<uint32_t>(promotedIndex_[variable]));
                 if (std::find(region.slots.begin(), region.slots.end(), slot) == region.slots.end()) continue;
-                best = info.second;
+                best = score;
                 bestBenefits = benefits;
                 region.shadowSlot = slot;
             }
