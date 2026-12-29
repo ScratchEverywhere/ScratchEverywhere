@@ -84,13 +84,14 @@ void Emitter::emitListItemAddress(uint32_t slot, const Operand &index, std::vect
         lir::emitFOp1(c_, lir::CONV_SW_FROM_F64, lir::R2, 0, lir::FR0, 0);
         lir::emitOp2(c_, lir::SUB, lir::R2, 0, lir::R2, 0, lir::IMM, 1);
     }
-    const bool hoisted = active_ != nullptr && active_->hoistList == static_cast<int64_t>(slot);
-    if (hoisted) slow.push_back(lir::emitCmp(c_, lir::GREATER_EQUAL, lir::R2, 0, lir::S5, 0));
+    ListHome home;
+    const bool hoisted = hoistedList(slot, home);
+    if (hoisted) slow.push_back(lir::emitCmp(c_, lir::GREATER_EQUAL, lir::R2, 0, home.count, home.countOffset));
     else slow.push_back(lir::emitCmp(c_, lir::GREATER_EQUAL, lir::R2, 0, lir::IMM, static_cast<lir::Word>(BYTECODE_MAX_LIST_ITEMS)));
     if (static_cast<lir::Word>(layout.valueSize) == (static_cast<lir::Word>(1) << layout.valueShift)) lir::emitOp2(c_, lir::SHL, lir::R2, 0, lir::R2, 0, lir::IMM, layout.valueShift);
     else lir::emitOp2(c_, lir::MUL, lir::R2, 0, lir::R2, 0, lir::IMM, layout.valueSize);
     if (hoisted) {
-        lir::emitOp2(c_, lir::ADD, lir::R1, 0, lir::R2, 0, lir::S4, 0);
+        lir::emitOp2(c_, lir::ADD, lir::R1, 0, lir::R2, 0, home.base, home.baseOffset);
         return;
     }
     lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::MEM1(lir::S0), offsetof(Context, lists));
@@ -184,8 +185,10 @@ bool Emitter::emitInlineListItem(const ListOpDescriptor &op, const std::vector<l
 
 bool Emitter::emitInlineListLength(ListOpDescriptor &op) {
     if (!Runtime::listLayout().ok) return false;
-    if (active_ != nullptr && active_->hoistList == static_cast<int64_t>(op.list)) {
-        lir::emitFOp1(c_, lir::CONV_F64_FROM_SW, lir::FR0, 0, lir::S5, 0);
+    if (ListHome home; hoistedList(op.list, home)) {
+        const bool stored = home.count == lir::MEM1(lir::S0);
+        if (stored) lir::emitOp1(c_, lir::MOV, lir::R2, 0, home.count, home.countOffset);
+        lir::emitFOp1(c_, lir::CONV_F64_FROM_SW, lir::FR0, 0, stored ? lir::R2 : home.count, 0);
         return true;
     }
     lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::MEM1(lir::S0), offsetof(Context, lists));

@@ -188,7 +188,9 @@ bool Emitter::emit() {
     c_ = lir::createCompiler(ops_);
     if (c_ == nullptr) return false;
 
-    lir::emitEnter(c_, LIR_ARGS2(W, P, W), 5, 6, firstPin + maxPins + 1, 0);
+    findRegions();
+    const bool secondInRegisters = secondListInRegisters && std::any_of(regions_.begin(), regions_.end(), [](const Region &region) { return region.secondList >= 0; });
+    lir::emitEnter(c_, LIR_ARGS2(W, P, W), 5, secondInRegisters ? 8 : 6, firstPin + maxPins + 1, 0);
 
     lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::S0, 0);
     lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::S1, 0);
@@ -208,13 +210,16 @@ bool Emitter::emit() {
         lir::emitOp1(c_, lir::MOV, lir::S3, 0, lir::IMM, 0x7ffffff0);
         lir::emitOp1(c_, lir::MOV, lir::S4, 0, lir::IMM, 0x10);
         lir::emitOp1(c_, lir::MOV, lir::S5, 0, lir::IMM, 0x7ffffff0);
+        if (secondInRegisters) {
+            lir::emitOp1(c_, lir::MOV, lir::S6, 0, lir::IMM, 0x10);
+            lir::emitOp1(c_, lir::MOV, lir::S7, 0, lir::IMM, 0x7ffffff0);
+        }
     }
     lir::emitOp1(c_, lir::MOV32, lir::S2, 0, lir::IMM, pollInterval());
     code_.entryTable.assign(plan_.entryPcs.size(), nullptr);
     lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::IMM, reinterpret_cast<lir::Word>(code_.entryTable.data()));
     lir::emitIJump(c_, lir::JUMP, lir::MEM2(lir::R1, lir::S1), lir::WORD_SHIFT);
 
-    findRegions();
     surveyLowering();
 
     blockLabels_.assign(hir_.function.blocks.size(), nullptr);

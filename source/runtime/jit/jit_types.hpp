@@ -242,6 +242,8 @@ struct alignas(64) Context {
     uint32_t saveTop = 0;
     uint32_t lazyDepth = 0;
     uint32_t tempHigh = 0;
+    intptr_t secondListBase = 0;
+    intptr_t secondListCount = 0;
     uint64_t shadowUsed[promotedWords] = {};
     uint32_t warp = 0;
     int64_t dirty[maxPromoted];

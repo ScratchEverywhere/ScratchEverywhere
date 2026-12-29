@@ -274,10 +274,15 @@ void Emitter::findRegions() {
             }
         }
         if (!listsChange && !listAccesses.empty() && Runtime::listLayout().ok) {
-            const auto hottest = std::max_element(listAccesses.begin(), listAccesses.end(), [](const auto &a, const auto &b) { return a.second < b.second; });
+            const auto fewer = [](const auto &a, const auto &b) { return a.second < b.second; };
+            const auto hottest = std::max_element(listAccesses.begin(), listAccesses.end(), fewer);
             region.hoistList = hottest->first;
+            if (listAccesses.size() > 1) {
+                listAccesses.erase(hottest);
+                region.secondList = std::max_element(listAccesses.begin(), listAccesses.end(), fewer)->first;
+            }
         }
-        if (logRegions) Log::log("[jit region] " + std::to_string(head) + ".." + std::to_string(tail) + " hoist=" + std::to_string(region.hoistList) + " pins=" + std::to_string(region.slots.size()) + " uses=" + std::to_string(uses.size()) + " disq=" + std::to_string(disqualified.size()) + " calls=" + std::to_string(hotCalls));
+        if (logRegions) Log::log("[jit region] " + std::to_string(head) + ".." + std::to_string(tail) + " hoist=" + std::to_string(region.hoistList) + "," + std::to_string(region.secondList) + " pins=" + std::to_string(region.slots.size()) + " uses=" + std::to_string(uses.size()) + " disq=" + std::to_string(disqualified.size()) + " calls=" + std::to_string(hotCalls));
         if (region.slots.empty() && region.counterSlot < 0 && region.hoistList < 0) continue;
 
         regions_.push_back(region);
