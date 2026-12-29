@@ -466,17 +466,7 @@ void loadAdvancedProjectSettingsSb2() {
     } else Scratch::accurateCollision = accurateCollision.get<bool>();
 
     auto textureQuality = Unzip::getSetting("textureQuality");
-    const std::string quality = textureQuality.is_null() ? Scratch::defaultTextureQuality : textureQuality.get<std::string>();
-    if (quality == "Low") {
-        Scratch::textureQuality = 0;
-        Scratch::bitmapHalfQuality = true;
-    } else if (quality == "Medium") {
-        Scratch::textureQuality = 1;
-        Scratch::bitmapHalfQuality = false;
-    } else {
-        Scratch::textureQuality = 2;
-        Scratch::bitmapHalfQuality = false;
-    }
+    Scratch::setTextureQuality(textureQuality.is_null() ? Scratch::defaultTextureQuality : textureQuality.get<std::string>());
 
     auto highQualitySvgs = Unzip::getSetting("highQualitySvgs");
     if (highQualitySvgs.is_null()) {

@@ -146,6 +146,8 @@ class SE_EXPORT Scratch {
     static int cloneCount;
     static int maxClones;
     static uint8_t textureQuality; // 0 = low, 1 = med, 2 = high
+    static bool smartQuality;      // each image picks its own quality by free memory, up to textureQuality
+    static void setTextureQuality(const std::string &name);
 #if defined(__PSP__) || defined(__NDS__) || defined(GAMECUBE) || defined(__PLAYDATE__) || defined(__3DS__) || defined(__XBOX__)
     static constexpr const char *defaultTextureQuality = "Low";
 #elif defined(WII) || defined(VITA)

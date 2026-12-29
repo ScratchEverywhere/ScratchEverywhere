@@ -32,6 +32,7 @@
 #include <set>
 #include <speech_manager.hpp>
 #include <string>
+#include <string_view>
 #include <touch_controls.hpp>
 #include <type_traits>
 #include <unordered_map>
@@ -100,6 +101,7 @@ int Scratch::cloneCount;
 int Scratch::maxClones = 300;
 int Scratch::FPS = 30;
 uint8_t Scratch::textureQuality = 2;
+bool Scratch::smartQuality = false;
 bool Scratch::turbo = false;
 bool Scratch::interpolation = false;
 bool Scratch::hqpen = false;
@@ -334,6 +336,19 @@ bool Scratch::startScratchProject() {
 #endif
 }
 
+void Scratch::setTextureQuality(const std::string &name) {
+    smartQuality = name == "Smart";
+    if (smartQuality) {
+        // Halving bitmaps also changes the project's geometry, so unlike the pixel format it can't vary by image.
+        textureQuality = 2;
+        bitmapHalfQuality = std::string_view(defaultTextureQuality) == "Low" && !OS::isEnhancedPlatform();
+        return;
+    }
+    textureQuality = name == "Low" ? 0 : name == "Medium" ? 1
+                                                          : 2;
+    bitmapHalfQuality = textureQuality == 0;
+}
+
 void Scratch::cleanupScratchProject() {
     MemoryMonitor::logStats("cleanup:start");
 
@@ -456,8 +471,7 @@ void Scratch::cleanupScratchProject() {
     warpTimer = true;
     bytecodeCacheTooNew = false;
     projectType = ProjectType::UNEMBEDDED;
-    textureQuality = 2;
-    Scratch::bitmapHalfQuality = false;
+    setTextureQuality("High");
     Render::renderMode = Render::TOP_SCREEN_ONLY;
     Unzip::UnpackedInSD = false;
     Unzip::filePath.clear();

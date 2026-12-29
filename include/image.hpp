@@ -89,6 +89,9 @@ class SE_EXPORT Image {
     void setOpaque();
     bool rgba8Torgba4();
     bool rgba8Torgba565();
+    uint8_t decodeQuality();
+    nonstd::expected<void, std::string> reducePixels(uint8_t quality);
+    bool qualityChosen = false;
 
   protected:
     ImageData imgData;
@@ -109,6 +112,8 @@ class SE_EXPORT Image {
     bool logicalSizeKnown = false;
     float logicalHeight = 0.0f;
     bool isSVGImage = false;
+    // This image's own Scratch::textureQuality; they only differ with the Smart setting.
+    uint8_t quality = 2;
 
     void discardColorData();
     virtual nonstd::expected<void, std::string> refreshTexture() = 0;
