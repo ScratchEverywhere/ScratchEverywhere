@@ -113,7 +113,7 @@ class Emitter {
     static constexpr size_t maxPins = std::min<size_t>(10, lir::floatRegisters - firstPin - 1);
     static constexpr size_t maxSpanPins = std::min<size_t>(6, maxPins);
     static_assert(lir::floatRegisters >= firstPin + 2, "the JIT needs four scratch floating point registers, one pin and one temporary");
-    static_assert(lir::savedRegisters >= 6, "the JIT keeps the context, poll counter, repeat counter, shadow and list base and limit in saved registers");
+    static_assert(lir::savedRegisters >= 6, "the JIT keeps the context, poll counter, repeat counter, shadow and list base and length in saved registers");
     static_assert(offsetof(Context, slots) % 8 == 0, "number slots must be naturally aligned");
 
     static constexpr uint32_t minSpanInstructions = 4;
@@ -158,20 +158,23 @@ class Emitter {
         }
         return -1;
     }
-    void emitListEnd(lir::Int dst, const Runtime::ListLayout &layout) {
-        const lir::Word pointer = static_cast<lir::Word>(sizeof(void *));
-        lir::emitOp1(c_, lir::MOV, dst, 0, lir::MEM1(lir::R0), layout.items + pointer);
+    void emitListExtent(lir::Int base, lir::Int count) {
+        const Runtime::ListLayout &layout = Runtime::listLayout();
+        lir::emitOp1(c_, lir::MOV, base, 0, lir::MEM1(lir::R0), layout.items);
+        lir::emitOp1(c_, lir::MOV, count, 0, lir::MEM1(lir::R0), layout.items + static_cast<lir::Word>(sizeof(void *)));
+        lir::emitOp2(c_, lir::SUB, count, 0, count, 0, base, 0);
+        lir::emitOp2(c_, lir::LSHR, count, 0, count, 0, lir::IMM, layout.valueShift);
     }
 
     void emitHoistLoad() {
         if (active_ == nullptr || active_->hoistList < 0) return;
-        const Runtime::ListLayout &layout = Runtime::listLayout();
         lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::MEM1(lir::S0), offsetof(Context, lists));
         lir::Jump *none = lir::emitCmp(c_, lir::EQUAL, lir::R0, 0, lir::IMM, 0);
         lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::MEM1(lir::R0), static_cast<lir::Word>(active_->hoistList) * static_cast<lir::Word>(sizeof(void *)));
         lir::Jump *missing = lir::emitCmp(c_, lir::EQUAL, lir::R0, 0, lir::IMM, 0);
-        emitListEnd(lir::S5, layout);
-        lir::emitOp1(c_, lir::MOV, lir::S4, 0, lir::MEM1(lir::R0), layout.items);
+        emitListExtent(lir::R1, lir::R2);
+        lir::emitOp1(c_, lir::MOV, lir::S4, 0, lir::R1, 0);
+        lir::emitOp1(c_, lir::MOV, lir::S5, 0, lir::R2, 0);
         lir::Jump *loaded = lir::emitJump(c_, lir::JUMP);
         lir::Label *zero = lir::emitLabel(c_);
         lir::setLabel(none, zero);
@@ -730,6 +733,7 @@ class Emitter {
     bool convertCarries(BytecodeIndex convert) const {
         return convert < chunk_.instructions.size() && chunk_.instructions[convert].op == BytecodeOp::ConvertValueToNumber && plan_.supported[convert] && !analysis_.isBlockStart(convert) && plan_.entryOf[convert] < 0;
     }
+    bool emitInlineListLength(ListOpDescriptor &op);
     bool emitInlineListReplace(const ListOpDescriptor &op, const AbsValue &item);
     bool emitInlineListAdd(const ListOpDescriptor &op, const AbsValue &item);
     bool emitConstantMod(const BytecodeInstruction &instr, double divisor);

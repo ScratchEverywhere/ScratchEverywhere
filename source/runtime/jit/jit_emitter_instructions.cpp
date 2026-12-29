@@ -727,7 +727,7 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
     case BytecodeOp::LengthOfList: {
         ListOpDescriptor &op = code_.listOps.emplace_back();
         op.list = instr.a;
-        callListHelper(reinterpret_cast<void *>(&Runtime::jitListLength), op, LIR_ARGS2(F64, P, P));
+        if (!emitInlineListLength(op)) callListHelper(reinterpret_cast<void *>(&Runtime::jitListLength), op, LIR_ARGS2(F64, P, P));
         storeF(numberSlot(state_.numbers), lir::FR0);
         state_.numbers++;
         maxNumbers_ = std::max(maxNumbers_, state_.numbers);

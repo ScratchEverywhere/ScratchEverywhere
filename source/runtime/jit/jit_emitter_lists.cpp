@@ -15,12 +15,13 @@ void Emitter::emitListItemAddress(uint32_t slot, const Operand &index, std::vect
     loadOperand(lir::FR0, index);
     lir::emitFOp1(c_, lir::CONV_SW_FROM_F64, lir::R2, 0, lir::FR0, 0);
     lir::emitOp2(c_, lir::SUB, lir::R2, 0, lir::R2, 0, lir::IMM, 1);
-    slow.push_back(lir::emitCmp(c_, lir::GREATER_EQUAL, lir::R2, 0, lir::IMM, static_cast<lir::Word>(BYTECODE_MAX_LIST_ITEMS)));
+    const bool hoisted = active_ != nullptr && active_->hoistList == static_cast<int64_t>(slot);
+    if (hoisted) slow.push_back(lir::emitCmp(c_, lir::GREATER_EQUAL, lir::R2, 0, lir::S5, 0));
+    else slow.push_back(lir::emitCmp(c_, lir::GREATER_EQUAL, lir::R2, 0, lir::IMM, static_cast<lir::Word>(BYTECODE_MAX_LIST_ITEMS)));
     if (static_cast<lir::Word>(layout.valueSize) == (static_cast<lir::Word>(1) << layout.valueShift)) lir::emitOp2(c_, lir::SHL, lir::R2, 0, lir::R2, 0, lir::IMM, layout.valueShift);
     else lir::emitOp2(c_, lir::MUL, lir::R2, 0, lir::R2, 0, lir::IMM, layout.valueSize);
-    if (active_ != nullptr && active_->hoistList == static_cast<int64_t>(slot)) {
+    if (hoisted) {
         lir::emitOp2(c_, lir::ADD, lir::R1, 0, lir::R2, 0, lir::S4, 0);
-        slow.push_back(lir::emitCmp(c_, lir::GREATER_EQUAL, lir::R1, 0, lir::S5, 0));
         return;
     }
     lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::MEM1(lir::S0), offsetof(Context, lists));
@@ -109,6 +110,29 @@ bool Emitter::emitInlineListItem(const ListOpDescriptor &op, const std::vector<l
         storeIndex();
         callListHelper(helper, const_cast<ListOpDescriptor &>(op), LIR_ARGS2V(P, P));
         loadF(lir::FR0, out);
+        lir::setLabel(lir::emitJump(c_, lir::JUMP), done);
+    });
+    return true;
+}
+
+bool Emitter::emitInlineListLength(ListOpDescriptor &op) {
+    if (!Runtime::listLayout().ok) return false;
+    if (active_ != nullptr && active_->hoistList == static_cast<int64_t>(op.list)) {
+        lir::emitFOp1(c_, lir::CONV_F64_FROM_SW, lir::FR0, 0, lir::S5, 0);
+        return true;
+    }
+    lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::MEM1(lir::S0), offsetof(Context, lists));
+    lir::Jump *none = lir::emitCmp(c_, lir::EQUAL, lir::R0, 0, lir::IMM, 0);
+    lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::MEM1(lir::R0), static_cast<lir::Word>(op.list) * static_cast<lir::Word>(sizeof(void *)));
+    lir::Jump *missing = lir::emitCmp(c_, lir::EQUAL, lir::R0, 0, lir::IMM, 0);
+    emitListExtent(lir::R1, lir::R2);
+    lir::emitFOp1(c_, lir::CONV_F64_FROM_SW, lir::FR0, 0, lir::R2, 0);
+    lir::Label *done = lir::emitLabel(c_);
+    addCold([this, none, missing, done, &op]() {
+        lir::Label *here = lir::emitLabel(c_);
+        lir::setLabel(none, here);
+        lir::setLabel(missing, here);
+        callListHelper(reinterpret_cast<void *>(&Runtime::jitListLength), op, LIR_ARGS2(F64, P, P));
         lir::setLabel(lir::emitJump(c_, lir::JUMP), done);
     });
     return true;

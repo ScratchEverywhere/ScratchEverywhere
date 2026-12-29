@@ -66,6 +66,7 @@ void Emitter::findRegions() {
         std::vector<uint32_t> counters;
         std::vector<uint32_t> wholeCounters;
         std::map<uint32_t, int> listAccesses;
+        bool readsItems = false;
         bool listsChange = false;
 
         for (BytecodeIndex pc = head; pc <= tail && ok; pc++) {
@@ -84,6 +85,10 @@ void Emitter::findRegions() {
                 break;
             case BytecodeOp::ItemOfList:
             case BytecodeOp::ReplaceInList:
+                listAccesses[instr.a] += 2;
+                readsItems = true;
+                break;
+            case BytecodeOp::LengthOfList:
                 listAccesses[instr.a]++;
                 break;
             case BytecodeOp::AddToList:
@@ -244,8 +249,8 @@ void Emitter::findRegions() {
             if (divisor >= 2.0 && divisor < 2147483648.0 && divisor == std::floor(divisor)) moddedByConstant.insert(chunk_.instructions[pc - 2].a);
         }
         const bool tinyBody = tail - head + 1 <= 12;
-        const bool indexShadow = !listAccesses.empty() && !listsChange;
-        if (shadowSupported && (listAccesses.empty() || indexShadow) && hotCalls == 0) {
+        const bool indexShadow = readsItems && !listsChange;
+        if (shadowSupported && (!readsItems || indexShadow) && hotCalls == 0) {
             int best = 0;
             bool bestBenefits = false;
             for (const auto &[variable, info] : shadow) {
