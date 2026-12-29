@@ -1,4 +1,5 @@
 #include "bytecode_cache.hpp"
+#include "bytecode_compiler.hpp"
 #include "gamepad_config.hpp"
 #include "parser.hpp"
 #include "sb2_specmap.hpp"
@@ -12,7 +13,9 @@
 #include <renderer.hpp>
 #include <runtime.hpp>
 #include <sb2_bitmap_layers.hpp>
+#include <unordered_set>
 #include <unzip.hpp>
+#include <utility>
 #ifdef __PLAYDATE__
 #include <renderers/playdate/dither.hpp>
 #endif
@@ -345,7 +348,15 @@ void parseSb2Sounds(Sprite *sprite, const sejson::Value &object) {
     }
 }
 
-void parseSb2VariablesAndLists(Sprite *sprite, const sejson::Value &object) {
+void collectSb2AssetNames(const sejson::Value &object, std::unordered_set<std::string> &names) {
+    for (const auto &[list, key] : {std::pair<const char *, const char *>{"costumes", "costumeName"}, {"sounds", "soundName"}}) {
+        if (!object.contains(list) || !object[list].is_array()) continue;
+        for (const auto &asset : object[list])
+            names.insert(asset.value(key, std::string()));
+    }
+}
+
+void parseSb2VariablesAndLists(Sprite *sprite, const sejson::Value &object, const std::unordered_set<std::string> &assetNames) {
     if (object.contains("variables") && object["variables"].is_array()) {
         for (const auto &v : object["variables"]) {
             Variable variable;
@@ -370,13 +381,13 @@ void parseSb2VariablesAndLists(Sprite *sprite, const sejson::Value &object) {
             if (l.contains("contents") && l["contents"].is_array()) {
                 list.items.reserve(l["contents"].size());
                 for (const auto &item : l["contents"])
-                    list.items.push_back(Value::fromJson(item));
+                    list.items.push_back(BytecodeCompiler::savedListItem(item, assetNames));
             }
         }
     }
 }
 
-Sprite *parseSb2Object(const sejson::Value &object, bool isStage) {
+Sprite *parseSb2Object(const sejson::Value &object, bool isStage, const std::unordered_set<std::string> &assetNames) {
     Sprite *sprite = new Sprite();
     sprite->isStage = isStage;
     sprite->isClone = false;
@@ -412,7 +423,7 @@ Sprite *parseSb2Object(const sejson::Value &object, bool isStage) {
 
     parseSb2Costumes(sprite, object, isStage);
     parseSb2Sounds(sprite, object);
-    parseSb2VariablesAndLists(sprite, object);
+    parseSb2VariablesAndLists(sprite, object, assetNames);
 
     return sprite;
 }
@@ -608,7 +619,14 @@ void Parser::loadSpritesSb2(const sejson::Value &json) {
 
     BytecodeCache::beginLoadSession();
 
-    Sprite *stageSprite = parseSb2Object(json, true);
+    std::unordered_set<std::string> assetNames;
+    collectSb2AssetNames(json, assetNames);
+    if (json.contains("children") && json["children"].is_array()) {
+        for (const auto &child : json["children"])
+            collectSb2AssetNames(child, assetNames);
+    }
+
+    Sprite *stageSprite = parseSb2Object(json, true, assetNames);
     Scratch::sprites.push_back(stageSprite);
     Scratch::stageSprite = stageSprite;
     loadAdvancedProjectSettingsSb2();
@@ -619,7 +637,7 @@ void Parser::loadSpritesSb2(const sejson::Value &json) {
     if (json.contains("children") && json["children"].is_array()) {
         for (const auto &child : json["children"]) {
             if (child.contains("objName")) {
-                Sprite *sprite = parseSb2Object(child, false);
+                Sprite *sprite = parseSb2Object(child, false, assetNames);
                 sprite->layer = spriteIndex++;
                 Scratch::sprites.push_back(sprite);
                 Parser::parseSb2Scripts(sprite, child);

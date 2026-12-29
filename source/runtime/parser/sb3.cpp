@@ -271,7 +271,7 @@ Sprite *Parser::loadSpriteSb3(const sejson::Value &target, bool useBytecodeCache
             newList.items.reserve(data[1].size());
             Parser::log("\t\t" + newList.name + " [" + std::to_string(data[1].size()) + " items]");
             for (const auto &listItem : data[1]) {
-                newList.items.push_back(Value::fromJson(listItem));
+                newList.items.push_back(BytecodeCompiler::savedListItem(listItem, BytecodeCompiler::getReservedLiterals()));
             }
         }
     }

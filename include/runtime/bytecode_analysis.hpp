@@ -76,6 +76,7 @@ class SE_EXPORT BytecodeAnalysis {
 
     const std::vector<BytecodeValueType> &readFacts() const { return readFacts_; }
 
+    static std::optional<double> canonicalNumber(std::string_view text);
     static bool isCanonicalNumericString(const std::string &text);
 
     bool stateBefore(BytecodeIndex pc, BytecodeAbstractState &out) const;
@@ -147,6 +148,7 @@ class SE_EXPORT BytecodeAnalysis {
 };
 
 #include <memory>
+#include <optional>
 #include <string_view>
 #include <unordered_set>
 
