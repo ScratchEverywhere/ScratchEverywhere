@@ -460,7 +460,7 @@ void Scratch::cleanupScratchProject() {
     Scratch::bitmapHalfQuality = false;
     Render::renderMode = Render::TOP_SCREEN_ONLY;
     Unzip::UnpackedInSD = false;
-    Unzip::filePath.clear();
+    if (!Scratch::nextProject) Unzip::filePath.clear();
     TouchControls::cleanup();
 
 #if defined(__XBOX__) && defined(RENDERER_XBOX)

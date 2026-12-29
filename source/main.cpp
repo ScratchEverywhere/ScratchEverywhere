@@ -199,12 +199,14 @@ void mainLoop() {
 #endif
 
     if (Scratch::nextProject) {
+        Scratch::nextProject = false;
         Log::log(Unzip::filePath);
         if (MenuManager::loadProject()) {
+            MenuManager::isProjectLoaded = false;
 #if defined(__PLAYDATE__) && defined(ENABLE_MENU)
             menuActive = true;
 #endif
-            goto skipCheck;
+            return;
         }
 
         if (Unzip::projectOpened != -3) { // main menu
@@ -217,7 +219,6 @@ void mainLoop() {
             return;
         }
 
-    skipCheck:
         return;
     }
 
