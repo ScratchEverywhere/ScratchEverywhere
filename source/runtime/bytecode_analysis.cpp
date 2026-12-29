@@ -159,11 +159,14 @@ BytecodeAnalysis::BytecodeAnalysis(const BytecodeChunk &chunk, const BytecodeLin
         canonicalConstants_[i] = isCanonicalNumber(chunk.constants[i]) ? 1 : 0;
 }
 
-bool BytecodeAnalysis::isCanonicalNumericString(const std::string &text) {
-    if (text.empty() || text.find_first_of("eE") != std::string::npos) return false;
+std::optional<double> BytecodeAnalysis::canonicalNumber(std::string_view text) {
+    if (text.empty() || text.find_first_of("eE") != std::string_view::npos) return std::nullopt;
     const auto parsed = Math::parseNumber(text);
-    return parsed.has_value() && std::isfinite(*parsed) && Math::toString(*parsed) == text;
+    if (!parsed.has_value() || !std::isfinite(*parsed) || Math::toString(*parsed) != text) return std::nullopt;
+    return *parsed;
 }
+
+bool BytecodeAnalysis::isCanonicalNumericString(const std::string &text) { return canonicalNumber(text).has_value(); }
 
 uint8_t BytecodeAnalysis::typeBit(BytecodeValueType type) {
     switch (type) {
