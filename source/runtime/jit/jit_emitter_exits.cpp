@@ -182,7 +182,9 @@ bool Emitter::emitFrameExit(BytecodeIndex pc, uint32_t result, const std::vector
 
 void Emitter::emitBackEdgeThenJump(BytecodeIndex target, const AbsState &stateAtTarget) {
     lir::emitOp2(c_, lir::SUB32 | lir::SET_Z, lir::S2, 0, lir::S2, 0, lir::IMM, 1);
-    pendJump(lir::emitJump(c_, lir::NOT_ZERO), target);
+    const bool hasLoop = inline_ == nullptr && loopHeads_.count(target) != 0;
+    if (hasLoop && active_ == nullptr) pendingNormal_.push_back({lir::emitJump(c_, lir::NOT_ZERO), target});
+    else pendJump(lir::emitJump(c_, lir::NOT_ZERO), target);
     lir::emitOp1(c_, lir::MOV32, lir::S2, 0, lir::IMM, pollInterval());
     lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::S0, 0);
     lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::IMM, static_cast<lir::Word>(target));
@@ -193,6 +195,11 @@ void Emitter::emitBackEdgeThenJump(BytecodeIndex target, const AbsState &stateAt
     lir::setLabel(switchCode, lir::emitLabel(c_));
     emitExitAt(target, static_cast<uint32_t>(BytecodeJit::Result::Interpret), stateAtTarget);
     lir::setLabel(keepGoing, lir::emitLabel(c_));
+    if (hasLoop) {
+        emitSpill();
+        pending_.push_back({lir::emitJump(c_, lir::JUMP), labelFor(target)});
+        return;
+    }
     pendUnconditional(target);
 }
 

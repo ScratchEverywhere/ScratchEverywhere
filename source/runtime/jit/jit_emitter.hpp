@@ -7,6 +7,7 @@
 #include "bytecode_analysis.hpp"
 #include "ir/hir.hpp"
 #include "ir/lir.hpp"
+#include "jit_loop.hpp"
 #include "jit_planner.hpp"
 #include "jit_runtime.hpp"
 #include "jit_types.hpp"
@@ -90,6 +91,8 @@ class Emitter {
     }
 
   private:
+    friend class LoopCompiler;
+
     const BytecodeChunk &chunk_;
     const BytecodeLinkTable &link_;
     BytecodeAnalysis &analysis_;
@@ -100,6 +103,7 @@ class Emitter {
     lir::Builder *c_ = nullptr;
     std::vector<lir::Label *> blockLabels_;
     std::vector<std::pair<lir::Jump *, BytecodeJitIR::BlockId>> pending_;
+    std::map<BytecodeJitIR::BlockId, std::vector<lir::Jump *>> pendingInside_;
 
     struct Region {
         BytecodeIndex head = 0, tail = 0;
@@ -312,6 +316,20 @@ class Emitter {
             lir::emitFOp1(c_, lir::CONV_F64_FROM_SW, lir::FR(firstPin + maxPins), 0, lir::S3, 0);
             lir::emitFOp1(c_, lir::MOV_F64, lir::MEM1(lir::S0), slotOffset(static_cast<uint32_t>(active_->counterSlot)), lir::FR(firstPin + maxPins), 0);
         }
+    }
+    bool startsInsideRegion(BytecodeJitIR::BlockId id) const {
+        const BytecodeIndex pc = hir_.function.blocks[id].startPc;
+        return regionOf_[pc] >= 0 && pc != regions_[regionOf_[pc]].head;
+    }
+    lir::Label *emitRegionEntry(BytecodeJitIR::BlockId id, lir::Label *block) {
+        const BytecodeIndex pc = hir_.function.blocks[id].startPc;
+        lir::Label *entry = lir::emitLabel(c_);
+        active_ = &regions_[regionOf_[pc]];
+        emitReload(liveNumbersAt(pc));
+        emitHoistLoad();
+        active_ = nullptr;
+        lir::setLabel(lir::emitJump(c_, lir::JUMP), block);
+        return entry;
     }
     void emitReload(int live = -1) {
         if (active_ == nullptr) return;
@@ -527,6 +545,10 @@ class Emitter {
         emitReload();
     }
     void findRegions();
+    void planLoops();
+    std::map<BytecodeIndex, LoopCompiler> loops_;
+    std::map<BytecodeIndex, LoopCompiler::Door *> loopHeads_;
+    std::vector<std::pair<lir::Jump *, BytecodeIndex>> pendingNormal_;
     bool leavesScript(BytecodeIndex pc, BytecodeIndex tail) const;
 
     void resetState(BytecodeIndex pc);

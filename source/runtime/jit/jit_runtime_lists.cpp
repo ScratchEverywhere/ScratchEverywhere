@@ -325,6 +325,28 @@ void LIR_FUNC jitListReplace(Context *ctx, const ListOpDescriptor *op) {
     if (position < list->items.size()) list->items.set(position, materializeEntry(ctx, op->item, op->itemPosition));
 }
 
+void LIR_FUNC jitLoopReplaceText(Value *item, double number) {
+    *item = Value(number);
+}
+
+void LIR_FUNC jitLoopAdd(Context *ctx, double number, BytecodeJitLir::Word descriptor) {
+    const ListOpDescriptor *op = reinterpret_cast<const ListOpDescriptor *>(descriptor);
+    List *list = listAt(*ctx->thread, op->list);
+    if (list == nullptr || list->items.size() >= BYTECODE_MAX_LIST_ITEMS) return;
+    if (op->item.kind == ValueEntry::Constant) list->items.push_back(ctx->chunk->constants[op->item.constant]);
+    else list->items.push_back(Value(number));
+}
+
+BytecodeJitLir::Word LIR_FUNC jitLoopVariable(Context *ctx, BytecodeJitLir::Word request) {
+    const int kind = variableNumberKind(ctx, static_cast<uint32_t>(request >> 1));
+    return kind == 0 || (kind == 1 && (request & 1) == 0) ? 1 : 0;
+}
+
+BytecodeJitLir::Word LIR_FUNC jitLoopArgument(Context *ctx, BytecodeJitLir::Word request) {
+    const int kind = argumentNumberKind(ctx, static_cast<uint32_t>(request >> 1));
+    return kind == 0 || (kind == 1 && (request & 1) == 0) ? 1 : 0;
+}
+
 void LIR_FUNC jitListAdd(Context *ctx, const ListOpDescriptor *op) {
     List *list = listAt(*ctx->thread, op->list);
     Value item = materializeEntry(ctx, op->item, op->itemPosition);
