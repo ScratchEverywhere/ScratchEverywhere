@@ -532,6 +532,7 @@ class Emitter {
     void findRegions();
     void planLoops();
     std::map<BytecodeIndex, LoopCompiler> loops_;
+    std::map<BytecodeIndex, LoopCompiler::Level *> loopHeads_;
     std::vector<std::pair<lir::Jump *, BytecodeIndex>> pendingNormal_;
     bool leavesScript(BytecodeIndex pc, BytecodeIndex tail) const;
 

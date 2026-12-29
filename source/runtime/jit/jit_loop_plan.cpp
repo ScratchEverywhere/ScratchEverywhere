@@ -19,6 +19,9 @@ namespace IR = BytecodeJitIR;
 namespace {
 constexpr size_t maxLoopInstructions = 600;
 constexpr double maxOffset = 1048576.0;
+constexpr double smallBound = 33554432.0, narrowBound = 8589934592.0, wideBound = 1125899906842624.0, exactBound = 4503599627370496.0;
+constexpr double maxSmallDrift = 4096.0;
+constexpr size_t maxCopied = 200;
 constexpr int highestFloat = lir::floatRegisters < 22 ? lir::floatRegisters : 22;
 constexpr int scratchWords = std::min(10, lir::integerRegisters - lir::savedRegisters);
 } // namespace
@@ -43,7 +46,7 @@ std::string LoopCompiler::describe() const {
     size_t pinned = 0;
     for (const Home &home : homes_)
         if (home.reg != 0) pinned++;
-    return std::to_string(blocks_.size()) + " blocks, " + std::to_string(pinned) + "/" + std::to_string(homes_.size()) + " variables and arguments in registers, " + std::to_string(lists_.size()) + " lists, " + std::to_string(temps_.size()) + " temporaries, " + std::to_string(std::count_if(homes_.begin(), homes_.end(), [](const Home &home) { return home.word != 0; })) + " whole number indexes, " + std::to_string(reused_.size()) + " values reused";
+    return std::to_string(blocks_.size()) + " blocks, " + std::to_string(levels_.size()) + " loops, " + std::to_string(pinned) + "/" + std::to_string(homes_.size()) + " variables and arguments in registers, " + std::to_string(lists_.size()) + " lists, " + std::to_string(temps_.size()) + " temporaries, " + std::to_string(std::count_if(homes_.begin(), homes_.end(), [](const Home &home) { return home.word != 0; })) + " whole number indexes, " + std::to_string(reused_.size()) + " values reused, " + std::to_string(fixed_.size()) + " fixed values, " + std::to_string(fixedWords_.size()) + " fixed index parts, " + std::to_string(indexPlans_.size()) + " whole number accesses, " + std::to_string(ranged_.size()) + " checked up front";
 }
 
 uint32_t LoopCompiler::homeFor(uint32_t slot, int64_t variable, uint32_t argument) {
@@ -69,17 +72,19 @@ uint32_t LoopCompiler::listFor(uint32_t list) {
 void LoopCompiler::literal(double value) {
     for (Literal &known : literals_) {
         if (std::memcmp(&known.value, &value, sizeof value) == 0) {
-            known.weight++;
+            known.weight += weight_;
             return;
         }
     }
-    literals_.push_back({value, 1, 0});
+    literals_.push_back({value, weight_, 0});
 }
 
 void LoopCompiler::defineTemp(ValueId id, bool maybeNaN, bool raw) {
     Temp temp;
     temp.block = block_;
     temp.def = temp.last = position_;
+    temp.operands = std::move(operands_);
+    operands_.clear();
     temps_.push_back(temp);
     Num number;
     number.kind = Num::Temp;
@@ -89,24 +94,73 @@ void LoopCompiler::defineTemp(ValueId id, bool maybeNaN, bool raw) {
     define(id, number);
 }
 
-bool LoopCompiler::use(ValueId id, bool exact, ItemUse item) {
+void LoopCompiler::defineResult(const IR::Instr &instr, const Known &known, int32_t level, bool maybeNaN, bool raw, int32_t poly) {
+    const ValueId result = instr.results[0];
+    if (level < 0) {
+        defineTemp(result, maybeNaN, raw);
+        numbers_[result].poly = poly;
+        if (!reuse_) return;
+        known_.push_back(known);
+        known_.back().result = numbers_[result];
+        return;
+    }
+    Fixed fixed;
+    fixed.instr = &instr;
+    fixed.level = level;
+    fixed.operands = std::move(operands_);
+    operands_.clear();
+    fixed.check = maybeNaN && !raw && levels_[level].always[orderOf_.at(block_)];
+    fixed_.push_back(std::move(fixed));
+    Num number;
+    number.kind = Num::Fixed;
+    number.index = static_cast<uint32_t>(fixed_.size() - 1);
+    number.maybeNaN = maybeNaN && !fixed_.back().check;
+    number.raw = raw;
+    number.poly = poly;
+    define(result, number);
+    knownFixed_.push_back(known);
+    knownFixed_.back().result = number;
+    knownFixed_.back().level = level;
+}
+
+bool LoopCompiler::use(ValueId id, bool exact, ItemUse item, Role role) {
     const auto found = numbers_.find(id);
     if (found == numbers_.end()) return false;
     const Num &number = found->second;
     const auto last = lastUse_.find(id);
     if (last == lastUse_.end()) return false;
     last->second = std::max(last->second, position_);
+    if (role == Role::Operand) operands_.push_back(number);
     if (number.kind == Num::Temp) {
         Temp &temp = temps_[number.index];
         temp.last = std::max(temp.last, position_);
-        temp.needed = true;
+        temp.needed |= role == Role::Final;
         if (number.raw) temp.item = std::max(temp.item, exact ? ItemUse::Plain : item);
     }
+    if (number.kind == Num::Fixed) {
+        Fixed &fixed = fixed_[number.index];
+        fixed.needed |= role == Role::Final;
+        fixed.weight += weight_;
+        if (number.raw) fixed.item = std::max(fixed.item, exact ? ItemUse::Plain : item);
+    }
     if (number.kind == Num::Home) {
-        homes_[number.index].weight++;
+        homes_[number.index].weight += weight_;
         if (exact && number.raw) homes_[number.index].exact = true;
     }
     return true;
+}
+
+void LoopCompiler::settleNeeds() {
+    const auto pass = [this](const std::vector<Num> &operands) {
+        for (const Num &number : operands) {
+            if (number.kind == Num::Temp) temps_[number.index].needed = true;
+            if (number.kind == Num::Fixed) fixed_[number.index].needed = true;
+        }
+    };
+    for (size_t i = temps_.size(); i-- > 0;)
+        if (temps_[i].needed) pass(temps_[i].operands);
+    for (size_t i = fixed_.size(); i-- > 0;)
+        if (fixed_[i].needed) pass(fixed_[i].operands);
 }
 
 LoopCompiler::Term LoopCompiler::term(const Num &number) const {
@@ -119,6 +173,12 @@ LoopCompiler::Term LoopCompiler::term(const Num &number) const {
 
 bool LoopCompiler::reuse(const Known &wanted, ValueId result) {
     if (!reuse_ || noReuse_) return false;
+    for (const Known &known : knownFixed_) {
+        if (!inside(level_, known.level) || !known.sameAs(wanted)) continue;
+        define(result, known.result);
+        reused_.insert(result);
+        return true;
+    }
     for (const Known &known : known_) {
         if (!known.sameAs(wanted)) continue;
         const Temp &temp = temps_[known.result.index];
@@ -128,12 +188,6 @@ bool LoopCompiler::reuse(const Known &wanted, ValueId result) {
         return true;
     }
     return false;
-}
-
-void LoopCompiler::remember(Known known, ValueId result) {
-    if (!reuse_) return;
-    known.result = numbers_[result];
-    known_.push_back(known);
 }
 
 void LoopCompiler::forgetHome(uint32_t home) {
@@ -150,56 +204,270 @@ void LoopCompiler::forgetList(uint32_t list) {
     known_.erase(std::remove_if(known_.begin(), known_.end(), [&](const Known &known) { return known.op == BytecodeOp::ItemOfList && sameList(known.detail, list); }), known_.end());
 }
 
-bool LoopCompiler::wordForm(const Num &number, uint32_t &home, int64_t &offset) const {
-    if (number.kind == Num::Home) {
-        home = number.index;
-        offset = 0;
-    } else if (number.source >= 0) {
-        home = static_cast<uint32_t>(number.source);
-        offset = number.offset;
-        if (reuse_ && !words_[home].whole) return false;
-    } else return false;
+bool LoopCompiler::singleHome(const Poly &poly, uint32_t &home, int64_t &offset) {
+    if (poly.terms.size() != 1 || poly.terms[0].b >= 0 || poly.terms[0].factor != 1) return false;
+    home = static_cast<uint32_t>(poly.terms[0].a);
+    offset = poly.constant;
     return true;
 }
 
-bool LoopCompiler::useIndex(ValueId id) {
-    const auto found = numbers_.find(id);
-    if (found == numbers_.end()) return false;
-    uint32_t home;
-    int64_t offset;
-    if (wordForm(found->second, home, offset)) {
-        if (!reuse_) {
-            if (words_.size() < homes_.size()) words_.resize(homes_.size());
-            words_[home].uses++;
-            if (found->second.kind != Num::Home) words_[home].offsetUses++;
-        } else if (homes_[home].word != 0) {
-            const auto last = lastUse_.find(id);
-            if (last == lastUse_.end()) return false;
-            last->second = std::max(last->second, position_);
-            return true;
+bool LoopCompiler::wordForm(const Num &number, uint32_t &home, int64_t &offset) const {
+    Poly poly;
+    if (!polyOf(number, poly) || !singleHome(poly, home, offset)) return false;
+    return offset == 0 || words_[home].whole;
+}
+
+bool LoopCompiler::polyOf(const Num &number, Poly &out) const {
+    out = Poly();
+    if (number.kind == Num::Constant) {
+        if (std::fabs(number.value) > maxOffset || number.value != std::floor(number.value)) return false;
+        out.constant = static_cast<int64_t>(number.value);
+        out.magnitude = std::fabs(number.value);
+        return true;
+    }
+    if (number.kind == Num::Home) {
+        out.terms.push_back({static_cast<int32_t>(number.index), -1, 1, 1.0});
+        return true;
+    }
+    if (number.poly < 0) return false;
+    out = polys_[number.poly];
+    return true;
+}
+
+bool LoopCompiler::combine(IR::ArithKind kind, const Num &left, const Num &right, Poly &out) const {
+    Poly a, b;
+    if (!polyOf(left, a) || !polyOf(right, b)) return false;
+    const auto add = [&out](const PolyTerm &term) {
+        for (PolyTerm &known : out.terms) {
+            if (known.a != term.a || known.b != term.b) continue;
+            known.factor += term.factor;
+            known.magnitude += term.magnitude;
+            return;
+        }
+        out.terms.push_back(term);
+    };
+    out = Poly();
+    if (kind == IR::ArithKind::Add || kind == IR::ArithKind::Subtract) {
+        out = a;
+        const int64_t sign = kind == IR::ArithKind::Add ? 1 : -1;
+        out.constant += sign * b.constant;
+        out.magnitude += b.magnitude;
+        for (PolyTerm term : b.terms) {
+            term.factor *= sign;
+            add(term);
+        }
+    } else if (kind == IR::ArithKind::Multiply) {
+        out.constant = a.constant * b.constant;
+        out.magnitude = a.magnitude * b.magnitude;
+        for (const PolyTerm &term : a.terms)
+            if (b.magnitude != 0.0) add({term.a, term.b, term.factor * b.constant, term.magnitude * b.magnitude});
+        for (const PolyTerm &term : b.terms)
+            if (a.magnitude != 0.0) add({term.a, term.b, term.factor * a.constant, term.magnitude * a.magnitude});
+        for (const PolyTerm &x : a.terms) {
+            for (const PolyTerm &y : b.terms) {
+                if (x.b >= 0 || y.b >= 0) return false;
+                add({std::min(x.a, y.a), std::max(x.a, y.a), x.factor * y.factor, x.magnitude * y.magnitude});
+            }
+        }
+    } else return false;
+    if (out.terms.size() > 8 || out.magnitude > maxOffset) return false;
+    return std::all_of(out.terms.begin(), out.terms.end(), [](const PolyTerm &term) { return term.magnitude <= maxOffset; });
+}
+
+double LoopCompiler::bound(const Poly &poly) const {
+    double total = poly.magnitude;
+    for (const PolyTerm &term : poly.terms) {
+        double size = term.magnitude;
+        for (const int32_t home : {term.a, term.b}) {
+            if (home < 0) continue;
+            if (!words_[home].whole || (term.b >= 0 && !words_[home].small)) return HUGE_VAL;
+            size *= words_[home].small ? smallBound : words_[home].narrow ? narrowBound
+                                                                          : wideBound;
+        }
+        total += size;
+    }
+    return total;
+}
+
+bool LoopCompiler::inside(int32_t level, int32_t outer) const {
+    while (level >= 0 && level != outer)
+        level = levels_[level].parent;
+    return level == outer;
+}
+
+bool LoopCompiler::writtenIn(int32_t level, uint32_t home) const {
+    return levels_[level].writes.count(homes_[home].slot) != 0;
+}
+
+int32_t LoopCompiler::fixedLevel(const IR::Instr &instr) const {
+    if (!reuse_ || noReuse_ || fixed_.size() >= Context::maxLoopFixed) return -1;
+    std::vector<int32_t> chain;
+    for (int32_t level = level_; level >= 0; level = levels_[level].parent)
+        chain.push_back(level);
+    const bool item = instr.bc == BytecodeOp::ItemOfList;
+    const bool ordered = (instr.bc == BytecodeOp::CallNativeNumber && !roundsNumber(instr) && static_cast<IR::ArithKind>(instr.sub) == IR::ArithKind::Mod) || instr.bc == BytecodeOp::MathOp;
+    for (size_t i = chain.size(); i-- > 0;) {
+        const int32_t level = chain[i];
+        bool fixed = !item || (levels_[level].always[orderOf_.at(block_)] && std::none_of(levels_[level].lists.begin(), levels_[level].lists.end(), [&](uint32_t list) { return sameList(list, instr.a); }));
+        for (const ValueId id : instr.args) {
+            const auto found = numbers_.find(id);
+            if (found == numbers_.end()) return -1;
+            const Num &number = found->second;
+            if (number.kind == Num::Home) fixed &= !writtenIn(level, number.index);
+            else if (number.kind == Num::Fixed) fixed &= inside(level, fixed_[number.index].level);
+            else fixed &= number.kind == Num::Constant;
+            if (ordered && number.maybeNaN) return -1;
+        }
+        if (fixed) return level;
+    }
+    return -1;
+}
+
+int32_t LoopCompiler::fixedWord(const Poly &poly, int32_t level, bool exact, int64_t &extra) {
+    while (levels_[level].parent >= 0 && std::none_of(poly.terms.begin(), poly.terms.end(), [&](const PolyTerm &term) { return writtenIn(levels_[level].parent, static_cast<uint32_t>(term.a)) || (term.b >= 0 && writtenIn(levels_[level].parent, static_cast<uint32_t>(term.b))); }))
+        level = levels_[level].parent;
+    const auto same = [&](const Poly &other) {
+        return other.terms.size() == poly.terms.size() && std::all_of(poly.terms.begin(), poly.terms.end(), [&](const PolyTerm &term) { return std::any_of(other.terms.begin(), other.terms.end(), [&](const PolyTerm &known) { return known.a == term.a && known.b == term.b && known.factor == term.factor; }); });
+    };
+    for (size_t i = 0; i < fixedWords_.size(); i++) {
+        FixedWord &known = fixedWords_[i];
+        if (known.level != level || !same(known.value) || (exact && known.value.constant != poly.constant)) continue;
+        extra = poly.constant - known.value.constant;
+        known.weight += weight_;
+        return static_cast<int32_t>(i);
+    }
+    if (fixedWords_.size() >= Context::maxLoopFixedWords) return -1;
+    extra = 0;
+    fixedWords_.push_back({poly, level, weight_, 0});
+    return static_cast<int32_t>(fixedWords_.size() - 1);
+}
+
+bool LoopCompiler::planIndex(const IR::Instr &instr, const Num &index, int32_t level) {
+    Poly poly;
+    if (index.kind == Num::Constant || !polyOf(index, poly)) return false;
+    if (!bare(poly)) {
+        if (bound(poly) >= exactBound) return false;
+        for (const PolyTerm &term : poly.terms)
+            if (!words_[term.a].wanted || (term.b >= 0 && !words_[term.b].wanted)) return false;
+    }
+    poly.terms.erase(std::remove_if(poly.terms.begin(), poly.terms.end(), [](const PolyTerm &term) { return term.factor == 0; }), poly.terms.end());
+    poly.constant -= 1;
+    IndexPlan plan;
+    Poly rest;
+    rest.constant = poly.constant;
+    std::map<int32_t, Poly> factors;
+    for (const PolyTerm &term : poly.terms) {
+        const bool a = writtenIn(level, static_cast<uint32_t>(term.a)), b = term.b >= 0 && writtenIn(level, static_cast<uint32_t>(term.b));
+        if (a && b) return false;
+        if (!a && !b) {
+            rest.terms.push_back(term);
+            continue;
+        }
+        Poly &factor = factors[a ? term.a : term.b];
+        if (term.b < 0) factor.constant += term.factor;
+        else factor.terms.push_back({a ? term.b : term.a, -1, term.factor, term.magnitude});
+    }
+    if (factors.size() > 3) return false;
+    const std::vector<FixedWord> before = fixedWords_;
+    int64_t extra = 0;
+    for (const auto &[home, factor] : factors) {
+        if (homes_[home].word == 0) {
+            fixedWords_ = before;
+            return false;
+        }
+        IndexTerm term;
+        term.home = static_cast<uint32_t>(home);
+        if (factor.terms.empty()) term.factor = factor.constant;
+        else term.fixed = fixedWord(factor, level, true, extra);
+        if (!factor.terms.empty() && term.fixed < 0) {
+            fixedWords_ = before;
+            return false;
+        }
+        plan.terms.push_back(term);
+    }
+    plan.constant = rest.constant;
+    if (!rest.terms.empty()) {
+        plan.fixed = fixedWord(rest, level, false, plan.constant);
+        if (plan.fixed < 0) {
+            fixedWords_ = before;
+            return false;
         }
     }
-    return use(id);
+    indexPlans_[instr.pc] = plan;
+    return true;
+}
+
+bool LoopCompiler::useIndex(const IR::Instr &instr, size_t argument, int32_t level, Role role) {
+    const ValueId id = instr.args[argument];
+    const auto found = numbers_.find(id);
+    if (found == numbers_.end()) return false;
+    Poly poly;
+    if (!reuse_ && polyOf(found->second, poly) && !poly.terms.empty()) indexUses_.push_back({poly, level, weight_});
+    if (reuse_ && !noReuse_ && planIndex(instr, found->second, level)) {
+        const auto last = lastUse_.find(id);
+        if (last == lastUse_.end()) return false;
+        last->second = std::max(last->second, position_);
+        return true;
+    }
+    return use(id, false, ItemUse::Number, role);
 }
 
 void LoopCompiler::noteWrite(uint32_t home, const Num &value) {
     forgetHome(home);
+    steps_[{level_, home}].writes++;
     if (reuse_) return;
     if (words_.size() < homes_.size()) words_.resize(homes_.size());
     WordWrite write;
-    write.constant = value.kind == Num::Constant;
-    write.whole = write.constant && std::fabs(value.value) <= maxOffset && value.value == std::floor(value.value);
-    int64_t offset;
-    if (!write.constant) write.whole = wordForm(value, write.source, offset);
-    words_[home].writes.push_back(write);
+    write.whole = polyOf(value, write.value);
+    write.weight = weight_;
+    words_[home].writes.push_back(std::move(write));
+}
+
+void LoopCompiler::noteAccess(const IR::Instr &instr) {
+    if (levels_[level_].always[orderOf_.at(block_)]) accesses_.push_back({instr.pc, instr.a, level_, position_});
+}
+
+void LoopCompiler::chooseRanges() {
+    for (const Access &access : accesses_) {
+        Level &level = levels_[access.level];
+        const auto found = indexPlans_.find(access.pc);
+        if (!level.counted || level.tail - level.head + 1 > maxCopied || found == indexPlans_.end()) continue;
+        if (std::any_of(levels_.begin(), levels_.end(), [&](const Level &inner) { return inner.parent == access.level; })) continue;
+        const IndexPlan &plan = found->second;
+        Range range;
+        range.list = access.list;
+        range.plan = plan;
+        int64_t shift = 0;
+        const bool steady = std::all_of(plan.terms.begin(), plan.terms.end(), [&](const IndexTerm &term) {
+            const auto at = steps_.find({access.level, term.home});
+            if (at == steps_.end() || at->second.writes != 1 || at->second.amount == 0 || !words_[term.home].whole || !words_[term.home].wanted) return false;
+            const bool after = at->second.position < access.position;
+            if (after && term.fixed >= 0) return false;
+            if (after) shift += term.factor * at->second.amount;
+            range.steps.push_back(at->second.amount);
+            return true;
+        });
+        if (!steady) continue;
+        ranged_.insert(access.pc);
+        range.low = range.high = plan.constant + shift;
+        range.plan.constant = 0;
+        const auto same = std::find_if(level.ranges.begin(), level.ranges.end(), [&](const Range &known) {
+            return known.list == range.list && known.plan.fixed == plan.fixed && known.plan.terms.size() == plan.terms.size() && std::equal(plan.terms.begin(), plan.terms.end(), known.plan.terms.begin(), [](const IndexTerm &a, const IndexTerm &b) { return a.home == b.home && a.fixed == b.fixed && a.factor == b.factor; });
+        });
+        if (same == level.ranges.end()) level.ranges.push_back(std::move(range));
+        else {
+            same->low = std::min(same->low, range.low);
+            same->high = std::max(same->high, range.high);
+        }
+    }
 }
 
 LoopCompiler::Known LoopCompiler::describeCalculation(const IR::Instr &instr) const {
     Known known;
     known.op = instr.bc;
-    known.detail = instr.bc == BytecodeOp::MathOp ? instr.b : instr.bc == BytecodeOp::ItemOfList ? instr.a
-                                                          : roundsNumber(instr)                   ? UINT32_MAX
-                                                                                                  : static_cast<uint32_t>(instr.sub);
+    known.detail = instr.bc == BytecodeOp::MathOp ? instr.b : instr.bc == BytecodeOp::ItemOfList || instr.bc == BytecodeOp::LengthOfList ? instr.a
+                                                          : roundsNumber(instr)                                                          ? UINT32_MAX
+                                                                                                                                         : static_cast<uint32_t>(instr.sub);
     const auto operand = [&](size_t i) {
         const auto found = i < instr.args.size() ? numbers_.find(instr.args[i]) : numbers_.end();
         return found == numbers_.end() ? Term() : term(found->second);
@@ -304,6 +572,7 @@ bool LoopCompiler::planInstruction(const IR::Instr &instr) {
         Home *home;
         if (!variableHome(home)) return reject("variable without a slot");
         home->read |= !home->settled;
+        home->used = true;
         Num number;
         number.kind = Num::Home;
         number.index = static_cast<uint32_t>(home - homes_.data());
@@ -312,13 +581,12 @@ bool LoopCompiler::planInstruction(const IR::Instr &instr) {
         return true;
     }
     case BytecodeOp::PushArg: {
-        const IR::Block &head = e_.hir_.function.blocks[blocks_[0]];
-        if (instr.a >= Runtime::maxTypedArguments || instr.a >= head.params.size()) return reject("argument");
+        if (instr.a >= Runtime::maxTypedArguments || instr.a >= baseParams_) return reject("argument");
         Num number;
         number.kind = Num::Home;
         number.index = homeFor(e_.valueSlot(instr.a), -1, instr.a);
         number.raw = true;
-        homes_[number.index].read = true;
+        homes_[number.index].read = homes_[number.index].used = true;
         define(result, number);
         return true;
     }
@@ -328,7 +596,7 @@ bool LoopCompiler::planInstruction(const IR::Instr &instr) {
         if (!variableHome(home)) return reject("variable without a slot");
         home->written = true;
         home->settled |= everyPass_ && !home->read;
-        home->weight++;
+        home->weight += weight_;
         const Num value = numbers_[instr.args[0]];
         noteWrite(static_cast<uint32_t>(home - homes_.data()), value);
         if (value.typed) home->typedWrite = true;
@@ -339,46 +607,50 @@ bool LoopCompiler::planInstruction(const IR::Instr &instr) {
         Home *home;
         if (!variableHome(home)) return reject("variable without a slot");
         home->read |= !home->settled;
+        home->used = true;
         home->written = true;
-        home->weight += 2;
+        home->weight += 2 * weight_;
         const Num amount = numbers_[instr.args[0]];
         const uint32_t index = static_cast<uint32_t>(home - homes_.data());
-        Num after;
-        after.kind = amount.kind == Num::Constant ? Num::Home : Num::None;
-        after.index = index;
-        if (amount.kind == Num::Constant) {
-            literal(amount.value);
-            if (std::fabs(amount.value) > maxOffset || amount.value != std::floor(amount.value)) after.kind = Num::None;
+        Num before, after;
+        before.kind = Num::Home;
+        before.index = index;
+        if (amount.kind == Num::Constant) literal(amount.value);
+        Poly poly;
+        if (combine(IR::ArithKind::Add, before, amount, poly)) {
+            polys_.push_back(std::move(poly));
+            after.kind = Num::Temp;
+            after.poly = static_cast<int32_t>(polys_.size() - 1);
         }
         noteWrite(index, after);
+        if (after.kind == Num::Temp && amount.kind == Num::Constant && std::fabs(amount.value) <= 1024.0 && levels_[level_].always[orderOf_.at(block_)]) {
+            Step &step = steps_[{level_, index}];
+            step.amount = static_cast<int64_t>(amount.value);
+            step.position = position_;
+        }
         work_++;
         return use(instr.args[0]) || reject("changed value");
     }
     case BytecodeOp::ConvertNumberToValue:
-        return use(instr.args[0]) ? copy(false) : reject("converted value");
+        return use(instr.args[0], false, ItemUse::Number, Role::Copy) ? copy(false) : reject("converted value");
     case BytecodeOp::ConvertValueToNumber:
-        return use(instr.args[0], false, ItemUse::Convert) ? copy(false) : reject("converted value");
+        return use(instr.args[0], false, ItemUse::Convert, Role::Copy) ? copy(false) : reject("converted value");
     case BytecodeOp::MathOp: {
         const bool copies = static_cast<BytecodeMathOp>(instr.b) == BytecodeMathOp::NanToZero;
         const Known known = describeCalculation(instr);
         if (!copies && reuse(known, result)) return true;
-        if (!use(instr.args[0])) return reject("math operand");
+        if (copies) return use(instr.args[0], false, ItemUse::Number, Role::Copy) ? copy(false) : reject("math operand");
+        const int32_t level = fixedLevel(instr);
+        const uint32_t weight = weight_;
+        if (level >= 0) weight_ = weightAt(levels_[level].depth) / 8;
+        const bool ok = use(instr.args[0], false, ItemUse::Number, Role::Operand);
+        weight_ = weight;
+        if (!ok) return reject("math operand");
         work_++;
-        const Num &from = numbers_[instr.args[0]];
-        switch (static_cast<BytecodeMathOp>(instr.b)) {
-        case BytecodeMathOp::NanToZero:
-            return copy(false);
-        case BytecodeMathOp::Floor:
-        case BytecodeMathOp::Ceiling:
-        case BytecodeMathOp::Abs:
-            defineTemp(result, from.maybeNaN);
-            remember(known, result);
-            return true;
-        default:
-            defineTemp(result, true);
-            remember(known, result);
-            return true;
-        }
+        const BytecodeMathOp op = static_cast<BytecodeMathOp>(instr.b);
+        const bool keeps = op == BytecodeMathOp::Floor || op == BytecodeMathOp::Ceiling || op == BytecodeMathOp::Abs;
+        defineResult(instr, known, level, !keeps || numbers_[instr.args[0]].maybeNaN);
+        return true;
     }
     case BytecodeOp::NumEquals:
     case BytecodeOp::NumLess:
@@ -416,66 +688,70 @@ bool LoopCompiler::planInstruction(const IR::Instr &instr) {
         const bool known = roundsNumber(instr) || (instr.op == IR::Op::Arith && instr.args.size() == 2);
         const Known calculation = known ? describeCalculation(instr) : Known();
         if (known && reuse(calculation, result)) return true;
-        if (roundsNumber(instr)) {
-            if (!use(instr.args[0])) return reject("rounded value");
+        if (!known) return reject("number block " + e_.plan_.opcodeName(e_.chunk_.instructions[instr.pc].a));
+        const int32_t level = fixedLevel(instr);
+        const uint32_t weight = weight_;
+        if (level >= 0) weight_ = weightAt(levels_[level].depth) / 8;
+        bool ok = true;
+        for (const ValueId id : instr.args)
+            ok = ok && use(id, false, ItemUse::Number, Role::Operand);
+        if (!ok) return reject("operand");
+        const Num left = numbers_[instr.args[0]], right = numbers_[instr.args.back()];
+        const IR::ArithKind kind = static_cast<IR::ArithKind>(instr.sub);
+        if (roundsNumber(instr) || kind == IR::ArithKind::Mod) {
+            weight_ = weight;
             needsFourth_ = true;
-            defineTemp(result, numbers_[instr.args[0]].maybeNaN);
-            remember(calculation, result);
+            defineResult(instr, calculation, level, kind == IR::ArithKind::Mod || left.maybeNaN);
             return true;
         }
-        if (instr.op != IR::Op::Arith || instr.args.size() != 2) return reject("number block " + e_.plan_.opcodeName(e_.chunk_.instructions[instr.pc].a));
-        if (!use(instr.args[0]) || !use(instr.args[1])) return reject("operand");
-        const Num left = numbers_[instr.args[0]], right = numbers_[instr.args[1]];
         double constant;
-        if (static_cast<IR::ArithKind>(instr.sub) == IR::ArithKind::Mod) {
-            needsFourth_ = true;
-            defineTemp(result, true);
-            remember(calculation, result);
-            return true;
-        }
         if (left.kind == Num::Constant) literal(left.value);
         if (right.kind == Num::Constant) literal(divides(instr, constant) ? constant : right.value);
-        defineTemp(result, left.maybeNaN || right.maybeNaN || !e_.valueNonNan(result));
-        const IR::ArithKind kind = static_cast<IR::ArithKind>(instr.sub);
-        const bool adds = kind == IR::ArithKind::Add, constantLeft = adds && left.kind == Num::Constant;
-        const Num &from = constantLeft ? right : left, &by = constantLeft ? left : right;
-        uint32_t source;
-        int64_t offset;
-        if ((adds || kind == IR::ArithKind::Subtract) && by.kind == Num::Constant && std::fabs(by.value) <= maxOffset && by.value == std::floor(by.value) && wordForm(from, source, offset)) {
-            const int64_t total = offset + (adds ? 1 : -1) * static_cast<int64_t>(by.value);
-            if (std::abs(total) <= static_cast<int64_t>(maxOffset)) {
-                numbers_[result].source = static_cast<int32_t>(source);
-                numbers_[result].offset = total;
-            }
+        weight_ = weight;
+        int32_t index = -1;
+        Poly poly;
+        if (combine(kind, left, right, poly)) {
+            index = static_cast<int32_t>(polys_.size());
+            polys_.push_back(std::move(poly));
         }
-        remember(calculation, result);
+        defineResult(instr, calculation, level, left.maybeNaN || right.maybeNaN || !e_.valueNonNan(result), false, index);
         return true;
     }
     case BytecodeOp::ItemOfList: {
         const Known known = describeCalculation(instr);
         if (reuse(known, result)) return true;
+        const int32_t level = fixedLevel(instr);
+        const uint32_t weight = weight_;
+        if (level >= 0) weight_ = weightAt(levels_[level].depth) / 8;
         ListUse &list = lists_[listFor(instr.a)];
-        list.baseWeight++;
-        list.countWeight++;
+        list.baseWeight += weight_;
+        list.countWeight += weight_;
         work_++;
-        if (!useIndex(instr.args[0])) return reject("list index");
-        defineTemp(result, true, true);
-        remember(known, result);
+        const bool ok = useIndex(instr, 0, level >= 0 ? level : level_, Role::Operand);
+        weight_ = weight;
+        if (!ok) return reject("list index");
+        if (level < 0) noteAccess(instr);
+        defineResult(instr, known, level, true, true);
         return true;
     }
     case BytecodeOp::ReplaceInList: {
         ListUse &list = lists_[listFor(instr.a)];
-        list.baseWeight++;
-        list.countWeight++;
+        list.baseWeight += weight_;
+        list.countWeight += weight_;
         work_++;
         if (numbers_[instr.args[0]].kind == Num::Constant) literal(numbers_[instr.args[0]].value);
         forgetList(instr.a);
-        return (use(instr.args[0], true) && useIndex(instr.args[1])) || reject("list item");
+        noteAccess(instr);
+        return (use(instr.args[0], true) && useIndex(instr, 1, level_, Role::Final)) || reject("list item");
     }
-    case BytecodeOp::LengthOfList:
-        lists_[listFor(instr.a)].countWeight++;
-        defineTemp(result, false);
+    case BytecodeOp::LengthOfList: {
+        const Known known = describeCalculation(instr);
+        if (reuse(known, result)) return true;
+        const int32_t level = fixedLevel(instr);
+        lists_[listFor(instr.a)].countWeight += level < 0 ? weight_ : weightAt(levels_[level].depth) / 8;
+        defineResult(instr, known, level, false);
         return true;
+    }
     default:
         return reject(std::string("block ") + BytecodeDisassembler::opMnemonic(instr.bc));
     }
@@ -484,7 +760,6 @@ bool LoopCompiler::planInstruction(const IR::Instr &instr) {
 bool LoopCompiler::planEdges(BlockId id) {
     const std::vector<IR::Block> &blocks = e_.hir_.function.blocks;
     const IR::Block &block = blocks[id];
-    const IR::Block &head = blocks[blocks_[0]];
     const IR::Instr *step = !block.instrs.empty() && block.instrs.back().op == IR::Op::RepeatStep ? &block.instrs.back() : nullptr;
     const int edges = block.term == IR::Terminator::Br ? 1 : block.term == IR::Terminator::CondBr ? 2
                                                                                                   : 0;
@@ -492,19 +767,38 @@ bool LoopCompiler::planEdges(BlockId id) {
         const IR::Edge &edge = block.edges[i];
         if (edge.target >= blocks.size() || !blocks[edge.target].reachable) return reject("edge");
         const BytecodeIndex target = blocks[edge.target].startPc;
-        const bool inside = target >= head_ && target <= tail_;
-        if (inside && target != head_) {
-            if (target <= block.startPc) return reject("jump backwards");
-            const auto [at, first] = knownAt_.try_emplace(edge.target, known_);
-            if (!first) {
-                std::vector<Known> &kept = at->second;
-                kept.erase(std::remove_if(kept.begin(), kept.end(), [&](const Known &known) { return std::none_of(known_.begin(), known_.end(), [&](const Known &other) { return other.sameAs(known) && other.result.index == known.result.index; }); }), kept.end());
+        const bool within = target >= head_ && target <= tail_;
+        size_t carried = edge.args.size();
+        if (!within) {
+            if (carried > baseParams_) return reject("stack shape");
+        } else {
+            if (orderOf_.count(edge.target) == 0) return reject("edge");
+            const size_t order = orderOf_.at(edge.target);
+            const int32_t level = levelOf_[order];
+            if (carried != blocks[edge.target].params.size()) return reject("stack shape");
+            if (target <= block.startPc) {
+                if (levels_[level].block != edge.target || !inside(level_, level)) return reject("jump backwards");
+            } else {
+                if (!inside(level_, level)) {
+                    if (levels_[level].block != edge.target || !inside(level_, levels_[level].parent)) return reject("jump into a loop");
+                    if (levels_[level].counted) {
+                        carried--;
+                        if (!use(edge.args[carried])) return reject("repeat count");
+                        if (!startValue_.emplace(id, edge.args[carried]).second) return reject("two loops start at once");
+                        if (number(edge.args[carried]).kind == Num::Constant) literal(number(edge.args[carried]).value);
+                    }
+                }
+                const auto [at, first] = knownAt_.try_emplace(edge.target, known_);
+                if (!first) {
+                    std::vector<Known> &kept = at->second;
+                    kept.erase(std::remove_if(kept.begin(), kept.end(), [&](const Known &known) { return std::none_of(known_.begin(), known_.end(), [&](const Known &other) { return other.sameAs(known) && other.result.index == known.result.index; }); }), kept.end());
+                }
             }
         }
-        if (inside ? edge.args.size() != head.params.size() : edge.args.size() > head.params.size()) return reject("stack shape");
-        for (size_t k = 0; k < edge.args.size(); k++) {
+        if (carried > block.params.size()) return reject("stack shape");
+        for (size_t k = 0; k < carried; k++) {
             if (edge.args[k] == block.params[k]) continue;
-            if (step != nullptr && inside && k + 1 == block.params.size() && edge.args[k] == step->results[0]) continue;
+            if (step != nullptr && within && i == 1 && k + 1 == block.params.size() && edge.args[k] == step->results[0]) continue;
             return reject("value kept across blocks");
         }
     }
@@ -513,42 +807,121 @@ bool LoopCompiler::planEdges(BlockId id) {
 
 bool LoopCompiler::planBlock(BlockId id) {
     const IR::Block &block = e_.hir_.function.blocks[id];
-    const IR::Block &head = e_.hir_.function.blocks[blocks_[0]];
+    const size_t order = orderOf_.at(id);
     block_ = id;
-    known_ = std::move(knownAt_[id]);
-    if (block.params.size() != head.params.size()) return reject("stack shape");
+    level_ = levelOf_[order];
+    weight_ = weightAt(levels_[level_].depth);
+    everyPass_ = levels_[0].always[order];
+    operands_.clear();
+    known_.clear();
+    if (levels_[level_].block != id) known_ = std::move(knownAt_[id]);
+    if (block.params.size() != baseParams_ + levels_[level_].scope) return reject("stack shape");
     for (BytecodeIndex pc = block.startPc; pc < block.endPc; pc++)
         if (!e_.plan_.supported[pc]) return reject("unsupported block");
 
     std::vector<size_t> effects;
     std::vector<std::pair<ValueId, size_t>> defined;
+    const bool counted = levels_[level_].counted && levels_[level_].block == id;
     for (size_t i = 0; i < block.instrs.size(); i++) {
         const IR::Instr &instr = block.instrs[i];
         position_ = base_ + i;
         if (instr.op == IR::Op::RepeatStep) {
-            if (id != blocks_[0] || i + 1 != block.instrs.size() || head.params.empty() || instr.args[0] != head.params.back()) return reject("repeat inside the loop");
-            counted_ = true;
+            if (!counted) return reject("repeat inside the loop");
             break;
         }
         if (!planInstruction(instr)) return false;
+        operands_.clear();
         for (const ValueId result : instr.results)
             defined.push_back({result, position_});
         if ((instr.effects & IR::Writes) != 0) effects.push_back(position_);
     }
     position_ = base_ + block.instrs.size();
     base_ = position_ + 1;
-    if (block.term == IR::Terminator::CondBr && !(counted_ && id == blocks_[0]) && !useCondition(block.cond, 0)) return reject("condition");
+    if (block.term == IR::Terminator::CondBr && !counted && !useCondition(block.cond, 0)) return reject("condition");
     if (block.term == IR::Terminator::None) return reject("block end");
+    if (!planEdges(id)) return false;
     for (const size_t effect : effects)
         for (const auto &[value, at] : defined)
             if (at <= effect && lastUse_[value] > effect) return reject("value kept across a write");
-    return planEdges(id);
+    return true;
+}
+
+bool LoopCompiler::findLevels() {
+    const std::vector<IR::Block> &blocks = e_.hir_.function.blocks;
+    inner_.insert(inner_.begin(), {head_, tail_});
+    if (inner_.size() > Context::maxLoopLevels) return reject("too many loops");
+    for (const auto &[head, tail] : inner_) {
+        Level level;
+        level.head = head;
+        level.tail = tail;
+        level.block = e_.blockStartingAt(head);
+        if (level.block == IR::noBlock || orderOf_.count(level.block) == 0) return reject("unreachable");
+        for (size_t i = 0; i < levels_.size(); i++)
+            if (levels_[i].head <= head && levels_[i].tail >= tail) level.parent = static_cast<int32_t>(i);
+            else if (levels_[i].tail >= head) return reject("loops overlap");
+        level.depth = level.parent < 0 ? 0 : levels_[level.parent].depth + 1;
+        const IR::Block &block = blocks[level.block];
+        level.counted = !block.instrs.empty() && block.instrs.back().op == IR::Op::RepeatStep;
+        if (level.counted && (block.params.empty() || block.instrs.back().args[0] != block.params.back() || block.term != IR::Terminator::CondBr)) return reject("repeat inside the loop");
+        if (level.counted && level.parent >= 0 && block.instrs.size() != 1) return reject("repeat inside the loop");
+        level.scope = (level.parent < 0 ? 0 : levels_[level.parent].scope) + (level.counted ? 1 : 0);
+        if (level.counted) level.counterSlot = e_.valueSlot(static_cast<uint32_t>(block.params.size()) - 1);
+        levels_.push_back(std::move(level));
+    }
+    baseParams_ = blocks[blocks_[0]].params.size() - levels_[0].scope;
+    for (const BlockId id : blocks_) {
+        int32_t innermost = 0;
+        for (size_t i = 0; i < levels_.size(); i++)
+            if (blocks[id].startPc >= levels_[i].head && blocks[id].startPc <= levels_[i].tail) innermost = static_cast<int32_t>(i);
+        levelOf_.push_back(innermost);
+        for (const IR::Instr &instr : blocks[id].instrs) {
+            const bool list = instr.bc == BytecodeOp::ReplaceInList;
+            const bool variable = instr.bc == BytecodeOp::StoreVarNumber || instr.bc == BytecodeOp::StoreVarValue || instr.bc == BytecodeOp::ChangeVarNumber;
+            if (!list && !variable) continue;
+            if (variable && (instr.a >= e_.promotedIndex_.size() || e_.promotedIndex_[instr.a] < 0)) return reject("variable without a slot");
+            for (int32_t level = innermost; level >= 0; level = levels_[level].parent) {
+                if (list) levels_[level].lists.insert(instr.a);
+                else levels_[level].writes.insert(e_.variableSlot(e_.promoted(instr.a)));
+            }
+        }
+    }
+    for (size_t i = 0; i < levels_.size(); i++)
+        findAlways(levels_[i], static_cast<int32_t>(i));
+    return true;
+}
+
+void LoopCompiler::findAlways(Level &level, int32_t index) {
+    const std::vector<IR::Block> &blocks = e_.hir_.function.blocks;
+    level.always.assign(blocks_.size(), false);
+    size_t reach = 0;
+    for (size_t order = 0; order < blocks_.size(); order++) {
+        if (!inside(levelOf_[order], index)) continue;
+        level.always[order] = reach <= order;
+        const IR::Block &block = blocks[blocks_[order]];
+        const int edges = block.term == IR::Terminator::Br ? 1 : block.term == IR::Terminator::CondBr ? 2
+                                                                                                      : 0;
+        for (int i = 0; i < edges; i++) {
+            const auto target = orderOf_.find(block.edges[i].target);
+            if (target == orderOf_.end() || !inside(levelOf_[target->second], index)) continue;
+            if (blocks_[target->second] == level.block) {
+                if (blocks[blocks_[order]].endPc != level.tail + 1) reach = blocks_.size();
+            } else reach = std::max(reach, target->second);
+        }
+    }
+}
+
+bool LoopCompiler::startsLevel(BlockId target) const {
+    const auto order = orderOf_.find(target);
+    if (order == orderOf_.end()) return false;
+    const int32_t level = levelOf_[order->second];
+    return levels_[level].block == target && !inside(levelOf_[orderOf_.at(block_)], level);
 }
 
 void LoopCompiler::colorTemps(int &colors) {
     std::vector<uint32_t> active;
     std::vector<uint8_t> taken;
     for (uint32_t t = 0; t < temps_.size(); t++) {
+        if (!temps_[t].needed) continue;
         for (size_t i = 0; i < active.size();) {
             if (temps_[active[i]].last <= temps_[t].def) {
                 taken[temps_[active[i]].color] = 0;
@@ -568,27 +941,87 @@ void LoopCompiler::colorTemps(int &colors) {
 
 void LoopCompiler::chooseWords() {
     words_.resize(homes_.size());
-    for (WordHome &home : words_)
-        home.whole = home.uses != 0;
+    std::vector<uint32_t> queue;
+    const auto want = [&](const Poly &poly) {
+        for (const PolyTerm &term : poly.terms)
+            for (const int32_t home : {term.a, term.b}) {
+                if (home < 0 || words_[home].wanted) continue;
+                words_[home].wanted = true;
+                queue.push_back(static_cast<uint32_t>(home));
+            }
+    };
+    const auto wantSources = [&]() {
+        while (!queue.empty()) {
+            const uint32_t home = queue.back();
+            queue.pop_back();
+            for (const WordWrite &write : words_[home].writes)
+                want(write.value);
+        }
+    };
+    for (const IndexUse &index : indexUses_)
+        want(index.value);
+    wantSources();
+    double drift = 0.0;
+    for (WordHome &home : words_) {
+        for (const WordWrite &write : home.writes)
+            if (home.wanted && write.whole && !write.value.terms.empty()) drift += write.value.magnitude;
+        home.wanted = false;
+    }
+    const auto settle = [&](size_t index) {
+        WordHome &home = words_[index];
+        const bool whole = home.whole, narrow = home.narrow, small = home.small;
+        home.small &= drift <= maxSmallDrift;
+        for (const WordWrite &write : home.writes) {
+            if (!write.whole) home.whole = false;
+            if (!home.whole) break;
+            uint32_t source;
+            int64_t offset;
+            if (write.value.terms.empty()) continue;
+            if (singleHome(write.value, source, offset)) {
+                home.whole &= words_[source].whole;
+                home.narrow &= words_[source].narrow;
+                home.small &= words_[source].small;
+                continue;
+            }
+            home.narrow = home.small = false;
+            Poly rest = write.value;
+            const auto self = std::find_if(rest.terms.begin(), rest.terms.end(), [&](const PolyTerm &term) { return term.a == static_cast<int32_t>(index) && term.b < 0; });
+            if (self != rest.terms.end() && self->magnitude == 1.0) {
+                rest.terms.erase(self);
+                home.whole &= bound(rest) <= 2 * narrowBound;
+            } else home.whole &= bound(rest) < wideBound / 2;
+        }
+        if (!home.whole) home.narrow = home.small = false;
+        return whole != home.whole || narrow != home.narrow || small != home.small;
+    };
     for (bool changed = true; changed;) {
         changed = false;
-        for (WordHome &home : words_) {
-            if (!home.whole) continue;
-            for (const WordWrite &write : home.writes)
-                if (!write.whole || (!write.constant && !words_[write.source].whole)) home.whole = false;
-            changed |= !home.whole;
-        }
+        for (size_t i = 0; i < words_.size(); i++)
+            changed |= settle(i);
     }
+    for (const IndexUse &index : indexUses_) {
+        const bool usable = bound(index.value) < exactBound;
+        const bool alone = bare(index.value) && words_[index.value.terms[0].a].writes.empty();
+        if (usable && !alone) want(index.value);
+        if (!usable && !bare(index.value)) continue;
+        for (const PolyTerm &term : index.value.terms)
+            for (const int32_t home : {term.a, term.b})
+                if (home >= 0 && writtenIn(index.level, static_cast<uint32_t>(home))) words_[home].uses += index.weight;
+    }
+    wantSources();
     for (WordHome &home : words_) {
-        if (home.uses == 0) continue;
-        if (home.offsetUses == 0 && home.writes.empty()) home.whole = std::any_of(words_.begin(), words_.end(), [&](const WordHome &other) {
-            return other.whole && std::any_of(other.writes.begin(), other.writes.end(), [&](const WordWrite &write) { return !write.constant && &words_[write.source] == &home; });
-        });
-        home.chosen = home.whole || home.uses - home.offsetUses > home.writes.size();
+        bool simple = home.whole;
+        for (const WordWrite &write : home.writes) {
+            home.writeWeight += write.weight;
+            uint32_t source;
+            int64_t offset;
+            simple &= write.value.terms.empty() || singleHome(write.value, source, offset);
+        }
+        home.chosen = home.uses != 0 && (simple || home.uses > home.writeWeight);
     }
 }
 
-void LoopCompiler::allocateWords() {
+void LoopCompiler::allocateWords(bool again) {
     struct Candidate {
         uint32_t weight;
         lir::Int *reg;
@@ -598,13 +1031,19 @@ void LoopCompiler::allocateWords() {
     for (int i = 3; i < scratchWords; i++)
         words.push_back(lir::R0 + i);
     size_t used = 0;
-    if (counted_) counter_ = words[used++];
     std::vector<Candidate> candidates;
-    for (size_t i = 0; i < homes_.size(); i++)
-        if (words_[i].chosen) candidates.push_back({words_[i].uses * 2, &homes_[i].word});
+    for (Level &level : levels_) {
+        level.counter = 0;
+        if (level.counted) candidates.push_back({weightAt(level.depth) * 4, &level.counter});
+    }
+    for (size_t i = 0; i < homes_.size(); i++) {
+        if (again ? homes_[i].word != 0 : words_[i].chosen) candidates.push_back({again ? UINT32_MAX : words_[i].uses * 2 + 1, &homes_[i].word});
+    }
+    for (FixedWord &fixed : fixedWords_)
+        candidates.push_back({fixed.weight * 2, &fixed.reg});
     for (size_t i = 0; i < lists_.size(); i++) {
         ListUse &list = lists_[i];
-        list.base = list.count = lir::MEM1(lir::S0);
+        list.base = list.count = 0;
         list.baseOffset = static_cast<lir::Word>(offsetof(Context, loopLists)) + static_cast<lir::Word>(2 * i * sizeof(intptr_t));
         list.countOffset = list.baseOffset + static_cast<lir::Word>(sizeof(intptr_t));
         candidates.push_back({list.baseWeight, &list.base});
@@ -613,11 +1052,13 @@ void LoopCompiler::allocateWords() {
     std::stable_sort(candidates.begin(), candidates.end(), [](const Candidate &a, const Candidate &b) { return a.weight > b.weight; });
     for (const Candidate &candidate : candidates) {
         if (used == words.size()) break;
-        *candidate.reg = words[used++];
+        if (candidate.weight != 0) *candidate.reg = words[used++];
     }
     for (ListUse &list : lists_) {
-        if (lir::isRegister(list.base)) list.baseOffset = 0;
-        if (lir::isRegister(list.count)) list.countOffset = 0;
+        if (list.base != 0) list.baseOffset = 0;
+        else list.base = lir::MEM1(lir::S0);
+        if (list.count != 0) list.countOffset = 0;
+        else list.count = lir::MEM1(lir::S0);
     }
     scratchRegisters = 5;
     savedRegisters = 6;
@@ -640,6 +1081,7 @@ bool LoopCompiler::allocate() {
     for (Temp &temp : temps_)
         temp.reg = lir::FR(first + temp.color);
     int next = first + colors;
+    allocateWords(true);
 
     struct Candidate {
         uint32_t weight;
@@ -650,6 +1092,8 @@ bool LoopCompiler::allocate() {
         floats.push_back({home.weight * 2, &home.reg});
     for (Literal &constant : literals_)
         floats.push_back({constant.weight * 2 - 1, &constant.reg});
+    for (Fixed &fixed : fixed_)
+        if (fixed.needed) floats.push_back({fixed.weight * 2, &fixed.reg});
     const auto heavier = [](const Candidate &a, const Candidate &b) { return a.weight > b.weight; };
     std::stable_sort(floats.begin(), floats.end(), heavier);
     for (const Candidate &candidate : floats) {
@@ -659,6 +1103,8 @@ bool LoopCompiler::allocate() {
     }
     floatRegisters = next;
 
+    for (const Fixed &fixed : fixed_)
+        if (fixed.reg != 0) liveFloats_.push_back(fixed.reg);
     for (const Home &home : homes_)
         if (home.reg != 0) liveFloats_.push_back(home.reg);
     for (const Literal &constant : literals_)
@@ -676,7 +1122,21 @@ bool LoopCompiler::analyse(bool reuse) {
     known_.clear();
     knownAt_.clear();
     reused_.clear();
+    knownFixed_.clear();
+    fixed_.clear();
+    fixedWords_.clear();
+    indexPlans_.clear();
+    polys_.clear();
+    startValue_.clear();
+    steps_.clear();
+    accesses_.clear();
+    ranged_.clear();
+    for (Level &level : levels_)
+        level.ranges.clear();
+    if (!reuse) indexUses_.clear();
     base_ = 0;
+    for (ListUse &list : lists_)
+        list.baseWeight = list.countWeight = 0;
     for (Home &home : homes_) {
         const Home old = home;
         home = Home();
@@ -685,24 +1145,10 @@ bool LoopCompiler::analyse(bool reuse) {
         home.argument = old.argument;
         home.word = old.word;
     }
-    const std::vector<IR::Block> &blocks = e_.hir_.function.blocks;
-    BlockId always = blocks_[0];
-    for (const BlockId block : blocks_) {
-        everyPass_ = block == always;
+    for (const BlockId block : blocks_)
         if (!planBlock(block)) return false;
-        if (!everyPass_) continue;
-        always = IR::noBlock;
-        int inside = 0;
-        for (int i = 0; i < (blocks[block].term == IR::Terminator::CondBr ? 2 : blocks[block].term == IR::Terminator::Br ? 1
-                                                                                                                         : 0);
-             i++) {
-            const BlockId target = blocks[block].edges[i].target;
-            if (blocks[target].startPc < head_ || blocks[target].startPc > tail_) continue;
-            inside++;
-            always = target;
-        }
-        if (inside != 1) always = IR::noBlock;
-    }
+    settleNeeds();
+    if (reuse && !noReuse_) chooseRanges();
     return true;
 }
 
@@ -714,17 +1160,17 @@ bool LoopCompiler::plan() {
     BlockId id = e_.blockStartingAt(head_);
     if (id == IR::noBlock) return reject("no block at the head");
     for (; id < blocks.size() && blocks[id].startPc <= tail_; id++)
-        if (blocks[id].reachable) blocks_.push_back(id);
+        if (blocks[id].reachable) {
+            orderOf_[id] = blocks_.size();
+            blocks_.push_back(id);
+        }
     if (blocks_.empty() || blocks_[0] != e_.blockStartingAt(head_)) return reject("unreachable");
     if (blocks[blocks_.back()].endPc != tail_ + 1) return reject("no block at the tail");
-    uint32_t valuesAtHead = 0;
     for (const ValueId param : blocks[blocks_[0]].params) {
         const IR::Type type = e_.hir_.function.values[param].type;
         if (type != IR::Type::Val) return reject("open stack at the head");
-        valuesAtHead++;
     }
-    if (!analyse(false)) return false;
-    if (counted_) counterSlot_ = e_.valueSlot(valuesAtHead - 1);
+    if (!findLevels() || !analyse(false)) return false;
     for (const Home &home : homes_)
         if (home.exact && home.typedWrite) return reject("text number kept in a variable");
     if (lists_.empty() && forcedExitEvery() == 0) return reject("no list blocks");
@@ -733,12 +1179,12 @@ bool LoopCompiler::plan() {
     for (const auto &[value, number] : numbers_)
         if (number.kind == Num::Temp && number.raw) wanted_[value] = temps_[number.index].item;
     chooseWords();
-    allocateWords();
+    allocateWords(false);
     if (analyse(true) && allocate()) return true;
     for (Home &home : homes_)
         home.word = 0;
     for (WordHome &home : words_)
-        home.whole = home.chosen = false;
+        home.whole = home.wanted = home.chosen = false;
     noReuse_ = true;
     return analyse(true) && allocate();
 }

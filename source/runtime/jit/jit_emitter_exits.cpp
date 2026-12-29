@@ -182,7 +182,7 @@ bool Emitter::emitFrameExit(BytecodeIndex pc, uint32_t result, const std::vector
 
 void Emitter::emitBackEdgeThenJump(BytecodeIndex target, const AbsState &stateAtTarget) {
     lir::emitOp2(c_, lir::SUB32 | lir::SET_Z, lir::S2, 0, lir::S2, 0, lir::IMM, 1);
-    const bool hasLoop = inline_ == nullptr && loops_.count(target) != 0;
+    const bool hasLoop = inline_ == nullptr && loopHeads_.count(target) != 0;
     if (hasLoop && active_ == nullptr) pendingNormal_.push_back({lir::emitJump(c_, lir::NOT_ZERO), target});
     else pendJump(lir::emitJump(c_, lir::NOT_ZERO), target);
     lir::emitOp1(c_, lir::MOV32, lir::S2, 0, lir::IMM, pollInterval());

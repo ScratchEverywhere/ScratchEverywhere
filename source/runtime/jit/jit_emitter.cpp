@@ -251,6 +251,10 @@ bool Emitter::emit() {
             active_ = nullptr;
             loop->second.emit();
             havePrevious = false;
+        } else if (const auto inner = loopHeads_.find(block.startPc); inner != loopHeads_.end()) {
+            active_ = nullptr;
+            lir::setLabel(lir::emitJump(c_, lir::JUMP), inner->second->entry);
+            havePrevious = false;
         }
         if (lowerBlock(blockId)) {
             lowered_++;
@@ -290,10 +294,10 @@ bool Emitter::emit() {
         }
     }
 
-    for (auto &[head, loop] : loops_) {
+    for (auto &[head, loop] : loopHeads_) {
         lir::Label *&label = blockLabels_[blockStartingAt(head)];
-        loop.normal = label;
-        label = loop.entry;
+        loop->normal = label;
+        label = loop->entry;
     }
 
     if (stateUnknown_) {
@@ -335,7 +339,7 @@ bool Emitter::emit() {
     }
 
     for (auto &[jump, head] : pendingNormal_)
-        lir::setLabel(jump, loops_.at(head).normal);
+        lir::setLabel(jump, loopHeads_.at(head)->normal);
 
     for (auto &[jump, region] : pendingBody_)
         lir::setLabel(jump, region->body);

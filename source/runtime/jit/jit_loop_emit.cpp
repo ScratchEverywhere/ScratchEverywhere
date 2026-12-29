@@ -17,25 +17,52 @@ namespace IR = BytecodeJitIR;
 namespace {
 
 constexpr uint32_t maxExits = 128;
+constexpr double exactLimit = 4503599627370496.0;
+constexpr lir::Word fewestPasses = 3, mostPasses = 1 << 24;
+
+constexpr lir::Word fixedOffset(uint32_t index) { return static_cast<lir::Word>(offsetof(Context, loopFixed)) + static_cast<lir::Word>(index) * 8; }
+constexpr lir::Word fixedWordOffset(size_t index) { return static_cast<lir::Word>(offsetof(Context, loopFixedWords)) + static_cast<lir::Word>(index * sizeof(intptr_t)); }
+constexpr lir::Word counterOffset(size_t level) { return static_cast<lir::Word>(offsetof(Context, loopCounters)) + static_cast<lir::Word>(level * sizeof(intptr_t)); }
 
 } // namespace
 
 void LoopCompiler::addCold(std::function<void()> code) {
-    e_.addCold([this, code = std::move(code), restart = restart_, position = position_, block = block_]() {
+    e_.addCold([this, code = std::move(code), restart = restart_, position = position_, block = block_, declining = declining_]() {
         restart_ = restart;
         position_ = position;
         block_ = block;
+        declining_ = declining;
         code();
+        declining_ = -1;
     });
 }
 
-void LoopCompiler::stateAtExit(AbsState &state) const {
-    e_.stateFromBlockParameters(head_, state);
-    if (counted_) state.values.back().kind = ValueEntry::Number;
+void LoopCompiler::stateAtExit(BlockId block, AbsState &state) const {
+    e_.stateFromBlockParameters(e_.hir_.function.blocks[block].startPc, state);
+    for (size_t i = baseParams_; i < state.values.size(); i++)
+        state.values[i].kind = ValueEntry::Number;
+}
+
+void LoopCompiler::exitOn(lir::Jump *jump) {
+    if (declining_ >= 0) {
+        levels_[declining_].decline.push_back(jump);
+        return;
+    }
+    ExitJumps &exit = exits_[restart_];
+    exit.block = block_;
+    exit.jumps.push_back(jump);
+}
+
+lir::Int LoopCompiler::resultRegister(const IR::Instr &instr) {
+    const Num &result = numbers_[instr.results[0]];
+    if (result.kind != Num::Fixed) return temps_[result.index].reg;
+    const Fixed &fixed = fixed_[result.index];
+    return fixed.reg != 0 ? fixed.reg : lir::FR0;
 }
 
 LoopCompiler::Operand LoopCompiler::operand(const Num &value, lir::Int scratch) {
     if (value.kind == Num::Home && homes_[value.index].reg == 0) return {lir::MEM1(lir::S0), Emitter::slotOffset(homes_[value.index].slot)};
+    if (value.kind == Num::Fixed && fixed_[value.index].reg == 0) return {lir::MEM1(lir::S0), fixedOffset(value.index)};
     if (value.kind == Num::Constant) {
         for (const Literal &known : literals_)
             if (known.reg != 0 && std::memcmp(&known.value, &value.value, sizeof(double)) == 0) return {known.reg, 0};
@@ -46,6 +73,11 @@ LoopCompiler::Operand LoopCompiler::operand(const Num &value, lir::Int scratch) 
 
 lir::Int LoopCompiler::inRegister(const Num &value, lir::Int scratch) {
     if (value.kind == Num::Temp) return temps_[value.index].reg;
+    if (value.kind == Num::Fixed) {
+        if (fixed_[value.index].reg != 0) return fixed_[value.index].reg;
+        lir::emitFOp1(e_.c_, lir::MOV_F64, scratch, 0, lir::MEM1(lir::S0), fixedOffset(value.index));
+        return scratch;
+    }
     if (value.kind == Num::Home && homes_[value.index].reg != 0) return homes_[value.index].reg;
     if (value.kind == Num::Constant) {
         for (const Literal &known : literals_)
@@ -58,7 +90,13 @@ lir::Int LoopCompiler::inRegister(const Num &value, lir::Int scratch) {
 }
 
 void LoopCompiler::requireOrdered(const Num &value) {
-    if (!value.maybeNaN || value.kind != Num::Temp || temps_[value.index].checkedIn == block_) return;
+    if (!value.maybeNaN) return;
+    if (value.kind == Num::Fixed) {
+        const lir::Int reg = inRegister(value, lir::FR0);
+        exitOn(lir::emitFCmp(e_.c_, lir::UNORDERED, reg, 0, reg, 0));
+        return;
+    }
+    if (value.kind != Num::Temp || temps_[value.index].checkedIn == block_) return;
     const lir::Int reg = temps_[value.index].reg;
     exitOn(lir::emitFCmp(e_.c_, lir::UNORDERED, reg, 0, reg, 0));
     if (!atEnd_) temps_[value.index].checkedIn = block_;
@@ -68,7 +106,7 @@ void LoopCompiler::emitCall(void *function, lir::Int signature) {
     lir::Builder *c = e_.c_;
     std::vector<lir::Int> floats = liveFloats_;
     for (const Temp &temp : temps_)
-        if (temp.def < position_ && temp.last > position_) floats.push_back(temp.reg);
+        if (temp.needed && temp.def < position_ && temp.last > position_) floats.push_back(temp.reg);
     const auto floatHome = [](lir::Int reg) { return static_cast<lir::Word>(offsetof(Context, loopFloats)) + static_cast<lir::Word>(reg - lir::FR0) * 8; };
     const auto wordHome = [](lir::Int reg) { return static_cast<lir::Word>(offsetof(Context, loopWords)) + static_cast<lir::Word>(reg - lir::R0) * static_cast<lir::Word>(sizeof(intptr_t)); };
     for (const lir::Int reg : floats)
@@ -88,8 +126,68 @@ void LoopCompiler::emitCall(void *function, lir::Int signature) {
         lir::emitOp1(c, lir::MOV, reg, 0, lir::MEM1(lir::S0), wordHome(reg));
 }
 
-void LoopCompiler::emitLoad() {
+void LoopCompiler::emitCounter(int32_t index, lir::Int from) {
+    const Level &level = levels_[index];
+    if (level.counter != 0) lir::emitOp1(e_.c_, lir::MOV, level.counter, 0, from, 0);
+    else lir::emitOp1(e_.c_, lir::MOV, lir::MEM1(lir::S0), counterOffset(static_cast<size_t>(index)), from, 0);
+}
+
+void LoopCompiler::emitPoly(const Poly &poly) {
     lir::Builder *c = e_.c_;
+    const auto whole = [&](int32_t index, lir::Int scratch) {
+        const Home &home = homes_[index];
+        if (home.word != 0) return home.word;
+        lir::emitFOp1(c, lir::CONV_SW_FROM_F64, scratch, 0, home.reg != 0 ? home.reg : lir::MEM1(lir::S0), home.reg != 0 ? 0 : Emitter::slotOffset(home.slot));
+        return scratch;
+    };
+    lir::emitOp1(c, lir::MOV, lir::R0, 0, lir::IMM, static_cast<lir::Word>(poly.constant));
+    for (const PolyTerm &term : poly.terms) {
+        lir::Int from = whole(term.a, lir::R1);
+        if (term.b >= 0) {
+            const lir::Int by = whole(term.b, lir::R2);
+            lir::emitOp2(c, lir::MUL, lir::R1, 0, from, 0, by, 0);
+            from = lir::R1;
+        }
+        if (term.factor != 1) {
+            lir::emitOp2(c, lir::MUL, lir::R1, 0, from, 0, lir::IMM, static_cast<lir::Word>(term.factor));
+            from = lir::R1;
+        }
+        lir::emitOp2(c, lir::ADD, lir::R0, 0, lir::R0, 0, from, 0);
+    }
+}
+
+bool LoopCompiler::hasFixed(int32_t level) const {
+    return std::any_of(fixed_.begin(), fixed_.end(), [level](const Fixed &fixed) { return fixed.needed && fixed.level == level; }) || std::any_of(fixedWords_.begin(), fixedWords_.end(), [level](const FixedWord &fixed) { return fixed.level == level; });
+}
+
+void LoopCompiler::emitFixed(int32_t level) {
+    lir::Builder *c = e_.c_;
+    for (size_t i = 0; i < fixedWords_.size(); i++) {
+        const FixedWord &fixed = fixedWords_[i];
+        if (fixed.level != level) continue;
+        emitPoly(fixed.value);
+        if (fixed.reg != 0) lir::emitOp1(c, lir::MOV, fixed.reg, 0, lir::R0, 0);
+        else lir::emitOp1(c, lir::MOV, lir::MEM1(lir::S0), fixedWordOffset(i), lir::R0, 0);
+    }
+    for (size_t i = 0; i < fixed_.size(); i++) {
+        const Fixed &fixed = fixed_[i];
+        if (fixed.level != level || !fixed.needed) continue;
+        const lir::Int reg = resultRegister(*fixed.instr);
+        emitCalculation(*fixed.instr);
+        if (fixed.check) exitOn(lir::emitFCmp(c, lir::UNORDERED, reg, 0, reg, 0));
+        if (fixed.reg == 0) lir::emitFOp1(c, lir::MOV_F64, lir::MEM1(lir::S0), fixedOffset(static_cast<uint32_t>(i)), reg, 0);
+    }
+}
+
+void LoopCompiler::emitLoad(int32_t level) {
+    lir::Builder *c = e_.c_;
+    for (int32_t outer = level; outer >= 0; outer = levels_[outer].parent) {
+        if (!levels_[outer].counted) continue;
+        const lir::Int counter = levels_[outer].counter != 0 ? levels_[outer].counter : lir::R0;
+        lir::emitFOp1(c, lir::CONV_SW_FROM_F64, counter, 0, lir::MEM1(lir::S0), Emitter::slotOffset(levels_[outer].counterSlot));
+        if (levels_[outer].counter == 0) emitCounter(outer, counter);
+    }
+    std::vector<lir::Jump *> &decline = levels_[level].decline;
     for (const ListUse &list : lists_)
         e_.emitHoistLoad(static_cast<int64_t>(list.list), {list.base, list.count, list.baseOffset, list.countOffset});
     for (const Home &home : homes_)
@@ -98,7 +196,7 @@ void LoopCompiler::emitLoad() {
         if (constant.reg != 0) lir::emitFSet64(c, constant.reg, constant.value);
     for (size_t i = 0; i < homes_.size(); i++) {
         const Home &home = homes_[i];
-        const bool check = words_[i].whole && home.read;
+        const bool check = words_[i].whole && words_[i].wanted && (level == 0 ? home.read : home.used);
         if (home.word == 0 && !check) continue;
         const lir::Int word = home.word != 0 ? home.word : lir::R0;
         Num value;
@@ -108,10 +206,21 @@ void LoopCompiler::emitLoad() {
         lir::emitFOp1(c, lir::CONV_SW_FROM_F64, word, 0, from, 0);
         if (!check) continue;
         lir::emitFOp1(c, lir::CONV_F64_FROM_SW, lir::FR1, 0, word, 0);
-        decline_.push_back(lir::emitFCmp(c, lir::UNORDERED_OR_NOT_EQUAL, from, 0, lir::FR1, 0));
-        lir::emitOp2(c, lir::ADD, lir::R0, 0, word, 0, lir::IMM, 0x40000000);
-        decline_.push_back(lir::emitCmp(c, lir::GREATER_EQUAL, lir::R0, 0, lir::IMM, 0x7FFFFFFF));
+        decline.push_back(lir::emitFCmp(c, lir::UNORDERED_OR_NOT_EQUAL, from, 0, lir::FR1, 0));
+        const lir::Word limit = words_[i].small ? 0x1000000 : 0x40000000;
+        lir::emitOp2(c, lir::ADD, lir::R0, 0, word, 0, lir::IMM, limit);
+        decline.push_back(lir::emitCmp(c, lir::GREATER_EQUAL, lir::R0, 0, lir::IMM, 2 * limit - 1));
     }
+    std::vector<int32_t> chain;
+    for (int32_t outer = level; outer >= 0; outer = levels_[outer].parent)
+        chain.push_back(outer);
+    declining_ = level;
+    while (!chain.empty()) {
+        emitFixed(chain.back());
+        chain.pop_back();
+    }
+    declining_ = -1;
+    emitRangeCheck(level);
 }
 
 void LoopCompiler::emitWord(const Home &home, const Num *value) {
@@ -133,13 +242,15 @@ void LoopCompiler::emitWord(const Home &home, const Num *value) {
     lir::emitFOp1(c, lir::CONV_SW_FROM_F64, home.word, 0, at, home.reg != 0 ? 0 : Emitter::slotOffset(home.slot));
 }
 
-void LoopCompiler::emitFlush(bool withCounter) {
+void LoopCompiler::emitFlush(int32_t level) {
     lir::Builder *c = e_.c_;
     for (const Home &home : homes_)
         if (home.written && home.reg != 0) lir::emitFOp1(c, lir::MOV_F64, lir::MEM1(lir::S0), Emitter::slotOffset(home.slot), home.reg, 0);
-    if (counted_ && withCounter) {
-        lir::emitFOp1(c, lir::CONV_F64_FROM_SW, lir::FR0, 0, counter_, 0);
-        lir::emitFOp1(c, lir::MOV_F64, lir::MEM1(lir::S0), Emitter::slotOffset(counterSlot_), lir::FR0, 0);
+    for (; level >= 0; level = levels_[level].parent) {
+        if (!levels_[level].counted) continue;
+        const lir::Int counter = levels_[level].counter;
+        lir::emitFOp1(c, lir::CONV_F64_FROM_SW, lir::FR0, 0, counter != 0 ? counter : lir::MEM1(lir::S0), counter != 0 ? 0 : counterOffset(static_cast<size_t>(level)));
+        lir::emitFOp1(c, lir::MOV_F64, lir::MEM1(lir::S0), Emitter::slotOffset(levels_[level].counterSlot), lir::FR0, 0);
     }
 }
 
@@ -158,8 +269,10 @@ void LoopCompiler::emitRetry() {
     lir::emitOp1(e_.c_, lir::MOV32, lir::S2, 0, lir::IMM, 1);
 }
 
-void LoopCompiler::emitEntry() {
+void LoopCompiler::emitEntry(int32_t index) {
     lir::Builder *c = e_.c_;
+    std::vector<lir::Jump *> &decline = levels_[index].decline;
+    lir::Label **normalAt = &levels_[index].normal;
     lir::Jump *used = nullptr;
     lir::Label *resume = nullptr;
     if (forcedExitEvery() == 0) {
@@ -167,38 +280,37 @@ void LoopCompiler::emitEntry() {
         lir::emitOp1(c, lir::MOV_U32, lir::R0, 0, lir::MEM1(lir::R0), 0);
         used = lir::emitCmp(c, lir::NOT_EQUAL, lir::R0, 0, lir::IMM, 0);
         resume = lir::emitLabel(c);
-        e_.addCold([this, c, used, resume]() {
+        e_.addCold([this, c, used, resume, normalAt]() {
             lir::setLabel(used, lir::emitLabel(c));
-            lir::setLabel(lir::emitCmp(c, lir::GREATER_EQUAL, lir::R0, 0, lir::IMM, maxExits), normal);
+            lir::setLabel(lir::emitCmp(c, lir::GREATER_EQUAL, lir::R0, 0, lir::IMM, maxExits), *normalAt);
             emitCount(-1);
             lir::setLabel(lir::emitJump(c, lir::JUMP), resume);
         });
     }
     if (needsWarp_) {
         lir::emitOp1(c, lir::MOV_U32, lir::R0, 0, lir::MEM1(lir::S0), Emitter::warpOffset());
-        decline_.push_back(lir::emitCmp(c, lir::EQUAL, lir::R0, 0, lir::IMM, 0));
+        decline.push_back(lir::emitCmp(c, lir::EQUAL, lir::R0, 0, lir::IMM, 0));
     }
     const std::vector<IR::ValueId> &params = e_.hir_.function.blocks[blocks_[0]].params;
     for (const Home &home : homes_) {
-        if (!home.read) continue;
+        if (!(index == 0 ? home.read : home.used)) continue;
         const lir::Word request = static_cast<lir::Word>((home.variable >= 0 ? home.variable : home.argument) * 2 + (home.exact ? 1 : 0));
-        const auto ask = [this, c, request](void *helper) {
+        const auto ask = [this, c, request, &decline](void *helper) {
             lir::emitOp1(c, lir::MOV, lir::R0, 0, lir::S0, 0);
             lir::emitOp1(c, lir::MOV, lir::R1, 0, lir::IMM, request);
             lir::emitICall(c, lir::CALL, LIR_ARGS2(W, P, W), lir::IMM, reinterpret_cast<lir::Word>(helper));
-            decline_.push_back(lir::emitCmp(c, lir::EQUAL, lir::R0, 0, lir::IMM, 0));
+            decline.push_back(lir::emitCmp(c, lir::EQUAL, lir::R0, 0, lir::IMM, 0));
         };
         if (home.variable < 0) {
             if (e_.hir_.function.values[params[home.argument]].kind != BytecodeValueType::Number) ask(reinterpret_cast<void *>(&Runtime::jitLoopArgument));
             lir::emitFOp1(c, lir::MOV_F64, lir::FR0, 0, lir::MEM1(lir::S0), Emitter::slotOffset(home.slot));
-            decline_.push_back(lir::emitFCmp(c, lir::UNORDERED, lir::FR0, 0, lir::FR0, 0));
+            decline.push_back(lir::emitFCmp(c, lir::UNORDERED, lir::FR0, 0, lir::FR0, 0));
             continue;
         }
         lir::emitOp1(c, lir::MOV, lir::R0, 0, lir::MEM1(lir::S0), Emitter::dirtyOffset(static_cast<uint32_t>(home.variable)));
         lir::emitOp2(c, lir::SUB, lir::R0, 0, lir::R0, 0, lir::IMM, Dirty::RawNumber);
         lir::Jump *other = lir::emitCmp(c, lir::GREATER, lir::R0, 0, lir::IMM, 1);
         lir::Label *back = lir::emitLabel(c);
-        lir::Label **normalAt = &normal;
         e_.addCold([this, c, other, back, request, normalAt]() {
             lir::setLabel(other, lir::emitLabel(c));
             lir::emitOp1(c, lir::MOV, lir::R0, 0, lir::S0, 0);
@@ -209,13 +321,18 @@ void LoopCompiler::emitEntry() {
             lir::setLabel(lir::emitJump(c, lir::JUMP), *normalAt);
         });
     }
-    if (counted_) {
-        lir::emitFOp1(c, lir::MOV_F64, lir::FR0, 0, lir::MEM1(lir::S0), Emitter::slotOffset(counterSlot_));
-        lir::emitFOp1(c, lir::CONV_SW_FROM_F64, counter_, 0, lir::FR0, 0);
-        lir::emitFOp1(c, lir::CONV_F64_FROM_SW, lir::FR1, 0, counter_, 0);
-        decline_.push_back(lir::emitFCmp(c, lir::UNORDERED_OR_NOT_EQUAL, lir::FR0, 0, lir::FR1, 0));
+    for (int32_t outer = index; outer >= 0; outer = levels_[outer].parent) {
+        if (!levels_[outer].counted) continue;
+        lir::emitFOp1(c, lir::MOV_F64, lir::FR0, 0, lir::MEM1(lir::S0), Emitter::slotOffset(levels_[outer].counterSlot));
+        lir::emitFOp1(c, lir::CONV_SW_FROM_F64, lir::R0, 0, lir::FR0, 0);
+        lir::emitFOp1(c, lir::CONV_F64_FROM_SW, lir::FR1, 0, lir::R0, 0);
+        decline.push_back(lir::emitFCmp(c, lir::UNORDERED_OR_NOT_EQUAL, lir::FR0, 0, lir::FR1, 0));
+        if (outer != index || !hasFixed(index)) continue;
+        lir::Jump *empty = lir::emitCmp(c, lir::SIG_LESS_EQUAL, lir::R0, 0, lir::IMM, 0);
+        e_.addCold([c, empty, normalAt]() { lir::setLabel(empty, *normalAt); });
     }
-    emitLoad();
+    levels_[index].load = lir::emitLabel(c);
+    emitLoad(index);
 }
 
 void LoopCompiler::emitForcedExit() {
@@ -233,23 +350,133 @@ void LoopCompiler::emitForcedExit() {
     lir::emitOp1(c, lir::MOV_U8, lir::MEM1(lir::R0), 0, lir::R1, 0);
 }
 
-void LoopCompiler::emitAddress(const Num &index, const ListUse &list, std::vector<lir::Jump *> &outside) {
+lir::Int LoopCompiler::emitPosition(const IndexPlan &plan) {
+    lir::Builder *c = e_.c_;
+    lir::Int position = 0;
+    const auto add = [&](lir::Int where, lir::Word offset) {
+        if (position == 0 && lir::isRegister(where)) {
+            position = where;
+            return;
+        }
+        if (position == 0) lir::emitOp1(c, lir::MOV, lir::R2, 0, where, offset);
+        else lir::emitOp2(c, lir::ADD, lir::R2, 0, position, 0, where, offset);
+        position = lir::R2;
+    };
+    const auto addFixed = [&](int32_t fixed) {
+        const lir::Int reg = fixedWords_[fixed].reg;
+        add(reg != 0 ? reg : lir::MEM1(lir::S0), reg != 0 ? 0 : fixedWordOffset(static_cast<size_t>(fixed)));
+    };
+    if (plan.fixed >= 0) addFixed(plan.fixed);
+    for (const IndexTerm &term : plan.terms) {
+        const lir::Int home = homes_[term.home].word;
+        if (term.fixed < 0 && term.factor == 1) {
+            add(home, 0);
+            continue;
+        }
+        const lir::Int to = position == 0 ? lir::R2 : lir::R1;
+        if (term.fixed < 0) lir::emitOp2(c, lir::MUL, to, 0, home, 0, lir::IMM, static_cast<lir::Word>(term.factor));
+        else {
+            const lir::Int reg = fixedWords_[term.fixed].reg;
+            lir::emitOp2(c, lir::MUL, to, 0, home, 0, reg != 0 ? reg : lir::MEM1(lir::S0), reg != 0 ? 0 : fixedWordOffset(static_cast<size_t>(term.fixed)));
+        }
+        add(to, 0);
+    }
+    if (plan.constant != 0 || position == 0) add(lir::IMM, static_cast<lir::Word>(plan.constant));
+    return position;
+}
+
+void LoopCompiler::emitRangeCheck(int32_t index) {
+    Level &level = levels_[index];
+    if (level.ranges.empty()) return;
+    lir::Builder *c = e_.c_;
+    const auto passes = [&]() {
+        lir::emitOp2(c, lir::SUB, lir::R0, 0, level.counter != 0 ? level.counter : lir::MEM1(lir::S0), level.counter != 0 ? 0 : counterOffset(static_cast<size_t>(index)), lir::IMM, 1);
+    };
+    std::vector<lir::Jump *> checked;
+    passes();
+    lir::emitOp2(c, lir::SUB, lir::R1, 0, lir::R0, 0, lir::IMM, fewestPasses);
+    checked.push_back(lir::emitCmp(c, lir::GREATER_EQUAL, lir::R1, 0, lir::IMM, mostPasses));
+    for (const Range &range : level.ranges) {
+        const ListUse &list = lists_[listFor(range.list)];
+        const auto within = [&]() {
+            for (const int64_t offset : {range.low, range.high}) {
+                lir::Int at = lir::R2;
+                if (offset != 0) {
+                    lir::emitOp2(c, lir::ADD, lir::R1, 0, lir::R2, 0, lir::IMM, static_cast<lir::Word>(offset));
+                    at = lir::R1;
+                }
+                checked.push_back(lir::emitCmp(c, lir::GREATER_EQUAL, at, 0, list.count, list.countOffset));
+                if (range.low == range.high) break;
+            }
+        };
+        const lir::Int position = emitPosition(range.plan);
+        if (position != lir::R2) lir::emitOp1(c, lir::MOV, lir::R2, 0, position, 0);
+        within();
+        if (range.plan.terms.empty()) continue;
+        passes();
+        for (size_t i = 0; i < range.plan.terms.size(); i++) {
+            const IndexTerm &term = range.plan.terms[i];
+            lir::emitOp2(c, lir::MUL, lir::R1, 0, lir::R0, 0, lir::IMM, static_cast<lir::Word>(term.factor * range.steps[i]));
+            if (term.fixed >= 0) {
+                const lir::Int reg = fixedWords_[term.fixed].reg;
+                lir::emitOp2(c, lir::MUL, lir::R1, 0, lir::R1, 0, reg != 0 ? reg : lir::MEM1(lir::S0), reg != 0 ? 0 : fixedWordOffset(static_cast<size_t>(term.fixed)));
+            }
+            lir::emitOp2(c, lir::ADD, lir::R2, 0, lir::R2, 0, lir::R1, 0);
+        }
+        within();
+    }
+    level.inRange.push_back(lir::emitJump(c, lir::JUMP));
+    lir::Label *here = lir::emitLabel(c);
+    for (lir::Jump *jump : checked)
+        lir::setLabel(jump, here);
+}
+
+void LoopCompiler::emitUnchecked(int32_t index) {
+    Level &level = levels_[index];
+    if (level.ranges.empty()) return;
+    const size_t first = internal_.size();
+    const std::unordered_map<BlockId, lir::Label *> labels = labels_;
+    for (Temp &temp : temps_)
+        temp.checkedIn = IR::noBlock;
+    unchecked_ = index;
+    for (size_t order = 0; order < blocks_.size(); order++) {
+        if (levelOf_[order] != index) continue;
+        base_ = bases_[order];
+        emitBlock(order);
+    }
+    unchecked_ = -1;
+    for (size_t i = first; i < internal_.size();) {
+        const auto [jump, target] = internal_[i];
+        if (levelOf_[orderOf_.at(target)] != index) {
+            i++;
+            continue;
+        }
+        lir::setLabel(jump, labels_[target]);
+        internal_.erase(internal_.begin() + static_cast<std::ptrdiff_t>(i));
+    }
+    for (lir::Jump *jump : level.inRange)
+        lir::setLabel(jump, labels_[level.block]);
+    labels_ = labels;
+}
+
+LoopCompiler::BlockId LoopCompiler::following(size_t order) const {
+    if (order + 1 >= blocks_.size() || (unchecked_ >= 0 && levelOf_[order + 1] != unchecked_)) return IR::noBlock;
+    return blocks_[order + 1];
+}
+
+void LoopCompiler::emitAddress(BytecodeIndex pc, const Num &index, const ListUse &list, std::vector<lir::Jump *> &outside) {
     lir::Builder *c = e_.c_;
     const Runtime::ListLayout &layout = Runtime::listLayout();
-    uint32_t home;
-    int64_t offset;
-    if (wordForm(index, home, offset) && homes_[home].word != 0) {
-        lir::Int position = homes_[home].word;
-        if (offset != 1) {
-            lir::emitOp2(c, lir::ADD, lir::R2, 0, position, 0, lir::IMM, static_cast<lir::Word>(offset - 1));
-            position = lir::R2;
-        }
-        outside.push_back(lir::emitCmp(c, lir::GREATER_EQUAL, position, 0, list.count, list.countOffset));
+    if (const auto found = indexPlans_.find(pc); found != indexPlans_.end()) {
+        const lir::Int position = emitPosition(found->second);
+        if (unchecked_ < 0 || ranged_.count(pc) == 0) outside.push_back(lir::emitCmp(c, lir::GREATER_EQUAL, position, 0, list.count, list.countOffset));
         lir::emitOp2(c, lir::SHL, lir::R2, 0, position, 0, lir::IMM, layout.valueShift);
         lir::emitOp2(c, lir::ADD, lir::R1, 0, lir::R2, 0, list.base, list.baseOffset);
         return;
     }
-    if (index.kind == Num::Constant) {
+    if (index.kind == Num::Home && homes_[index.index].word != 0) {
+        lir::emitOp2(c, lir::SUB, lir::R2, 0, homes_[index.index].word, 0, lir::IMM, 1);
+    } else if (index.kind == Num::Constant) {
         const bool usable = std::fabs(index.value) < 1073741824.0;
         lir::emitOp1(c, lir::MOV, lir::R2, 0, lir::IMM, usable ? static_cast<lir::Word>(index.value) - 1 : -1);
     } else {
@@ -264,10 +491,11 @@ void LoopCompiler::emitAddress(const Num &index, const ListUse &list, std::vecto
 void LoopCompiler::emitItem(const IR::Instr &instr) {
     lir::Builder *c = e_.c_;
     const Runtime::ListLayout &layout = Runtime::listLayout();
-    const ItemUse how = temps_[number(instr.results[0]).index].item;
+    const Num &result = number(instr.results[0]);
+    const ItemUse how = result.kind == Num::Fixed ? fixed_[result.index].item : temps_[result.index].item;
     const lir::Int out = resultRegister(instr);
     std::vector<lir::Jump *> outside;
-    emitAddress(number(instr.args[0]), lists_[listFor(instr.a)], outside);
+    emitAddress(instr.pc, number(instr.args[0]), lists_[listFor(instr.a)], outside);
     lir::Jump *other;
     if (how == ItemUse::Plain) {
         lir::emitOp1(c, lir::MOV_U16, lir::R2, 0, lir::MEM1(lir::R1), layout.tag);
@@ -307,7 +535,7 @@ void LoopCompiler::emitReplace(const IR::Instr &instr) {
     requireOrdered(item);
     const lir::Int value = inRegister(item, lir::FR1);
     std::vector<lir::Jump *> outside;
-    emitAddress(number(instr.args[1]), lists_[listFor(instr.a)], outside);
+    emitAddress(instr.pc, number(instr.args[1]), lists_[listFor(instr.a)], outside);
     lir::emitOp1(c, lir::MOV_U8, lir::R2, 0, lir::MEM1(lir::R1), layout.tag);
     lir::Jump *text = lir::emitCmp(c, lir::EQUAL, lir::R2, 0, lir::IMM, layout.stringTag);
     const lir::Word flags = item.typed ? layout.typedFlags : 0;
@@ -432,8 +660,16 @@ void LoopCompiler::emitStore(const Num &value, uint32_t slot, lir::Word dirty) {
 }
 
 void LoopCompiler::emitInstruction(const IR::Instr &instr) {
+    if (!instr.results.empty()) {
+        const auto result = numbers_.find(instr.results[0]);
+        if (result != numbers_.end() && (result->second.kind == Num::Fixed || reused_.count(instr.results[0]) != 0)) return;
+        if (result != numbers_.end() && result->second.kind == Num::Temp && !temps_[result->second.index].needed) return;
+    }
+    emitCalculation(instr);
+}
+
+void LoopCompiler::emitCalculation(const IR::Instr &instr) {
     lir::Builder *c = e_.c_;
-    if (!instr.results.empty() && reused_.count(instr.results[0]) != 0) return;
     switch (instr.bc) {
     case BytecodeOp::StoreVarNumber:
         emitStore(number(instr.args[0]), e_.variableSlot(e_.promoted(instr.a)), Dirty::RawNumber);
@@ -459,7 +695,7 @@ void LoopCompiler::emitInstruction(const IR::Instr &instr) {
         else if (reg != out) lir::emitFOp1(c, lir::MOV_F64, reg, 0, out, 0);
         lir::emitOp1(c, lir::MOV, lir::MEM1(lir::S0), Emitter::dirtyOffset(k), lir::IMM, Dirty::RawNumber);
         const Home &home = homes_[variable.index];
-        if (home.word != 0 && words_[variable.index].whole) lir::emitOp2(c, lir::ADD, home.word, 0, home.word, 0, lir::IMM, static_cast<lir::Word>(amount.value));
+        if (home.word != 0 && amount.kind == Num::Constant && words_[variable.index].whole) lir::emitOp2(c, lir::ADD, home.word, 0, home.word, 0, lir::IMM, static_cast<lir::Word>(amount.value));
         else emitWord(home, nullptr);
         return;
     }
@@ -511,7 +747,6 @@ void LoopCompiler::emitInstruction(const IR::Instr &instr) {
             right.value = reciprocal;
             op = lir::MUL_F64;
         }
-        if (number(instr.results[0]).source >= 0 && !temps_[number(instr.results[0]).index].needed) return;
         const Operand a = operand(number(instr.args[0]), lir::FR0), b = operand(right, lir::FR1);
         lir::emitFOp2(c, op, out, 0, a.where, a.offset, b.where, b.offset);
         return;
@@ -575,43 +810,101 @@ void LoopCompiler::emitBranch(ValueId id, bool when, std::vector<lir::Jump *> &o
     out.push_back(lir::emitFCmp(c, type, inRegister(left, lir::FR0), 0, inRegister(right, lir::FR1), 0));
 }
 
-void LoopCompiler::emitBackEdge() {
+void LoopCompiler::emitBackEdge(int32_t level, lir::Label *top) {
     lir::Builder *c = e_.c_;
     lir::emitOp2(c, lir::SUB32 | lir::SET_Z, lir::S2, 0, lir::S2, 0, lir::IMM, 1);
-    lir::setLabel(lir::emitJump(c, lir::NOT_ZERO), top_);
-    emitFlush(true);
+    lir::setLabel(lir::emitJump(c, lir::NOT_ZERO), top);
+    emitFlush(level);
     lir::emitOp1(c, lir::MOV32, lir::S2, 0, lir::IMM, pollInterval());
     emitCount(-1);
     lir::emitOp1(c, lir::MOV, lir::R0, 0, lir::S0, 0);
-    lir::emitOp1(c, lir::MOV, lir::R1, 0, lir::IMM, static_cast<lir::Word>(head_));
+    lir::emitOp1(c, lir::MOV, lir::R1, 0, lir::IMM, static_cast<lir::Word>(levels_[level].head));
     lir::emitICall(c, lir::CALL, LIR_ARGS2(W, P, W), lir::IMM, reinterpret_cast<lir::Word>(&Runtime::jitPreempt));
     lir::Jump *keepGoing = lir::emitCmp(c, lir::EQUAL, lir::R0, 0, lir::IMM, 0);
     lir::Jump *switchCode = lir::emitCmp(c, lir::EQUAL, lir::R0, 0, lir::IMM, 2);
     AbsState state;
-    stateAtExit(state);
-    e_.emitExitAt(head_, static_cast<uint32_t>(BytecodeJit::Result::Yield), state);
+    stateAtExit(levels_[level].block, state);
+    e_.emitExitAt(levels_[level].head, static_cast<uint32_t>(BytecodeJit::Result::Yield), state);
     lir::setLabel(switchCode, lir::emitLabel(c));
-    e_.emitExitAt(head_, static_cast<uint32_t>(BytecodeJit::Result::Interpret), state);
+    e_.emitExitAt(levels_[level].head, static_cast<uint32_t>(BytecodeJit::Result::Interpret), state);
     lir::setLabel(keepGoing, lir::emitLabel(c));
-    emitLoad();
-    lir::setLabel(lir::emitJump(c, lir::JUMP), top_);
+    if (levels_[level].load != nullptr) lir::setLabel(lir::emitJump(c, lir::JUMP), levels_[level].load);
+    else levels_[level].reload.push_back(lir::emitJump(c, lir::JUMP));
+}
+
+void LoopCompiler::emitStart(BlockId target, BlockId next) {
+    lir::Builder *c = e_.c_;
+    const int32_t index = levelOf_[orderOf_.at(target)];
+    const IR::Block &head = e_.hir_.function.blocks[target];
+    if (levels_[index].counted) {
+        const Num count = number(startValue_.at(block_));
+        if (count.kind == Num::Constant) {
+            const double times = std::max(0.0, std::min(std::round(count.value), exactLimit));
+            lir::emitOp1(c, lir::MOV, lir::R0, 0, lir::IMM, static_cast<lir::Word>(times));
+        } else {
+            const lir::Int from = inRegister(count, lir::FR0);
+            lir::emitFOp1(c, lir::CONV_SW_FROM_F64, lir::R0, 0, from, 0);
+            lir::emitFOp1(c, lir::CONV_F64_FROM_SW, lir::FR1, 0, lir::R0, 0);
+            lir::Jump *uneven = lir::emitFCmp(c, lir::UNORDERED_OR_NOT_EQUAL, from, 0, lir::FR1, 0);
+            lir::Label *done = lir::emitLabel(c);
+            addCold([this, c, uneven, done, from]() {
+                lir::setLabel(uneven, lir::emitLabel(c));
+                if (from != lir::FR0) lir::emitFOp1(c, lir::MOV_F64, lir::FR0, 0, from, 0);
+                emitCall(reinterpret_cast<void *>(&Runtime::jitRepeatRound), LIR_ARGS1(F64, F64));
+                lir::emitFOp1(c, lir::CONV_SW_FROM_F64, lir::R0, 0, lir::FR0, 0);
+                lir::emitFOp1(c, lir::CONV_F64_FROM_SW, lir::FR1, 0, lir::R0, 0);
+                exitOn(lir::emitFCmp(c, lir::UNORDERED_OR_NOT_EQUAL, lir::FR0, 0, lir::FR1, 0));
+                lir::setLabel(lir::emitJump(c, lir::JUMP), done);
+            });
+        }
+        emitCounter(index, lir::R0);
+        if (hasFixed(index)) {
+            lir::Jump *empty = lir::emitCmp(c, lir::SIG_LESS_EQUAL, lir::R0, 0, lir::IMM, 0);
+            const BlockId after = head.edges[0].target;
+            if (startsLevel(after)) {
+                arrivals_.push_back({after, {empty}});
+                next = IR::noBlock;
+            } else emitEdge(after, {empty}, false, next);
+        }
+    }
+    emitFixed(index);
+    emitRangeCheck(index);
+    if (target != next) internal_.push_back({lir::emitJump(c, lir::JUMP), target});
 }
 
 void LoopCompiler::emitEdge(BlockId target, std::vector<lir::Jump *> jumps, bool always, BlockId next) {
     lir::Builder *c = e_.c_;
     const BytecodeIndex pc = e_.hir_.function.blocks[target].startPc;
-    if (pc >= head_ && pc <= tail_ && pc != head_) {
+    const auto order = orderOf_.find(target);
+    const bool within = order != orderOf_.end() && pc >= head_ && pc <= tail_;
+    if (startsLevel(target)) {
+        if (!always) {
+            if (!jumps.empty()) arrivals_.push_back({target, jumps});
+            return;
+        }
+        if (!jumps.empty()) {
+            lir::Label *here = lir::emitLabel(c);
+            for (lir::Jump *jump : jumps)
+                lir::setLabel(jump, here);
+        }
+        emitStart(target, next);
+        return;
+    }
+    const bool back = within && pc <= e_.hir_.function.blocks[block_].startPc;
+    if (within && !back) {
         if (always && target != next) jumps.push_back(lir::emitJump(c, lir::JUMP));
         for (lir::Jump *jump : jumps)
             internal_.push_back({jump, target});
         return;
     }
-    const auto leave = [this, c, target, pc]() {
-        if (pc == head_) {
-            emitBackEdge();
+    const int32_t level = back ? levelOf_[order->second] : -1;
+    lir::Label *top = back ? labels_[levels_[level].block] : nullptr;
+    const auto leave = [this, c, target, level, top]() {
+        if (level >= 0) {
+            emitBackEdge(level, top);
             return;
         }
-        emitFlush(false);
+        emitFlush(-1);
         e_.pending_.push_back({lir::emitJump(c, lir::JUMP), target});
     };
     if (always) {
@@ -635,23 +928,32 @@ void LoopCompiler::emitEdge(BlockId target, std::vector<lir::Jump *> jumps, bool
 void LoopCompiler::emitTerminator(size_t order) {
     lir::Builder *c = e_.c_;
     const IR::Block &block = e_.hir_.function.blocks[blocks_[order]];
-    const BlockId next = order + 1 < blocks_.size() ? blocks_[order + 1] : IR::noBlock;
+    const BlockId next = following(order);
     switch (block.term) {
     case IR::Terminator::Br:
         emitEdge(block.edges[0].target, {}, true, next);
         return;
     case IR::Terminator::CondBr: {
-        if (counted_ && order == 0) {
-            lir::emitOp2(c, lir::SUB | lir::SET_SIG_LESS, counter_, 0, counter_, 0, lir::IMM, 1);
-            emitEdge(block.edges[0].target, {lir::emitJump(c, lir::SIG_LESS)}, false, next);
-            emitEdge(block.edges[1].target, {}, true, next);
+        if (levels_[levelOf_[order]].counted && levels_[levelOf_[order]].block == block_) {
+            const lir::Int counter = levels_[levelOf_[order]].counter;
+            lir::Jump *finished;
+            if (counter != 0) {
+                lir::emitOp2(c, lir::SUB | lir::SET_SIG_LESS, counter, 0, counter, 0, lir::IMM, 1);
+                finished = lir::emitJump(c, lir::SIG_LESS);
+            } else {
+                lir::emitOp2(c, lir::SUB, lir::R0, 0, lir::MEM1(lir::S0), counterOffset(static_cast<size_t>(levelOf_[order])), lir::IMM, 1);
+                emitCounter(levelOf_[order], lir::R0);
+                finished = lir::emitCmp(c, lir::SIG_LESS, lir::R0, 0, lir::IMM, 0);
+            }
+            emitEdge(block.edges[0].target, {finished}, false, next);
+            emitEdge(block.edges[1].target, {}, true, arrivals_.empty() ? next : IR::noBlock);
             return;
         }
         const bool fallIsTrue = block.edges[0].target == next;
         std::vector<lir::Jump *> jumps;
         emitBranch(block.cond, !fallIsTrue, jumps);
         emitEdge(block.edges[fallIsTrue ? 1 : 0].target, jumps, false, next);
-        emitEdge(block.edges[fallIsTrue ? 0 : 1].target, {}, true, next);
+        emitEdge(block.edges[fallIsTrue ? 0 : 1].target, {}, true, arrivals_.empty() ? next : IR::noBlock);
         return;
     }
     default:
@@ -679,50 +981,70 @@ void LoopCompiler::emitBlock(size_t order) {
     atEnd_ = true;
     if (block.instrs.empty() || (block.instrs.back().effects & IR::Writes) == 0 || block.term == IR::Terminator::CondBr) emitForcedExit();
     emitTerminator(order);
+    const BlockId next = following(order);
+    while (!arrivals_.empty()) {
+        const Arrival arrival = arrivals_.back();
+        arrivals_.pop_back();
+        lir::Label *here = lir::emitLabel(e_.c_);
+        for (lir::Jump *jump : arrival.jumps)
+            lir::setLabel(jump, here);
+        emitStart(arrival.target, arrivals_.empty() ? next : IR::noBlock);
+    }
 }
 
 void LoopCompiler::emitExits() {
     lir::Builder *c = e_.c_;
-    std::vector<lir::Jump *> joined;
-    AbsState state;
-    stateAtExit(state);
-    for (const auto &[pc, jumps] : exits_) {
+    std::map<int32_t, std::vector<lir::Jump *>> joined;
+    for (const auto &[pc, from] : exits_) {
         lir::Label *here = lir::emitLabel(c);
-        for (lir::Jump *jump : jumps)
+        for (lir::Jump *jump : from.jumps)
             lir::setLabel(jump, here);
+        AbsState state;
+        stateAtExit(from.block, state);
         ExitDescriptor &exit = e_.makeExit(pc, static_cast<uint32_t>(BytecodeJit::Result::Interpret), state);
         exit.suppressReentry = true;
         lir::emitOp1(c, lir::MOV, lir::R1, 0, lir::IMM, reinterpret_cast<lir::Word>(&exit));
-        joined.push_back(lir::emitJump(c, lir::JUMP));
+        joined[levelOf_[orderOf_.at(from.block)]].push_back(lir::emitJump(c, lir::JUMP));
     }
-    if (joined.empty()) return;
-    lir::Label *here = lir::emitLabel(c);
-    for (lir::Jump *jump : joined)
-        lir::setLabel(jump, here);
-    emitCount(3);
-    emitFlush(true);
-    e_.exitJumps_.push_back(lir::emitJump(c, lir::JUMP));
+    for (const auto &[level, jumps] : joined) {
+        lir::Label *here = lir::emitLabel(c);
+        for (lir::Jump *jump : jumps)
+            lir::setLabel(jump, here);
+        emitCount(3);
+        emitFlush(level);
+        e_.exitJumps_.push_back(lir::emitJump(c, lir::JUMP));
+    }
 }
 
 void LoopCompiler::emit() {
     lir::Builder *c = e_.c_;
     exitCount_ = &e_.code_.loopExits.emplace_back(0);
     base_ = 0;
-    entry = lir::emitLabel(c);
-    emitEntry();
-    top_ = lir::emitLabel(c);
-    for (size_t i = 0; i < blocks_.size(); i++)
+    levels_[0].entry = lir::emitLabel(c);
+    emitEntry(0);
+    for (size_t i = 0; i < blocks_.size(); i++) {
+        bases_.push_back(base_);
         emitBlock(i);
+    }
+    for (size_t i = 1; i < levels_.size(); i++) {
+        levels_[i].entry = lir::emitLabel(c);
+        emitEntry(static_cast<int32_t>(i));
+        lir::setLabel(lir::emitJump(c, lir::JUMP), labels_[levels_[i].block]);
+        for (lir::Jump *jump : levels_[i].reload)
+            lir::setLabel(jump, levels_[i].load);
+    }
+    for (size_t i = 0; i < levels_.size(); i++)
+        emitUnchecked(static_cast<int32_t>(i));
     for (const auto &[jump, target] : internal_)
         lir::setLabel(jump, labels_[target]);
-    normal = lir::emitLabel(c);
     e_.addCold([this, c]() {
-        if (!decline_.empty()) {
+        for (Level &level : levels_) {
+            if (level.decline.empty()) continue;
             lir::Label *here = lir::emitLabel(c);
-            for (lir::Jump *jump : decline_)
+            for (lir::Jump *jump : level.decline)
                 lir::setLabel(jump, here);
             emitRetry();
-            lir::setLabel(lir::emitJump(c, lir::JUMP), normal);
+            lir::setLabel(lir::emitJump(c, lir::JUMP), level.normal);
         }
         emitExits();
     });

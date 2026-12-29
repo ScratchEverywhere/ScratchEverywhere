@@ -266,6 +266,10 @@ struct alignas(64) Context {
     intptr_t loopLists[maxLoopLists * 2];
     intptr_t loopWords[10];
     double loopFloats[24];
+    static constexpr size_t maxLoopFixed = 24, maxLoopFixedWords = 12, maxLoopLevels = 12;
+    double loopFixed[maxLoopFixed];
+    intptr_t loopFixedWords[maxLoopFixedWords];
+    intptr_t loopCounters[maxLoopLevels];
 };
 
 struct Code {
