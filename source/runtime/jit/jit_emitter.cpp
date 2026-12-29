@@ -190,7 +190,14 @@ bool Emitter::emit() {
 
     findRegions();
     const bool secondInRegisters = secondListInRegisters && std::any_of(regions_.begin(), regions_.end(), [](const Region &region) { return region.secondList >= 0; });
-    lir::emitEnter(c_, LIR_ARGS2(W, P, W), 5, secondInRegisters ? 8 : 6, firstPin + maxPins + 1, 0);
+    planLoops();
+    lir::Int scratchRegisters = 5, savedRegisters = secondInRegisters ? 8 : 6, floatRegisters = firstPin + maxPins + 1;
+    for (const auto &[head, loop] : loops_) {
+        scratchRegisters = std::max(scratchRegisters, loop.scratchRegisters);
+        savedRegisters = std::max(savedRegisters, loop.savedRegisters);
+        floatRegisters = std::max(floatRegisters, loop.floatRegisters);
+    }
+    lir::emitEnter(c_, LIR_ARGS2(W, P, W), scratchRegisters, savedRegisters, floatRegisters, 0);
 
     lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::S0, 0);
     lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::S1, 0);
@@ -240,6 +247,15 @@ bool Emitter::emit() {
         const BytecodeJitIR::Block &block = hir_.function.blocks[blockId];
         if (!block.reachable) continue;
         if (blockId < lowerSkip_.size() && lowerSkip_[blockId]) continue;
+        if (const auto loop = loops_.find(block.startPc); loop != loops_.end()) {
+            active_ = nullptr;
+            loop->second.emit();
+            havePrevious = false;
+        } else if (const auto inner = loopHeads_.find(block.startPc); inner != loopHeads_.end()) {
+            active_ = nullptr;
+            lir::setLabel(lir::emitJump(c_, lir::JUMP), inner->second->entry);
+            havePrevious = false;
+        }
         if (lowerBlock(blockId)) {
             lowered_++;
             havePrevious = false;
@@ -278,6 +294,18 @@ bool Emitter::emit() {
         }
     }
 
+    for (auto &[head, loop] : loopHeads_) {
+        const BytecodeJitIR::BlockId id = blockStartingAt(head);
+        lir::Label *&label = blockLabels_[id];
+        if (label == nullptr) {
+            lir::freeCompiler(c_);
+            c_ = nullptr;
+            return giveUp("a fast loop has no normal version");
+        }
+        loop->normal = startsInsideRegion(id) ? emitRegionEntry(id, label) : label;
+        label = loop->entry;
+    }
+
     if (stateUnknown_) {
         lir::freeCompiler(c_);
         c_ = nullptr;
@@ -307,6 +335,16 @@ bool Emitter::emit() {
     callHelper(reinterpret_cast<void *>(&Runtime::jitLeave), LIR_ARGS2(W, P, W));
     lir::emitReturn(c_, lir::MOV, lir::R0, 0);
 
+    for (const auto &[target, jumps] : pendingInside_) {
+        if (blockLabels_[target] == nullptr) {
+            lir::freeCompiler(c_);
+            c_ = nullptr;
+            return giveUp("a fast loop leaves to a missing block");
+        }
+        lir::Label *entry = emitRegionEntry(target, blockLabels_[target]);
+        for (lir::Jump *jump : jumps)
+            lir::setLabel(jump, entry);
+    }
     for (auto &[jump, target] : pending_) {
         if (target == BytecodeJitIR::noBlock || target >= blockLabels_.size() || blockLabels_[target] == nullptr) {
             lir::freeCompiler(c_);
@@ -315,6 +353,9 @@ bool Emitter::emit() {
         }
         lir::setLabel(jump, blockLabels_[target]);
     }
+
+    for (auto &[jump, head] : pendingNormal_)
+        lir::setLabel(jump, loopHeads_.at(head)->normal);
 
     for (auto &[jump, region] : pendingBody_)
         lir::setLabel(jump, region->body);
