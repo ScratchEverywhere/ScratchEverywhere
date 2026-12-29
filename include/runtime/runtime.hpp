@@ -117,9 +117,22 @@ class SE_EXPORT Scratch {
     /** Raised whenever costumeImages gains, loses or replaces an image */
     static uint64_t costumeImagesGeneration;
     static std::set<std::string> failedCostumeImages;
+
+    // Costumes there was no memory for. Failing to load one is slow, and a script can switch to it any number of times
+    // a frame, so each has to wait before it is tried again, for longer every time.
+    struct CostumeRetry {
+        uint32_t frame = 0;
+        uint32_t delay = 30;
+    };
+    static std::unordered_map<std::string, CostumeRetry> costumeRetries;
     static void loadCurrentCostumeImage(Sprite *sprite);
     static void flushCostumeImages();
     static void freeUnusedCostumeImages(const Image *keep = nullptr, bool evictHidden = false);
+    /** Drops unused costume images, the least useful first, until `bytes` are freed. Returns how much was.
+     *  Leaves alone the ones used in the last `minIdleFrames`. */
+    static size_t freeCostumeImages(size_t bytes, bool evictHidden = false, uint32_t minIdleFrames = 0);
+    /** Gives every image one quality level less until the project stops, also the ones in use. */
+    static bool lowerImageQuality();
     static void reclaimMemory(bool hard);
 
     static bool releaseProjectArchive();

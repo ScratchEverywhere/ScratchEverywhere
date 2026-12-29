@@ -138,6 +138,7 @@ std::string Scratch::customUsername;
 std::unordered_map<std::string, std::shared_ptr<Image>> Scratch::costumeImages;
 uint64_t Scratch::costumeImagesGeneration = 1;
 std::set<std::string> Scratch::failedCostumeImages;
+std::unordered_map<std::string, Scratch::CostumeRetry> Scratch::costumeRetries;
 
 namespace {
 template <class F>
@@ -376,6 +377,7 @@ void Scratch::cleanupScratchProject() {
     costumeImages.clear();
     costumeImagesGeneration++;
     failedCostumeImages.clear();
+    costumeRetries.clear();
     MemoryMonitor::logStats("cleanup:after_sprites_images");
 
     Mixer::cleanupAudio();

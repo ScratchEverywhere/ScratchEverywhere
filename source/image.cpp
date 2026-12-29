@@ -436,8 +436,7 @@ void Image::setOpaque() {
     isOpaque = true;
 }
 
-// The lowest quality that makes this renderer store an image in fewer bytes.
-static SmartQuality::Level lowestUsefulQuality() {
+uint8_t Image::lowestUsefulQuality() {
 #if defined(__XBOX__)
     return SmartQuality::Low;
 #elif defined(__NDS__) || defined(__XBOX360__) || defined(__PLAYDATE__)
@@ -450,7 +449,7 @@ static SmartQuality::Level lowestUsefulQuality() {
 
 // `heldBytes` is memory the image already holds, such as its decoded pixels, that also counts towards its size.
 static uint8_t smartQualityFor(int width, int height, size_t heldBytes) {
-    const auto lowest = lowestUsefulQuality();
+    const auto lowest = static_cast<SmartQuality::Level>(Image::lowestUsefulQuality());
     OS::MemoryStats stats;
     if (lowest == SmartQuality::High || !OS::getMemoryStats(stats) || stats.totalBytes == 0) return SmartQuality::High;
     const auto thresholds = MemoryMonitor::defaultThresholds();
@@ -462,7 +461,7 @@ static uint8_t smartQualityFor(int width, int height, size_t heldBytes) {
     while (level > lowest && !Renderer_Xbox::hasTextureMemory(SmartQuality::textureBytes(width, height, level) + largestTexture))
         level = static_cast<SmartQuality::Level>(level - 1);
 #endif
-    return level;
+    return std::min<uint8_t>(level, Scratch::textureQuality);
 }
 
 uint8_t Image::decodeQuality() {

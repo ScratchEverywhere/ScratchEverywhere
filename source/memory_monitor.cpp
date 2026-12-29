@@ -65,6 +65,16 @@ Pressure evaluate(const OS::MemoryStats &s, const Thresholds &t) {
     return result;
 }
 
+size_t bytesOverLimit(const OS::MemoryStats &s, const Thresholds &t) {
+    const auto over = [&t](size_t available, size_t total) -> size_t {
+        if (total == 0) return 0;
+        const size_t low = t.lowFreeBytes ? t.lowFreeBytes : static_cast<size_t>(static_cast<double>(total) * (1.0 - t.lowRatio));
+        const size_t limit = std::max(low, t.reserveFloor);
+        return available <= limit ? limit - available + limit / 8 : 0;
+    };
+    return std::max(over(s.availableBytes, s.totalBytes), over(s.secondaryAvailable, s.secondaryTotal));
+}
+
 bool isSupported() { return supported; }
 
 Pressure refresh() {

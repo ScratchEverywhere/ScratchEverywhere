@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <memory.h>
+#include <runtime/costume_ranking.hpp>
 #include <string>
 #include <types.hpp>
 #include <vector>
@@ -178,6 +179,7 @@ class SE_EXPORT Image {
 
     const unsigned int maxFreeTimer = 540;
     unsigned int freeTimer = maxFreeTimer;
+    CostumeRanking::Usage usage;
     bool isOpaque = false;
 
     static void registerProjectFont(const std::string &family, const std::string &fileName);
@@ -219,6 +221,11 @@ class SE_EXPORT Image {
             ;
     }
     virtual size_t gpuBytes() const { return 0; }
+    bool slowToReload() const { return cacheKey.empty(); }
+
+    uint8_t getQuality() const { return quality; }
+    /** The lowest quality that makes the current renderer store images in fewer bytes */
+    static uint8_t lowestUsefulQuality();
 
     inline int getPixelWidth() const { return imgData.width; }
     inline int getPixelHeight() const { return imgData.height; }

@@ -33,6 +33,9 @@ SE_EXPORT Thresholds defaultThresholds();
 
 SE_EXPORT Pressure evaluate(const OS::MemoryStats &stats, const Thresholds &t);
 
+/** How much has to be freed for the pressure to go back to Ok, with a little to spare. 0 when it already is. */
+SE_EXPORT size_t bytesOverLimit(const OS::MemoryStats &stats, const Thresholds &t);
+
 SE_EXPORT bool isSupported();
 
 SE_EXPORT Pressure refresh();

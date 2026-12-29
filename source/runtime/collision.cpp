@@ -241,6 +241,8 @@ static const std::shared_ptr<CollisionMask> &getValidCollisionMask(Sprite *sprit
     if (costume.collisionMask && !isMaskStale(*costume.collisionMask, costume, sprite, atLeast)) return costume.collisionMask;
 
     if (costume.collisionMask) atLeast = std::max(atLeast, costume.collisionMask->silhouetteScale);
+    // A hidden sprite can still touch things, even after its costume was dropped to save memory.
+    if (Scratch::costumeImages.count(costume.fullName) == 0) Scratch::loadCurrentCostumeImage(sprite);
     if (restoreColorData) {
         auto image = Scratch::costumeImages.find(costume.fullName);
         if (image != Scratch::costumeImages.end()) image->second->ensureColorData();
