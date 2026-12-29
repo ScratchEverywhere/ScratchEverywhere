@@ -119,7 +119,10 @@ bool Emitter::emitInlineListItem(const ListOpDescriptor &op, const std::vector<l
     const bool little = *reinterpret_cast<const uint8_t *>(&endianProbe) == 1;
     const bool combined = layout.flags == layout.tag + 1;
     lir::Jump *flagged;
-    if (combined) {
+    if (carry) {
+        lir::emitOp1(c_, lir::MOV_U8, lir::R2, 0, lir::MEM1(lir::R1), layout.tag);
+        flagged = lir::emitCmp(c_, lir::NOT_EQUAL, lir::R2, 0, lir::IMM, layout.numberTag);
+    } else if (combined) {
         lir::emitOp1(c_, lir::MOV_U16, lir::R2, 0, lir::MEM1(lir::R1), layout.tag);
         flagged = lir::emitCmp(c_, lir::NOT_EQUAL, lir::R2, 0, lir::IMM, little ? layout.numberTag : layout.numberTag << 8);
     } else {
@@ -135,7 +138,7 @@ bool Emitter::emitInlineListItem(const ListOpDescriptor &op, const std::vector<l
     }
     lir::Label *done = lir::emitLabel(c_);
 
-    addCold([this, slow, flagged, done, &op, out, layout, helper, index, indexNotStored, combined]() {
+    addCold([this, slow, flagged, done, &op, out, layout, helper, index, indexNotStored, combined, carry]() {
         const auto storeIndex = [&]() {
             if (!indexNotStored) return;
             loadOperand(lir::FR0, index);
@@ -151,6 +154,13 @@ bool Emitter::emitInlineListItem(const ListOpDescriptor &op, const std::vector<l
         lir::setLabel(back, done);
 
         lir::setLabel(flagged, lir::emitLabel(c_));
+        if (carry) {
+            lir::setLabel(lir::emitCmp(c_, lir::NOT_EQUAL, lir::R2, 0, lir::IMM, layout.stringTag), here);
+            lir::emitOp1(c_, lir::MOV_U32, lir::R0, 0, lir::MEM1(lir::R1), layout.number);
+            callPureHelper(reinterpret_cast<void *>(&Runtime::jitStringIdNumber), LIR_ARGS1(F64, W));
+            lir::setLabel(lir::emitJump(c_, lir::JUMP), done);
+            return;
+        }
         if (combined) {
             lir::emitOp1(c_, lir::MOV_U8, lir::R2, 0, lir::MEM1(lir::R1), layout.tag);
             lir::setLabel(lir::emitCmp(c_, lir::NOT_EQUAL, lir::R2, 0, lir::IMM, layout.numberTag), here);
