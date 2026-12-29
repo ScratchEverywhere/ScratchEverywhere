@@ -57,6 +57,7 @@ SE_EXPORT std::string toString(double number);
 SE_EXPORT int color(int r, int g, int b, int a);
 
 SE_EXPORT double jsRound(double value);
+SE_EXPORT size_t wrapIndex(double index, size_t count);
 
 SE_EXPORT double roundTrig(double value);
 SE_EXPORT double scratchTan(double degrees);

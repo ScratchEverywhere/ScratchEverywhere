@@ -653,6 +653,17 @@ double Math::jsRound(double value) {
     return (value - floored >= 0.5) ? floored + 1 : floored;
 }
 
+size_t Math::wrapIndex(double index, size_t count) {
+    if (count == 0 || !std::isfinite(index)) return 0;
+    const double range = static_cast<double>(count);
+    double wrapped = index - std::floor(index / range) * range;
+    if (!(wrapped >= 0 && wrapped < range)) {
+        wrapped = std::fmod(index, range);
+        if (wrapped < 0) wrapped += range;
+    }
+    return static_cast<size_t>(wrapped);
+}
+
 double Math::roundTrig(double value) {
     if (value == 0.0) return 0.0;
     const double magnitude = std::fabs(value);
