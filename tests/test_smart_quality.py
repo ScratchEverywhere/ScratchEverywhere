@@ -12,12 +12,12 @@ constexpr size_t MiB = 1024 * 1024;
 int main() {
     const LowMark ratio{0.85f, 0}, floor{0.85f, 4 * MiB};
 #ifdef __XBOX__
-    // 64 MiB console, 512x512 image: 2 MiB at High, 1 MiB at Medium, over a 4 MiB reserve.
+    // 64 MiB console, 512x512 image: 2 MiB at High, 1 MiB at Medium, over an 8 MiB reserve.
     const auto level = [&](size_t available) { return pick(512, 512, {available, 64 * MiB}, ratio, Low); };
-    assert(level(10 * MiB) == High);
-    assert(level(10 * MiB - 1) == Medium);
-    assert(level(5 * MiB) == Medium);
-    assert(level(5 * MiB - 1) == Low);
+    assert(level(18 * MiB) == High);
+    assert(level(18 * MiB - 1) == Medium);
+    assert(level(9 * MiB) == Medium);
+    assert(level(9 * MiB - 1) == Low);
 #else
     // The reserve is capped, however much memory a PC has.
     const size_t pc = size_t(16384) * MiB;

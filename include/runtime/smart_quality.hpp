@@ -12,13 +12,15 @@ enum Level : uint8_t {
     High = 2,   // 32 bits per pixel
 };
 
-/** What an image of this size takes up at a level: its texture, and the CPU copy it is uploaded from */
-inline size_t imageBytes(int width, int height, Level level) {
+inline size_t textureBytes(int width, int height, Level level) {
     if (width <= 0 || height <= 0) return 0;
     const size_t bytesPerPixel = level == High ? 4 : level == Medium ? 2
                                                                      : 1;
-    return static_cast<size_t>(width) * height * bytesPerPixel * 2;
+    return static_cast<size_t>(width) * height * bytesPerPixel;
 }
+
+/** What an image of this size takes up at a level: its texture, and the CPU copy it is uploaded from */
+inline size_t imageBytes(int width, int height, Level level) { return textureBytes(width, height, level) * 2; }
 
 struct Pool {
     size_t availableBytes = 0;
@@ -34,8 +36,8 @@ struct LowMark {
 /** Free memory to leave alone, so that loading an image does not itself bring on a memory reclaim */
 inline size_t reserveBytes(size_t totalBytes, const LowMark &mark) {
 #ifdef __XBOX__
-    // The renderer budgets each upload against its own smaller reserve as well (texture_budget.hpp).
-    constexpr size_t maxReserve = 4 * 1024 * 1024;
+    // Enough to decode one more image of the largest size, 1024x1024.
+    constexpr size_t maxReserve = 8 * 1024 * 1024;
 #else
     constexpr size_t maxReserve = 64 * 1024 * 1024;
 #endif

@@ -3254,7 +3254,8 @@ nonstd::expected<void, std::string> Image_Xbox::loadTextureWithRetry() {
             Log::logWarning("Texture allocation retry: reclaiming unused costumes and selecting compressed storage for " + cachedAssetPath);
         }
     }
-    return nonstd::make_unexpected(failure);
+    // The image itself decoded fine, so it can still load once there is room.
+    return nonstd::make_unexpected("No memory for texture: " + failure);
 }
 
 nonstd::expected<void, std::string> Image_Xbox::setInitialTexture() {

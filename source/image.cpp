@@ -454,8 +454,15 @@ static uint8_t smartQualityFor(int width, int height, size_t heldBytes) {
     OS::MemoryStats stats;
     if (lowest == SmartQuality::High || !OS::getMemoryStats(stats) || stats.totalBytes == 0) return SmartQuality::High;
     const auto thresholds = MemoryMonitor::defaultThresholds();
-    return SmartQuality::pick(width, height, {stats.availableBytes + heldBytes, stats.totalBytes}, {stats.secondaryAvailable, stats.secondaryTotal},
-                              {thresholds.lowRatio, thresholds.lowFreeBytes}, lowest);
+    SmartQuality::Level level = SmartQuality::pick(width, height, {stats.availableBytes + heldBytes, stats.totalBytes}, {stats.secondaryAvailable, stats.secondaryTotal},
+                                                   {thresholds.lowRatio, thresholds.lowFreeBytes}, lowest);
+#ifdef __XBOX__
+    // Leaves room for one more texture of the largest size.
+    constexpr size_t largestTexture = 1024 * 1024 * 4;
+    while (level > lowest && !Renderer_Xbox::hasTextureMemory(SmartQuality::textureBytes(width, height, level) + largestTexture))
+        level = static_cast<SmartQuality::Level>(level - 1);
+#endif
+    return level;
 }
 
 uint8_t Image::decodeQuality() {
