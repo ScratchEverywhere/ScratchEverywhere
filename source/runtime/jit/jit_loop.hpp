@@ -388,7 +388,7 @@ class LoopCompiler {
     void findAlways(Level &level, int32_t index);
     bool inside(int32_t level, int32_t outer) const;
     bool writtenIn(int32_t level, uint32_t home) const;
-    static uint32_t weightAt(uint32_t depth) { return 1u << (3 * std::min(depth, 4u)); }
+    static uint32_t weightAt(uint32_t depth) { return 1u << (3 * std::min<uint32_t>(depth, 4u)); }
     int32_t fixedLevel(const BytecodeJitIR::Instr &instr) const;
     bool polyOf(const Num &number, Poly &out) const;
     bool combine(BytecodeJitIR::ArithKind kind, const Num &left, const Num &right, Poly &out) const;
