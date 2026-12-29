@@ -270,7 +270,7 @@ bool Renderer_VFlash::initPen() {
 }
 
 void Renderer_VFlash::penMoveFast(double x1, double y1, double x2, double y2, Sprite *sprite) {
-    const ColorRGBA rgbColor = CSBT2RGBA(sprite->penData.color);
+    const ColorRGBA rgbColor = sprite->penData.color.rgb();
     const uint8_t alpha = (100.0 - sprite->penData.color.transparency) / 100.0 * 255.0;
 
     int penWidth = 640;
@@ -318,7 +318,7 @@ void Renderer_VFlash::penMoveFast(double x1, double y1, double x2, double y2, Sp
 }
 
 void Renderer_VFlash::penDotFast(Sprite *sprite) {
-    const ColorRGBA rgbColor = CSBT2RGBA(sprite->penData.color);
+    const ColorRGBA rgbColor = sprite->penData.color.rgb();
     const uint8_t alpha = (100.0 - sprite->penData.color.transparency) / 100.0 * 255.0;
 
     int penWidth = 640;
@@ -356,7 +356,7 @@ void Renderer_VFlash::penDotFast(Sprite *sprite) {
 
 void Renderer_VFlash::penMoveAccurate(double x1, double y1, double x2, double y2, Sprite *sprite) {
     const double penOffset = Render::penAlignOffset(sprite);
-    const ColorRGBA rgbColor = CSBT2RGBA(sprite->penData.color);
+    const ColorRGBA rgbColor = sprite->penData.color.rgb();
     const uint8_t alpha = (100.0 - sprite->penData.color.transparency) / 100.0 * 255.0;
 
     int penWidth = 640;
@@ -408,7 +408,7 @@ void Renderer_VFlash::penMoveAccurate(double x1, double y1, double x2, double y2
 
 void Renderer_VFlash::penDotAccurate(Sprite *sprite) {
     const double penOffset = Render::penAlignOffset(sprite);
-    const ColorRGBA rgbColor = CSBT2RGBA(sprite->penData.color);
+    const ColorRGBA rgbColor = sprite->penData.color.rgb();
     const uint8_t alpha = static_cast<Uint8>((100.0 - sprite->penData.color.transparency) / 100.0 * 255.0);
 
     int penWidth = 640;
