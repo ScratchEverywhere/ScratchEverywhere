@@ -132,8 +132,7 @@ static void limitCostumeCount() {
 #endif
 
 void Scratch::switchCostume(Sprite *sprite, double costumeIndex) {
-    costumeIndex = Math::jsRound(costumeIndex);
-    sprite->currentCostume = std::isfinite(costumeIndex) ? (costumeIndex - std::floor(costumeIndex / sprite->costumes.size()) * sprite->costumes.size()) : 0;
+    sprite->currentCostume = static_cast<int>(Math::wrapIndex(Math::jsRound(costumeIndex), sprite->costumes.size()));
 
 #ifdef __XBOX__
     s_costumeCacheDirty = true;
