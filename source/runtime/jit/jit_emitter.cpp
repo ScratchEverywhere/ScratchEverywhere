@@ -295,8 +295,14 @@ bool Emitter::emit() {
     }
 
     for (auto &[head, loop] : loopHeads_) {
-        lir::Label *&label = blockLabels_[blockStartingAt(head)];
-        loop->normal = label;
+        const BytecodeJitIR::BlockId id = blockStartingAt(head);
+        lir::Label *&label = blockLabels_[id];
+        if (label == nullptr) {
+            lir::freeCompiler(c_);
+            c_ = nullptr;
+            return giveUp("a fast loop has no normal version");
+        }
+        loop->normal = startsInsideRegion(id) ? emitRegionEntry(id, label) : label;
         label = loop->entry;
     }
 
@@ -329,6 +335,16 @@ bool Emitter::emit() {
     callHelper(reinterpret_cast<void *>(&Runtime::jitLeave), LIR_ARGS2(W, P, W));
     lir::emitReturn(c_, lir::MOV, lir::R0, 0);
 
+    for (const auto &[target, jumps] : pendingInside_) {
+        if (blockLabels_[target] == nullptr) {
+            lir::freeCompiler(c_);
+            c_ = nullptr;
+            return giveUp("a fast loop leaves to a missing block");
+        }
+        lir::Label *entry = emitRegionEntry(target, blockLabels_[target]);
+        for (lir::Jump *jump : jumps)
+            lir::setLabel(jump, entry);
+    }
     for (auto &[jump, target] : pending_) {
         if (target == BytecodeJitIR::noBlock || target >= blockLabels_.size() || blockLabels_[target] == nullptr) {
             lir::freeCompiler(c_);

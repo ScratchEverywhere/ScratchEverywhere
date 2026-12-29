@@ -347,16 +347,22 @@ void Emitter::planLoops() {
         auto after = std::next(loop);
         for (; after != tails.end() && after->first <= loop->second; ++after)
             inner.push_back(*after);
-        const auto compiler = loops_.try_emplace(loop->first, *this, loop->first, loop->second, std::move(inner)).first;
-        const bool ok = compiler->second.plan();
+        auto compiler = loops_.try_emplace(loop->first, *this, loop->first, loop->second, inner).first;
+        bool ok = compiler->second.plan();
+        for (int attempt = 0; !ok && compiler->second.retry() && attempt < 8; attempt++) {
+            const std::set<BytecodeIndex> outlined = compiler->second.outlined();
+            loops_.erase(compiler);
+            compiler = loops_.try_emplace(loop->first, *this, loop->first, loop->second, inner, outlined).first;
+            ok = compiler->second.plan();
+        }
         if (logLoops) Log::log("[jit loop] " + std::to_string(loop->first) + ".." + std::to_string(loop->second) + (ok ? " compiled: " + compiler->second.describe() : " rejected: " + compiler->second.why()));
         if (!ok) {
             loops_.erase(compiler);
             ++loop;
             continue;
         }
-        for (LoopCompiler::Level &level : compiler->second.levels())
-            loopHeads_[level.head] = &level;
+        for (LoopCompiler::Door *door : compiler->second.doors())
+            loopHeads_[door->pc] = door;
         loop = after;
     }
 }

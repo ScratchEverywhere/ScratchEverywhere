@@ -7,6 +7,7 @@
 #include "ir/lir.hpp"
 #include "jit_types.hpp"
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <map>
 #include <set>
@@ -20,11 +21,13 @@ namespace BytecodeJitInternal {
 class Emitter;
 struct AbsState;
 
+struct InlineInstance;
+
 class LoopCompiler {
   public:
     using BlockIndex = BytecodeJitIR::BlockId;
 
-    LoopCompiler(Emitter &emitter, BytecodeIndex head, BytecodeIndex tail, std::vector<std::pair<BytecodeIndex, BytecodeIndex>> inner) : e_(emitter), head_(head), tail_(tail), inner_(std::move(inner)) {}
+    LoopCompiler(Emitter &emitter, BytecodeIndex head, BytecodeIndex tail, std::vector<std::pair<BytecodeIndex, BytecodeIndex>> inner, std::set<BytecodeIndex> outlined = {}) : e_(emitter), head_(head), tail_(tail), inner_(std::move(inner)), outlined_(std::move(outlined)) {}
 
     static bool enabled();
     static long forcedExitEvery();
@@ -32,6 +35,8 @@ class LoopCompiler {
     void emit();
 
     const std::string &why() const { return why_; }
+    bool retry() const { return retry_; }
+    const std::set<BytecodeIndex> &outlined() const { return outlined_; }
     std::string describe() const;
 
     lir::Int scratchRegisters = 0, savedRegisters = 0, floatRegisters = 0;
@@ -52,6 +57,14 @@ class LoopCompiler {
         std::vector<int64_t> steps;
         int64_t low = 0, high = 0;
     };
+    struct Door {
+        BytecodeIndex pc = 0;
+        int32_t level = 0;
+        BlockIndex block = 0;
+        bool resumes = false;
+        lir::Label *entry = nullptr, *load = nullptr, *normal = nullptr;
+        std::vector<lir::Jump *> decline, reload;
+    };
     struct Level {
         BytecodeIndex head = 0, tail = 0;
         int32_t parent = -1;
@@ -61,12 +74,13 @@ class LoopCompiler {
         lir::Int counter = 0;
         uint32_t counterSlot = 0;
         std::set<uint32_t> writes, lists;
+        bool calls = false, anyList = false;
         std::vector<bool> always;
-        lir::Label *entry = nullptr, *load = nullptr, *normal = nullptr;
-        std::vector<lir::Jump *> decline, reload, inRange;
+        Door door;
+        std::vector<lir::Jump *> inRange;
         std::vector<Range> ranges;
     };
-    std::vector<Level> &levels() { return levels_; }
+    std::vector<Door *> doors();
 
   private:
     using ValueId = BytecodeJitIR::ValueId;
@@ -127,7 +141,7 @@ class LoopCompiler {
         size_t position = 0;
     };
     struct Access {
-        BytecodeIndex pc = 0;
+        const BytecodeJitIR::Instr *instr = nullptr;
         uint32_t list = 0;
         int32_t level = 0;
         size_t position = 0;
@@ -178,10 +192,53 @@ class LoopCompiler {
                               Compare,
                               Not,
                               And,
-                              Or } kind = Constant;
+                              Or,
+                              Slot } kind = Constant;
         bool value = false;
         BytecodeCompareKind compare = BytecodeCompareKind::Equals;
         ValueId a = 0, b = 0;
+        uint32_t slot = 0;
+    };
+    struct Entry {
+        enum How : uint8_t { Place,
+                             Store,
+                             Test } how = Place;
+        ValueId id = 0;
+        BytecodeJitIR::Type type = BytecodeJitIR::Type::Val;
+        Num num;
+        Condition test;
+    };
+    struct Shape {
+        int32_t site = -1;
+        std::vector<Entry> entries;
+    };
+    struct Stacks {
+        std::vector<ValueId> numbers, booleans, strings, colors, values;
+        std::vector<ValueId> &of(BytecodeJitIR::Type type);
+        std::vector<ValueId> flat() const;
+    };
+    struct Site {
+        int32_t caller = -1;
+        uint32_t procedure = 0, argCount = 0;
+        BytecodeIndex callPc = 0;
+        bool wantsValue = false;
+        BlockId from = 0, entry = 0, next = 0;
+        std::unordered_map<BlockId, BlockId> blocks;
+        std::vector<ValueId> arguments, returned, kept;
+        std::set<uint32_t> writes;
+        Shape shape;
+        std::vector<Num> numbers;
+        Num result;
+        InlineInstance *instance = nullptr;
+    };
+    struct Stretch {
+        size_t first = 0, last = 0;
+        uint32_t weight = 0;
+        bool call = false, anyList = false;
+        std::set<uint32_t> lists;
+        Shape before;
+        std::vector<std::pair<ValueId, uint32_t>> loads;
+        std::vector<ValueId> strings, values;
     };
     struct Term {
         uint8_t kind = 0;
@@ -205,7 +262,36 @@ class LoopCompiler {
     Emitter &e_;
     BytecodeIndex head_, tail_;
     std::vector<std::pair<BytecodeIndex, BytecodeIndex>> inner_;
+    std::set<BytecodeIndex> outlined_;
     std::string why_;
+    bool retry_ = false;
+
+    std::deque<BytecodeJitIR::Block> clones_;
+    std::vector<int32_t> cloneSite_;
+    std::vector<ValueId> cloneValues_;
+    std::vector<Site> sites_;
+    std::unordered_map<BlockId, int32_t> callAt_, returnAt_;
+    std::deque<Door> resumes_;
+    std::unordered_set<BlockId> resumed_;
+    std::unordered_map<BlockId, std::vector<uint8_t>> normal_;
+    std::unordered_map<ValueId, std::pair<BlockId, size_t>> producer_, consumer_;
+    std::set<uint32_t> loose_, resized_;
+
+    Stacks stack_;
+    Shape below_;
+    std::unordered_set<ValueId> stored_;
+    std::map<std::pair<BlockId, BytecodeIndex>, Shape> restarts_;
+    Shape *restarted_ = nullptr;
+    std::map<std::pair<BlockId, size_t>, Stretch> stretches_;
+    std::unordered_map<BlockId, std::vector<std::pair<ValueId, uint32_t>>> loads_;
+    std::unordered_map<BlockId, std::vector<std::pair<Num, Num>>> copies_;
+    std::unordered_map<BlockId, std::vector<std::pair<uint32_t, Condition>>> tests_;
+    std::unordered_map<BlockId, std::vector<Num>> ordered_;
+    std::unordered_map<ValueId, ValueId> alias_;
+    std::unordered_map<ValueId, ValueEntry> placedValues_;
+    std::unordered_map<ValueId, StrEntry> placedStrings_;
+    std::vector<uint8_t> unsaved_;
+    uint32_t interrupted_ = 0;
 
     std::vector<Level> levels_;
     std::vector<int32_t> levelOf_;
@@ -215,7 +301,6 @@ class LoopCompiler {
     std::vector<BlockId> blocks_;
     std::unordered_map<ValueId, Num> numbers_;
     std::unordered_map<ValueId, Condition> conditions_;
-    std::unordered_map<ValueId, size_t> lastUse_;
     std::vector<Home> homes_;
     std::vector<Temp> temps_;
     std::vector<Literal> literals_;
@@ -226,10 +311,10 @@ class LoopCompiler {
     std::vector<Fixed> fixed_;
     std::vector<FixedWord> fixedWords_;
     std::vector<Num> operands_;
-    std::unordered_map<BytecodeIndex, IndexPlan> indexPlans_;
+    std::unordered_map<const BytecodeJitIR::Instr *, IndexPlan> indexPlans_;
     std::map<std::pair<int32_t, uint32_t>, Step> steps_;
     std::vector<Access> accesses_;
-    std::unordered_set<BytecodeIndex> ranged_;
+    std::unordered_set<const BytecodeJitIR::Instr *> ranged_;
     std::vector<Known> known_, knownFixed_;
     std::unordered_map<BlockId, std::vector<Known>> knownAt_;
     std::unordered_set<ValueId> reused_;
@@ -244,17 +329,14 @@ class LoopCompiler {
 
     std::unordered_map<BlockId, lir::Label *> labels_;
     std::vector<std::pair<lir::Jump *, BlockId>> internal_;
-    struct ExitJumps {
-        BlockId block = 0;
-        std::vector<lir::Jump *> jumps;
-    };
     struct Arrival {
         BlockId target = 0;
         std::vector<lir::Jump *> jumps;
     };
-    std::map<BytecodeIndex, ExitJumps> exits_;
+    std::map<std::pair<BlockId, BytecodeIndex>, std::vector<lir::Jump *>> exits_;
     std::vector<Arrival> arrivals_;
-    int32_t declining_ = -1, unchecked_ = -1;
+    std::vector<lir::Jump *> *declining_ = nullptr;
+    int32_t unchecked_ = -1;
     std::vector<size_t> bases_;
     std::vector<lir::Int> liveFloats_, liveWords_;
     uint32_t *exitCount_ = nullptr;
@@ -268,6 +350,38 @@ class LoopCompiler {
         return false;
     }
 
+    bool refuse(int32_t site);
+    const BytecodeJitIR::Block &body(BlockId id) const;
+    const BytecodeJitIR::ValueInfo &info(ValueId id) const;
+    ValueId origin(ValueId id) const;
+    int32_t siteOf(BlockId id) const;
+    BytecodeIndex rootPc(BlockId id) const;
+    std::vector<BlockId> successors(BlockId id) const;
+    bool gather();
+    bool canInline(BlockId id, const BytecodeJitIR::Instr &call) const;
+    void copyCallee(BlockId id, const BytecodeJitIR::Instr &call, BlockId next, size_t order);
+    bool expandCalls();
+    bool compiles(const BytecodeJitIR::Instr &instr, int32_t site) const;
+    bool isNormal(ValueId id) const;
+    bool comparesOnly(ValueId id) const;
+    bool chooseNormal();
+    int64_t variableOf(const BytecodeJitIR::Instr &instr) const;
+    static bool writesVariable(BytecodeOp op);
+    bool touchesLists(const BytecodeJitIR::Instr &instr) const;
+    bool isLoose(const BytecodeJitIR::Instr &instr) const;
+    void apply(const BytecodeJitIR::Instr &instr);
+    Entry entryFor(ValueId id) const;
+    Shape shapeNow() const;
+    void hold(const Num &number, uint32_t weight);
+    void holdShape(const Shape &shape);
+    bool restartAt(BytecodeIndex pc);
+    bool startBlock(BlockId id);
+    bool planStretch(BlockId id, size_t first, size_t last);
+    bool planCall(BlockId id, const BytecodeJitIR::Instr &instr);
+    bool planReturn(BlockId id);
+    void carryKnown(BlockId target);
+    bool startsOutside(BlockId target) const;
+    uint32_t loadResult(ValueId id, const Shape &shape);
     bool findLevels();
     void findAlways(Level &level, int32_t index);
     bool inside(int32_t level, int32_t outer) const;
@@ -295,6 +409,7 @@ class LoopCompiler {
     bool reuse(const Known &wanted, ValueId result);
     void forgetHome(uint32_t home);
     void forgetList(uint32_t list);
+    void forgetLength(uint32_t list);
     bool sameList(uint32_t a, uint32_t b) const;
     bool wordForm(const Num &number, uint32_t &home, int64_t &offset) const;
     static bool singleHome(const Poly &poly, uint32_t &home, int64_t &offset);
@@ -302,7 +417,9 @@ class LoopCompiler {
     void noteWrite(uint32_t home, const Num &value);
     void colorTemps(int &colors);
     bool use(ValueId id, bool exact = false, ItemUse item = ItemUse::Number, Role role = Role::Final);
+    void useNumber(const Num &number, bool exact, ItemUse item, Role role);
     bool useCondition(ValueId id, int depth);
+    bool useCondition(const Condition &condition, int depth);
     void define(ValueId id, const Num &number) { numbers_[id] = number; }
     void defineTemp(ValueId id, bool maybeNaN, bool raw = false);
     void defineResult(const BytecodeJitIR::Instr &instr, const Known &known, int32_t level, bool maybeNaN, bool raw = false, int32_t poly = -1);
@@ -313,11 +430,21 @@ class LoopCompiler {
     bool roundsNumber(const BytecodeJitIR::Instr &instr) const;
     bool constantDivisor(const BytecodeJitIR::Instr &instr, double &divisor) const;
 
-    void emitEntry(int32_t level);
-    void emitLoad(int32_t level);
+    AbsState stateOf(const Shape &shape) const;
+    ValueEntry kindOf(const Entry &entry) const;
+    void emitStores(const Shape &shape, bool leaving);
+    void emitStretch(const Stretch &stretch, const BytecodeJitIR::Block &block);
+    void emitTest(const Condition &test, uint32_t slot);
+    void emitLoose(const BytecodeJitIR::Instr &instr, lir::Int out);
+    void emitCopies();
+    void emitCondition(const Condition &condition, std::vector<lir::Jump *> &yes);
+    void emitAdd(const BytecodeJitIR::Instr &instr);
+    void emitLoads(const std::vector<std::pair<ValueId, uint32_t>> &loads);
+    void emitEntry(Door &door);
+    void emitLoad(Door &door);
     void emitFixed(int32_t level);
     void emitPoly(const Poly &poly);
-    void emitFlush(int32_t level);
+    void emitFlush(int32_t level, bool changedOnly = false);
     void emitCalculation(const BytecodeJitIR::Instr &instr);
     bool startsLevel(BlockId target) const;
     bool hasFixed(int32_t level) const;
@@ -336,14 +463,14 @@ class LoopCompiler {
     void emitCount(lir::Word change);
     void emitRetry();
     void emitForcedExit();
-    void emitBranch(ValueId id, bool when, std::vector<lir::Jump *> &out);
-    void emitAddress(BytecodeIndex pc, const Num &index, const ListUse &list, std::vector<lir::Jump *> &outside);
+    void emitBranch(const Condition &condition, bool when, std::vector<lir::Jump *> &out);
+    void emitAddress(const BytecodeJitIR::Instr &instr, const Num &index, const ListUse &list, std::vector<lir::Jump *> &outside);
     void emitItem(const BytecodeJitIR::Instr &instr);
     void emitReplace(const BytecodeJitIR::Instr &instr);
     void emitRounding(lir::Int out, int kind, std::function<void()> general);
     void emitMod(const BytecodeJitIR::Instr &instr, lir::Int out);
     void emitWord(const Home &home, const Num *value);
-    void emitStore(const Num &value, uint32_t slot, lir::Word dirty);
+    void emitStore(const Num &value, uint32_t variable, lir::Word dirty);
     void emitCall(void *function, lir::Int signature);
     void requireOrdered(const Num &value);
     void exitOn(lir::Jump *jump);
