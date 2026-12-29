@@ -430,7 +430,12 @@ size_t Scratch::freeCostumeImages(size_t bytes, bool evictHidden, uint32_t minId
 
 bool Scratch::lowerImageQuality() {
     if (textureQuality <= Image::lowestUsefulQuality()) return false;
+#ifdef __XBOX__
+    textureQuality = Image::lowestUsefulQuality(); // Medium is no smaller than High on a 128 MB console
+#else
     textureQuality--;
+#endif
+    qualityLowered = true;
 
     std::unordered_set<std::string> names;
     for (const auto &[name, image] : costumeImages)

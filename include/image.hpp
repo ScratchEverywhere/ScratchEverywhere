@@ -142,6 +142,9 @@ class SE_EXPORT Image {
 
     bool willWriteCache() const { return !cacheKey.empty() && !loadedFromCache; }
     virtual std::string cacheVariant() const { return ""; }
+    /** Whether an image cached at this size should load from its compact cache file, if it has one */
+    virtual bool prefersCompactCache(int width, int height, size_t payloadBytes, uint8_t quality) const { return false; }
+    static std::string compactCacheKey(const std::string &key) { return key + "_c"; }
 
     class CacheWriter {
       public:
@@ -162,8 +165,9 @@ class SE_EXPORT Image {
         size_t remaining = 0;
     };
 
-  private:
     std::string cacheKey;
+
+  private:
     std::string makeCacheKey(const std::string &filePath, bool fromScratchProject, bool bitmapHalfQuality, float scale) const;
     bool loadFromCache(const std::string &filePath, bool fromScratchProject, ZipArchive *zip, bool useZip, bool bitmapHalfQuality, float scale);
 
@@ -172,6 +176,7 @@ class SE_EXPORT Image {
 
     static std::string textureCacheKey(const std::string &filePath, bool fromScratchProject, bool bitmapHalfQuality, float scale, const std::string &variant);
     static bool hasTextureCacheFile(const std::string &key);
+    static size_t textureCacheFileSize(const std::string &key); // 0 without a file
     /**
      * Set if an error occurs in the constructor.
      */

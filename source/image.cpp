@@ -1471,6 +1471,11 @@ std::string cacheFilePath(const std::string &key) {
 }
 } // namespace
 
+// Whether a cache file of this quality can be used, as it is or reduced.
+static bool cacheQualityFits(uint8_t quality) {
+    return Scratch::smartQuality || quality == Scratch::textureQuality || (Scratch::qualityLowered && quality > Scratch::textureQuality);
+}
+
 std::string Image::textureCacheKey(const std::string &filePath, bool fromScratchProject, bool bitmapHalfQuality, float scale, const std::string &variant) {
     if (!textureCacheEnabled || !fromScratchProject) return "";
     if (Render::currentRenderer == Renderers::Headless || Render::currentRenderer == Renderers::Flatland) return "";
@@ -1497,6 +1502,10 @@ bool Image::hasTextureCacheFile(const std::string &key) {
     return !key.empty() && FileSystem::fileExists(cacheFilePath(key));
 }
 
+size_t Image::textureCacheFileSize(const std::string &key) {
+    return hasTextureCacheFile(key) ? static_cast<size_t>(std::max(0L, FileSystem::getFileSize(cacheFilePath(key)))) : 0;
+}
+
 std::string Image::makeCacheKey(const std::string &filePath, bool fromScratchProject, bool bitmapHalfQuality, float scale) const {
     return textureCacheKey(filePath, fromScratchProject, bitmapHalfQuality, scale, cacheVariant());
 }
@@ -1519,7 +1528,7 @@ bool Image::loadFromCache(const std::string &filePath, bool fromScratchProject, 
     const bool native = (header.flags & CacheNative) != 0;
     valid = valid && std::memcmp(header.magic, "ITCH", 4) == 0 && header.version == kCacheVersion &&
             header.renderer == static_cast<uint8_t>(Render::currentRenderer) &&
-            header.textureQuality <= 2 && (Scratch::smartQuality || header.textureQuality == Scratch::textureQuality) &&
+            header.textureQuality <= 2 && cacheQualityFits(header.textureQuality) &&
             header.maxTextureSide == currentMaxTextureSide(maxTextureSize) && native == nativeCache &&
             header.imageWidth > 0 && header.imageHeight > 0 && bpp > 0 &&
             std::isfinite(header.scale) && header.scale > 0.0f &&
@@ -1529,9 +1538,9 @@ bool Image::loadFromCache(const std::string &filePath, bool fromScratchProject, 
                 header.payloadBytes == static_cast<size_t>(header.imageWidth) * header.imageHeight * bpp;
     }
 
-    if (valid && Scratch::smartQuality) {
+    if (valid && (Scratch::smartQuality || Scratch::qualityLowered)) {
         // One file is kept per image, at the best quality it has been loaded at so far.
-        const uint8_t wanted = smartQualityFor(header.imageWidth, header.imageHeight, 0);
+        const uint8_t wanted = Scratch::smartQuality ? smartQualityFor(header.imageWidth, header.imageHeight, 0) : Scratch::textureQuality;
 #ifdef __XBOX__
         constexpr bool canReduce = true; // uploadCachedPayload() transcodes
 #else
@@ -1543,6 +1552,19 @@ bool Image::loadFromCache(const std::string &filePath, bool fromScratchProject, 
             return false;
         }
         header.textureQuality = wanted;
+    }
+
+    if (valid && prefersCompactCache(header.imageWidth, header.imageHeight, header.payloadBytes, header.textureQuality)) {
+        CacheHeader compact{};
+        FILE *compactFile = fopen(cacheFilePath(compactCacheKey(cacheKey)).c_str(), "rb");
+        if (compactFile && fread(&compact, sizeof(compact), 1, compactFile) == 1 && std::memcmp(compact.magic, "ITCH", 4) == 0 &&
+            compact.version == header.version && compact.renderer == header.renderer && compact.imageFormat == header.imageFormat &&
+            compact.flags == header.flags && compact.imageWidth == header.imageWidth && compact.imageHeight == header.imageHeight &&
+            compact.maxTextureSide == header.maxTextureSide && compact.payloadBytes > 0 && compact.payloadBytes < header.payloadBytes) {
+            header.payloadBytes = compact.payloadBytes;
+            std::swap(f, compactFile);
+        }
+        if (compactFile) fclose(compactFile);
     }
 
     void *payload = nullptr;
@@ -1560,6 +1582,7 @@ bool Image::loadFromCache(const std::string &filePath, bool fromScratchProject, 
     if (!valid) {
         free(payload);
         FileSystem::removeFile(path);
+        FileSystem::removeFile(cacheFilePath(compactCacheKey(cacheKey)));
         Log::logWarning("Cached image is invalid: " + filePath + ": re-caching...");
         return false;
     }
@@ -1636,7 +1659,10 @@ void Image::addToCache() {
 }
 
 bool Image::dropCachedTexture(bool corrupt) {
-    if (corrupt && !cacheKey.empty()) FileSystem::removeFile(cacheFilePath(cacheKey));
+    if (corrupt && !cacheKey.empty()) {
+        FileSystem::removeFile(cacheFilePath(cacheKey));
+        FileSystem::removeFile(cacheFilePath(compactCacheKey(cacheKey)));
+    }
     if (!corrupt) cacheKey.clear();
     loadedFromCache = cachedNative = false;
     cachePayloadBytes = 0;

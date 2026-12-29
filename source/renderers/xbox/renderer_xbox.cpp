@@ -489,8 +489,6 @@ static bool s_hasPenTexture = false;
 static bool s_penTargetDirty = false;
 // Keep the pen object outside the SDK's reserved handles and within its 4 KiB RAMHT.
 static constexpr uint32_t PEN_DMA_HANDLE = 0x100;
-static constexpr uint32_t TEXTURE_DMA_HANDLE = 0x101;
-static constexpr uintptr_t MAXRAM_ENHANCED = 0x07ffffff;
 static s_CtxDma s_penDmaCtx;
 // The NV2A backend uses this report slot only for the startup emulator notice.
 static constexpr uint32_t STARTUP_REPORT_SLOT = xodk::graphics::gpu::REPORT_SLOTS - 1;
@@ -628,16 +626,6 @@ Renderer_Xbox::Renderer_Xbox() {
     pb_create_dma_ctx(PEN_DMA_HANDLE, DMA_CLASS_3D, 0, MAXRAM, &s_penDmaCtx);
     pb_bind_channel(&s_penDmaCtx);
 
-    if (OS::isEnhancedPlatform()) {
-        // The SDK's own DMA objects stop at 64 MB. Textures are read through this one, so they can use all 128.
-        s_CtxDma textureDmaCtx;
-        pb_create_dma_ctx(TEXTURE_DMA_HANDLE, DMA_CLASS_3D, 0, MAXRAM_ENHANCED, &textureDmaCtx);
-        pb_bind_channel(&textureDmaCtx);
-        p = pb_begin();
-        p = pb_push1(p, NV097_SET_CONTEXT_DMA_A, TEXTURE_DMA_HANDLE);
-        p = pb_push1(p, NV097_SET_CONTEXT_DMA_B, TEXTURE_DMA_HANDLE);
-        pb_end(p);
-    }
 
     uint32_t *pInit = pb_begin();
     pInit = pb_push1(pInit, NV097_BREAK_VERTEX_BUFFER_CACHE, 0);
@@ -732,13 +720,9 @@ static void flushRetiredTextures(bool syncGpu) {
     s_retiredTextures.resize(write);
 }
 
-// Memory that the CPU fills and the GPU only reads. Render targets have to stay below MAXRAM, so on a 128 MB console
-// textures move to the upper half once the lower one is full.
+// The kernel only gives out contiguous memory from the first 64 MB, also on a 128 MB console.
 static uint8_t *allocateTextureStorage(size_t bytes) {
-    constexpr ULONG protection = PAGE_WRITECOMBINE | PAGE_READWRITE;
-    void *storage = MmAllocateContiguousMemoryEx(bytes, 0, MAXRAM, 0, protection);
-    if (!storage && OS::isEnhancedPlatform()) storage = MmAllocateContiguousMemoryEx(bytes, 0, MAXRAM_ENHANCED, 0, protection);
-    return static_cast<uint8_t *>(storage);
+    return static_cast<uint8_t *>(MmAllocateContiguousMemoryEx(bytes, 0, MAXRAM, 0, PAGE_WRITECOMBINE | PAGE_READWRITE));
 }
 
 bool Renderer_Xbox::hasTextureMemory(size_t bytes) {

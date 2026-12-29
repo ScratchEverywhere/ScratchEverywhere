@@ -101,6 +101,7 @@ int Scratch::cloneCount;
 int Scratch::maxClones = 300;
 int Scratch::FPS = 30;
 uint8_t Scratch::textureQuality = 2;
+bool Scratch::qualityLowered = false;
 bool Scratch::smartQuality = false;
 bool Scratch::turbo = false;
 bool Scratch::interpolation = false;
@@ -338,6 +339,7 @@ bool Scratch::startScratchProject() {
 }
 
 void Scratch::setTextureQuality(const std::string &name) {
+    qualityLowered = false;
     smartQuality = name == "Smart";
     if (smartQuality) {
         // Halving bitmaps also changes the project's geometry, so unlike the pixel format it can't vary by image.
