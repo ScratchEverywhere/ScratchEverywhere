@@ -139,6 +139,11 @@ SCRATCH_BYTECODE_BLOCK(procedures, call) {
 
     BytecodeIndex argCount = static_cast<BytecodeIndex>(declaredArgs);
     const bool redraws = compiler.inStatementContext() && compiler.redrawsInputs(block);
+    if (compiler.inStatementContext() && !redraws && block->MyBlockDefinitionID->nextBlock == nullptr) {
+        for (size_t i = 0; i < declaredArgs; i++)
+            compiler.emit(BytecodeOp::PopValue);
+        return true;
+    }
     const BytecodeIndex callPc = compiler.emit(compiler.inStatementContext() && !redraws ? BytecodeOp::CallProcedure : BytecodeOp::CallProcedureValue, procSlot, argCount);
     if (compiler.blockDepth() > 0) compiler.recordCallSite(callPc);
     if (redraws) {
