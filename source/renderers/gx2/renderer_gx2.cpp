@@ -130,7 +130,7 @@ static void flushPenBatch() {
     if (penBatch.empty()) return;
 
     float proj[16];
-    GX2Gfx::buildOrtho(proj, 0.0f, static_cast<float>(penWidth), static_cast<float>(penHeight), 0.0f);
+    GX2Gfx::buildOrtho(proj, -penWidth / 2.0f, penWidth / 2.0f, penHeight / 2.0f, -penHeight / 2.0f);
     GX2Gfx::drawPenLines(penBatch.data(), static_cast<uint32_t>(penBatch.size()), proj);
     penBatch.clear();
 }
@@ -388,7 +388,7 @@ void Renderer_GX2::penMoveAccurate(double x1, double y1, double x2, double y2, S
     float r = rgbColor.r / 255.0f, g = rgbColor.g / 255.0f, b = rgbColor.b / 255.0f;
 
     penBegin(window, std::min(px1, px2) - radius, std::min(py1, py2) - radius, std::max(px1, px2) + radius, std::max(py1, py2) + radius);
-    appendPenLine({px1, py1, px2, py2, radius, r, g, b, alpha});
+    appendPenLine({static_cast<float>(dx1 - penWidth / 2.0), static_cast<float>(dy1 - penHeight / 2.0), static_cast<float>(dx2 - dx1), static_cast<float>(dy2 - dy1), radius, r, g, b, alpha});
 }
 
 void Renderer_GX2::penDotAccurate(Sprite *sprite) {
@@ -396,8 +396,9 @@ void Renderer_GX2::penDotAccurate(Sprite *sprite) {
     if (!penTarget.valid) return;
 
     const double scale = penHeight / static_cast<double>(Scratch::projectHeight);
-    float px = static_cast<float>((sprite->xPosition + penOffset) * scale + penWidth / 2.0);
-    float py = static_cast<float>(-(sprite->yPosition + penOffset) * scale + penHeight / 2.0);
+    const double dx = (sprite->xPosition + penOffset) * scale + penWidth / 2.0;
+    const double dy = -(sprite->yPosition + penOffset) * scale + penHeight / 2.0;
+    const float px = static_cast<float>(dx), py = static_cast<float>(dy);
     float radius = static_cast<float>((sprite->penData.size / 2.0) * scale);
 
     if (!rectOverlapsPenCanvas(px - radius - 1.0f, py - radius - 1.0f, px + radius + 1.0f, py + radius + 1.0f)) return;
@@ -407,7 +408,7 @@ void Renderer_GX2::penDotAccurate(Sprite *sprite) {
     float r = rgbColor.r / 255.0f, g = rgbColor.g / 255.0f, b = rgbColor.b / 255.0f;
 
     penBegin(window, px - radius, py - radius, px + radius, py + radius);
-    appendPenLine({px, py, px, py, radius, r, g, b, alpha});
+    appendPenLine({static_cast<float>(dx - penWidth / 2.0), static_cast<float>(dy - penHeight / 2.0), 0.0f, 0.0f, radius, r, g, b, alpha});
 }
 
 void Renderer_GX2::penStamp(Sprite *sprite) {
@@ -459,6 +460,11 @@ void Renderer_GX2::penStamp(Sprite *sprite) {
     params.flip = (sprite->rotationStyle == sprite->LEFT_RIGHT && sprite->rotation < 0);
     params.opacity = 1.0f - std::clamp(sprite->ghostEffect, 0.0, 100.0) * 0.01f;
     params.brightness = sprite->brightnessEffect;
+    params.colorEffect = sprite->colorEffect;
+    params.fisheyeEffect = sprite->fisheyeEffect;
+    params.whirlEffect = sprite->whirlEffect;
+    params.pixelateEffect = sprite->pixelateEffect;
+    params.mosaicEffect = sprite->mosaicEffect;
     params.blend = true;
 
     penBegin(window, -INFINITY, -INFINITY, INFINITY, INFINITY);

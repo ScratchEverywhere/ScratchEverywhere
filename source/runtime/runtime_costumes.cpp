@@ -39,6 +39,8 @@ void applyImageGeometry(Sprite *sprite, Costume &costume, Image &image) {
     const auto offset = image.getSVGViewOffset();
     ImageGeometry::updateRotationCenter(costume.rotationCenterX, costume.imageViewOffsetX, offset.first, sprite->spriteWidthExact / 2.0);
     ImageGeometry::updateRotationCenter(costume.rotationCenterY, costume.imageViewOffsetY, offset.second, sprite->spriteHeightExact / 2.0);
+    sprite->centerOutsideImage = costume.rotationCenterX < 0 || costume.rotationCenterX > sprite->spriteWidthExact ||
+                                 costume.rotationCenterY < 0 || costume.rotationCenterY > sprite->spriteHeightExact;
 }
 } // namespace
 

@@ -140,53 +140,51 @@ float4 u_size : register(c0);
 
 struct VS_INPUT {
     float2 corner : POSITION0;
-    float4 ends : TEXCOORD0;
+    float4 segment : TEXCOORD0;
     float radius : TEXCOORD1;
     float4 color : TEXCOORD2;
 };
 
 struct VS_OUTPUT {
     float4 position : POSITION;
-    float2 pos : TEXCOORD0;
-    float4 ends : TEXCOORD1;
-    float radius : TEXCOORD2;
-    float4 color : TEXCOORD3;
+    float2 along : TEXCOORD0;
+    float2 lengthRadius : TEXCOORD1;
+    float4 color : TEXCOORD2;
 };
 
 VS_OUTPUT main(VS_INPUT input) {
-    float reach = input.radius + 1.0;
-    float2 dir = input.ends.zw - input.ends.xy;
-    float len = length(dir);
-    float2 along = len > 0.0 ? dir / max(len, 1e-6) : float2(1.0, 0.0);
-    float2 across = float2(-along.y, along.x);
-    float2 p = input.corner.x > 0.5 ? input.ends.zw + along * reach : input.ends.xy - along * reach;
-    p += across * reach * input.corner.y;
+    float2 diff = input.segment.zw;
+    float len = length(diff);
+    if (abs(diff.x) < 1e-3 && abs(diff.y) < 1e-3) diff.x = 1e-3;
+    float2 dir = diff / max(len, 1e-3);
+    float reach = input.radius + 1.4142135623730951;
+
+    float2 corner = input.corner;
+    float2 p = corner * float2(len + 2.0 * reach, 2.0 * reach) - reach;
+    p = float2(dir.x * p.x - dir.y * p.y, dir.y * p.x + dir.x * p.y) + input.segment.xy;
 
     VS_OUTPUT output;
-    output.position = float4((2.0 * p.x - 1.0) / u_size.x - 1.0, 1.0 - (2.0 * p.y - 1.0) / u_size.y, 0.0, 1.0);
-    output.pos = p;
-    output.ends = input.ends;
-    output.radius = input.radius;
-    output.color = input.color;
+    output.position = float4((2.0 * p.x - 1.0) / u_size.x, (1.0 - 2.0 * p.y) / u_size.y, 0.0, 1.0);
+    output.along = float2(corner.x * (len + reach * 2.0) - reach, (corner.y - 0.5) * reach + 0.5);
+    output.lengthRadius = float2(len, input.radius);
+    output.color = float4(input.color.rgb * input.color.a, input.color.a);
     return output;
 }
 )hlsl";
 
 static const char *kPenLinePixel = R"hlsl(
 struct PS_INPUT {
-    float2 pos : TEXCOORD0;
-    float4 ends : TEXCOORD1;
-    float radius : TEXCOORD2;
-    float4 color : TEXCOORD3;
+    float2 along : TEXCOORD0;
+    float2 lengthRadius : TEXCOORD1;
+    float4 color : TEXCOORD2;
 };
 
 float4 main(PS_INPUT input) : COLOR0 {
-    float2 ab = input.ends.zw - input.ends.xy;
-    float2 ap = input.pos - input.ends.xy;
-    float h = saturate(dot(ap, ab) / max(dot(ab, ab), 1e-6));
-    float cover = saturate(input.radius + 0.5 - length(ap - ab * h));
+    float d = (input.along.x - clamp(input.along.x, 0.0, input.lengthRadius.x)) * 0.5 + 0.5;
+    float edge = distance(float2(0.5, 0.5), float2(d, input.along.y)) * 2.0 - (input.lengthRadius.y - 0.5);
+    float cover = saturate(1.0 - edge);
     clip(cover - 1e-6);
-    return float4(input.color.rgb, input.color.a * cover);
+    return input.color * cover;
 }
 )hlsl";
 
@@ -358,7 +356,7 @@ bool createPenLineResources() {
         D3DDECL_END()};
     if (FAILED(IDirect3DDevice9_CreateVertexDeclaration(pDev, elements, &pPenLineDeclaration))) return false;
 
-    static const float corners[4][2] = {{0, -1}, {1, -1}, {0, 1}, {1, 1}};
+    static const float corners[4][2] = {{0, 0}, {1, 0}, {0, 1}, {1, 1}};
     static const uint16_t indices[6] = {0, 1, 2, 2, 1, 3};
     void *memory = nullptr;
     if (FAILED(IDirect3DDevice9_CreateVertexBuffer(pDev, sizeof(corners), D3DUSAGE_WRITEONLY, 0, D3DPOOL_MANAGED, &pPenCorners, nullptr))) return false;
@@ -414,7 +412,9 @@ void flushPenBatch() {
     IDirect3DDevice9_SetStreamSource(pDev, 1, pPenInstances, 0, sizeof(PenLine));
     IDirect3DDevice9_SetStreamSourceFreq(pDev, 1, D3DSTREAMSOURCE_INSTANCEDATA | 1u);
     IDirect3DDevice9_SetIndices(pDev, pPenIndices);
+    IDirect3DDevice9_SetRenderState(pDev, D3DRS_SRCBLEND, D3DBLEND_ONE);
     IDirect3DDevice9_DrawIndexedPrimitive(pDev, D3DPT_TRIANGLELIST, 0, 0, 4, 0, 2);
+    IDirect3DDevice9_SetRenderState(pDev, D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
 
     IDirect3DDevice9_SetStreamSourceFreq(pDev, 0, 1);
     IDirect3DDevice9_SetStreamSourceFreq(pDev, 1, 1);
@@ -442,7 +442,7 @@ void penMove(double x1, double y1, double x2, double y2, Sprite *sprite) {
 
     const ColorRGBA rgbColor = sprite->penData.color.rgb();
     const float alpha = (100.0f - static_cast<float>(sprite->penData.color.transparency)) / 100.0f;
-    penBatch.push_back({static_cast<float>(x1), static_cast<float>(y1), static_cast<float>(x2), static_cast<float>(y2), static_cast<float>(radius), rgbColor.r / 255.0f, rgbColor.g / 255.0f, rgbColor.b / 255.0f, alpha});
+    penBatch.push_back({static_cast<float>(x1 - penWidth / 2.0), static_cast<float>(y1 - penHeight / 2.0), static_cast<float>(x2 - x1), static_cast<float>(y2 - y1), static_cast<float>(radius), rgbColor.r / 255.0f, rgbColor.g / 255.0f, rgbColor.b / 255.0f, alpha});
     if (penBatch.size() >= kPenBatchFlushLines) {
         Replay::DrawScope drawTime;
         flushPenBatch();

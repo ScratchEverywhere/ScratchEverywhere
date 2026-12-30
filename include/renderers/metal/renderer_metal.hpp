@@ -109,7 +109,7 @@ class SE_EXPORT Renderer_Metal : public Renderer {
     void closePenPass();
     void flushPenBatch();
     void penBegin(float minX, float minY, float maxX, float maxY);
-    void appendPenLine(Sprite *sprite, float x0, float y0, float x1, float y1, float radius);
+    void appendPenLine(Sprite *sprite, double x0, double y0, double x1, double y1, float radius);
 
     bool createPipelines();
     void applyClip();

@@ -127,7 +127,7 @@ void Scratch::gotoXY(Sprite *sprite, double x, double y) {
 }
 
 void Scratch::fenceSpriteWithinBounds(Sprite *sprite, double &x, double &y) {
-    if (std::abs(x) < Scratch::projectWidth * 0.3 && std::abs(y) < Scratch::projectHeight * 0.3)
+    if (!sprite->centerOutsideImage && std::abs(x) < Scratch::projectWidth * 0.3 && std::abs(y) < Scratch::projectHeight * 0.3)
         return;
 
     if (sprite->spriteWidth == 0 || sprite->spriteHeight == 0) loadCurrentCostumeImage(sprite);
@@ -268,6 +268,7 @@ Sprite *Scratch::createClone(Sprite *original) {
     spriteToClone->spriteHeight = original->spriteHeight;
     spriteToClone->spriteWidthExact = original->spriteWidthExact;
     spriteToClone->spriteHeightExact = original->spriteHeightExact;
+    spriteToClone->centerOutsideImage = original->centerOutsideImage;
     spriteToClone->instrument = original->instrument;
     spriteToClone->ghostEffect = original->ghostEffect;
     spriteToClone->brightnessEffect = original->brightnessEffect;
@@ -317,9 +318,15 @@ Sprite *Scratch::createClone(Sprite *original) {
     return spriteToClone;
 }
 
+static void hideDeleted(Sprite *sprite) {
+    if (sprite->visible) Scratch::forceRedraw = true;
+    sprite->visible = false;
+}
+
 void Scratch::deleteClone(Sprite *clone) {
     if (!clone || !clone->isClone || clone->toDelete) return;
     clone->toDelete = true;
+    hideDeleted(clone);
     BlockExecutor::spritesPendingDelete = true;
     for (ScriptThread *t : BlockExecutor::threads) {
         if (t->sprite == clone) t->finished = true;
@@ -342,6 +349,7 @@ void Scratch::deleteSprite(Sprite *sprite) {
     }
     if (sprite->toDelete) return;
     sprite->toDelete = true;
+    hideDeleted(sprite);
     BlockExecutor::spritesPendingDelete = true;
     for (ScriptThread *t : BlockExecutor::threads) {
         if (t->sprite == sprite) t->finished = true;
@@ -526,7 +534,7 @@ class ProjectMemoryCounter {
         if (countBroadcasts) bytes += hashMapBytes(sprite->broadcasts.get());
         if (countHats) bytes += hashMapBytes(sprite->hats.get());
 
-        bytes += hashMapBytes(sprite->variables) + hashMapBytes(sprite->lists) + hashMapBytes(sprite->variablesByName) + hashMapBytes(sprite->customHatBlock);
+        bytes += hashMapBytes(sprite->variables) + hashMapBytes(sprite->lists) + hashMapBytes(sprite->variablesByName) + hashMapBytes(sprite->firstVariableIds) + hashMapBytes(sprite->customHatBlock);
         for (const auto &[key, variable] : sprite->variables) {
             bytes += heapBytes(key) + heapBytes(variable.id) + heapBytes(variable.name);
             if (const auto *text = std::get_if<std::shared_ptr<const std::string>>(&variable.value)) {
@@ -538,6 +546,8 @@ class ProjectMemoryCounter {
         }
         for (const auto &[key, variable] : sprite->variablesByName)
             bytes += heapBytes(key);
+        for (const auto &[name, id] : sprite->firstVariableIds)
+            bytes += heapBytes(name) + heapBytes(id);
         if (countNameIndex) {
             for (const auto &[key, index] : sprite->costumeNameIndex)
                 bytes += heapBytes(key);

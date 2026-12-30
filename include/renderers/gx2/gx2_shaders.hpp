@@ -163,49 +163,51 @@ static const char *kPenLineVert =
     SE_GX2_GLSL_VERSION
     R"glsl(
 layout(location = 0) in vec2 a_corner;
-layout(location = 1) in vec4 a_ends;
+layout(location = 1) in vec4 a_line;
 layout(location = 2) in float a_radius;
 layout(location = 3) in vec4 a_color;
 
-out vec2 v_pos;
-flat out vec4 v_ends;
+out vec2 v_along;
+flat out float v_length;
 flat out float v_radius;
 flat out vec4 v_color;
 
 uniform mat4 u_projection;
 
 void main() {
-    float reach = a_radius + 1.0;
-    vec2 dir = a_ends.zw - a_ends.xy;
-    float len = length(dir);
-    vec2 along = len > 0.0 ? dir / len : vec2(1.0, 0.0);
-    vec2 across = vec2(-along.y, along.x);
-    vec2 p = a_corner.x > 0.5 ? a_ends.zw + along * reach : a_ends.xy - along * reach;
-    p += across * reach * a_corner.y;
+    vec2 diff = a_line.zw;
+    float len = length(diff);
+    if (abs(diff.x) < 1e-3 && abs(diff.y) < 1e-3) diff.x = 1e-3;
+    vec2 dir = diff / max(len, 1e-3);
+    float reach = a_radius + 1.4142135623730951;
+
+    vec2 corner = a_corner;
+    vec2 p = corner * vec2(len + 2.0 * reach, 2.0 * reach) - reach;
+    p = vec2(dir.x * p.x - dir.y * p.y, dir.y * p.x + dir.x * p.y) + a_line.xy;
+
     gl_Position = u_projection * vec4(p, 0.0, 1.0);
-    v_pos = p;
-    v_ends = a_ends;
+    v_along = vec2(corner.x * (len + reach * 2.0) - reach, (corner.y - 0.5) * reach + 0.5);
+    v_length = len;
     v_radius = a_radius;
-    v_color = a_color;
+    v_color = vec4(a_color.rgb * a_color.a, a_color.a);
 }
 )glsl";
 
 static const char *kPenLineFrag =
     SE_GX2_GLSL_VERSION
     R"glsl(
-in vec2 v_pos;
-flat in vec4 v_ends;
+in vec2 v_along;
+flat in float v_length;
 flat in float v_radius;
 flat in vec4 v_color;
 out vec4 frag_color;
 
 void main() {
-    vec2 ab = v_ends.zw - v_ends.xy;
-    vec2 ap = v_pos - v_ends.xy;
-    float h = clamp(dot(ap, ab) / max(dot(ab, ab), 1e-6), 0.0, 1.0);
-    float cover = clamp(v_radius + 0.5 - length(ap - ab * h), 0.0, 1.0);
+    float d = (v_along.x - clamp(v_along.x, 0.0, v_length)) * 0.5 + 0.5;
+    float line = distance(vec2(0.5), vec2(d, v_along.y)) * 2.0 - (v_radius - 0.5);
+    float cover = clamp(1.0 - line, 0.0, 1.0);
     if (cover <= 0.0) discard;
-    frag_color = vec4(v_color.rgb, v_color.a * cover);
+    frag_color = v_color * cover;
 }
 )glsl";
 

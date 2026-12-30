@@ -100,6 +100,8 @@ bool Emitter::emitInlineMotion(const BytecodeInstruction &instr, NativeShape sha
     slow.push_back(lir::emitCmp(c_, lir::NOT_EQUAL, lir::R1, 0, lir::IMM, 0));
     lir::emitOp1(c_, lir::MOV_U8, lir::R1, 0, lir::MEM1(lir::R0), offsetof(Sprite, penData.down));
     slow.push_back(lir::emitCmp(c_, lir::NOT_EQUAL, lir::R1, 0, lir::IMM, 0));
+    lir::emitOp1(c_, lir::MOV_U8, lir::R1, 0, lir::MEM1(lir::R0), offsetof(Sprite, centerOutsideImage));
+    slow.push_back(lir::emitCmp(c_, lir::NOT_EQUAL, lir::R1, 0, lir::IMM, 0));
 
     const lir::Word xOffset = offsetof(Sprite, xPosition), yOffset = offsetof(Sprite, yPosition);
     switch (kind) {
