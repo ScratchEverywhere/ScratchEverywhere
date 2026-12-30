@@ -73,6 +73,8 @@ class SE_EXPORT BytecodeCompiler {
     void setCurrentArgumentNames(const std::vector<std::string> *names) { currentArgumentNames_ = names; }
 
   private:
+    bool mergeDelete(Block *insert, Block *stopBlock);
+
     Sprite *sprite_ = nullptr;
     BytecodeChunk chunk_;
     BytecodeLinkTable link_;

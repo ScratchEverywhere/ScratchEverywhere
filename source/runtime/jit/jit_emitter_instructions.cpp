@@ -705,6 +705,20 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
         callListHelper(helper, op, LIR_ARGS2V(P, P));
         return;
     }
+    case BytecodeOp::InsertThenDelete: {
+        const uint32_t depth = static_cast<uint32_t>(state_.values.size());
+        ListOpDescriptor &op = code_.listOps.emplace_back();
+        op.list = instr.a;
+        op.itemPosition = depth - 3;
+        op.item = describe(state_.values[depth - 3]);
+        op.indexPosition = depth - 2;
+        op.index = describe(state_.values[depth - 2]);
+        op.deleteAt = describe(state_.values[depth - 1]);
+        op.keepText = instr.b == bytecodeKeepText;
+        state_.values.resize(depth - 3);
+        callListHelper(reinterpret_cast<void *>(&Runtime::jitListInsertThenDelete), op, LIR_ARGS2V(P, P));
+        return;
+    }
     case BytecodeOp::DeleteFromList: {
         const uint32_t depth = static_cast<uint32_t>(state_.values.size());
         ListOpDescriptor &op = code_.listOps.emplace_back();

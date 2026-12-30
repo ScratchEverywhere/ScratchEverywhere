@@ -62,6 +62,8 @@ SE_EXPORT double jsRound(double value);
 SE_EXPORT size_t wrapIndex(double index, size_t count);
 
 SE_EXPORT double roundTrig(double value);
+SE_EXPORT double scratchSin(double degrees);
+SE_EXPORT double scratchCos(double degrees);
 SE_EXPORT double scratchTan(double degrees);
 
 SE_EXPORT double degreesToRadians(double degrees);

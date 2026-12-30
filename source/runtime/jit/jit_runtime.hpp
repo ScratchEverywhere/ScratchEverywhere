@@ -222,6 +222,7 @@ void LIR_FUNC jitListItem(Context *ctx, const ListOpDescriptor *op);
 void LIR_FUNC jitListReplaceAny(Context *ctx, const ListOpDescriptor *op);
 void LIR_FUNC jitListInsertAny(Context *ctx, const ListOpDescriptor *op);
 void LIR_FUNC jitListDeleteAny(Context *ctx, const ListOpDescriptor *op);
+void LIR_FUNC jitListInsertThenDelete(Context *ctx, const ListOpDescriptor *op);
 void LIR_FUNC jitListItemAny(Context *ctx, const ListOpDescriptor *op);
 void LIR_FUNC jitResolveListIndex(Context *ctx, const ListOpDescriptor *op);
 void LIR_FUNC jitStoreShadow(Context *ctx, const ShadowDescriptor *shadow);

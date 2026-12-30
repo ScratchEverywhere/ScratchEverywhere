@@ -401,6 +401,9 @@ bool BytecodeAnalysis::step(State &s, const BytecodeInstruction &instr, bool war
     case BytecodeOp::ReplaceInList:
         if (!popN(K::Value, 2)) return fail("stack underflow (value)");
         return true;
+    case BytecodeOp::InsertThenDelete:
+        if (!popN(K::Value, 3)) return fail("stack underflow (value)");
+        return true;
     case BytecodeOp::ItemOfList:
         if (!pop(s, K::Value)) return fail("stack underflow (value)");
         push(s, K::Value);

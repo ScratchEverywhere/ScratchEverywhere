@@ -677,6 +677,30 @@ BytecodeIndex BytecodeCompiler::compileConditionalJump(Block *block, const std::
     return emit(jumpIfTrue ? BytecodeOp::JumpIfTrue : BytecodeOp::JumpIfFalse);
 }
 
+static bool unaffectedByLists(const ParsedInput *input) {
+    if (input == nullptr) return true;
+    if (input->list) return false;
+    if (input->inputType != ParsedInput::BLOCK || input->block == nullptr) return true;
+    const Block *block = input->block;
+    if (block->opcode == "argument_reporter_string_number") return true;
+    if (block->opcode != "operator_add" && block->opcode != "operator_subtract") return false;
+    for (const auto &[name, child] : block->inputs)
+        if (!unaffectedByLists(&child)) return false;
+    return true;
+}
+
+bool BytecodeCompiler::mergeDelete(Block *insert, Block *stopBlock) {
+    Block *next = insert->nextBlock;
+    if (insert->opcode != "data_insertatlist" || next == nullptr || next == stopBlock || next->opcode != "data_deleteoflist") return false;
+    if (Scratch::getInput(next, "LIST") || Scratch::getFieldId(*insert, "LIST") != Scratch::getFieldId(*next, "LIST")) return false;
+    const BytecodeInstruction inserted = chunk_.instructions.back();
+    if (inserted.op != BytecodeOp::InsertInList || !unaffectedByLists(Scratch::getInput(next, "INDEX"))) return false;
+    chunk_.instructions.pop_back();
+    compileInput(next, "INDEX", BytecodeStackKind::Value);
+    emit(BytecodeOp::InsertThenDelete, inserted.a, inserted.b);
+    return true;
+}
+
 bool BytecodeCompiler::compileBlockChain(Block *start, Block *stopBlock, BytecodeIndex &outFirstInstr) {
     BytecodeIndex firstInstruction = invalidBytecodeIndex;
     Block *block = start;
@@ -693,6 +717,7 @@ bool BytecodeCompiler::compileBlockChain(Block *start, Block *stopBlock, Bytecod
 
             if (ok) {
                 if (firstInstruction == invalidBytecodeIndex) firstInstruction = customInstr;
+                if (mergeDelete(block, stopBlock)) block = block->nextBlock;
                 block = block->nextBlock;
                 continue;
             }

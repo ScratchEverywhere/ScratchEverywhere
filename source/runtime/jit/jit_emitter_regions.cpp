@@ -95,6 +95,7 @@ void Emitter::findRegions() {
             case BytecodeOp::DeleteFromList:
             case BytecodeOp::DeleteAllOfList:
             case BytecodeOp::InsertInList:
+            case BytecodeOp::InsertThenDelete:
                 listsChange = true;
                 hotCalls++;
                 break;

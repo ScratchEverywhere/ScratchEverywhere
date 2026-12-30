@@ -710,7 +710,62 @@ double Math::roundTrig(double value) {
     return std::copysign(digits / 1e10, value);
 }
 
+namespace {
+struct SineTable {
+    double values[450];
+    SineTable() {
+        for (int i = 0; i < 450; i++)
+            values[i] = std::sin(i * (M_PI / 180));
+    }
+} const sineTable;
+
+bool withinFastTrig(double degrees) { return std::fabs(degrees) <= 3600.0; }
+
+void fastSineCosine(double degrees, double &sine, double &cosine) {
+    const int whole = static_cast<int>(degrees);
+    const double x = (degrees - whole) * (M_PI / 180), square = x * x;
+    int index = whole % 360;
+    if (index < 0) index += 360;
+    const double s = sineTable.values[index], c = sineTable.values[index + 90];
+    const double dc = square * (-1.0 / 2 + square * (1.0 / 24 - square * (1.0 / 720)));
+    const double ds = x + x * square * (-1.0 / 6 + square * (1.0 / 120 - square * (1.0 / 5040)));
+    sine = s + (s * dc + c * ds);
+    cosine = c + (c * dc - s * ds);
+}
+
+bool roundFastTrig(double value, double &rounded) {
+    const double scaled = std::fabs(value) * 1e10;
+    const double digits = static_cast<double>(static_cast<int64_t>(scaled + 0.5));
+    if (digits == 0.0 || !(std::fabs(scaled - digits) < 0.499)) return false;
+    rounded = std::copysign(digits / 1e10, value);
+    return true;
+}
+} // namespace
+
+double Math::scratchSin(double degrees) {
+    double sine, cosine, rounded;
+    if (withinFastTrig(degrees)) {
+        fastSineCosine(degrees, sine, cosine);
+        if (roundFastTrig(sine, rounded)) return rounded;
+    }
+    return roundTrig(std::sin(degreesToRadians(degrees)));
+}
+
+double Math::scratchCos(double degrees) {
+    double sine, cosine, rounded;
+    if (withinFastTrig(degrees)) {
+        fastSineCosine(degrees, sine, cosine);
+        if (roundFastTrig(cosine, rounded)) return rounded;
+    }
+    return roundTrig(std::cos(degreesToRadians(degrees)));
+}
+
 double Math::scratchTan(double degrees) {
+    double sine, cosine, rounded;
+    if (withinFastTrig(degrees)) {
+        fastSineCosine(degrees, sine, cosine);
+        if (std::fabs(cosine) > 0.25 && roundFastTrig(sine / cosine, rounded)) return rounded;
+    }
     const double angle = std::fmod(degrees, 360.0);
     if (angle == 90.0 || angle == -270.0) return std::numeric_limits<double>::infinity();
     if (angle == -90.0 || angle == 270.0) return -std::numeric_limits<double>::infinity();

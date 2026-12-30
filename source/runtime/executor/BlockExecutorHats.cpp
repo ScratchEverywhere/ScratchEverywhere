@@ -131,6 +131,7 @@ void BlockExecutor::resetEdgeHats() {
     for (Sprite *sprite : Scratch::sprites)
         sprite->edgeHatValues.clear();
     hatPresence.known = false;
+    resetBroadcastReceivers();
 }
 
 static const std::string whenGreaterThan("event_whengreaterthan");

@@ -291,10 +291,10 @@ SCRATCH_BLOCK_DOUBLE(operator, mathop) {
         *outValue = sqrt(value);
         break;
     case Math::fnv1a_hash("sin", 3):
-        *outValue = Math::roundTrig(std::sin(Math::degreesToRadians(value)));
+        *outValue = Math::scratchSin(value);
         break;
     case Math::fnv1a_hash("cos", 3):
-        *outValue = Math::roundTrig(std::cos(Math::degreesToRadians(value)));
+        *outValue = Math::scratchCos(value);
         break;
     case Math::fnv1a_hash("tan", 3):
         *outValue = Math::scratchTan(value);
@@ -329,8 +329,8 @@ SCRATCH_BLOCK_DOUBLE(operator, mathop) {
     else if (operation == "floor") *outValue = floor(value);
     else if (operation == "ceiling") *outValue = ceil(value);
     else if (operation == "sqrt") *outValue = (sqrt(value));
-    else if (operation == "sin") *outValue = Math::roundTrig(std::sin(Math::degreesToRadians(value)));
-    else if (operation == "cos") *outValue = Math::roundTrig(std::cos(Math::degreesToRadians(value)));
+    else if (operation == "sin") *outValue = Math::scratchSin(value);
+    else if (operation == "cos") *outValue = Math::scratchCos(value);
     else if (operation == "tan") *outValue = Math::scratchTan(value);
     else if (operation == "asin") *outValue = Math::radiansToDegrees(asin(value));
     else if (operation == "acos") *outValue = Math::radiansToDegrees(acos(value));

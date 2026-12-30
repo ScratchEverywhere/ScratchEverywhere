@@ -10,6 +10,7 @@
 #include <runtime.hpp>
 #include <speech_manager.hpp>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 uint64_t BlockExecutor::nextThreadId() {
@@ -59,32 +60,47 @@ std::string broadcastKey(const std::string &name) {
         key.replace(at, 2, "ss");
     return key;
 }
+
+struct BroadcastReceivers {
+    const void *hats;
+    std::vector<Block *> blocks;
+};
+std::unordered_map<std::string, std::vector<BroadcastReceivers>> broadcastReceivers;
+bool broadcastReceiversKnown = false;
+
+void findBroadcastReceivers() {
+    broadcastReceivers.clear();
+    broadcastReceiversKnown = true;
+    std::unordered_set<const void *> seen;
+    for (Sprite *sprite : Scratch::sprites) {
+        const void *hats = sprite->hats.storage();
+        if (!seen.insert(hats).second) continue;
+        for (Block *hat : sprite->hatsFor("event_whenbroadcastreceived")) {
+            const ParsedField *field = Scratch::getField(*hat, "BROADCAST_OPTION");
+            auto &receivers = broadcastReceivers[broadcastKey(field != nullptr ? field->value : "")];
+            if (receivers.empty() || receivers.back().hats != hats) receivers.push_back({hats, {}});
+            receivers.back().blocks.push_back(hat);
+        }
+    }
+}
 } // namespace
 
-std::vector<uint64_t> BlockExecutor::startBroadcastHats(std::string broadcast) {
-    broadcast = broadcastKey(broadcast);
+void BlockExecutor::resetBroadcastReceivers() {
+    broadcastReceivers.clear();
+    broadcastReceiversKnown = false;
+}
 
-    static const std::string receivedOpcode = "event_whenbroadcastreceived";
-    static const std::string optionField = "BROADCAST_OPTION";
-    struct LoweredOption {
-        std::string raw, lower;
-    };
-    static std::unordered_map<const Block *, LoweredOption> loweredOptions;
+std::vector<uint64_t> BlockExecutor::startBroadcastHats(const std::string &broadcast) {
+    if (!broadcastReceiversKnown) findBroadcastReceivers();
 
     std::vector<uint64_t> startedThreads;
-    for (auto &spr : Scratch::sprites) {
-        const auto hatsIt = spr->hats.find(receivedOpcode);
-        if (hatsIt == spr->hats.end() || hatsIt->second.empty()) continue;
-        for (Block *hat : hatsIt->second) {
-            const ParsedField *field = Scratch::getField(*hat, optionField);
-            static const std::string noValue;
-            const std::string &raw = field != nullptr ? field->value : noValue;
-            LoweredOption &option = loweredOptions[hat];
-            if (option.lower.empty() || option.raw != raw) {
-                option.raw = raw;
-                option.lower = broadcastKey(raw);
-            }
-            if (option.lower == broadcast) startedThreads.push_back(startHat(spr, hat));
+    const auto found = broadcastReceivers.find(broadcastKey(broadcast));
+    if (found == broadcastReceivers.end()) return startedThreads;
+    for (Sprite *sprite : Scratch::sprites) {
+        for (const BroadcastReceivers &receivers : found->second) {
+            if (receivers.hats != sprite->hats.storage()) continue;
+            for (Block *hat : receivers.blocks)
+                startedThreads.push_back(startHat(sprite, hat));
         }
     }
     return startedThreads;

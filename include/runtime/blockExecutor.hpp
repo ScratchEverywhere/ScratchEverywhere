@@ -105,7 +105,8 @@ class SE_EXPORT BlockExecutor {
      * Starts every "when I receive" hat listening for the given broadcast (case-insensitive).
      * @return the ids of the threads that were started.
      */
-    static std::vector<uint64_t> startBroadcastHats(std::string broadcast);
+    static std::vector<uint64_t> startBroadcastHats(const std::string &broadcast);
+    static void resetBroadcastReceivers();
 
     // If true, all sprites will be sorted at the end of the frame.
     static bool sortSprites;

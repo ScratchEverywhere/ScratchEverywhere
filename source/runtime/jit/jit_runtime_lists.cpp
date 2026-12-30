@@ -66,6 +66,14 @@ void LIR_FUNC jitListDeleteAny(Context *ctx, const ListOpDescriptor *op) {
     if (list != nullptr) bytecodeListDelete(*list, index);
 }
 
+void LIR_FUNC jitListInsertThenDelete(Context *ctx, const ListOpDescriptor *op) {
+    List *list = listAt(*ctx->thread, op->list);
+    const Value insertAt = materializeEntry(ctx, op->index, op->indexPosition);
+    const Value deleteAt = materializeEntry(ctx, op->deleteAt, op->indexPosition + 1);
+    Value item = listItemToStore(ctx, op);
+    if (list != nullptr) bytecodeListInsertThenDelete(*list, insertAt, std::move(item), deleteAt);
+}
+
 void LIR_FUNC jitListItemAny(Context *ctx, const ListOpDescriptor *op) {
     const List *list = listAt(*ctx->thread, op->list);
     const Value index = materializeEntry(ctx, op->item, op->itemPosition);

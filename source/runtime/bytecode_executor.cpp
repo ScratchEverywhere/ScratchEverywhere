@@ -416,6 +416,19 @@ void listDelete(List &list, const Value &index) {
     }
 }
 
+void listInsertThenDelete(List &list, const Value &insertAt, Value item, const Value &deleteAt) {
+    const size_t size = list.items.size();
+    if (insertAt.isDouble() && deleteAt.isDouble() && size < BYTECODE_MAX_LIST_ITEMS) {
+        const double inserted = std::floor(insertAt.get<double>()) - 1, erased = std::floor(deleteAt.get<double>()) - 1;
+        if (inserted >= 0 && inserted <= static_cast<double>(size) && erased >= 0 && erased <= static_cast<double>(size)) {
+            list.items.insertThenErase(static_cast<size_t>(inserted), std::move(item), static_cast<size_t>(erased));
+            return;
+        }
+    }
+    listInsert(list, insertAt, std::move(item));
+    listDelete(list, deleteAt);
+}
+
 void listReplace(List &list, const Value &index, const Value &item) {
     if (list.items.empty()) return;
     size_t pos = resolveListIndex(index, list.items.size());
@@ -850,9 +863,9 @@ double mathOpApply(BytecodeMathOp op, double value) {
     case BytecodeMathOp::Sqrt:
         return std::sqrt(value);
     case BytecodeMathOp::Sin:
-        return Math::roundTrig(std::sin(Math::degreesToRadians(value)));
+        return Math::scratchSin(value);
     case BytecodeMathOp::Cos:
-        return Math::roundTrig(std::cos(Math::degreesToRadians(value)));
+        return Math::scratchCos(value);
     case BytecodeMathOp::Tan:
         return Math::scratchTan(value);
     case BytecodeMathOp::Asin:
@@ -883,6 +896,7 @@ double bytecodeMathOpApply(BytecodeMathOp op, double value) {
 
 void bytecodeListInsert(List &list, const Value &index, Value item) { listInsert(list, index, std::move(item)); }
 void bytecodeListDelete(List &list, const Value &index) { listDelete(list, index); }
+void bytecodeListInsertThenDelete(List &list, const Value &insertAt, Value item, const Value &deleteAt) { listInsertThenDelete(list, insertAt, std::move(item), deleteAt); }
 void bytecodeListReplace(List &list, const Value &index, const Value &item) { listReplace(list, index, item); }
 
 void bytecodeApplyEffect(Sprite *sprite, uint32_t effect, double amount, bool set) {
@@ -1218,6 +1232,15 @@ void BytecodeExecutor::runThread(BytecodeThread &thread) {
                 Value index = popValue(thread, BytecodeStackKind::Value);
                 Value item = popListItem(thread, instr);
                 if (list) listInsert(*list, index, std::move(item));
+                thread.pc++;
+                SE_NEXT();
+            }
+            SE_CASE(InsertThenDelete) {
+                List *list = listAt(thread, instr.a);
+                const Value deleteAt = popValue(thread, BytecodeStackKind::Value);
+                const Value insertAt = popValue(thread, BytecodeStackKind::Value);
+                Value item = popListItem(thread, instr);
+                if (list) listInsertThenDelete(*list, insertAt, std::move(item), deleteAt);
                 thread.pc++;
                 SE_NEXT();
             }

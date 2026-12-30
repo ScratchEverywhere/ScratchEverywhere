@@ -152,6 +152,7 @@ struct ListOpDescriptor {
     ValueEntry index;
     ValueEntry item;
     uint32_t itemPosition = 0;
+    ValueEntry deleteAt;
 };
 
 struct InlineFrame {

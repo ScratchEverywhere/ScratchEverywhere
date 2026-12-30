@@ -459,6 +459,7 @@ struct Planner {
         case BytecodeOp::ReplaceInList:
         case BytecodeOp::DeleteFromList:
         case BytecodeOp::InsertInList:
+        case BytecodeOp::InsertThenDelete:
             return listValid(instr);
         case BytecodeOp::AddToList:
         case BytecodeOp::ItemNumOfList:
