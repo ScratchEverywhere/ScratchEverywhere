@@ -291,7 +291,7 @@ std::unordered_set<std::string> reservedLiterals;
 Value canonicalLiteral(const Value &value) {
     if (!canonicalizeLiterals || !value.isString()) return value;
     const std::string text = value.asString();
-    const auto number = BytecodeAnalysis::canonicalNumber(text);
+    const auto number = Math::canonicalNumber(text);
     return number.has_value() && reservedLiterals.count(text) == 0 ? Value::stringTypedNumber(*number) : value;
 }
 
@@ -686,8 +686,7 @@ const std::unordered_set<std::string> &BytecodeCompiler::getReservedLiterals() {
 Value BytecodeCompiler::savedListItem(const sejson::Value &item, const std::unordered_set<std::string> &reserved) {
     if (!Scratch::useBytecode || !item.is_string()) return Value::fromJson(item);
     const std::string_view text = item.get<std::string_view>();
-    const bool mayBeNumber = !text.empty() && text.size() <= 24 && (text[0] == '-' || (text[0] >= '0' && text[0] <= '9'));
-    const auto number = mayBeNumber ? BytecodeAnalysis::canonicalNumber(text) : std::nullopt;
+    const auto number = Math::canonicalNumber(text);
     return number.has_value() && reserved.count(std::string(text)) == 0 ? Value::stringTypedNumber(*number) : Value(text);
 }
 

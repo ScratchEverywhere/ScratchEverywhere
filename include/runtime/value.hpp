@@ -42,6 +42,11 @@ class SE_EXPORT StringPool {
         bool hasDot = false;
         double numericValue = 0.0;
 
+        enum class CanonicalState : uint8_t { NOT_COMPUTED,
+                                              CANONICAL,
+                                              TEXT };
+        CanonicalState canonicalState = CanonicalState::NOT_COMPUTED;
+
         bool deduped = false;
 
         size_t hash = 0;
@@ -124,6 +129,7 @@ class SE_EXPORT StringPool {
     static bool isAscii(uint32_t id);
     static bool isNumeric(uint32_t id, bool &hasDot);
     static double toNumber(uint32_t id);
+    static bool canonicalNumber(uint32_t id, double &out);
     static void resetAll();
 
     static size_t memoryBytes();
@@ -262,6 +268,12 @@ class SE_EXPORT Value {
         Value v(d);
         v.flags = FLAG_STRING_TYPED;
         return v;
+    }
+
+    static Value compactText(Value value) {
+        double number;
+        if (value.tag != Tag::STRING_ID || !StringPool::canonicalNumber(value.storage.stringId, number)) return value;
+        return stringTypedNumber(number);
     }
 
     Value(const Value &other) : tag(other.tag), flags(other.flags) {

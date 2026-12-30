@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <memory>
 #include <nonstd/expected.hpp>
+#include <optional>
 #include <ryu/d2s.h>
 #include <se_export.hpp>
 #include <string>
@@ -53,6 +54,7 @@ SE_EXPORT bool caseInsensitiveEqual(std::string_view a, std::string_view b);
 SE_EXPORT bool caseInsensitiveLess(std::string_view a, std::string_view b);
 
 SE_EXPORT std::string toString(double number);
+SE_EXPORT std::optional<double> canonicalNumber(std::string_view text);
 
 SE_EXPORT int color(int r, int g, int b, int a);
 

@@ -357,6 +357,12 @@ size_t resolveListIndex(const Value &indexValue, size_t size) {
     return static_cast<size_t>(idx);
 }
 
+Value popListItem(BytecodeThread &thread, const BytecodeInstruction &instr) {
+    Value item = popValue(thread, BytecodeStackKind::Value);
+    if (instr.b == bytecodeKeepText) return item;
+    return Value::compactText(std::move(item));
+}
+
 void listInsert(List &list, const Value &index, Value item) {
     size_t pos;
     SE_LIKELY_IF(index.isDouble()) {
@@ -1163,8 +1169,8 @@ void BytecodeExecutor::runThread(BytecodeThread &thread) {
 
             SE_CASE(AddToList) {
                 List *list = listAt(thread, instr.a);
-                Value item = popValue(thread, BytecodeStackKind::Value);
-                if (list && list->items.size() < MAX_LIST_ITEMS) list->items.push_back(item);
+                Value item = popListItem(thread, instr);
+                if (list && list->items.size() < MAX_LIST_ITEMS) list->items.push_back(std::move(item));
                 thread.pc++;
                 SE_NEXT();
             }
@@ -1184,7 +1190,7 @@ void BytecodeExecutor::runThread(BytecodeThread &thread) {
             SE_CASE(InsertInList) {
                 List *list = listAt(thread, instr.a);
                 Value index = popValue(thread, BytecodeStackKind::Value);
-                Value item = popValue(thread, BytecodeStackKind::Value);
+                Value item = popListItem(thread, instr);
                 if (list) listInsert(*list, index, std::move(item));
                 thread.pc++;
                 SE_NEXT();
@@ -1192,7 +1198,7 @@ void BytecodeExecutor::runThread(BytecodeThread &thread) {
             SE_CASE(ReplaceInList) {
                 List *list = listAt(thread, instr.a);
                 Value index = popValue(thread, BytecodeStackKind::Value);
-                Value item = popValue(thread, BytecodeStackKind::Value);
+                Value item = popListItem(thread, instr);
                 if (list) listReplace(*list, index, item);
                 thread.pc++;
                 SE_NEXT();

@@ -40,17 +40,23 @@ void LIR_FUNC jitListItem(Context *ctx, const ListOpDescriptor *op) {
     tempLazy[op->indexPosition] = 0;
 }
 
+static Value listItemToStore(Context *ctx, const ListOpDescriptor *op) {
+    Value item = materializeEntry(ctx, op->item, op->itemPosition);
+    if (op->keepText) return item;
+    return Value::compactText(std::move(item));
+}
+
 void LIR_FUNC jitListReplaceAny(Context *ctx, const ListOpDescriptor *op) {
     List *list = listAt(*ctx->thread, op->list);
     const Value index = materializeEntry(ctx, op->index, op->indexPosition);
-    const Value item = materializeEntry(ctx, op->item, op->itemPosition);
+    const Value item = listItemToStore(ctx, op);
     if (list != nullptr) bytecodeListReplace(*list, index, item);
 }
 
 void LIR_FUNC jitListInsertAny(Context *ctx, const ListOpDescriptor *op) {
     List *list = listAt(*ctx->thread, op->list);
     const Value index = materializeEntry(ctx, op->index, op->indexPosition);
-    Value item = materializeEntry(ctx, op->item, op->itemPosition);
+    Value item = listItemToStore(ctx, op);
     if (list != nullptr) bytecodeListInsert(*list, index, std::move(item));
 }
 
@@ -322,7 +328,7 @@ void LIR_FUNC jitListReplace(Context *ctx, const ListOpDescriptor *op) {
     List *list = listAt(*ctx->thread, op->list);
     if (list == nullptr || list->items.empty()) return;
     const size_t position = listPosition(ctx->slots[ctx->code->slotValues + op->indexPosition], list->items.size());
-    if (position < list->items.size()) list->items.set(position, materializeEntry(ctx, op->item, op->itemPosition));
+    if (position < list->items.size()) list->items.set(position, listItemToStore(ctx, op));
 }
 
 void LIR_FUNC jitLoopReplaceText(Value *item, double number) {
@@ -349,13 +355,13 @@ BytecodeJitLir::Word LIR_FUNC jitLoopArgument(Context *ctx, BytecodeJitLir::Word
 
 void LIR_FUNC jitListAdd(Context *ctx, const ListOpDescriptor *op) {
     List *list = listAt(*ctx->thread, op->list);
-    Value item = materializeEntry(ctx, op->item, op->itemPosition);
+    Value item = listItemToStore(ctx, op);
     if (list != nullptr && list->items.size() < BYTECODE_MAX_LIST_ITEMS) list->items.push_back(std::move(item));
 }
 
 void LIR_FUNC jitListInsert(Context *ctx, const ListOpDescriptor *op) {
     List *list = listAt(*ctx->thread, op->list);
-    Value item = materializeEntry(ctx, op->item, op->itemPosition);
+    Value item = listItemToStore(ctx, op);
     if (list == nullptr) return;
     double index = ctx->slots[ctx->code->slotValues + op->indexPosition];
     if (std::isnan(index)) index = 0.0;

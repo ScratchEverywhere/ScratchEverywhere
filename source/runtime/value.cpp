@@ -131,6 +131,7 @@ void StringPool::release(uint32_t id) {
         e.data.clear();
         e.deduped = false;
         e.numericState = Entry::NumericState::NOT_COMPUTED;
+        e.canonicalState = Entry::CanonicalState::NOT_COMPUTED;
         e.utf16State = Entry::Utf16State::NOT_BUILT;
         e.letterRead = false;
         std::vector<uint32_t>().swap(e.utf16Offsets);
@@ -179,6 +180,23 @@ double StringPool::toNumber(uint32_t id) {
     Entry &e = pool[id < pool.size() ? id : 0];
     if (e.numericState == Entry::NumericState::NOT_COMPUTED) computeNumeric(e);
     return e.numericState == Entry::NumericState::NUMERIC ? e.numericValue : 0.0;
+}
+
+bool StringPool::canonicalNumber(uint32_t id, double &out) {
+    if (id == 0) return false;
+    auto &pool = storageRef();
+    Entry &e = pool[id < pool.size() ? id : 0];
+    if (e.canonicalState == Entry::CanonicalState::NOT_COMPUTED) {
+        const auto number = Math::canonicalNumber(e.data);
+        e.canonicalState = number.has_value() ? Entry::CanonicalState::CANONICAL : Entry::CanonicalState::TEXT;
+        if (number.has_value()) {
+            e.numericState = Entry::NumericState::NUMERIC;
+            e.numericValue = *number;
+            e.hasDot = e.data.find('.') != std::string::npos;
+        }
+    }
+    out = e.numericValue;
+    return e.canonicalState == Entry::CanonicalState::CANONICAL;
 }
 
 size_t StringPool::utf16Length(uint32_t id) {

@@ -684,6 +684,7 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
         op.indexPosition = depth - 1;
         op.itemPosition = depth - 2;
         op.item = describe(state_.values[depth - 2]);
+        op.keepText = instr.b == bytecodeKeepText;
         const bool replace = instr.op == BytecodeOp::ReplaceInList;
         void *helper;
         if (plan_.topValuesAreNumeric(pc, 1)) {
@@ -721,6 +722,7 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
         op.list = instr.a;
         op.itemPosition = depth - 1;
         op.item = describe(state_.values[depth - 1]);
+        op.keepText = instr.b == bytecodeKeepText;
         const bool inlined = emitInlineListAdd(op, state_.values[depth - 1]);
         state_.values.pop_back();
         if (!inlined) callListHelper(reinterpret_cast<void *>(&Runtime::jitListAdd), op, LIR_ARGS2V(P, P));

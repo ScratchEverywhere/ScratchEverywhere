@@ -5,6 +5,7 @@
 #include "renderer.hpp"
 #include <algorithm>
 #include <cerrno>
+#include <cfloat>
 #include <charconv>
 #include <cstdint>
 #include <cstdlib>
@@ -644,6 +645,40 @@ std::string Math::toString(double number) {
     if (formatShortDecimal(number, buffer, shortLength)) return std::string(buffer, shortLength);
     const int length = d2s_buffered_n(number, buffer);
     return std::string(buffer, static_cast<size_t>(length));
+}
+
+std::optional<double> Math::canonicalNumber(std::string_view text) {
+    constexpr size_t longest = 25;
+    const size_t start = !text.empty() && text[0] == '-' ? 1 : 0;
+    if (text.size() <= start || text.size() > longest || text[start] < '0' || text[start] > '9') return std::nullopt;
+    if (text[start] == '0' && text.size() > start + 1 && text[start + 1] != '.') return std::nullopt;
+
+    uint64_t digits = 0;
+    int count = 0, decimals = 0;
+    bool dot = false;
+    for (const char c : text.substr(start)) {
+        if (c == '.' && !dot) {
+            dot = true;
+            continue;
+        }
+        if (c < '0' || c > '9') return std::nullopt;
+        count++;
+        if (count <= 15) digits = digits * 10 + static_cast<uint64_t>(c - '0');
+        if (dot) decimals++;
+    }
+    if (dot && (decimals == 0 || text.back() == '0')) return std::nullopt;
+    if (digits == 0 && count == 1 && start == 1) return std::nullopt;
+
+    const bool plainDivision = FLT_EVAL_METHOD == 0 || FLT_EVAL_METHOD == 1;
+    if (count <= 15 && (decimals == 0 || (plainDivision && (decimals <= 6 || digits >= 1000000000u)))) {
+        static constexpr double powers[] = {1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15};
+        const double value = decimals == 0 ? static_cast<double>(digits) : static_cast<double>(digits) / powers[decimals];
+        return start == 1 ? -value : value;
+    }
+
+    const auto parsed = Math::parseNumber(text);
+    if (!parsed.has_value() || !std::isfinite(*parsed) || Math::toString(*parsed) != text) return std::nullopt;
+    return *parsed;
 }
 
 double Math::jsRound(double value) {

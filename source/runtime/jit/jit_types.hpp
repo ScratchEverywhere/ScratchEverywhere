@@ -147,6 +147,7 @@ struct ValueCallDescriptor {
 
 struct ListOpDescriptor {
     uint32_t list = 0;
+    bool keepText = false;
     uint32_t indexPosition = 0;
     ValueEntry index;
     ValueEntry item;
