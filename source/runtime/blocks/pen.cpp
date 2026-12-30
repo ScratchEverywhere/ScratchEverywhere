@@ -91,15 +91,15 @@ SCRATCH_BLOCK_POSITIONAL_SN_VOID(pen, changePenColorParamBy) {
 }
 
 SCRATCH_BLOCK(pen, setPenColorToColor) {
-    Color color;
+    Value color;
     if (!Scratch::getInputValueAs(block, "COLOR", thread, sprite, color)) return BlockResult::REPEAT;
-    sprite->penData.color.set(color);
+    sprite->penData.color.set(color.asRGB());
     sprite->penData.shade = sprite->penData.color.brightness / 2;
     return BlockResult::CONTINUE;
 }
-SCRATCH_BLOCK_SIGNATURE(pen, setPenColorToColor, {"COLOR", BytecodeStackKind::Color});
-SCRATCH_BLOCK_POSITIONAL_C_VOID(pen, setPenColorToColor) {
-    sprite->penData.color.set(color);
+SCRATCH_BLOCK_SIGNATURE(pen, setPenColorToColor, {"COLOR", BytecodeStackKind::Value});
+SCRATCH_BLOCK_POSITIONAL_V_VOID(pen, setPenColorToColor) {
+    sprite->penData.color.set(value.asRGB());
     sprite->penData.shade = sprite->penData.color.brightness / 2;
 }
 

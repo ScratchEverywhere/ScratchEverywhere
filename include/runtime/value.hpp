@@ -270,10 +270,10 @@ class SE_EXPORT Value {
         return v;
     }
 
-    static Value compactText(Value value) {
+    SE_FORCEINLINE void compactText() {
         double number;
-        if (value.tag != Tag::STRING_ID || !StringPool::canonicalNumber(value.storage.stringId, number)) return value;
-        return stringTypedNumber(number);
+        if (tag != Tag::STRING_ID || storage.stringId == 0 || !StringPool::canonicalNumber(storage.stringId, number)) return;
+        *this = stringTypedNumber(number);
     }
 
     Value(const Value &other) : tag(other.tag), flags(other.flags) {

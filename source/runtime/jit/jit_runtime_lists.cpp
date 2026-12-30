@@ -42,8 +42,8 @@ void LIR_FUNC jitListItem(Context *ctx, const ListOpDescriptor *op) {
 
 static Value listItemToStore(Context *ctx, const ListOpDescriptor *op) {
     Value item = materializeEntry(ctx, op->item, op->itemPosition);
-    if (op->keepText) return item;
-    return Value::compactText(std::move(item));
+    if (!op->keepText) item.compactText();
+    return item;
 }
 
 void LIR_FUNC jitListReplaceAny(Context *ctx, const ListOpDescriptor *op) {

@@ -360,7 +360,8 @@ size_t resolveListIndex(const Value &indexValue, size_t size) {
 Value popListItem(BytecodeThread &thread, const BytecodeInstruction &instr) {
     Value item = popValue(thread, BytecodeStackKind::Value);
     if (instr.b == bytecodeKeepText) return item;
-    return Value::compactText(std::move(item));
+    item.compactText();
+    return item;
 }
 
 void listInsert(List &list, const Value &index, Value item) {
