@@ -12,6 +12,7 @@ SCRATCH_BLOCK(procedures, call) {
         BlockResult result = BlockExecutor::runThread(*state->myBlockThread, *sprite);
         if (result == BlockResult::RETURN || state->myBlockThread->finished) {
             if (outValue) *outValue = state->myBlockThread->returnValue;
+            const bool redraw = state->myBlockThread->stoppedItself && !outValue;
 
             state->myBlockThread->clear();
 
@@ -20,6 +21,13 @@ SCRATCH_BLOCK(procedures, call) {
             state->myBlockThread = nullptr;
 
             thread->eraseState(block);
+            if (redraw) {
+                Scratch::resetInput(block);
+                for (const std::string &argId : block->procedure().argumentIDs) {
+                    Value ignored;
+                    if (BytecodeCompiler::drawsRandom(Scratch::getInput(block, argId))) Scratch::getInputValue(block, argId, thread, sprite, ignored);
+                }
+            }
             if (result == BlockResult::CONTINUE_IMMEDIATELY) return BlockResult::CONTINUE_IMMEDIATELY;
             return BlockResult::CONTINUE;
         }
@@ -130,8 +138,20 @@ SCRATCH_BYTECODE_BLOCK(procedures, call) {
         compiler.emit(BytecodeOp::PopValue);
 
     BytecodeIndex argCount = static_cast<BytecodeIndex>(declaredArgs);
-    const BytecodeIndex callPc = compiler.emit(compiler.inStatementContext() ? BytecodeOp::CallProcedure : BytecodeOp::CallProcedureValue, procSlot, argCount);
+    const bool redraws = compiler.inStatementContext() && compiler.redrawsInputs(block);
+    const BytecodeIndex callPc = compiler.emit(compiler.inStatementContext() && !redraws ? BytecodeOp::CallProcedure : BytecodeOp::CallProcedureValue, procSlot, argCount);
     if (compiler.blockDepth() > 0) compiler.recordCallSite(callPc);
+    if (redraws) {
+        compiler.emit(BytecodeOp::ConvertValueToBoolean);
+        const BytecodeIndex skip = compiler.emit(BytecodeOp::JumpIfFalse, invalidBytecodeIndex, bytecodeSkipRedraw);
+        for (const std::string &argId : block->procedure().argumentIDs) {
+            const ParsedInput *input = Scratch::getInput(block, argId);
+            if (!BytecodeCompiler::drawsRandom(input)) continue;
+            compiler.compileOperand(input, BytecodeStackKind::Value);
+            compiler.emit(BytecodeOp::PopValue);
+        }
+        compiler.patchJumpTarget(skip, compiler.here());
+    }
     return true;
 }
 

@@ -130,19 +130,12 @@ SCRATCH_BLOCK(control, stop) {
     if (!Scratch::getInputValueAs(block, "STOP_OPTION", thread, sprite, stopType)) return BlockResult::REPEAT;
 
     if (stopType == "all") {
-        BlockExecutor::stopClicked = true;
-        for (Sprite *currentSprite : Scratch::sprites) {
-            for (ScriptThread *t : BlockExecutor::threads) {
-                if (t->sprite->isClone) t->finished = true;
-            }
-        }
-        for (BytecodeThread *t : BytecodeExecutor::threads) {
-            if (t->sprite->isClone) t->finished = true;
-        }
+        Scratch::stopAll();
         return BlockResult::RETURN;
     };
     if (stopType == "this script") {
         thread->finished = true;
+        thread->stoppedItself = true;
         return BlockResult::RETURN;
     };
     if (stopType == "other scripts in sprite" || stopType == "other scripts in stage") {
@@ -173,6 +166,13 @@ SCRATCH_BYTECODE_BLOCK(control, stop) {
     if (Scratch::getFieldValue(*block, "STOP_OPTION") != "this script") return false;
 
     outFirstInstr = compiler.here();
+    if (compiler.stopReturns()) {
+        const BytecodeIndex stopped = static_cast<BytecodeIndex>(compiler.chunk().constants.size());
+        compiler.chunk().constants.push_back(Value(1));
+        compiler.emit(BytecodeOp::PushConstValue, stopped);
+        compiler.emit(BytecodeOp::Return);
+        return true;
+    }
     compiler.emit(BytecodeOp::Halt, 1);
     return true;
 }

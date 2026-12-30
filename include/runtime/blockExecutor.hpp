@@ -86,6 +86,12 @@ class SE_EXPORT BlockExecutor {
     static std::vector<ScriptThread *> threads;
 
     static uint64_t nextThreadId();
+    static uint64_t lastThreadId;
+
+    static void stopRunningThreads() { stoppedUpTo = lastThreadId; }
+    static bool startedAfterStop(uint64_t id) { return stoppedUpTo != 0 && id > stoppedUpTo; }
+    static void finishStoppedThreads();
+    static uint64_t stoppedUpTo;
     static bool isThreadRunning(uint64_t id);
 
     /**
@@ -104,9 +110,7 @@ class SE_EXPORT BlockExecutor {
     // If true, all sprites will be sorted at the end of the frame.
     static bool sortSprites;
     static bool spritesPendingDelete;
-
-    // If true, the project will stop at the end of the frame.
-    static bool stopClicked;
+    static std::vector<Sprite *> deletedSprites;
 
     /**
      * Goes through every `block` in every `sprite` to find and run a block with the specified `opCode`.

@@ -69,6 +69,7 @@ class SE_EXPORT Scratch {
 
     static void greenFlagClicked();
     static void stopClicked();
+    static void stopAll();
 
     static std::pair<float, float> screenToScratchCoords(float screenX, float screenY, int windowWidth, int windowHeight);
 

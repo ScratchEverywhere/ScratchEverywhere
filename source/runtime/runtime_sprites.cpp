@@ -78,6 +78,9 @@ void Scratch::cleanupSprites() {
         }
     }
     Scratch::sprites.clear();
+    for (Sprite *sprite : BlockExecutor::deletedSprites)
+        delete sprite;
+    BlockExecutor::deletedSprites.clear();
     Scratch::spritesEpoch++;
 }
 
@@ -318,16 +321,25 @@ Sprite *Scratch::createClone(Sprite *original) {
     return spriteToClone;
 }
 
-static void hideDeleted(Sprite *sprite) {
+static void detachDeleted(Sprite *sprite) {
     if (sprite->visible) Scratch::forceRedraw = true;
     sprite->visible = false;
+    BlockExecutor::spritesPendingDelete = true;
+
+    std::vector<Sprite *> &sprites = Scratch::sprites;
+    const auto position = std::find(sprites.begin(), sprites.end(), sprite);
+    if (position == sprites.end()) return;
+    const size_t inFront = position - sprites.begin();
+    sprites.erase(position);
+    for (size_t i = 0; i < inFront; i++)
+        sprites[i]->layer = (sprites.size() - 1) - i;
+    BlockExecutor::deletedSprites.push_back(sprite);
 }
 
 void Scratch::deleteClone(Sprite *clone) {
     if (!clone || !clone->isClone || clone->toDelete) return;
     clone->toDelete = true;
-    hideDeleted(clone);
-    BlockExecutor::spritesPendingDelete = true;
+    detachDeleted(clone);
     for (ScriptThread *t : BlockExecutor::threads) {
         if (t->sprite == clone) t->finished = true;
     }
@@ -349,8 +361,7 @@ void Scratch::deleteSprite(Sprite *sprite) {
     }
     if (sprite->toDelete) return;
     sprite->toDelete = true;
-    hideDeleted(sprite);
-    BlockExecutor::spritesPendingDelete = true;
+    detachDeleted(sprite);
     for (ScriptThread *t : BlockExecutor::threads) {
         if (t->sprite == sprite) t->finished = true;
     }

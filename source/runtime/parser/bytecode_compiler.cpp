@@ -202,6 +202,71 @@ BytecodeIndex BytecodeCompiler::registerProcedure(Block *definitionBlock, const 
     return slot;
 }
 
+bool BytecodeCompiler::drawsRandom(const ParsedInput *input) {
+    bool random = false;
+    std::unordered_set<const Block *> seen;
+    std::vector<const ParsedInput *> pending{input};
+    while (!pending.empty()) {
+        const ParsedInput *next = pending.back();
+        pending.pop_back();
+        if (next == nullptr || next->inputType != ParsedInput::BLOCK || next->block == nullptr) continue;
+
+        const Block *block = next->block;
+        if (!seen.insert(block).second) continue;
+        if (block->opcode == "procedures_call") return false;
+        if (block->opcode == "operator_random") random = true;
+        for (const auto &[name, child] : block->inputs) {
+            if (block->opcode == "data_itemoflist" && name == "INDEX" && child.inputType == ParsedInput::VALUE) {
+                const std::string index = child.value.asString();
+                if (index == "random" || index == "any") random = true;
+            }
+            pending.push_back(&child);
+        }
+    }
+    return random;
+}
+
+template <typename Visit>
+static void visitBlocks(Block *start, std::unordered_set<Block *> &seen, const Visit &visit) {
+    std::vector<Block *> pending{start};
+    while (!pending.empty()) {
+        Block *block = pending.back();
+        pending.pop_back();
+        if (block == nullptr || !seen.insert(block).second) continue;
+        visit(block);
+        pending.push_back(block->nextBlock);
+        for (const auto &[name, input] : block->inputs)
+            if (input.inputType == ParsedInput::BLOCK) pending.push_back(input.block);
+    }
+}
+
+void BytecodeCompiler::findRedrawingCalls(const std::vector<Block *> &roots) {
+    std::vector<Block *> calls;
+    std::unordered_set<Block *> seen;
+    for (Block *root : roots) {
+        visitBlocks(root, seen, [&](Block *block) {
+            if (block->opcode != "procedures_call" || block->MyBlockDefinitionID == nullptr) return;
+            for (const std::string &id : block->procedure().argumentIDs) {
+                if (!drawsRandom(Scratch::getInput(block, id))) continue;
+                calls.push_back(block);
+                break;
+            }
+        });
+    }
+
+    std::unordered_set<Block *> checked;
+    for (Block *call : calls) {
+        Block *definition = call->MyBlockDefinitionID;
+        if (checked.insert(definition).second) {
+            seen.clear();
+            visitBlocks(definition->nextBlock, seen, [&](Block *block) {
+                if (block->opcode == "control_stop" && Scratch::getFieldValue(*block, "STOP_OPTION") == "this script") stopReturningProcedures_.insert(definition);
+            });
+        }
+        if (stopReturningProcedures_.count(definition) != 0) redrawingCalls_.insert(call);
+    }
+}
+
 BytecodeIndex BytecodeCompiler::procedureSlot(Block *definitionBlock) const {
     auto it = procedureSlotMap_.find(definitionBlock);
     return it != procedureSlotMap_.end() ? it->second : invalidBytecodeIndex;
@@ -731,6 +796,13 @@ void Parser::compileBytecode(Sprite *sprite) {
         compiler.registerProcedure(definitionBlock, proccode);
     }
 
+    std::vector<Block *> roots;
+    for (const auto &[opcode, hatBlocks] : sprite->hats)
+        roots.insert(roots.end(), hatBlocks.begin(), hatBlocks.end());
+    for (const auto &[proccode, definitionBlock] : sprite->customHatBlock)
+        if (definitionBlock != nullptr) roots.push_back(definitionBlock->nextBlock);
+    compiler.findRedrawingCalls(roots);
+
     for (const auto &[opcode, hatBlocks] : sprite->hats) {
         for (Block *hat : hatBlocks) {
             if (hat == nullptr) continue;
@@ -752,8 +824,10 @@ void Parser::compileBytecode(Sprite *sprite) {
         BytecodeIndex slot = compiler.procedureSlot(definitionBlock);
 
         compiler.setCurrentArgumentNames(&definitionBlock->procedure().argumentNames);
+        compiler.setCurrentProcedure(definitionBlock);
         BytecodeIndex entry = compileStatementChain(compiler, definitionBlock->nextBlock);
         compiler.setCurrentArgumentNames(nullptr);
+        compiler.setCurrentProcedure(nullptr);
 
         compiler.chunk().procedures[slot].entryInstruction = entry;
     }

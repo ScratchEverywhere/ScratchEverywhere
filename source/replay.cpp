@@ -1169,6 +1169,7 @@ std::pair<bool, bool> stepFrame(ScriptThread &monitorThread) {
     Timer frameTimer(true, true);
     if (interactive) Overlay::beginFrame();
 
+    if (f == 0) BlockExecutor::tickFrameClock();
     while (nextEvent < events.size() && events[nextEvent].frame <= f)
         applyEvent(events[nextEvent++].data);
     if (!unpolledFrames.count(f)) {

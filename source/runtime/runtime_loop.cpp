@@ -83,6 +83,7 @@ void Scratch::initializeScratchProject() {
 
     Overlay::load();
 
+    BlockExecutor::tickFrameClock();
     if (!Replay::replaying()) Scratch::greenFlagClicked();
 }
 
@@ -335,15 +336,39 @@ std::pair<bool, bool> Scratch::stepScratchProject(ScriptThread &monitorDisplayTh
 void Scratch::greenFlagClicked() {
     stopClicked();
     XboxVariableWatch::reset();
-    BlockExecutor::stopClicked = false;
     answer.clear();
-    BlockExecutor::tickFrameClock();
     BlockExecutor::resetTimer();
     BlockExecutor::resetEdgeHats();
 #ifdef ENABLE_JS_EXTENSIONS
     jsext::emit("PROJECT_START");
 #endif
     BlockExecutor::runAllBlocksByOpcode("event_whenflagclicked");
+}
+
+static void resetStoppedSprite(Sprite *sprite) {
+    sprite->ghostEffect = 0.0f;
+    sprite->brightnessEffect = 0.0f;
+    sprite->colorEffect = 0.0f;
+    sprite->fisheyeEffect = 0.0f;
+    sprite->whirlEffect = 0.0f;
+    sprite->pixelateEffect = 0.0f;
+    sprite->mosaicEffect = 0.0f;
+    for (const Sound &sound : sprite->sounds)
+        Mixer::stopSound(sound.fullName);
+}
+
+void Scratch::stopAll() {
+#ifdef ENABLE_JS_EXTENSIONS
+    jsext::emit("PROJECT_STOP_ALL");
+#endif
+    SpeechManager *speechManager = Render::getSpeechManager();
+    for (Sprite *sprite : std::vector<Sprite *>(sprites)) {
+        if (speechManager) speechManager->clearSpeech(sprite);
+        if (sprite->isClone) deleteClone(sprite);
+        else resetStoppedSprite(sprite);
+    }
+    forceRedraw = true;
+    BlockExecutor::stopRunningThreads();
 }
 
 void Scratch::stopClicked() {
@@ -359,6 +384,7 @@ void Scratch::stopClicked() {
     }
     BlockExecutor::threads.clear();
     BytecodeExecutor::stopAllThreads();
+    BlockExecutor::stoppedUpTo = 0;
     for (Sprite *currentSprite : sprites) {
         if (Render::getSpeechManager()) {
             Render::getSpeechManager()->clearSpeech(currentSprite);
@@ -367,15 +393,7 @@ void Scratch::stopClicked() {
             toDelete.push_back(currentSprite);
             continue;
         }
-        currentSprite->ghostEffect = 0.0f;
-        currentSprite->brightnessEffect = 0.0f;
-        currentSprite->colorEffect = 0.0f;
-        currentSprite->fisheyeEffect = 0.0f;
-        currentSprite->whirlEffect = 0.0f;
-        currentSprite->pixelateEffect = 0.0f;
-        currentSprite->mosaicEffect = 0.0f;
-        for (Sound sound : currentSprite->sounds)
-            Mixer::stopSound(sound.fullName);
+        resetStoppedSprite(currentSprite);
     }
     for (auto *spr : toDelete) {
         Scratch::sprites.erase(std::remove(Scratch::sprites.begin(), Scratch::sprites.end(), spr),

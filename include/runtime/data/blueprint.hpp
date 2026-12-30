@@ -72,6 +72,7 @@ struct SE_EXPORT ScriptThread {
     int finished = true;
     bool withoutScreenRefresh = false;
     bool checkEdge = false;
+    bool stoppedItself = false;
 
     std::string waitingSoundName;
 
@@ -122,6 +123,7 @@ struct SE_EXPORT ScriptThread {
 
             curr->finished = true;
             curr->withoutScreenRefresh = false;
+            curr->stoppedItself = false;
             curr->returnValue = Value();
             curr->MyBlocksVariablen.clear();
             curr->callStack.clear();
