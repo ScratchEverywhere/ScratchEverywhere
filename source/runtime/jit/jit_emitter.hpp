@@ -496,10 +496,22 @@ class Emitter {
     bool topNumberNonNan(BytecodeIndex pc) const;
     bool boxedNumberNonNan(BytecodeIndex pc) const;
 
+    int32_t comparedVariable(BytecodeIndex compare, uint32_t fromTop) const {
+        BytecodeAbstractState state;
+        if (!analysis_.stateBefore(compare, state) || state.values.size() < fromTop) return -1;
+        const size_t depth = state.values.size() - fromTop;
+        BytecodeIndex push = compare;
+        while (push > 0) {
+            push--;
+            if (fromTop == 1 || !analysis_.stateBefore(push, state) || state.values.size() <= depth) break;
+        }
+        const BytecodeInstruction &instr = chunk_.instructions[push];
+        return instr.op == BytecodeOp::PushVarValue && instr.a < promotedIndex_.size() ? promotedIndex_[instr.a] : -1;
+    }
+
     bool strictVarOperand(BytecodeIndex compare) const {
-        for (BytecodeIndex q = compare >= 2 ? compare - 2 : 0; q < compare; q++) {
-            const BytecodeInstruction &push = chunk_.instructions[q];
-            if (push.op == BytecodeOp::PushVarValue && push.a < promotedIndex_.size() && promotedIndex_[push.a] >= 0 && code_.strictNaN[promotedIndex_[push.a]]) return true;
+        for (uint32_t fromTop = 1; fromTop <= 2; fromTop++) {
+            if (const int32_t k = comparedVariable(compare, fromTop); k >= 0 && code_.strictNaN[k]) return true;
         }
         return false;
     }

@@ -979,7 +979,7 @@ void Parser::resolveVariableTypes(Sprite *sprite) {
             case ParsedInput::BLOCK:
                 switch (input->block->blockFunction.type) {
                 case Type::Number:
-                    if (!std::holds_alternative<double>(var->value)) shouldDemote = true;
+                    if (!std::holds_alternative<double>(var->value) || BytecodeCompiler::mayProduceNaN(input->block)) shouldDemote = true;
                     break;
                 case Type::String:
                     if (!std::holds_alternative<std::shared_ptr<const std::string>>(var->value)) shouldDemote = true;

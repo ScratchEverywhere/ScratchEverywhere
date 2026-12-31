@@ -141,9 +141,8 @@ bool Emitter::emit() {
     for (BytecodeIndex pc = 2; pc < count; pc++) {
         const BytecodeOp op = chunk_.instructions[pc].op;
         if (op != BytecodeOp::ValueEquals && op != BytecodeOp::ValueLess && op != BytecodeOp::ValueGreater) continue;
-        for (BytecodeIndex operand = pc - 2; operand < pc; operand++) {
-            const BytecodeInstruction &push = chunk_.instructions[operand];
-            if (push.op == BytecodeOp::PushVarValue && push.a < promotedIndex_.size() && promotedIndex_[push.a] >= 0) code_.strictNaN[promotedIndex_[push.a]] = 1;
+        for (uint32_t fromTop = 1; fromTop <= 2; fromTop++) {
+            if (const int32_t k = comparedVariable(pc, fromTop); k >= 0) code_.strictNaN[k] = 1;
         }
     }
 

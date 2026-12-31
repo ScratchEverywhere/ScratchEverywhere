@@ -56,6 +56,7 @@ class SE_EXPORT BytecodeCompiler {
     BytecodeIndex procedureSlot(Block *definitionBlock) const;
 
     static bool drawsRandom(const ParsedInput *input);
+    static bool mayProduceNaN(Block *block);
     void findRedrawingCalls(const std::vector<Block *> &roots);
     bool redrawsInputs(Block *call) const { return redrawingCalls_.count(call) != 0; }
     void setCurrentProcedure(Block *definitionBlock) { stopReturns_ = stopReturningProcedures_.count(definitionBlock) != 0; }

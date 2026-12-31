@@ -561,7 +561,9 @@ bool isNonNegative(const ParsedInput *input) {
     return false;
 }
 
-bool mayProduceNaN(Block *block) {
+} // namespace
+
+bool BytecodeCompiler::mayProduceNaN(Block *block) {
     const std::string &opcode = block->opcode;
     if (opcode == "operator_add") {
         const ParsedInput *a = Scratch::getInput(block, "NUM1"), *b = Scratch::getInput(block, "NUM2");
@@ -582,12 +584,14 @@ bool mayProduceNaN(Block *block) {
     return false;
 }
 
+namespace {
+
 bool isNumberTyped(const Block *block) { return stackKindForType(block->blockFunction.type) == BytecodeStackKind::Number; }
 
 void compileReporter(BytecodeCompiler &compiler, Block *block, BytecodeStackKind wanted) {
     const bool keepNaN = compiler.takeKeepNaN();
     compileReporterInner(compiler, block, wanted);
-    if (wanted == BytecodeStackKind::Number && !keepNaN && isNumberTyped(block) && mayProduceNaN(block)) {
+    if (wanted == BytecodeStackKind::Number && !keepNaN && isNumberTyped(block) && BytecodeCompiler::mayProduceNaN(block)) {
         compiler.emit(BytecodeOp::MathOp, invalidBytecodeIndex, static_cast<BytecodeIndex>(BytecodeMathOp::NanToZero));
     }
 }
