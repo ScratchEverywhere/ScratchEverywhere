@@ -205,7 +205,7 @@ nonstd::expected<void, std::string> Image_SDL2::setInitialTexture() {
     if (smoothScaling) SDL_SetTextureScaleMode(texture, SDL_ScaleModeLinear);
 
 #ifndef __PS4__
-    if (SDL_UpdateTexture(texture, nullptr, imgData.pixels, imgData.pitch) < 0) {
+    if (SDL_UpdateTexture(texture, nullptr, texPixels, texPitch) < 0) {
         return nonstd::make_unexpected("Failed to update texture: " + std::string(SDL_GetError()));
     }
 #endif
