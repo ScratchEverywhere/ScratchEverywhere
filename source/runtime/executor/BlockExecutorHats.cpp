@@ -137,28 +137,13 @@ void BlockExecutor::resetEdgeHats() {
 static const std::string whenGreaterThan("event_whengreaterthan");
 static const std::string whenTouching("event_whentouchingobject");
 
-void BlockExecutor::executeEdgeHats() {
-    if (!hatPresence.known) scanHatPresence();
-    if (!hatPresence.edge) return;
-
-    for (Sprite *currentSprite : Scratch::sprites) {
-        for (const std::string *opcode : {&whenGreaterThan, &whenTouching}) {
-            for (Block *block : currentSprite->hatsFor(*opcode)) {
-                if (hatRunning(currentSprite, block)) continue;
-                if (BytecodeThread *thread = BytecodeExecutor::startThread(currentSprite, block, false)) thread->checkEdge = true;
-                else if (ScriptThread *thread = BlockExecutor::startThread(currentSprite, block, false)) thread->checkEdge = true;
-            }
-        }
-    }
-}
-
-bool BlockExecutor::edgeHatFires(Sprite *sprite, Block *hat) {
+static bool edgeHatFires(Sprite *sprite, Block *hat) {
     static ScriptThread conditionThread;
     bool nowTrue = false;
     Scratch::resetInput(hat);
 
-    if (hat->opcode == whenGreaterThan) {
-        std::string menu = Scratch::getFieldValue(*hat, "WHENGREATERTHANMENU");
+    std::string menu = Scratch::getFieldValue(*hat, "WHENGREATERTHANMENU");
+    if (!menu.empty()) {
         std::transform(menu.begin(), menu.end(), menu.begin(), ::tolower);
 
         double threshold = 0;
@@ -175,6 +160,19 @@ bool BlockExecutor::edgeHatFires(Sprite *sprite, Block *hat) {
     const bool fires = nowTrue && !wasTrue;
     wasTrue = nowTrue;
     return fires;
+}
+
+void BlockExecutor::executeEdgeHats() {
+    if (!hatPresence.known) scanHatPresence();
+    if (!hatPresence.edge) return;
+
+    for (const std::string *opcode : {&whenTouching, &whenGreaterThan}) {
+        for (Sprite *currentSprite : Scratch::sprites) {
+            for (Block *block : currentSprite->hatsFor(*opcode)) {
+                if (!hatRunning(currentSprite, block) && edgeHatFires(currentSprite, block)) startHat(currentSprite, block, false);
+            }
+        }
+    }
 }
 
 void BlockExecutor::doSpriteClicking() {

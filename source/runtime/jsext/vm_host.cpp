@@ -316,10 +316,7 @@ void jsext::vm::registerNatives(js::Context &context) {
     context.defineNative("__se.vm.stopTarget", [](const std::vector<Scalar> &args) -> Scalar {
         Sprite *sprite = spriteArg(args);
         if (!sprite) return false;
-        for (ScriptThread *t : BlockExecutor::threads)
-            if (t->sprite == sprite) t->finished = true;
-        for (BytecodeThread *t : BytecodeExecutor::threads)
-            if (t->sprite == sprite) t->finished = true;
+        BlockExecutor::stopOtherScripts(sprite, nullptr);
         return true;
     });
     context.defineNative("__se.vm.cloneCounter", [](const std::vector<Scalar> &) -> Scalar {

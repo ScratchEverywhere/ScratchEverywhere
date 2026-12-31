@@ -20,6 +20,7 @@ class SE_EXPORT BytecodeExecutor {
     static bool isRunning(Sprite *sprite, Block *hat);
 
     static void stopThread(Sprite *sprite, Block *hat);
+    static void removeFinished(bool all);
 
     static void stopAllThreads();
 

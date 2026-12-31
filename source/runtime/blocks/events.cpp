@@ -67,9 +67,7 @@ SCRATCH_BLOCK(event, broadcastandwait) {
         return BlockResult::REPEAT;
     }
 
-    for (auto &stateID : state->threads) {
-        if (BlockExecutor::isThreadRunning(stateID)) return BlockResult::REPEAT;
-    }
+    if (BlockExecutor::waitForThreads(state->threads) != BlockExecutor::ThreadWait::Over) return BlockResult::REPEAT;
     thread->eraseState(block);
     return BlockResult::CONTINUE;
 }

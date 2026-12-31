@@ -67,7 +67,6 @@ class SE_EXPORT BlockExecutor {
     static void executeKeyHats();
     static void executeEdgeHats();
 
-    static bool edgeHatFires(Sprite *sprite, Block *hat);
     static void resetEdgeHats();
     static void doSpriteClicking();
 
@@ -92,7 +91,16 @@ class SE_EXPORT BlockExecutor {
     static bool startedAfterStop(uint64_t id) { return stoppedUpTo != 0 && id > stoppedUpTo; }
     static void finishStoppedThreads();
     static uint64_t stoppedUpTo;
-    static bool isThreadRunning(uint64_t id);
+
+    enum class ThreadWait { Over,
+                            Pass,
+                            Frame };
+    static ThreadWait waitForThreads(const std::vector<uint64_t> &ids);
+    static bool yieldedFrame;
+    static bool firstPass;
+    static void startFrame();
+    static void removeFinished(bool all);
+    static void stopOtherScripts(Sprite *sprite, ScriptThread *except);
 
     /**
      * Starts the script under a hat block.

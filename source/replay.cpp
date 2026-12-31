@@ -548,6 +548,8 @@ bool recMouseDown = false, recMouseInit = false;
 bool recWritten = false;
 bool recTurbo = false;
 std::vector<double> recTimes;
+double recFrameTime = -1;
+constexpr double EPOCH_2025_01_01_12 = 1735732800000.0;
 std::vector<int> recUnpolled;
 
 void recordKey(const std::string &key, int code, bool down) {
@@ -579,7 +581,7 @@ void writeRecording() {
         unpolled.push_back(frame);
     sejson::Mut times = out["times"].set_array();
     for (const double ms : recTimes)
-        times.push_back(std::floor(ms * 100) / 100);
+        times.push_back(ms);
     std::ofstream file(recordFile);
     file << out.dump();
 }
@@ -630,6 +632,7 @@ void resetState() {
     recWritten = false;
     recTurbo = false;
     recTimes.clear();
+    recFrameTime = -1;
     recUnpolled.clear();
     recReads = sejson::Mut::array();
     recUsername.clear();
@@ -1144,7 +1147,6 @@ std::pair<bool, bool> stepFrame(ScriptThread &monitorThread) {
     }
 
     const int f = frameIndex;
-    constexpr int64_t EPOCH_2025_01_01_12 = 1735732800000LL;
     const double frameMs = f < static_cast<int>(frameTimesMs.size()) ? frameTimesMs[f] : static_cast<double>(f) * 1000.0 / framerate;
     setClockBase(clockForMs(frameMs));
     Timer::clockSource = clockSourceFn;
@@ -1159,7 +1161,7 @@ std::pair<bool, bool> stepFrame(ScriptThread &monitorThread) {
     if (const auto reads = timerReads.find(f); reads != timerReads.end()) frameTimerReads = std::move(reads->second);
     timerCursor = 0;
     passBase = 0;
-    TimeSE::setVirtualUnixMs(static_cast<double>(EPOCH_2025_01_01_12) + frameMs);
+    TimeSE::setVirtualUnixMs(EPOCH_2025_01_01_12 + frameMs);
 
     {
         Lock lock;
@@ -1173,9 +1175,10 @@ std::pair<bool, bool> stepFrame(ScriptThread &monitorThread) {
     while (nextEvent < events.size() && events[nextEvent].frame <= f)
         applyEvent(events[nextEvent++].data);
     if (!unpolledFrames.count(f)) {
-        BlockExecutor::tickFrameClock();
         Input::getInput();
+        BlockExecutor::startFrame();
         BlockExecutor::executeEdgeHats();
+        BlockExecutor::tickFrameClock();
     }
 
     const int wanted = f < static_cast<int>(passesPerFrame.size()) ? passesPerFrame[f] : 1;
@@ -1280,9 +1283,16 @@ std::pair<bool, bool> stepFrame(ScriptThread &monitorThread) {
     return {true, false};
 }
 
+static double recordTime() { return std::floor(recordTimer.getTimeMsDouble() * 100) / 100; }
+
+double recordFrameClock() {
+    if (recFrame > 0 || recFrameTime < 0) recFrameTime = recordTime();
+    return EPOCH_2025_01_01_12 + recFrameTime;
+}
+
 void recordFrameInputs(bool polled) {
     if (!recordActive) return;
-    recTimes.push_back(recordTimer.getTimeMsDouble());
+    recTimes.push_back(polled || recFrame == 0 ? recFrameTime : recordTime());
     clockWindow = true;
     recReadPass = -1;
     recReadLast = -1;

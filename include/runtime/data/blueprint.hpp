@@ -71,8 +71,9 @@ struct SE_EXPORT ScriptThread {
     std::unordered_map<Block *, BlockState *> states;
     int finished = true;
     bool withoutScreenRefresh = false;
-    bool checkEdge = false;
     bool stoppedItself = false;
+    bool stoppedByOther = false;
+    bool waitsForFrame = false;
 
     std::string waitingSoundName;
 

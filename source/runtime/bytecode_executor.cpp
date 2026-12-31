@@ -1742,8 +1742,7 @@ void BytecodeExecutor::runThread(BytecodeThread &thread) {
                     goto done;
                 }
 
-                for (uint64_t id : thread.waitHandle) {
-                    if (!BlockExecutor::isThreadRunning(id)) continue;
+                if (BlockExecutor::waitForThreads(thread.waitHandle) != BlockExecutor::ThreadWait::Over) {
                     sliceIdle = true;
                     goto done;
                 }
@@ -2229,7 +2228,7 @@ void BytecodeExecutor::dumpThreads() {
         if (thread->isWaitingForBroadcast) {
             std::fprintf(stderr, " waitingOn=[");
             for (uint64_t id : thread->waitHandle)
-                std::fprintf(stderr, " %llu(%s)", static_cast<unsigned long long>(id), BlockExecutor::isThreadRunning(id) ? "running" : "gone");
+                std::fprintf(stderr, " %llu(%s)", static_cast<unsigned long long>(id), BlockExecutor::waitForThreads({id}) != BlockExecutor::ThreadWait::Over ? "running" : "gone");
             std::fprintf(stderr, " ]");
         }
         std::fprintf(stderr, "\n");
@@ -2240,6 +2239,7 @@ void BytecodeExecutor::runThreads() {
     size_t i = 0;
     passIdle = false;
     bool idle = !threads.empty() && BlockExecutor::threads.empty();
+    bool anyFinished = false;
     while (i < threads.size()) {
         BytecodeThread *thread = threads[i];
 
@@ -2276,22 +2276,21 @@ void BytecodeExecutor::runThreads() {
             }
         }
 
-        if (!thread->finished && thread->checkEdge) {
-            thread->checkEdge = false;
-            idle = false;
-            if (!BlockExecutor::edgeHatFires(thread->sprite, thread->hatBlock)) thread->finished = true;
-        }
-
         if (thread->finished) {
+            anyFinished = true;
             idle = false;
             i++;
             continue;
         }
 
-        if (!thread->escapedToLegacy) {
+        if (BlockExecutor::firstPass) thread->waitsForFrame = false;
+        if (!thread->escapedToLegacy && !thread->waitsForFrame) {
+            BlockExecutor::yieldedFrame = false;
             runningThread = thread;
             runThread(*thread);
             runningThread = nullptr;
+            thread->waitsForFrame = BlockExecutor::yieldedFrame;
+            anyFinished = anyFinished || (thread->finished && !thread->escapedToLegacy);
             idle = idle && sliceIdle;
         }
 
@@ -2306,11 +2305,18 @@ void BytecodeExecutor::runThreads() {
     }
 
     passIdle = idle && BlockExecutor::stoppedUpTo == 0;
-    if (BlockExecutor::stoppedUpTo != 0) BlockExecutor::finishStoppedThreads();
+    if (BlockExecutor::stoppedUpTo != 0) {
+        BlockExecutor::finishStoppedThreads();
+        anyFinished = true;
+    }
+    BlockExecutor::firstPass = false;
+    removeFinished(anyFinished);
+}
 
+void BytecodeExecutor::removeFinished(bool all) {
     threads.erase(std::remove_if(threads.begin(), threads.end(),
-                                 [](BytecodeThread *thread) {
-                                     if (!thread->finished || thread->escapedToLegacy) return false;
+                                 [all](BytecodeThread *thread) {
+                                     if (!thread->finished || (thread->escapedToLegacy && !thread->killed) || (!all && thread->stoppedByOther)) return false;
                                      if (thread->bridgeThread) releaseScriptThread(thread->bridgeThread);
                                      unindexThread(thread);
                                      delete thread;

@@ -171,9 +171,10 @@ std::pair<bool, bool> Scratch::stepScratchProject(ScriptThread &monitorDisplayTh
 #endif
 
         if (checkFPS) {
-            BlockExecutor::tickFrameClock();
             Input::getInput();
+            BlockExecutor::startFrame();
             BlockExecutor::executeEdgeHats();
+            BlockExecutor::tickFrameClock();
         }
         Replay::recordFrameInputs(checkFPS);
         static const bool diagStall = std::getenv("SE_DIAG_STALL") != nullptr;

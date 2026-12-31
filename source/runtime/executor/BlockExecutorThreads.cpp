@@ -4,6 +4,7 @@
 #include "blockExecutor.hpp"
 #include "bytecode_executor.hpp"
 #include <algorithm>
+#include <audiostack.hpp>
 #include <cstddef>
 #include <math.hpp>
 #include <renderer.hpp>
@@ -28,19 +29,63 @@ void BlockExecutor::finishStoppedThreads() {
     stoppedUpTo = 0;
 }
 
-bool BlockExecutor::isThreadRunning(uint64_t id) {
+BlockExecutor::ThreadWait BlockExecutor::waitForThreads(const std::vector<uint64_t> &ids) {
+    bool listed = false;
+    bool active = false;
+    const auto isWaited = [&ids](uint64_t id) { return std::find(ids.begin(), ids.end(), id) != ids.end(); };
+    for (const ScriptThread *t : threads) {
+        if (!isWaited(t->id)) continue;
+        listed = true;
+        active = active || (!t->finished && !t->waitsForFrame);
+    }
+    for (const BytecodeThread *t : BytecodeExecutor::threads) {
+        if (!isWaited(t->id)) continue;
+        listed = true;
+        active = active || (t->escapedToLegacy ? !t->killed : !t->finished && !t->waitsForFrame);
+    }
+    yieldedFrame = listed && !active;
+    if (!listed) return ThreadWait::Over;
+    return active ? ThreadWait::Pass : ThreadWait::Frame;
+}
+
+void BlockExecutor::stopOtherScripts(Sprite *sprite, ScriptThread *except) {
     for (ScriptThread *t : threads) {
-        if (t->id == id) return !t->finished;
+        if (t->sprite != sprite || (except && (t == except || t == except->parentThread))) continue;
+        t->finished = true;
+        t->stoppedByOther = t->originId == t->id;
+        if (!t->waitingSoundName.empty()) {
+            Mixer::stopSound(t->waitingSoundName);
+            t->waitingSoundName.clear();
+        }
     }
     for (BytecodeThread *t : BytecodeExecutor::threads) {
-        if (t->id != id) continue;
-        if (!t->escapedToLegacy) return !t->finished;
-        for (ScriptThread *legacy : threads) {
-            if (legacy->id == t->legacyThreadId) return !legacy->finished;
+        if (t->sprite != sprite || (except && (t->id == except->id || t->legacyThreadId == except->id))) continue;
+        t->finished = true;
+        t->killed = true;
+        t->stoppedByOther = true;
+        if (t->isWaitingForSound && !t->soundName.empty()) {
+            Mixer::stopSound(t->soundName);
+            t->soundName.clear();
+            t->isWaitingForSound = false;
         }
-        return false;
     }
-    return false;
+}
+
+void BlockExecutor::startFrame() {
+    removeFinished(true);
+    BytecodeExecutor::removeFinished(true);
+    firstPass = true;
+}
+
+void BlockExecutor::removeFinished(bool all) {
+    threads.erase(std::remove_if(threads.begin(), threads.end(),
+                                 [all](ScriptThread *thread) {
+                                     if (!thread->finished || (!all && thread->stoppedByOther)) return false;
+                                     thread->clear();
+                                     Pools::threads.push_back(thread);
+                                     return true;
+                                 }),
+                  threads.end());
 }
 
 uint64_t BlockExecutor::startHat(Sprite *sprite, Block *hat, bool shouldRestart) {
@@ -134,7 +179,8 @@ ScriptThread *BlockExecutor::startThread(Sprite *sprite, Block *block, bool shou
     newThread->nextBlock = block;
     newThread->parentThread = nullptr;
     newThread->finished = false;
-    newThread->checkEdge = false;
+    newThread->stoppedByOther = false;
+    newThread->waitsForFrame = false;
     newThread->id = nextThreadId();
     newThread->originId = newThread->id;
     newThread->sprite = sprite;
@@ -153,35 +199,31 @@ ScriptThread *BlockExecutor::startThread(Sprite *sprite, Block *block, bool shou
 
 void BlockExecutor::runThreads() {
     size_t i = 0;
+    bool anyFinished = false;
     while (i < threads.size()) {
         ScriptThread *thread = threads[i];
-        BlockResult var;
 
         if (startedAfterStop(thread->originId)) {
             i++;
             continue;
         }
 
-        if (!thread->finished && thread->checkEdge) {
-            thread->checkEdge = false;
-            if (!edgeHatFires(thread->sprite, thread->blockHat)) thread->finished = true;
-        }
-
-        if (!thread->finished) {
-            var = runThread(*thread, *thread->sprite);
+        if (firstPass) thread->waitsForFrame = false;
+        if (!thread->finished && !thread->waitsForFrame) {
+            yieldedFrame = false;
+            runThread(*thread, *thread->sprite);
             if (Scratch::shouldStop) return;
+            if (i >= threads.size() || threads[i] != thread) {
+                i++;
+                continue;
+            }
+            thread->waitsForFrame = yieldedFrame;
         }
+        anyFinished = anyFinished || thread->finished;
         i++;
     }
 
-    threads.erase(std::remove_if(threads.begin(), threads.end(),
-                                 [](ScriptThread *thread) {
-                                     if (!thread->finished) return false;
-                                     thread->clear();
-                                     Pools::threads.push_back(thread);
-                                     return true;
-                                 }),
-                  threads.end());
+    removeFinished(anyFinished);
 
     cleanupSprites();
 }

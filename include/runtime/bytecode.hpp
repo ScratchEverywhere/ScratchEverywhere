@@ -420,7 +420,6 @@ struct SE_EXPORT BytecodeThread {
     int finished = true;
     bool withoutScreenRefresh = false;
     bool jitSuppressOnce = false;
-    bool checkEdge = false;
 
     std::vector<double> numberStack;
     std::vector<std::string> stringStack;
@@ -448,6 +447,8 @@ struct SE_EXPORT BytecodeThread {
     uint64_t legacyThreadId = 0;
     bool escapedToLegacy = false;
     bool killed = false;
+    bool stoppedByOther = false;
+    bool waitsForFrame = false;
 
     ScriptThread *bridgeThread = nullptr;
 #if defined(__XBOX__)
