@@ -1,7 +1,7 @@
 #include "bytecode_poll.hpp"
 
-#ifdef SE_JIT
 #include "blockExecutor.hpp"
+#include "bytecode_executor.hpp"
 #include "bytecode_jit.hpp"
 #include "runtime.hpp"
 #include <array>
@@ -32,7 +32,8 @@ bool isPureOpcode(const std::string &opcode) {
     static constexpr const char *pure[] = {"operator_add", "operator_subtract", "operator_multiply", "operator_divide", "operator_mod", "operator_round",
                                            "operator_and", "operator_or", "operator_not",
                                            "sensing_keypressed", "sensing_mousedown", "sensing_mousex", "sensing_mousey",
-                                           "motion_xposition", "motion_yposition", "motion_direction", "looks_size"};
+                                           "motion_xposition", "motion_yposition", "motion_direction", "looks_size",
+                                           "sensing_touchingobject", "sensing_distanceto", "sensing_of"};
     for (const char *name : pure)
         if (opcode == name) return true;
     return false;
@@ -185,6 +186,8 @@ bool interpret(BytecodeThread &thread, size_t &writeCount, Counters &counters) {
                     n--;
                 } else if (count == 1 && fn.n_n && n >= 1 && takes(BytecodeStackKind::Number)) {
                     numbers[n - 1] = fn.n_n(numbers[n - 1]);
+                } else if (count == 1 && fn.spriteS_n && s >= 1 && takes(BytecodeStackKind::String)) {
+                    numbers[n++] = fn.spriteS_n(thread.sprite, strings[--s]);
                 } else return false;
             } else if (count == 0 && fn.sprite_b) {
                 booleans[b++] = fn.sprite_b(thread.sprite);
@@ -195,7 +198,19 @@ bool interpret(BytecodeThread &thread, size_t &writeCount, Counters &counters) {
                 booleans[b - 1] = fn.b_b(booleans[b - 1]);
             } else if (count == 1 && fn.v_b && v >= 1 && takes(BytecodeStackKind::Value)) {
                 booleans[b++] = fn.v_b(values[--v]);
+            } else if (count == 1 && fn.spriteS_b && s >= 1 && takes(BytecodeStackKind::String)) {
+                booleans[b++] = fn.spriteS_b(thread.sprite, strings[--s]);
             } else return false;
+            break;
+        }
+        case BytecodeOp::CallNativeValue: {
+            const BytecodeIndex slot = instr.a;
+            if (slot >= chunk.pureNatives.size() || !chunk.pureNatives[slot] || slot >= link.positional.size()) return false;
+            const BytecodePositionalFn &fn = link.positional[slot];
+            const BytecodeIndex start = chunk.paramKindsStart[slot];
+            if (writeCount != 0 || !fn.spriteSS_v || s < 2 || chunk.paramKindsCount[slot] != 2 || chunk.paramKinds[start] != BytecodeStackKind::String || chunk.paramKinds[start + 1] != BytecodeStackKind::String) return false;
+            s -= 2;
+            values[v++] = fn.spriteSS_v(thread.sprite, strings[s], strings[s + 1]);
             break;
         }
         case BytecodeOp::ConvertNumberToValue:
@@ -305,9 +320,36 @@ bool interpret(BytecodeThread &thread, size_t &writeCount, Counters &counters) {
     return false;
 }
 
+bool sameNumber(double a, double b) {
+    return a == b ? std::signbit(a) == std::signbit(b) : std::isnan(a) && std::isnan(b);
+}
+
+bool sameContent(const decltype(Variable::value) &a, const decltype(Variable::value) &b) {
+    if (a.index() != b.index()) return false;
+    if (const double *number = std::get_if<double>(&a)) return sameNumber(*number, std::get<double>(b));
+    if (const bool *boolean = std::get_if<bool>(&a)) return *boolean == std::get<bool>(b);
+    const Value *left = std::get_if<Value>(&a);
+    if (left == nullptr) return false;
+    const Value &right = std::get<Value>(b);
+    if (left->getTag() != right.getTag() || left->isStringTyped() != right.isStringTyped()) return false;
+    if (left->isString()) return left->stringId() == right.stringId();
+    if (left->isDouble()) return sameNumber(left->get<double>(), right.get<double>());
+    return left->isBoolean() && left->get<bool>() == right.get<bool>();
+}
+
+bool writesChangeNothing(size_t writeCount) {
+    for (size_t i = 0; i < writeCount; i++) {
+        bool last = true;
+        for (size_t later = i + 1; later < writeCount; later++)
+            last = last && writes[later].variable != writes[i].variable;
+        if (last && !sameContent(writes[i].variable->value, writes[i].value)) return false;
+    }
+    return true;
+}
+
 } // namespace
 
-bool runSlice(BytecodeThread &thread) {
+bool runSlice(BytecodeThread &thread, bool native) {
     const BytecodeChunk &chunk = *thread.chunk;
     if (thread.link == nullptr || thread.pc >= chunk.instructions.size()) return false;
     switch (chunk.instructions[thread.pc].op) {
@@ -316,7 +358,7 @@ bool runSlice(BytecodeThread &thread) {
     case BytecodeOp::PlaySoundUntilDone:
     case BytecodeOp::CallNativeBlocking:
     case BytecodeOp::CallNativeBlockingValue:
-        thread.jitSuppressOnce = true;
+        thread.jitSuppressOnce = native;
         return false;
     default:
         break;
@@ -329,8 +371,10 @@ bool runSlice(BytecodeThread &thread) {
 
     size_t writeCount = 0;
     Counters counters;
+    const BytecodeIndex start = thread.pc;
     const bool yielded = interpret(thread, writeCount, counters);
     if (yielded) {
+        BytecodeExecutor::sliceIdle = !thread.finished && thread.pc == start && counters.popped == 0 && !counters.changed && writesChangeNothing(writeCount);
         for (size_t i = 0; i < writeCount; i++)
             writes[i].variable->value = std::move(writes[i].value);
         if (counters.popped != 0) thread.valueStack.resize(thread.valueStack.size() - counters.popped);
@@ -343,5 +387,3 @@ bool runSlice(BytecodeThread &thread) {
 }
 
 } // namespace BytecodePoll
-
-#endif

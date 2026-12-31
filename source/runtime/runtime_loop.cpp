@@ -153,7 +153,7 @@ std::pair<bool, bool> Scratch::stepScratchProject(ScriptThread &monitorDisplayTh
         return std::make_pair(true, false);
     }
 
-    if (!forceRedraw || checkFPS) {
+    if ((!forceRedraw && !BytecodeExecutor::passIdle) || checkFPS) {
         forceRedraw = false;
 
 #ifdef ENABLE_CLOUDVARS
@@ -195,7 +195,7 @@ std::pair<bool, bool> Scratch::stepScratchProject(ScriptThread &monitorDisplayTh
         Replay::recordPass();
         int passes = 1;
         if (morePasses) {
-            while ((!forceRedraw || Scratch::turbo) && !shouldStop && work.getTimeMsDouble() < workMs && (!BytecodeExecutor::threads.empty() || !BlockExecutor::threads.empty())) {
+            while ((!forceRedraw || Scratch::turbo) && !shouldStop && !BytecodeExecutor::passIdle && work.getTimeMsDouble() < workMs && (!BytecodeExecutor::threads.empty() || !BlockExecutor::threads.empty())) {
                 forceRedraw = false;
                 BlockExecutor::runThreads();
                 BytecodeExecutor::runThreads();

@@ -2,10 +2,8 @@
 #include <cstdio>
 #include <map>
 #include <unordered_map>
-#ifdef SE_JIT
 #include "bytecode_jit.hpp"
 #include "bytecode_poll.hpp"
-#endif
 #include "blockExecutor.hpp"
 #include "math.hpp"
 #include "renderer.hpp"
@@ -50,6 +48,8 @@ int64_t BytecodeExecutor::fastPassesLeft = -1;
 uint64_t BytecodeExecutor::fastPassesTaken = 0;
 Timer *BytecodeExecutor::fastPassTimer = nullptr;
 double BytecodeExecutor::fastPassWorkMs = 0;
+bool BytecodeExecutor::sliceIdle = false;
+bool BytecodeExecutor::passIdle = false;
 
 bool BytecodeExecutor::fastPass(const BytecodeThread &thread) {
     if (threads.size() != 1 || threads[0] != &thread || !BlockExecutor::threads.empty() || Scratch::shouldStop || BlockExecutor::stoppedUpTo != 0) return false;
@@ -994,7 +994,12 @@ static void resumeAfterWait(BytecodeThread &thread) {
 }
 
 void BytecodeExecutor::runThread(BytecodeThread &thread) {
-    if (thread.finished || thread.escapedToLegacy || thread.heldFrameMs == BlockExecutor::frameClockMs) return;
+    sliceIdle = false;
+    if (thread.finished || thread.escapedToLegacy) return;
+    if (thread.heldFrameMs == BlockExecutor::frameClockMs) {
+        sliceIdle = true;
+        return;
+    }
 
     Timer executionTimer(false);
     bool timerStarted = false;
@@ -1005,9 +1010,11 @@ void BytecodeExecutor::runThread(BytecodeThread &thread) {
         if (!thread.chunk->jitTried) BytecodeJit::compile(*thread.chunk, *thread.link);
         if (thread.chunk->jit) jitEntries = thread.chunk->jitEntryAt.data();
     }
-
-    if (jitEntries != nullptr && !thread.jitSuppressOnce && !Scratch::shouldStop && BytecodePoll::runSlice(thread)) return;
+    const bool native = jitEntries != nullptr;
+#else
+    constexpr bool native = false;
 #endif
+    if (thread.chunk != nullptr && !(native && thread.jitSuppressOnce) && !Scratch::shouldStop && BytecodePoll::runSlice(thread, native)) return;
 #ifdef SE_BYTECODE_STATS
     const std::vector<BytecodeValueType> *facts = nullptr;
     if (const auto it = factTables.find(thread.chunk); it != factTables.end()) facts = &it->second;
@@ -1717,6 +1724,7 @@ void BytecodeExecutor::runThread(BytecodeThread &thread) {
                     thread.pc++;
                     SE_NEXT();
                 }
+                sliceIdle = true;
                 goto done;
             }
 
@@ -1735,7 +1743,9 @@ void BytecodeExecutor::runThread(BytecodeThread &thread) {
                 }
 
                 for (uint64_t id : thread.waitHandle) {
-                    if (BlockExecutor::isThreadRunning(id)) goto done;
+                    if (!BlockExecutor::isThreadRunning(id)) continue;
+                    sliceIdle = true;
+                    goto done;
                 }
                 thread.waitHandle.clear();
                 thread.isWaitingForBroadcast = false;
@@ -1758,7 +1768,10 @@ void BytecodeExecutor::runThread(BytecodeThread &thread) {
                     thread.pc++;
                     SE_NEXT();
                 }
-                if (!thread.soundName.empty() && Scratch::isSoundStillPlaying(thread.soundName, thread.soundStart)) goto done;
+                if (!thread.soundName.empty() && Scratch::isSoundStillPlaying(thread.soundName, thread.soundStart)) {
+                    sliceIdle = true;
+                    goto done;
+                }
                 Mixer::setAutoClean(thread.soundName, true);
                 thread.soundName.clear();
                 thread.isWaitingForSound = false;
@@ -2225,15 +2238,19 @@ void BytecodeExecutor::dumpThreads() {
 
 void BytecodeExecutor::runThreads() {
     size_t i = 0;
+    passIdle = false;
+    bool idle = !threads.empty() && BlockExecutor::threads.empty();
     while (i < threads.size()) {
         BytecodeThread *thread = threads[i];
 
         if (BlockExecutor::startedAfterStop(thread->id)) {
+            idle = false;
             i++;
             continue;
         }
 
         if (thread->escapedToLegacy) {
+            idle = false;
             if (!legacyThreadFinished(thread->legacyThreadId)) {
                 i++;
                 continue;
@@ -2261,10 +2278,12 @@ void BytecodeExecutor::runThreads() {
 
         if (!thread->finished && thread->checkEdge) {
             thread->checkEdge = false;
+            idle = false;
             if (!BlockExecutor::edgeHatFires(thread->sprite, thread->hatBlock)) thread->finished = true;
         }
 
         if (thread->finished) {
+            idle = false;
             i++;
             continue;
         }
@@ -2273,6 +2292,7 @@ void BytecodeExecutor::runThreads() {
             runningThread = thread;
             runThread(*thread);
             runningThread = nullptr;
+            idle = idle && sliceIdle;
         }
 
         if (i < threads.size() && threads[i] != thread && std::find(threads.begin(), threads.end(), thread) == threads.end()) {
@@ -2285,6 +2305,7 @@ void BytecodeExecutor::runThreads() {
         i++;
     }
 
+    passIdle = idle && BlockExecutor::stoppedUpTo == 0;
     if (BlockExecutor::stoppedUpTo != 0) BlockExecutor::finishStoppedThreads();
 
     threads.erase(std::remove_if(threads.begin(), threads.end(),

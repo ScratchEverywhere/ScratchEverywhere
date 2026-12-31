@@ -227,9 +227,9 @@ struct SE_EXPORT BytecodeChunk {
     mutable std::shared_ptr<BytecodeJitCode> jit;
     mutable std::vector<std::shared_ptr<BytecodeJitCode>> jitRegions;
     mutable std::vector<int32_t> jitEntryAt;
+#endif
     mutable std::vector<int8_t> pollScore;
     mutable std::vector<uint8_t> pureNatives;
-#endif
 
     BytecodeIndex internString(const std::string &s) {
         for (BytecodeIndex i = 0; i < strings.size(); ++i) {

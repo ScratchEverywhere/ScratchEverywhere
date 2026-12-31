@@ -6,12 +6,13 @@
 #include <se_export.hpp>
 #include <vector>
 
-#ifdef SE_JIT
-
 class Value;
 
 SE_EXPORT double bytecodeMathOpApply(BytecodeMathOp op, double value);
 SE_EXPORT size_t bytecodeResolveListIndex(const Value &index, size_t size);
+
+#ifdef SE_JIT
+
 struct List;
 SE_EXPORT void bytecodeListInsert(List &list, const Value &index, Value item);
 SE_EXPORT void bytecodeListDelete(List &list, const Value &index);

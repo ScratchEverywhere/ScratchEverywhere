@@ -37,6 +37,9 @@ class SE_EXPORT BytecodeExecutor {
     static double fastPassWorkMs;
     static bool fastPass(const BytecodeThread &thread);
 
+    static bool sliceIdle;
+    static bool passIdle;
+
 #ifdef SE_BYTECODE_STATS
     static std::unordered_map<const BytecodeChunk *, std::vector<BytecodeValueType>> factTables;
     static std::string takeStatsReport();

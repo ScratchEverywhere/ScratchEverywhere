@@ -1192,6 +1192,10 @@ std::pair<bool, bool> stepFrame(ScriptThread &monitorThread) {
         BytecodeExecutor::runThreads();
         ran += static_cast<int>(BytecodeExecutor::fastPassesTaken);
         if (Scratch::shouldStop) break;
+        if (BytecodeExecutor::passIdle) {
+            ran = wanted;
+            break;
+        }
     }
     BytecodeExecutor::fastPassesLeft = -1;
     clockWindow = false;
