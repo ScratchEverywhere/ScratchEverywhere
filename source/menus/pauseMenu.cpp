@@ -370,6 +370,11 @@ void PauseMenu::build(UI::Builder &b) {
                                                       button(b, replay ? "ui.pause.exitReplay" : "ui.pause.exit", [this] {
                                                           Scratch::shouldStop = true;
                                                           shouldUnpause = true; }, true);
+#if !defined(__3DS__) && !defined(__PSP__) && !defined(VITA) && !defined(__SWITCH__) && !defined(__WIIU__)
+                                                      button(b, "ui.menu.exit", [this] {
+                                                              OS::toExit = true;
+                                                              shouldUnpause = true; }, true);
+#endif
                                                   }
                                               });
                                 });

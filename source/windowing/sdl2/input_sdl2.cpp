@@ -232,6 +232,9 @@ void InputDevice_SDL2::getInput() {
 
 #ifdef PLATFORM_HAS_CONTROLLER
 
+    const bool isWiimote = getControllerType() == ControllerType::Wiimote;
+    const bool isNunchuck = getControllerType() == ControllerType::WiimoteNunchuk;
+
     auto dpad_handler = [&](SCRATCH_KEY_INDEX scratch_key) {
         if (SDL_GameControllerGetButton(controller, SDL2_GAMEPAD_KEYS[static_cast<int>(scratch_key)])) {
             Input::buttonPress(CONTROLLER_STRINGS[static_cast<int>(scratch_key)]);
@@ -264,12 +267,17 @@ void InputDevice_SDL2::getInput() {
     button_handler(SCRATCH_KEY_INDEX::Y, SDL_GameControllerButton::SDL_CONTROLLER_BUTTON_X);
     button_handler(SCRATCH_KEY_INDEX::X, SDL_GameControllerButton::SDL_CONTROLLER_BUTTON_Y);
 #else
-    button_handler(SCRATCH_KEY_INDEX::A, SDL_CONTROLLER_BUTTON_INVALID);
+    if (SDL_GameControllerGetButton(controller, SDL_GameControllerButton::SDL_CONTROLLER_BUTTON_A)) {
+        Input::buttonPress(CONTROLLER_STRINGS[static_cast<int>(SCRATCH_KEY_INDEX::A)]);
+#ifdef WII
+        if (isNunchuck) Input::mousePointer.isPressed = true;
+#endif
+    }
     button_handler(SCRATCH_KEY_INDEX::B, SDL_CONTROLLER_BUTTON_INVALID);
     if (SDL_GameControllerGetButton(controller, SDL_GameControllerButton::SDL_CONTROLLER_BUTTON_X)) {
         Input::buttonPress(CONTROLLER_STRINGS[static_cast<int>(SCRATCH_KEY_INDEX::X)]);
-#ifdef WII // SDL 'x' is the A button on a wii remote
-        Input::mousePointer.isPressed = true;
+#ifdef WII
+        if (isWiimote) Input::mousePointer.isPressed = true;
 #endif
     }
     button_handler(SCRATCH_KEY_INDEX::Y, SDL_CONTROLLER_BUTTON_INVALID);
@@ -278,12 +286,14 @@ void InputDevice_SDL2::getInput() {
     if (SDL_GameControllerGetButton(controller, SDL2_GAMEPAD_KEYS[static_cast<int>(SCRATCH_KEY_INDEX::SHOULDER_L)])) Input::buttonPress(CONTROLLER_STRINGS[static_cast<int>(SCRATCH_KEY_INDEX::SHOULDER_L)]);
     if (SDL_GameControllerGetButton(controller, SDL2_GAMEPAD_KEYS[static_cast<int>(SCRATCH_KEY_INDEX::SHOULDER_R)])) Input::buttonPress(CONTROLLER_STRINGS[static_cast<int>(SCRATCH_KEY_INDEX::SHOULDER_R)]);
     button_handler(SCRATCH_KEY_INDEX::START, SDL_CONTROLLER_BUTTON_INVALID);
-    // if (SDL_GameControllerGetButton(controller, SDL_GameControllerButton::SDL_CONTROLLER_BUTTON_START)) Input::buttonPress("start");
-    if (SDL_GameControllerGetButton(controller, SDL_GameControllerButton::SDL_CONTROLLER_BUTTON_BACK)) {
+    const bool sdlBack = SDL_GameControllerGetButton(controller, SDL_GameControllerButton::SDL_CONTROLLER_BUTTON_BACK);
+    // fsr devkitpro binds the '-' button to "guide"... oookaaayyyyyy
+    const bool wiimoteBack = SDL_GameControllerGetButton(controller, SDL_GameControllerButton::SDL_CONTROLLER_BUTTON_GUIDE);
+
+    if (((isWiimote || isNunchuck) && wiimoteBack) || ((!isWiimote && !isNunchuck) && sdlBack)) {
         Input::buttonPress(CONTROLLER_STRINGS[static_cast<int>(SCRATCH_KEY_INDEX::BACK)]);
-#ifdef WII
-        OS::toExit = true;
-#endif
+    } else if ((isWiimote || isNunchuck) && sdlBack) {
+        Input::buttonPress(CONTROLLER_STRINGS[static_cast<int>(SCRATCH_KEY_INDEX::SHOULDER_L)]);
     }
     button_handler(SCRATCH_KEY_INDEX::R_STICK_PRESSED, SDL_CONTROLLER_BUTTON_INVALID);
     button_handler(SCRATCH_KEY_INDEX::L_STICK_PRESSED, SDL_CONTROLLER_BUTTON_INVALID);
@@ -303,6 +313,18 @@ void InputDevice_SDL2::getInput() {
         Input::buttonPress(CONTROLLER_STRINGS[static_cast<int>(SCRATCH_KEY_INDEX::LEFT_TRIGGER)]);
     if (SDL_GameControllerGetAxis(controller, SDL_GameControllerAxis::SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > CONTROLLER_DEADZONE_TRIGGER) Input::buttonPress(CONTROLLER_STRINGS[static_cast<int>(SCRATCH_KEY_INDEX::RIGHT_TRIGGER)]);
 
+#ifdef WII
+    bool wii1 = false, wii2 = false;
+    if (isNunchuck) {
+        SDL_Joystick *joy = SDL_GameControllerGetJoystick(controller);
+        // why is it 2 and 3 and not 1 and 2
+        wii1 = SDL_JoystickGetButton(joy, 2);
+        wii2 = SDL_JoystickGetButton(joy, 3);
+        if (wii1) Input::buttonPress(CONTROLLER_STRINGS[static_cast<int>(SCRATCH_KEY_INDEX::LEFT_TRIGGER)]);
+        if (wii2) Input::buttonPress(CONTROLLER_STRINGS[static_cast<int>(SCRATCH_KEY_INDEX::RIGHT_TRIGGER)]);
+    }
+#endif
+
     GamepadConfig::State padState;
     {
         auto btn = [&](SDL_GameControllerButton b) { return SDL_GameControllerGetButton(controller, b) ? 1.0f : 0.0f; };
@@ -313,9 +335,13 @@ void InputDevice_SDL2::getInput() {
         padState.buttons[3] = btn(SDL_CONTROLLER_BUTTON_Y);
         padState.buttons[4] = btn(SDL_CONTROLLER_BUTTON_LEFTSHOULDER);
         padState.buttons[5] = btn(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER);
+#ifdef WII
+        if (wii1) padState.buttons[4] = 1.0f;
+        if (wii2) padState.buttons[5] = 1.0f;
+#endif
         padState.buttons[6] = std::max(0.0f, axis(SDL_CONTROLLER_AXIS_TRIGGERLEFT));
         padState.buttons[7] = std::max(0.0f, axis(SDL_CONTROLLER_AXIS_TRIGGERRIGHT));
-        padState.buttons[8] = btn(SDL_CONTROLLER_BUTTON_BACK);
+        padState.buttons[8] = ((isWiimote || isNunchuck) && wiimoteBack) || ((!isWiimote && !isNunchuck) && sdlBack) ? 1.0f : 0.0f;
         padState.buttons[9] = btn(SDL_CONTROLLER_BUTTON_START);
         padState.buttons[10] = btn(SDL_CONTROLLER_BUTTON_LEFTSTICK);
         padState.buttons[11] = btn(SDL_CONTROLLER_BUTTON_RIGHTSTICK);

@@ -337,7 +337,7 @@ void GlobalSettingsMenu::build(UI::Builder &b) {
                             [&] {
                                 section(b, "ui.menu.menu");
 
-#if !defined(__3DS__) && !defined(__PSP__) && !defined(VITA) && !defined(WII) && !defined(__SWITCH__) && !defined(__WIIU__)
+#if !defined(__3DS__) && !defined(__PSP__) && !defined(VITA) && !defined(__SWITCH__) && !defined(__WIIU__)
 
                                 button(b, "ui.menu.exit", [&] {
                                     OS::toExit = true;
