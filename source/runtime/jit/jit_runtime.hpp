@@ -212,6 +212,7 @@ double LIR_FUNC jitRepeatRemaining(double counter);
 double LIR_FUNC jitRepeatRound(double counter);
 BytecodeJitLir::Word LIR_FUNC jitCompareUnordered(double a, double b, BytecodeJitLir::Word kind);
 double LIR_FUNC jitMathOp(double value, BytecodeJitLir::Word op);
+void LIR_FUNC jitSineCosine(TrigPair *pair, double angle);
 double LIR_FUNC jitStringIdNumber(BytecodeJitLir::Word id);
 double LIR_FUNC jitRandomInt(double a, double b);
 BytecodeJitLir::Word LIR_FUNC jitYieldPass(Context *ctx);

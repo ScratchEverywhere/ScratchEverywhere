@@ -949,6 +949,11 @@ double LIR_FUNC jitMathOp(double value, BytecodeJitLir::Word op) {
     return bytecodeMathOpApply(static_cast<BytecodeMathOp>(op), value);
 }
 
+void LIR_FUNC jitSineCosine(TrigPair *pair, double angle) {
+    pair->angle = angle;
+    Math::scratchSinCos(angle, pair->sine, pair->cosine);
+}
+
 double LIR_FUNC jitRandomInt(double a, double b) {
     if (a == b) return a;
     const double from = std::min(a, b);

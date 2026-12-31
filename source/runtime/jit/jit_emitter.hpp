@@ -643,7 +643,16 @@ class Emitter {
     enum class Rounding { Floor,
                           Ceiling,
                           Round };
+    std::vector<lir::Jump *> emitRoundingSteps(Rounding kind);
     void emitInlineRounding(Rounding kind, uint32_t slot, std::function<void()> general);
+    static bool isSineOrCosine(const BytecodeInstruction &instr) {
+        return instr.op == BytecodeOp::MathOp && (instr.b == static_cast<BytecodeIndex>(BytecodeMathOp::Sin) || instr.b == static_cast<BytecodeIndex>(BytecodeMathOp::Cos));
+    }
+    bool trigPairsFound_ = false;
+    std::unordered_map<BytecodeIndex, TrigPair *> trigPairs_;
+    bool trigAngle(BytecodeIndex pc, std::vector<uint64_t> &key) const;
+    TrigPair *sharedTrig(BytecodeIndex pc);
+    lir::Jump *emitTrigLoad(const TrigPair *pair, bool cosine, lir::Label *&loaded);
     struct Operand {
         bool immediate = false;
         uint32_t slot = 0;

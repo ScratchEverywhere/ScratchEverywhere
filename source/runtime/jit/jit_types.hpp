@@ -20,6 +20,7 @@
 #include <cstring>
 #include <deque>
 #include <functional>
+#include <limits>
 #include <log.hpp>
 #include <map>
 #include <memory>
@@ -201,6 +202,12 @@ struct CallDescriptor {
     uint32_t argBoxed = 0;
 };
 
+struct TrigPair {
+    double angle = std::numeric_limits<double>::quiet_NaN();
+    double sine = 0;
+    double cosine = 0;
+};
+
 struct ReturnDescriptor {
     ExitDescriptor *state = nullptr;
     uint32_t pc = 0;
@@ -296,6 +303,7 @@ struct Code {
     std::vector<uint8_t> constantCompareNumber;
     std::deque<StringOp> stringOps;
     std::deque<double> doubles;
+    std::deque<TrigPair> trigPairs;
     std::deque<CompareDescriptor> compares;
     std::deque<CallDescriptor> calls;
     std::deque<ReturnDescriptor> returns;

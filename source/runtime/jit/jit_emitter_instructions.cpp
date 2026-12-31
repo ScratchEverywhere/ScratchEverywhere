@@ -1100,6 +1100,19 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
             callPureHelper(reinterpret_cast<void *>(&Runtime::jitMathOp), LIR_ARGS2(F64, F64, W));
             storeF(slot, lir::FR0);
         };
+        if (TrigPair *pair = isSineOrCosine(instr) ? sharedTrig(pc) : nullptr) {
+            loadF(lir::FR0, slot);
+            lir::Label *loaded;
+            lir::Jump *other = emitTrigLoad(pair, static_cast<BytecodeMathOp>(instr.b) == BytecodeMathOp::Cos, loaded);
+            storeF(slot, lir::FR0);
+            addCold([this, pair, other, loaded]() {
+                lir::setLabel(other, lir::emitLabel(c_));
+                callPureHelper(reinterpret_cast<void *>(&Runtime::jitSineCosine), LIR_ARGS2V(P, F64));
+                lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::IMM, reinterpret_cast<lir::Word>(pair));
+                lir::setLabel(lir::emitJump(c_, lir::JUMP), loaded);
+            });
+            return;
+        }
         switch (static_cast<BytecodeMathOp>(instr.b)) {
         case BytecodeMathOp::Abs: {
             const lir::Int reg = readF(slot, lir::FR0);

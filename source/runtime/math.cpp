@@ -760,6 +760,16 @@ double Math::scratchCos(double degrees) {
     return roundTrig(std::cos(degreesToRadians(degrees)));
 }
 
+void Math::scratchSinCos(double degrees, double &sine, double &cosine) {
+    if (withinFastTrig(degrees)) {
+        double s, c;
+        fastSineCosine(degrees, s, c);
+        if (roundFastTrig(s, sine) && roundFastTrig(c, cosine)) return;
+    }
+    sine = scratchSin(degrees);
+    cosine = scratchCos(degrees);
+}
+
 double Math::scratchTan(double degrees) {
     double sine, cosine, rounded;
     if (withinFastTrig(degrees)) {

@@ -7,6 +7,7 @@
 #include "jit_types.hpp"
 #include "runtime.hpp"
 #include "runtime/data/blueprint.hpp"
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -15,55 +16,127 @@
 #include <cstring>
 #include <deque>
 #include <functional>
+#include <map>
 #include <string>
 #include <vector>
 
 namespace BytecodeJitInternal {
 
-void Emitter::emitInlineRounding(Rounding kind, uint32_t slot, std::function<void()> general) {
-    loadF(lir::FR0, slot);
-    lir::Jump *unrepresentable;
+std::vector<lir::Jump *> Emitter::emitRoundingSteps(Rounding kind) {
+    constexpr lir::Word minimum = static_cast<lir::Word>(static_cast<lir::UWord>(1) << (sizeof(lir::Word) * 8 - 1));
+    std::vector<lir::Jump *> slow;
     if constexpr (lir::floatToWordOverflowsToMinimum) {
         lir::emitFOp1(c_, lir::CONV_SW_FROM_F64, lir::R0, 0, lir::FR0, 0);
-        unrepresentable = lir::emitCmp(c_, lir::EQUAL, lir::R0, 0, lir::IMM, static_cast<lir::Word>(static_cast<lir::UWord>(1) << (sizeof(lir::Word) * 8 - 1)));
+        slow.push_back(lir::emitCmp(c_, lir::EQUAL, lir::R0, 0, lir::IMM, minimum));
     } else {
         lir::emitFOp1(c_, lir::ABS_F64, lir::FR1, 0, lir::FR0, 0);
         lir::emitFSet64(c_, lir::FR2, wide ? 4503599627370496.0 : 1073741824.0);
-        unrepresentable = lir::emitFCmp(c_, lir::UNORDERED_OR_GREATER_EQUAL, lir::FR1, 0, lir::FR2, 0);
+        slow.push_back(lir::emitFCmp(c_, lir::UNORDERED_OR_GREATER_EQUAL, lir::FR1, 0, lir::FR2, 0));
         lir::emitFOp1(c_, lir::CONV_SW_FROM_F64, lir::R0, 0, lir::FR0, 0);
     }
     lir::emitFOp1(c_, lir::CONV_F64_FROM_SW, lir::FR1, 0, lir::R0, 0);
-    if (kind == Rounding::Ceiling) {
-        lir::Jump *exact = lir::emitFCmp(c_, lir::ORDERED_GREATER_EQUAL, lir::FR1, 0, lir::FR0, 0);
-        lir::emitFSet64(c_, lir::FR2, 1.0);
-        lir::emitFOp2(c_, lir::ADD_F64, lir::FR1, 0, lir::FR1, 0, lir::FR2, 0);
-        lir::setLabel(exact, lir::emitLabel(c_));
+    if (kind == Rounding::Round) {
+        lir::emitFOp2(c_, lir::SUB_F64, lir::FR1, 0, lir::FR0, 0, lir::FR1, 0);
+        lir::emitFSet64(c_, lir::FR2, 0.5);
+        lir::emitFOp1(c_, lir::CMP_F64 | lir::SET_F_LESS, lir::FR1, 0, lir::FR2, 0);
+        lir::emitOpFlags(c_, lir::MOV, lir::R1, 0, lir::F_LESS);
+        lir::emitFSet64(c_, lir::FR2, -0.5);
+        lir::emitFOp1(c_, lir::CMP_F64 | lir::SET_F_LESS, lir::FR1, 0, lir::FR2, 0);
+        lir::emitOpFlags(c_, lir::MOV, lir::R2, 0, lir::F_LESS);
+        lir::emitOp2(c_, lir::ADD, lir::R0, 0, lir::R0, 0, lir::IMM, 1);
+        lir::emitOp2(c_, lir::SUB, lir::R0, 0, lir::R0, 0, lir::R1, 0);
+        lir::emitOp2(c_, lir::SUB, lir::R0, 0, lir::R0, 0, lir::R2, 0);
     } else {
-        lir::Jump *exact = lir::emitFCmp(c_, lir::ORDERED_LESS_EQUAL, lir::FR1, 0, lir::FR0, 0);
-        lir::emitFSet64(c_, lir::FR2, 1.0);
-        lir::emitFOp2(c_, lir::SUB_F64, lir::FR1, 0, lir::FR1, 0, lir::FR2, 0);
-        lir::setLabel(exact, lir::emitLabel(c_));
-        if (kind == Rounding::Round) {
-            lir::emitFOp2(c_, lir::SUB_F64, lir::FR2, 0, lir::FR0, 0, lir::FR1, 0);
-            lir::emitFSet64(c_, lir::FR3, 0.5);
-            lir::Jump *down = lir::emitFCmp(c_, lir::ORDERED_LESS, lir::FR2, 0, lir::FR3, 0);
-            lir::emitFSet64(c_, lir::FR2, 1.0);
-            lir::emitFOp2(c_, lir::ADD_F64, lir::FR1, 0, lir::FR1, 0, lir::FR2, 0);
-            lir::setLabel(down, lir::emitLabel(c_));
-        }
+        const bool up = kind == Rounding::Ceiling;
+        lir::emitFOp1(c_, lir::CMP_F64 | (up ? lir::SET_F_GREATER : lir::SET_F_LESS), lir::FR0, 0, lir::FR1, 0);
+        lir::emitOpFlags(c_, lir::MOV, lir::R1, 0, up ? lir::F_GREATER : lir::F_LESS);
+        lir::emitOp2(c_, up ? lir::ADD : lir::SUB, lir::R0, 0, lir::R0, 0, lir::R1, 0);
     }
-    lir::emitFSet64(c_, lir::FR2, 0.0);
-    lir::Jump *zero = lir::emitFCmp(c_, lir::ORDERED_EQUAL, lir::FR1, 0, lir::FR2, 0);
+    if constexpr (!wide && lir::floatToWordOverflowsToMinimum) slow.push_back(lir::emitCmp(c_, lir::EQUAL, lir::R0, 0, lir::IMM, minimum));
+    slow.push_back(lir::emitCmp(c_, lir::EQUAL, lir::R0, 0, lir::IMM, 0));
+    lir::emitFOp1(c_, lir::CONV_F64_FROM_SW, lir::FR1, 0, lir::R0, 0);
+    return slow;
+}
+
+void Emitter::emitInlineRounding(Rounding kind, uint32_t slot, std::function<void()> general) {
+    loadF(lir::FR0, slot);
+    const std::vector<lir::Jump *> slow = emitRoundingSteps(kind);
     storeF(slot, lir::FR1);
     lir::Label *done = lir::emitLabel(c_);
 
-    addCold([this, unrepresentable, zero, done, general]() {
+    addCold([this, slow, done, general]() {
         lir::Label *here = lir::emitLabel(c_);
-        lir::setLabel(unrepresentable, here);
-        lir::setLabel(zero, here);
+        for (lir::Jump *jump : slow)
+            lir::setLabel(jump, here);
         general();
         lir::setLabel(lir::emitJump(c_, lir::JUMP), done);
     });
+}
+
+bool Emitter::trigAngle(BytecodeIndex pc, std::vector<uint64_t> &key) const {
+    constexpr BytecodeIndex longest = 16;
+    BytecodeIndex start = 0;
+    for (const BytecodeProcedure &procedure : chunk_.procedures)
+        if (procedure.entryInstruction <= pc) start = std::max(start, procedure.entryInstruction);
+    for (const BytecodeScript &script : chunk_.scripts)
+        if (script.entryInstruction <= pc) start = std::max(start, script.entryInstruction);
+    key.assign(1, start);
+    BytecodeIndex at = pc;
+    for (int needed = 1; needed > 0;) {
+        if (at == start || pc - at == longest) return false;
+        const BytecodeInstruction &instr = chunk_.instructions[--at];
+        uint64_t operand = instr.a;
+        switch (instr.op) {
+        case BytecodeOp::PushConstNumber:
+            std::memcpy(&operand, &chunk_.numberConstants[instr.a], sizeof(operand));
+            needed--;
+            break;
+        case BytecodeOp::PushArg:
+        case BytecodeOp::PushVarNumber:
+        case BytecodeOp::PushVarValue:
+            needed--;
+            break;
+        case BytecodeOp::ConvertValueToNumber:
+        case BytecodeOp::MathOp:
+            break;
+        case BytecodeOp::CallNativeNumber:
+            if (!arithmeticShape(plan_.nativeShape(instr))) return false;
+            needed++;
+            break;
+        default:
+            return false;
+        }
+        key.push_back(static_cast<uint64_t>(instr.op) << 32 | instr.b);
+        key.push_back(operand);
+    }
+    return true;
+}
+
+TrigPair *Emitter::sharedTrig(BytecodeIndex pc) {
+    if (!trigPairsFound_) {
+        trigPairsFound_ = true;
+        std::map<std::vector<uint64_t>, std::vector<BytecodeIndex>> angles;
+        std::vector<uint64_t> key;
+        for (BytecodeIndex at = 0; at < chunk_.instructions.size(); at++)
+            if (isSineOrCosine(chunk_.instructions[at]) && trigAngle(at, key)) angles[key].push_back(at);
+        for (const auto &[angle, places] : angles) {
+            const bool both = std::any_of(places.begin(), places.end(), [&](BytecodeIndex at) { return chunk_.instructions[at].b != chunk_.instructions[places[0]].b; });
+            if (!both) continue;
+            TrigPair *pair = &code_.trigPairs.emplace_back();
+            for (const BytecodeIndex at : places)
+                trigPairs_[at] = pair;
+        }
+    }
+    const auto found = trigPairs_.find(pc);
+    return found == trigPairs_.end() ? nullptr : found->second;
+}
+
+lir::Jump *Emitter::emitTrigLoad(const TrigPair *pair, bool cosine, lir::Label *&loaded) {
+    lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::IMM, reinterpret_cast<lir::Word>(pair));
+    lir::Jump *other = lir::emitFCmp(c_, lir::UNORDERED_OR_NOT_EQUAL, lir::FR0, 0, lir::MEM1(lir::R0), offsetof(TrigPair, angle));
+    loaded = lir::emitLabel(c_);
+    lir::emitFOp1(c_, lir::MOV_F64, lir::FR0, 0, lir::MEM1(lir::R0), cosine ? offsetof(TrigPair, cosine) : offsetof(TrigPair, sine));
+    return other;
 }
 
 bool Emitter::emitInlineMotion(const BytecodeInstruction &instr, NativeShape shape) {
