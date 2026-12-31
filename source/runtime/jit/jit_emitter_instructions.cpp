@@ -315,11 +315,23 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
             compare.b = describe(state_.values[depth - 1]);
             compare.bPosition = depth - 1;
             const uint32_t result = booleanSlot(state_.booleans);
-            const auto emitHelper = [this, &compare, result]() {
-                lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::S0, 0);
-                lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::IMM, reinterpret_cast<lir::Word>(&compare));
-                callHelper(reinterpret_cast<void *>(&Runtime::jitCompareValues), LIR_ARGS2(W, P, P));
+            const auto emitHelper = [this, &compare, result, sides = std::array<AbsValue, 2>{state_.values[depth - 2], state_.values[depth - 1]}]() {
+                std::vector<lir::Jump *> isTrue, isFalse, stored;
+                emitCompareGeneral(compare, sides, [&](lir::Jump *jump, bool value) { (value ? isTrue : isFalse).push_back(jump); });
                 storeW(result, lir::R0);
+                for (int value = 0; value < 2; value++) {
+                    const std::vector<lir::Jump *> &jumps = value == 1 ? isTrue : isFalse;
+                    if (jumps.empty()) continue;
+                    stored.push_back(lir::emitJump(c_, lir::JUMP));
+                    lir::Label *at = lir::emitLabel(c_);
+                    for (lir::Jump *jump : jumps)
+                        lir::setLabel(jump, at);
+                    lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::IMM, value);
+                    storeW(result, lir::R0);
+                }
+                lir::Label *end = lir::emitLabel(c_);
+                for (lir::Jump *jump : stored)
+                    lir::setLabel(jump, end);
             };
 
             if (const int side = textConstantSide(kind, depth); side >= 0) {

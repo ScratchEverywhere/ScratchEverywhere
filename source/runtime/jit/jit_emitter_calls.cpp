@@ -200,6 +200,8 @@ void Emitter::emitNativeCall(const CallDescriptor &call, BytecodeIndex target, s
         lir::emitOp1(c_, lir::MOV32, lir::MEM1(lir::S0), field(offsetof(Context, argPlain)), lir::IMM, static_cast<lir::Word>(call.argPlain));
     }
 
+    if (argc > 0) lir::emitOp1(c_, lir::MOV32, lir::MEM1(lir::S0), field(offsetof(Context, argTexts)), lir::IMM, 0);
+
     const auto advance = [&](size_t offset, uint32_t by) {
         if (by == 0) return;
         load32(lir::R0, offset);
@@ -284,6 +286,7 @@ void Emitter::emitCallRestore(const CallDescriptor &call, lir::Label *continuati
         store32(offsetof(Context, argNumbers), lir::R0);
         lir::emitOp1(c_, lir::MOV_U32, lir::R0, 0, lir::MEM1(lir::R4), field(offsetof(Runtime::NativeFrame, callerPlain)));
         store32(offsetof(Context, argPlain), lir::R0);
+        lir::emitOp1(c_, lir::MOV32, lir::MEM1(lir::S0), field(offsetof(Context, argTexts)), lir::IMM, 0);
     }
     if (call.procWarp && !runsWithoutRefresh(call.callPc)) {
         lir::emitOp1(c_, lir::MOV_U32, lir::R0, 0, lir::MEM1(lir::R4), field(offsetof(Runtime::NativeFrame, flags)));

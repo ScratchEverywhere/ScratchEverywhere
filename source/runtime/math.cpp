@@ -474,6 +474,49 @@ bool Math::caseInsensitiveEqual(std::string_view a, std::string_view b) {
     }
 }
 
+uint32_t Math::foldedKey(std::string_view str) {
+    constexpr size_t limit = 32;
+    uint32_t hash = 2166136261u, packed = 0, first = 0;
+    size_t count = 0;
+    bool exact = true;
+    const auto add = [&](uint32_t unit) {
+        if (count == 0) first = unit;
+        if (count < 4 && unit != 0 && unit < 0x80) packed |= unit << (7 * count);
+        else exact = false;
+        hash = (hash ^ unit) * 16777619u;
+        count++;
+    };
+    bool ascii = true;
+    for (size_t i = 0; i < str.size() && i < limit; i++) {
+        const unsigned char c = static_cast<unsigned char>(str[i]);
+        if (c >= 0x80) {
+            ascii = false;
+            break;
+        }
+        add(asciiLower(c));
+    }
+    if (!ascii) {
+        hash = 2166136261u;
+        packed = 0;
+        count = 0;
+        exact = true;
+        LowerCaseCursor cursor(str);
+        for (uint32_t unit; count < limit && cursor.next(unit);)
+            add(unit);
+    }
+    const uint32_t flags = keyText | (first > '9' ? keyAfterNumbers : 0);
+    if (exact) return (packed << 4) | flags | keyExact;
+    return ((hash ^ (hash >> 15)) << 4) | flags;
+}
+
+uint32_t Math::textKey(std::string_view str) {
+    const uint32_t key = foldedKey(str);
+    if (str.empty()) return key;
+    const unsigned char c = static_cast<unsigned char>(str.front());
+    const bool mayBeNumber = (c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.' || c == 'I' || c >= 0x80 || c <= ' ';
+    return mayBeNumber && parseNumber(str).has_value() ? key | keyNumeric : key;
+}
+
 bool Math::caseInsensitiveLess(std::string_view a, std::string_view b) {
     {
         const size_t n = std::min(a.size(), b.size());

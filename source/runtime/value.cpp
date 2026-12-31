@@ -134,6 +134,7 @@ void StringPool::release(uint32_t id) {
         e.canonicalState = Entry::CanonicalState::NOT_COMPUTED;
         e.utf16State = Entry::Utf16State::NOT_BUILT;
         e.letterRead = false;
+        e.textKey = 0;
         std::vector<uint32_t>().swap(e.utf16Offsets);
         freeSlots.push_back(id);
     }
@@ -181,6 +182,27 @@ double StringPool::toNumber(uint32_t id) {
     if (e.numericState == Entry::NumericState::NOT_COMPUTED) computeNumeric(e);
     return e.numericState == Entry::NumericState::NUMERIC ? e.numericValue : 0.0;
 }
+
+uint32_t StringPool::textKey(uint32_t id) {
+    auto &pool = storageRef();
+    Entry &e = pool[id < pool.size() ? id : 0];
+    if (e.textKey == 0) {
+        if (e.numericState == Entry::NumericState::NOT_COMPUTED) computeNumeric(e);
+        e.textKey = Math::foldedKey(e.data) | (e.numericState == Entry::NumericState::NUMERIC ? Math::keyNumeric : 0);
+    }
+    return e.textKey;
+}
+
+#if defined(__clang__) || defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Winvalid-offsetof"
+#endif
+StringPool::KeyLayout StringPool::keyLayout() {
+    return {storageRef().directoryAddress(), EntryStore::chunkBits, sizeof(Entry), offsetof(Entry, textKey)};
+}
+#if defined(__clang__) || defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
 
 bool StringPool::canonicalNumber(uint32_t id, double &out) {
     if (id == 0) return false;

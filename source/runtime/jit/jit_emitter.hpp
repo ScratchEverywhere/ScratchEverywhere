@@ -15,6 +15,7 @@
 #include "runtime.hpp"
 #include "runtime/data/blueprint.hpp"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
@@ -753,6 +754,10 @@ class Emitter {
     void emitLeafTest(BytecodeCompareKind kind, bool jumpIfTrue, Operand a, Operand b, const CondTarget &target, const std::vector<lir::Jump *> &notPlain = {}, const CompareDescriptor *general = nullptr, const Shortcuts &shortcuts = {});
     bool emitLeafItemString(BytecodeCompareKind kind, bool jumpIfTrue, uint32_t depth, const CondTarget &target);
     void emitLeafTestFloat(BytecodeCompareKind kind, bool jumpIfTrue, Operand a, Operand b, const CondTarget &target, const std::vector<lir::Jump *> &notPlain, const CompareDescriptor *general, const Shortcuts &shortcuts = {});
+    std::array<AbsValue, 2> compared_;
+    bool emitTextKey(const AbsValue &entry, uint32_t position, lir::Int key, uint32_t sameId, const std::function<void(lir::Jump *, bool)> &outcome, std::vector<lir::Jump *> &general);
+    void emitTextCompare(const CompareDescriptor &compare, const std::array<AbsValue, 2> &sides, const std::function<void(lir::Jump *, bool)> &outcome, std::vector<lir::Jump *> &general);
+    void emitCompareGeneral(const CompareDescriptor &compare, const std::array<AbsValue, 2> &sides, const std::function<void(lir::Jump *, bool)> &outcome);
     static bool guardable(const AbsValue &entry, const Code &code, const BytecodeChunk &chunk);
     static bool numericTextConstant(const Value &constant);
     int textConstantSide(BytecodeCompareKind kind, uint32_t depth) const;

@@ -150,6 +150,7 @@ bool Emitter::emit() {
     code_.constantNumberKind.assign(chunk_.constants.size() + 1, 2);
     code_.constantNotNumeric.assign(chunk_.constants.size() + 1, 0);
     code_.constantCompareNumber.assign(chunk_.constants.size() + 1, 0);
+    code_.constantKeys.assign(chunk_.constants.size() + 1, 0);
     for (size_t i = 0; i < chunk_.constants.size(); i++) {
         const Value &constant = chunk_.constants[i];
         code_.constantIsNumber[i] = !constant.isString() && (constant.isRealNumber() || constant.isStringTyped());
@@ -157,6 +158,8 @@ bool Emitter::emit() {
                                                                                                                        : 2;
         code_.constantNotNumeric[i] = constant.isString() && !constant.isNumeric();
         code_.constantCompareNumber[i] = code_.constantIsNumber[i] || numericTextConstant(constant);
+        if (constant.isString()) code_.constantKeys[i] = StringPool::textKey(constant.stringId());
+        else if (code_.constantIsNumber[i] && std::isfinite(constant.numberRaw())) code_.constantKeys[i] = Math::keyNumber;
     }
 
     for (BytecodeIndex pc = 0; pc < count; pc++) {

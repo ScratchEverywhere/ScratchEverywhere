@@ -65,6 +65,8 @@ inline constexpr uint32_t maxStrs = 64;
 inline std::string strs[maxStrs];
 inline std::string stringVariables[maxPromoted];
 inline int8_t stringAscii[maxPromoted];
+inline uint32_t variableKeys[maxPromoted];
+inline uint64_t variableKeyUsed[promotedWords];
 inline BytecodeJitLir::Word stringChar[maxPromoted];
 inline uint8_t stringNumberValid[maxPromoted];
 

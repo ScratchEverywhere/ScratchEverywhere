@@ -256,7 +256,7 @@ void loadFrame(Context *ctx, const EntryDescriptor &entry) {
         else if (entry.valueIsNumber[i]) ctx->slots[code.slotValues + i] = thread.valueStack[ctx->valueBase + i].numberRaw();
     }
 
-    ctx->argNumbers = ctx->argPlain = 0;
+    ctx->argNumbers = ctx->argPlain = ctx->argTexts = 0;
     if (!thread.callStack.empty()) {
         const uint32_t count = std::min({static_cast<uint32_t>(thread.callStack.back().argCount), static_cast<uint32_t>(entry.valueIsNumber.size()), maxTypedArguments});
         for (uint32_t i = 0; i < count; i++) {
@@ -285,6 +285,11 @@ BytecodeJitLir::Word LIR_FUNC jitEnter(Context *ctx, BytecodeJitLir::Word entryI
     std::memset(ctx->dirty, 0, code.promoted.size() * sizeof(int64_t));
     std::memset(ctx->plainLoaded, 0, code.promoted.size());
     std::memset(ctx->numericTagged, 0, code.promoted.size());
+    for (size_t word = 0; word < promotedWords; word++) {
+        if (variableKeyUsed[word] == 0) continue;
+        std::memset(variableKeys + word * 64, 0, std::min<size_t>(64, maxPromoted - word * 64) * sizeof(uint32_t));
+        variableKeyUsed[word] = 0;
+    }
     for (uint32_t k : entry.loadVariables) {
         const Variable *var = variableAt(thread, code.promoted[k]);
         if (var != nullptr && var->value.index() == 0) {
@@ -625,6 +630,7 @@ bool lazyCall(Context *ctx, const CallDescriptor *call) {
     frame.callerPlain = ctx->argPlain;
     ctx->argNumbers = numbers;
     ctx->argPlain = plain;
+    ctx->argTexts = 0;
     ctx->saveTop += static_cast<uint32_t>(need);
     ctx->nativeDepth++;
     ctx->lazyDepth++;
@@ -738,6 +744,7 @@ BytecodeJitLir::Word lazyReturn(Context *ctx, const ReturnDescriptor *ret) {
     ctx->valueBase -= kept;
     ctx->argNumbers = frame.callerNumbers;
     ctx->argPlain = frame.callerPlain;
+    ctx->argTexts = 0;
     ctx->warp = previousWarp ? 1 : 0;
 
     const int32_t entryId = call->continuation;
@@ -880,6 +887,7 @@ void LIR_FUNC jitStoreVarColor(Context *ctx, BytecodeJitLir::Word k) {
     const Color color = ctx->thread->colorStack.back();
     ctx->thread->colorStack.pop_back();
     shadowValues[k] = Value(color);
+    variableKeys[k] = 0;
     const double number = shadowValues[k].numberRaw();
     ctx->slots[ctx->code->slotVariables + k] = number == number ? number : 0.0;
     ctx->numericTagged[k] = 0;

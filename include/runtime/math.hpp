@@ -21,6 +21,15 @@ namespace Math {
 SE_EXPORT bool isNumber(const std::string &str);
 SE_EXPORT nonstd::expected<double, std::string> parseNumber(std::string_view str);
 
+inline constexpr uint32_t keyNumeric = 1;
+inline constexpr uint32_t keyAfterNumbers = 2;
+inline constexpr uint32_t keyExact = 4;
+inline constexpr uint32_t keyText = 8;
+inline constexpr uint32_t keyEmpty = keyText | keyExact;
+inline constexpr uint32_t keyNumber = keyNumeric;
+SE_EXPORT uint32_t foldedKey(std::string_view str);
+SE_EXPORT uint32_t textKey(std::string_view str);
+
 SE_EXPORT size_t utf16Length(std::string_view str);
 SE_EXPORT std::string utf16CharAt(std::string_view str, size_t utf16Index);
 SE_EXPORT std::vector<uint32_t> utf16Index(std::string_view str);

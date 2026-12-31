@@ -40,6 +40,7 @@ class SE_EXPORT StringPool {
                                             NOT_NUMERIC };
         NumericState numericState = NumericState::NOT_COMPUTED;
         bool hasDot = false;
+        uint32_t textKey = 0;
         double numericValue = 0.0;
 
         enum class CanonicalState : uint8_t { NOT_COMPUTED,
@@ -82,9 +83,11 @@ class SE_EXPORT StringPool {
         void push_back(Entry &&e) {
             const size_t chunk = size_ >> chunkBits;
             if (chunk >= chunks_.size()) chunks_.emplace_back(new Entry[chunkSize]);
+            directory_ = chunks_.data();
             chunks_[chunk][size_ & (chunkSize - 1)] = std::move(e);
             ++size_;
         }
+        const void *directoryAddress() const { return &directory_; }
         /// Adds one chunk's memory to bytes and moves on to the next. Returns whether any are left.
         bool memoryBytes(size_t &nextChunk, size_t &bytes) const {
             if (nextChunk == 0) bytes += chunks_.capacity() * sizeof(chunks_[0]) + chunks_.size() * chunkSize * sizeof(Entry);
@@ -108,6 +111,8 @@ class SE_EXPORT StringPool {
 
       private:
         std::vector<std::unique_ptr<Entry[]>> chunks_;
+        static_assert(sizeof(std::unique_ptr<Entry[]>) == sizeof(Entry *));
+        const void *directory_ = nullptr;
         size_t size_ = 0;
     };
     static EntryStore &storageRef();
@@ -130,6 +135,13 @@ class SE_EXPORT StringPool {
     static bool isNumeric(uint32_t id, bool &hasDot);
     static double toNumber(uint32_t id);
     static bool canonicalNumber(uint32_t id, double &out);
+    /// Math::textKey of the text
+    static uint32_t textKey(uint32_t id);
+    struct KeyLayout {
+        const void *directory;
+        size_t chunkBits, entrySize, key;
+    };
+    static KeyLayout keyLayout();
     static void resetAll();
 
     static size_t memoryBytes();

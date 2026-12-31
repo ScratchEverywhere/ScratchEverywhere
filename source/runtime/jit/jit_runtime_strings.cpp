@@ -87,6 +87,10 @@ bool allAscii(const std::string &text) { return allAscii(text.data(), text.size(
 
 void refreshStringChar(uint32_t k) {
     const std::string &text = stringVariables[k];
+    if (text == "\u212A") { // KELVIN SIGN
+        stringChar[k] = 'k';
+        return;
+    }
     const unsigned char c = text.size() == 1 ? static_cast<unsigned char>(text[0]) : 0x80;
     stringChar[k] = c < 0x80 ? static_cast<BytecodeJitLir::Word>(c >= 'A' && c <= 'Z' ? c + 32 : c) : -1;
 }
@@ -169,6 +173,7 @@ void setStringVariable(Context *ctx, uint32_t k, std::string &&value) {
     stringVariables[k] = std::move(value);
     stringAscii[k] = -1;
     stringNumberValid[k] = 0;
+    variableKeys[k] = 0;
     refreshStringChar(k);
     ctx->stringVariableUsed[k >> 6] |= uint64_t(1) << (k & 63);
     ctx->dirty[k] = Dirty::String;
@@ -215,6 +220,7 @@ void LIR_FUNC jitStringAppend(Context *ctx, const StringOp *op) {
         const bool wasEmpty = text.empty();
         Math::appendString(text, suffix);
         stringNumberValid[k] = 0;
+        variableKeys[k] = 0;
         if (!suffix.empty()) {
             if (stringAscii[k] == 1 && !allAscii(suffix)) stringAscii[k] = 0;
             if (wasEmpty) refreshStringChar(k);

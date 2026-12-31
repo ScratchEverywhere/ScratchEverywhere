@@ -123,6 +123,7 @@ void LIR_FUNC jitStoreShadow(Context *ctx, const ShadowDescriptor *shadow) {
     if (source != nullptr) shadowValues[shadow->variable] = *source;
     else shadowValues[shadow->variable] = materializeEntry(ctx, shadow->entry, shadow->position);
     const Value &stored = shadowValues[shadow->variable];
+    variableKeys[shadow->variable] = 0;
     ctx->numericTagged[shadow->variable] = stored.isDouble() && !stored.isNaN() ? 1 : 0;
     if (stored.isBoolean()) {
         ctx->slots[ctx->code->slotValues + shadow->position] = stored.asBoolean() ? 1.0 : 0.0;
@@ -146,6 +147,7 @@ void LIR_FUNC jitStoreBoolean(Context *ctx, BytecodeJitLir::Word k, BytecodeJitL
     ctx->slots[ctx->code->slotVariables + k] = value != 0 ? 1.0 : 0.0;
     ctx->numericTagged[k] = booleanTagged;
     shadowValues[k] = Value(value != 0);
+    variableKeys[k] = 0;
     ctx->shadowUsed[k >> 6] |= uint64_t(1) << (k & 63);
     ctx->dirty[k] = Dirty::Shadow;
 }
@@ -154,6 +156,7 @@ void LIR_FUNC jitSetNaN(Context *ctx, BytecodeJitLir::Word k) {
     ctx->slots[ctx->code->slotVariables + k] = 0.0;
     ctx->numericTagged[k] = 0;
     shadowValues[k] = Value(std::numeric_limits<double>::quiet_NaN());
+    variableKeys[k] = 0;
     ctx->shadowUsed[k >> 6] |= uint64_t(1) << (k & 63);
     ctx->dirty[k] = Dirty::Shadow;
 }
@@ -242,6 +245,42 @@ static const Value &compareOperand(Context *ctx, const ValueEntry &entry, uint32
     return peekEntry(ctx, entry, position, scratch);
 }
 
+static void learnTextKey(Context *ctx, const ValueEntry &entry, uint32_t position, const Value *value) {
+    const uint32_t index = entry.constant;
+    switch (entry.kind) {
+    case ValueEntry::Argument: {
+        if (index >= maxTypedArguments || (((ctx->argNumbers | ctx->argTexts) >> index) & 1) != 0) return;
+        if (value == nullptr) value = entryValue(ctx, entry, position);
+        if (value == nullptr || !value->isString()) return;
+        ctx->argTextIds[index] = value->stringId();
+        ctx->argKeys[index] = StringPool::textKey(value->stringId());
+        ctx->argTexts |= 1u << index;
+        return;
+    }
+    case ValueEntry::VarValue: {
+        const int64_t kind = ctx->dirty[index];
+        if (Dirty::numeric(kind) || variableKeys[index] != 0) return;
+        variableKeyUsed[index >> 6] |= uint64_t(1) << (index & 63);
+        if (kind == Dirty::String) {
+            variableKeys[index] = Math::textKey(stringVariables[index]);
+            return;
+        }
+        if (value == nullptr) value = entryValue(ctx, entry, position);
+        if (value == nullptr && kind == Dirty::Untouched) value = untouchedTextValue(ctx, index);
+        if (value != nullptr && value->isString()) variableKeys[index] = StringPool::textKey(value->stringId());
+        return;
+    }
+    case ValueEntry::ListItem:
+    case ValueEntry::Temp: {
+        if (value == nullptr) value = entryValue(ctx, entry, position);
+        if (value != nullptr && value->isString()) StringPool::textKey(value->stringId());
+        return;
+    }
+    default:
+        return;
+    }
+}
+
 BytecodeJitLir::Word LIR_FUNC jitCompareValues(Context *ctx, const CompareDescriptor *compare) {
     const Value *seenA = nullptr, *seenB = nullptr;
     if (double x, y; entryNumber(ctx, compare->a, compare->aPosition, x, &seenA) && entryNumber(ctx, compare->b, compare->bPosition, y, &seenB) && x == x && y == y) {
@@ -254,6 +293,8 @@ BytecodeJitLir::Word LIR_FUNC jitCompareValues(Context *ctx, const CompareDescri
             return x > y;
         }
     }
+    learnTextKey(ctx, compare->a, compare->aPosition, seenA);
+    learnTextKey(ctx, compare->b, compare->bPosition, seenB);
     if (compare->kind == BytecodeCompareKind::Equals) {
         const bool textA = compare->a.kind == ValueEntry::VarValue && ctx->dirty[compare->a.constant] == Dirty::String;
         const bool textB = compare->b.kind == ValueEntry::VarValue && ctx->dirty[compare->b.constant] == Dirty::String;

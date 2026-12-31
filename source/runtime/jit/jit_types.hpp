@@ -271,6 +271,10 @@ struct alignas(64) Context {
     double loadedNumber[maxPromoted];
     uint8_t plainLoaded[maxPromoted];
     uint8_t numericTagged[maxPromoted];
+    static constexpr size_t maxArgumentKeys = 32;
+    uint32_t argTexts = 0;
+    uint32_t argTextIds[maxArgumentKeys];
+    uint32_t argKeys[maxArgumentKeys];
     double pool[constantPoolSize];
     static constexpr size_t maxLoopLists = 8;
     intptr_t loopLists[maxLoopLists * 2];
@@ -301,6 +305,7 @@ struct Code {
     std::vector<uint8_t> constantNumberKind;
     std::vector<uint8_t> constantNotNumeric;
     std::vector<uint8_t> constantCompareNumber;
+    std::vector<uint32_t> constantKeys;
     std::deque<StringOp> stringOps;
     std::deque<double> doubles;
     std::deque<TrigPair> trigPairs;
