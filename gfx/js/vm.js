@@ -556,7 +556,7 @@
 
 	const runtime = new Emitter();
 	const stageInfo = () => JSON.parse(native.stage());
-	const extensionStorage = {};
+	const extensionStorage = JSON.parse(host.projectStorageLoad());
 
 	const keyboard = {
 		getKeyIsDown: (key) => native.keyDown(String(key)),
@@ -1132,6 +1132,44 @@
 
 	Scratch.vm = vm;
 
+	const savedStorage = new Map(
+		Object.entries(extensionStorage).map((
+			[key, value],
+		) => [key, JSON.stringify(value)]),
+	);
+	const flushExtensionStorage = () => {
+		const current = runtime.extensionStorage || {};
+		const changes = [];
+		for (
+			const key of new Set([
+				...savedStorage.keys(),
+				...Object.keys(current),
+			])
+		) {
+			let json;
+			try {
+				json = JSON.stringify(current[key]) ?? "null";
+			} catch (error) {
+				console.warn(
+					`Could not save extensionStorage.${key}: ${error}`,
+				);
+				continue;
+			}
+			if (json === (savedStorage.get(key) ?? "null")) continue;
+			savedStorage.set(key, json);
+			changes.push(`${JSON.stringify(key)}:${json}`);
+		}
+		if (changes.length) {
+			host.projectStorageSave(`{${changes.join(",")}}`);
+		}
+	};
+	let lastStorageFlush = host.now();
+	const flushLocalStorage = host.flush;
+	host.flush = () => {
+		flushLocalStorage();
+		flushExtensionStorage();
+	};
+
 	host.vmTargetCreated = (id, sourceId) => {
 		invalidateTargets();
 		const target = getTarget(id);
@@ -1162,6 +1200,12 @@
 		}
 		runtime.emit(event, ...args);
 		vm.emit(event, ...args);
+		if (
+			event === "BEFORE_EXECUTE" && host.now() - lastStorageFlush > 1000
+		) {
+			lastStorageFlush = host.now();
+			flushExtensionStorage();
+		}
 	};
 
 	host.makeUtil = (targetId, key, threadKey, blockId) => {

@@ -204,6 +204,7 @@ bool Parser::loadExtensions(const sejson::Value &json) {
 #endif
     if (!json.contains("extensions")) return false;
 #ifdef ENABLE_JS_EXTENSIONS
+    jsext::loadProjectStorage(json["extensionStorage"]);
     if (json.contains("extensionURLs") && json["extensionURLs"].is_object()) {
         std::vector<std::string> remoteUrls;
         for (const sejson::Value targetValue : json["extensions"]) {
