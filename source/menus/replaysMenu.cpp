@@ -76,7 +76,7 @@ void ReplaysMenu::buildEntry(UI::Builder &b, size_t index) {
                   if (recording.valid) button(b, "ui.replays.play", [this, index] { play(recordings[index]); });
                   button(b, "ui.replays.rename", [this, index] { rename(index); });
                   const bool confirming = confirmDelete == static_cast<int>(index);
-                  button(b, confirming ? "ui.replays.confirmDelete" : "ui.replays.delete", [this, index, confirming] {
+                  button(b, confirming ? "ui.action.confirmDelete" : "ui.replays.delete", [this, index, confirming] {
                       if (!confirming) {
                           confirmDelete = static_cast<int>(index);
                           return;

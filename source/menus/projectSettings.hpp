@@ -18,6 +18,9 @@ class SE_EXPORT ProjectSettingsMenu : public SettingsMenu {
     bool hasUnpackedCopy = false;
     bool hasCachedIcon = false;
     bool editingDefaults = false;
+    bool confirmingDelete = false;
+    bool deleteFailed = false;
+    bool deleted = false;
     sejson::Mut userDefaults;
 
 #ifdef ENABLE_DOWNLOAD
@@ -38,6 +41,7 @@ class SE_EXPORT ProjectSettingsMenu : public SettingsMenu {
 #endif
 
     void saveDefaults();
+    void deleteProject();
     void goBack();
     void launch(bool unpackDefault);
     bool unpackByDefault() const;

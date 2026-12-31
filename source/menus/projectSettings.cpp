@@ -4,12 +4,15 @@
 #include "groupPickerMenu.hpp"
 #include "menuManager.hpp"
 #include "os.hpp"
+#include "projectMenu.hpp"
 #include "replaysMenu.hpp"
 #include "settings.hpp"
 #include "unpackMenu.hpp"
+#include <log.hpp>
 #include <replay.hpp>
 #include <unzip.hpp>
 #ifdef ENABLE_DOWNLOAD
+#include "downloadMenu.hpp"
 #include "downloadSheetMenu.hpp"
 #include <net/http.hpp>
 #include <renderer.hpp>
@@ -65,7 +68,7 @@ ProjectSettingsMenu::~ProjectSettingsMenu() {
         saveDefaults();
         return;
     }
-    if (json.dump() != loadedSettings) SettingsManager::saveProjectSettings(json, projectPath.substr(0, projectPath.size() - 4));
+    if (!deleted && json.dump() != loadedSettings) SettingsManager::saveProjectSettings(json, projectPath.substr(0, projectPath.size() - 4));
 }
 
 static std::vector<std::string> getRuntimeBackends() {
@@ -119,6 +122,25 @@ void ProjectSettingsMenu::launch(bool unpackDefault) {
 void ProjectSettingsMenu::goBack() {
     if (editingDefaults) saveDefaults();
     MenuManager::changeMenu(parent());
+}
+
+void ProjectSettingsMenu::deleteProject() {
+    if (!Unzip::deleteProject(projectPath)) {
+        Log::logError("Failed to delete project: " + projectPath);
+        deleteFailed = true;
+        confirmingDelete = false;
+        return;
+    }
+    deleted = true;
+
+    const auto projectMenu = MenuManager::loadedMenus.find(MenuId::ProjectMenu);
+    if (projectMenu != MenuManager::loadedMenus.end()) static_cast<ProjectMenu *>(projectMenu->second.get())->refresh();
+#ifdef ENABLE_DOWNLOAD
+    const auto downloadMenu = MenuManager::loadedMenus.find(MenuId::DownloadMenu);
+    if (downloadMenu != MenuManager::loadedMenus.end()) static_cast<DownloadMenu *>(downloadMenu->second.get())->refreshInstalled();
+#endif
+    MenuManager::unloadMenu(MenuId::MainMenu);
+    MenuManager::changeMenu(MenuId::ProjectMenu);
 }
 
 #ifdef ENABLE_DOWNLOAD
@@ -395,6 +417,17 @@ void ProjectSettingsMenu::build(UI::Builder &b) {
 
                                 if (!isToggled("unpack", unpackDefault))
                                     toggle(b, "sb3InRam", "ui.settings.keepProjectInRam", ramDefault);
+
+                                if (!editingDefaults) {
+                                    button(b, confirmingDelete ? "ui.action.confirmDelete" : "ui.menu.deleteProject", [this] {
+                                        if (!confirmingDelete) {
+                                            confirmingDelete = true;
+                                            return;
+                                        }
+                                        deleteProject();
+                                    });
+                                    if (deleteFailed) b.text({.translation = "ui.menu.deleteFailed", .fontId = 1, .scale = 0.8, .color = UI::Theme::palette.textError});
+                                }
                             });
               });
 }

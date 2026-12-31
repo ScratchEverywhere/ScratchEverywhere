@@ -17,6 +17,7 @@ SE_EXPORT std::unordered_map<std::string, long> getPlayedTimes();
 SE_EXPORT std::string getProjectSort();
 SE_EXPORT void setProjectSort(const std::string &mode);
 SE_EXPORT void renameRecentProject(const std::string &oldFile, const std::string &newFile);
+SE_EXPORT void removeRecentProject(const std::string &projectFile);
 
 SE_EXPORT sejson::Mut getProjectSettings(const std::string &projectName);
 SE_EXPORT void saveProjectSettings(const sejson::Mut &json, const std::string &projectName);
