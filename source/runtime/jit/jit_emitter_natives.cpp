@@ -264,6 +264,12 @@ void Emitter::emitNative(const BytecodeInstruction &instr, NativeShape shape) {
         op.bPosition = n - 1;
         op.outPosition = n - 2;
         state_.strings.pop_back();
+        if (const BytecodeIndex next = currentPc_ + 1; isJoin && canAbsorb(next, BytecodeOp::ConvertStringToValue) && !canAbsorb(next + 1, BytecodeOp::LengthOf)) {
+            state_.strings.pop_back();
+            op.kind = StringOp::JoinToValue;
+            emitTextResult(op, StringOp::JoinToNumber, next);
+            break;
+        }
         state_.strings.back().kind = StrEntry::Temp;
         callStringOp(op);
         break;
@@ -280,6 +286,10 @@ void Emitter::emitNative(const BytecodeInstruction &instr, NativeShape shape) {
         state_.strings.pop_back();
         state_.strings.pop_back();
         state_.booleans++;
+        if (plan_.opcodeName(instr.a) == "operator_contains") {
+            emitContains(op);
+            break;
+        }
         callStringOp(op);
         break;
     }

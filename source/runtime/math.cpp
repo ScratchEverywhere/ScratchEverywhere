@@ -239,14 +239,10 @@ nonstd::expected<double, std::string> Math::parseNumber(std::string_view str) {
         return conversion;
     }
 
-    if (str.find_first_of("xX") != std::string_view::npos) return nonstd::make_unexpected("Invalid Argument");
-
     size_t e_pos = std::string_view::npos;
     for (size_t i = 0; i < str.size(); i++) {
-        if (str[i] == 'e' || str[i] == 'E') {
-            e_pos = i;
-            break;
-        }
+        if (str[i] == 'x' || str[i] == 'X') return nonstd::make_unexpected("Invalid Argument");
+        if (e_pos == std::string_view::npos && (str[i] == 'e' || str[i] == 'E')) e_pos = i;
     }
     if (e_pos != std::string_view::npos) {
         if (str.find('.', e_pos + 1) != std::string_view::npos) {
@@ -257,7 +253,7 @@ nonstd::expected<double, std::string> Math::parseNumber(std::string_view str) {
     if (!str.empty() && str.front() == '+') {
         str.remove_prefix(1);
         if (str.empty()) return nonstd::make_unexpected("Invalid Argument");
-        if (str.front() == '+' || str.front() == '-') {
+        if (str.front() != '.' && !(str.front() >= '0' && str.front() <= '9')) {
             return nonstd::make_unexpected("Invalid Argument");
         }
     }

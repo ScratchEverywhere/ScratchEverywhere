@@ -595,7 +595,21 @@ class Emitter {
     }
 
     bool emitInlineAppend(StringOp &op);
-    bool emitInlineLetterEquals(StringOp &letter, BytecodeIndex pc);
+    void emitPoolEntry();
+    void emitLetterOfPooled(uint32_t numberIn, uint32_t outPosition, std::vector<lir::Jump *> &slow);
+    void emitLetterAt(uint32_t numberIn, uint32_t outPosition, std::vector<lir::Jump *> &slow);
+    void emitLetter(StringOp &op);
+    bool emitLetterTable(StringOp &op);
+    void emitContains(StringOp &op);
+    bool emitLetterAppend(StringOp &op);
+    void emitStringToNumber(StringOp &op);
+    void emitTextResult(StringOp &op, StringOp::Kind number, BytecodeIndex conversion);
+    void emitColdStringOp(StringOp &op, std::vector<lir::Jump *> slow);
+    static lir::Word letterOffset(uint32_t position) { return static_cast<lir::Word>(offsetof(Context, letters) + position * sizeof(int32_t)); }
+    bool canAbsorb(BytecodeIndex pc, BytecodeOp op) const;
+    std::map<std::tuple<uint32_t, int, bool>, const uint8_t *> letterTables_;
+    BytecodeIndex absorbedEnd_ = 0, absorbedFrom_ = 0;
+    BytecodeIndex fusionEnd_ = invalidBytecodeIndex;
 
     void callStringOp(StringOp &op) {
         lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::S0, 0);
@@ -603,6 +617,8 @@ class Emitter {
         void *helper = reinterpret_cast<void *>(&Runtime::jitStringOp);
         if (op.kind == StringOp::Compare) helper = reinterpret_cast<void *>(&Runtime::jitStringCompare);
         else if (op.kind == StringOp::LetterOfVariable) helper = reinterpret_cast<void *>(&Runtime::jitLetterOfVariable);
+        else if (op.kind == StringOp::Contains) helper = reinterpret_cast<void *>(&Runtime::jitContains);
+        else if (op.kind == StringOp::LetterOf) helper = reinterpret_cast<void *>(&Runtime::jitLetterOf);
         else if (op.kind == StringOp::AppendVariable) helper = reinterpret_cast<void *>(&Runtime::jitStringAppend);
         callHelper(helper, LIR_ARGS2V(P, P));
     }

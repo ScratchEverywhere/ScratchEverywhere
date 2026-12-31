@@ -32,7 +32,6 @@ class SE_EXPORT StringPool {
                                           ASCII,
                                           INDEXED };
         Utf16State utf16State = Utf16State::NOT_BUILT;
-        std::vector<uint32_t> utf16Offsets;
         bool letterRead = false;
 
         enum class NumericState : uint8_t { NOT_COMPUTED,
@@ -40,8 +39,6 @@ class SE_EXPORT StringPool {
                                             NOT_NUMERIC };
         NumericState numericState = NumericState::NOT_COMPUTED;
         bool hasDot = false;
-        uint32_t textKey = 0;
-        double numericValue = 0.0;
 
         enum class CanonicalState : uint8_t { NOT_COMPUTED,
                                               CANONICAL,
@@ -50,6 +47,11 @@ class SE_EXPORT StringPool {
 
         bool deduped = false;
 
+        uint32_t textKey = 0;
+        uint32_t letterCount = 0;
+        const char *letters = nullptr;
+        std::vector<uint32_t> utf16Offsets;
+        double numericValue = 0.0;
         size_t hash = 0;
     };
 
@@ -127,7 +129,9 @@ class SE_EXPORT StringPool {
     static const std::string &get(uint32_t id);
 
     static size_t utf16Length(uint32_t id);
-    static void utf16LetterAt(uint32_t id, double index, std::string &out);
+    static int32_t letterAt(uint32_t id, double index, std::string &out);
+    static const char *letters(uint32_t id, uint32_t &count);
+    static uint32_t knownTextKey(uint32_t id);
     static std::string utf16CharAt(uint32_t id, size_t index);
     static uint32_t utf16CharId(uint32_t id, size_t index);
 
@@ -139,7 +143,7 @@ class SE_EXPORT StringPool {
     static uint32_t textKey(uint32_t id);
     struct KeyLayout {
         const void *directory;
-        size_t chunkBits, entrySize, key;
+        size_t chunkBits, entrySize, key, letters, letterCount;
     };
     static KeyLayout keyLayout();
     static void resetAll();

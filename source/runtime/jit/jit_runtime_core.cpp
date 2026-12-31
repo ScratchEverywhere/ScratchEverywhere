@@ -376,7 +376,7 @@ void syncStacks(Context *ctx, const ExitDescriptor *state) {
     for (uint32_t i = 0; i < state->strings.size(); i++) {
         const StrEntry &entry = state->strings[i];
         if (entry.kind == StrEntry::Const) thread.stringStack[ctx->stringBase + i] = ctx->chunk->stringConstants[entry.constant];
-        else if (entry.kind == StrEntry::Temp) thread.stringStack[ctx->stringBase + i] = strs[i];
+        else if (entry.kind == StrEntry::Temp || entry.kind == StrEntry::Letter || entry.kind == StrEntry::ValueRef) thread.stringStack[ctx->stringBase + i] = stringOf(ctx, entry, i);
         else if (entry.kind == StrEntry::Variable) thread.stringStack[ctx->stringBase + i] = readVariableString(ctx, entry.constant);
     }
 

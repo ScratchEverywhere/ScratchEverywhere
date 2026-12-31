@@ -180,7 +180,7 @@ bool Emitter::emit() {
             maxValues_ = values;
         }
     }
-    if (maxStrings_ > Runtime::maxStrs) return giveUp("string stack too deep for the temporaries: " + std::to_string(maxStrings_));
+    if (maxStrings_ > maxStrs) return giveUp("string stack too deep for the temporaries: " + std::to_string(maxStrings_));
     if (maxValues_ + 2 > Runtime::maxTemps) return giveUp("value stack too deep for the temporaries: " + std::to_string(maxValues_));
     code_.slotBooleans = maxNumbers_;
     code_.slotValues = code_.slotBooleans + maxBooleans_;

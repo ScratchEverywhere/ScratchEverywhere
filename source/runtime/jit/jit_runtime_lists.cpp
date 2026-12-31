@@ -249,12 +249,11 @@ static void learnTextKey(Context *ctx, const ValueEntry &entry, uint32_t positio
     const uint32_t index = entry.constant;
     switch (entry.kind) {
     case ValueEntry::Argument: {
-        if (index >= maxTypedArguments || (((ctx->argNumbers | ctx->argTexts) >> index) & 1) != 0) return;
+        if (index >= maxTypedArguments || ((ctx->argNumbers >> index) & 1) != 0 || (((ctx->argTexts >> index) & 1) != 0 && ctx->argKeys[index] != 0)) return;
         if (value == nullptr) value = entryValue(ctx, entry, position);
         if (value == nullptr || !value->isString()) return;
-        ctx->argTextIds[index] = value->stringId();
-        ctx->argKeys[index] = StringPool::textKey(value->stringId());
-        ctx->argTexts |= 1u << index;
+        StringPool::textKey(value->stringId());
+        learnArgumentText(ctx, index, value->stringId());
         return;
     }
     case ValueEntry::VarValue: {

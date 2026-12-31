@@ -485,12 +485,7 @@ bool Emitter::emitTextKey(const AbsValue &entry, uint32_t position, lir::Int key
         general.push_back(lir::emitCmp(c_, lir::NOT_EQUAL, lir::R0, 0, lir::IMM, layout.stringTag));
         lir::emitOp1(c_, lir::MOV_U32, lir::R0, 0, lir::MEM1(lir::R1), layout.number);
         if (sameId != 0) outcome(lir::emitCmp(c_, lir::EQUAL, lir::R0, 0, lir::IMM, static_cast<lir::Word>(sameId)), true);
-        lir::emitOp2(c_, lir::LSHR, lir::R1, 0, lir::R0, 0, lir::IMM, static_cast<lir::Word>(keys.chunkBits));
-        lir::emitOp1(c_, lir::MOV, lir::R2, 0, lir::MEM0(), reinterpret_cast<lir::Word>(keys.directory));
-        lir::emitOp1(c_, lir::MOV, lir::R2, 0, lir::MEM2(lir::R2, lir::R1), lir::WORD_SHIFT);
-        lir::emitOp2(c_, lir::AND, lir::R0, 0, lir::R0, 0, lir::IMM, (lir::Word(1) << keys.chunkBits) - 1);
-        lir::emitOp2(c_, lir::MUL, lir::R0, 0, lir::R0, 0, lir::IMM, static_cast<lir::Word>(keys.entrySize));
-        lir::emitOp2(c_, lir::ADD, lir::R2, 0, lir::R2, 0, lir::R0, 0);
+        emitPoolEntry();
         lir::emitOp1(c_, lir::MOV_U32, key, 0, lir::MEM1(lir::R2), static_cast<lir::Word>(keys.key));
         known();
     };

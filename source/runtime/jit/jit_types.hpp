@@ -13,6 +13,7 @@
 #include "runtime.hpp"
 #include "runtime/data/blueprint.hpp"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
@@ -47,7 +48,8 @@ struct StrEntry {
                           Const,
                           Temp,
                           Variable,
-                          ValueRef };
+                          ValueRef,
+                          Letter };
     Kind kind = Opaque;
     uint32_t constant = 0;
     uint8_t valueKind = 0;
@@ -101,7 +103,11 @@ struct StringOp {
                           LengthOfString,
                           ValueToString,
                           StringToValue,
-                          LetterOfJoin };
+                          LetterOfJoin,
+                          StringToNumber,
+                          JoinToValue,
+                          JoinToNumber,
+                          Contains };
     Kind kind = PushVariable;
     BytecodeCompareKind compare = BytecodeCompareKind::Equals;
     void *fn = nullptr;
@@ -225,6 +231,9 @@ struct Code;
 
 inline constexpr uint32_t constantPoolSize = 64;
 
+inline constexpr uint32_t maxStrs = 64;
+inline constexpr int32_t noLetter = 128;
+
 namespace Dirty {
 inline constexpr int64_t Untouched = 0;
 inline constexpr int64_t Shadow = 1;
@@ -275,6 +284,11 @@ struct alignas(64) Context {
     uint32_t argTexts = 0;
     uint32_t argTextIds[maxArgumentKeys];
     uint32_t argKeys[maxArgumentKeys];
+    uint32_t argLetterCounts[maxArgumentKeys];
+    const char *argLetters[maxArgumentKeys];
+    int32_t letters[maxStrs];
+    uint32_t argLetterSetsKnown = 0;
+    uint32_t argLetterSets[maxArgumentKeys][noLetter / 32 + 1];
     double pool[constantPoolSize];
     static constexpr size_t maxLoopLists = 8;
     intptr_t loopLists[maxLoopLists * 2];
@@ -307,6 +321,7 @@ struct Code {
     std::vector<uint8_t> constantCompareNumber;
     std::vector<uint32_t> constantKeys;
     std::deque<StringOp> stringOps;
+    std::deque<std::array<uint8_t, noLetter + 1>> letterTables;
     std::deque<double> doubles;
     std::deque<TrigPair> trigPairs;
     std::deque<CompareDescriptor> compares;

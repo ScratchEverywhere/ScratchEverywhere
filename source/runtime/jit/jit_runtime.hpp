@@ -61,7 +61,6 @@ enum class ArgumentPlace : uint8_t { Slot,
                                      Missing };
 ArgumentPlace findArgument(Context *ctx, uint32_t index, const Value *&value);
 inline NativeFrame frames[MAX_CALL_DEPTH + 1];
-inline constexpr uint32_t maxStrs = 64;
 inline std::string strs[maxStrs];
 inline std::string stringVariables[maxPromoted];
 inline int8_t stringAscii[maxPromoted];
@@ -116,6 +115,7 @@ const ListLayout &listLayout();
 
 struct StringLayout {
     bool ok = false;
+    bool sizeInLastByte = false;
     BytecodeJitLir::Word pointer = 0, size = 0, capacity = 0, buffer = 0, smallCapacity = 0;
 };
 const StringLayout &stringLayout();
@@ -256,6 +256,9 @@ void LIR_FUNC jitEnsureStringNumber(Context *ctx, BytecodeJitLir::Word k);
 void LIR_FUNC jitStringCompare(Context *ctx, const StringOp *op);
 void LIR_FUNC jitStringAppend(Context *ctx, const StringOp *op);
 void LIR_FUNC jitLetterOfVariable(Context *ctx, const StringOp *op);
+void LIR_FUNC jitLetterOf(Context *ctx, const StringOp *op);
+void LIR_FUNC jitContains(Context *ctx, const StringOp *op);
+void learnArgumentText(Context *ctx, uint32_t argument, uint32_t id);
 void LIR_FUNC jitStringOp(Context *ctx, const StringOp *op);
 } // namespace BytecodeJitInternal::Runtime
 

@@ -22,6 +22,8 @@
 namespace BytecodeJitInternal {
 
 void Emitter::emitInstruction(BytecodeIndex pc) {
+    if (pc >= absorbedFrom_ && pc < absorbedEnd_) return;
+    absorbedEnd_ = 0;
     currentPc_ = pc;
     if (profPcs_) pcLabels_.push_back({pc, lir::emitLabel(c_)});
     const BytecodeInstruction &instr = chunk_.instructions[pc];
@@ -889,7 +891,7 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
         op.aPosition = static_cast<uint32_t>(state_.strings.size()) - 1;
         op.a = state_.strings.back();
         state_.strings.pop_back();
-        if (op.kind == StringOp::AppendVariable && emitInlineAppend(op)) return;
+        if (op.kind == StringOp::AppendVariable && (emitInlineAppend(op) || emitLetterAppend(op))) return;
         callStringOp(op);
         return;
     }
@@ -912,6 +914,7 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
         state_.strings.pop_back();
         state_.booleans++;
         maxBooleans_ = std::max(maxBooleans_, state_.booleans);
+        if (emitLetterTable(op)) return;
         const auto literalChar = [this](const StrEntry &entry) -> int {
             if (entry.kind != StrEntry::Const) return -1;
             const std::string &text = chunk_.stringConstants[entry.constant];
@@ -956,10 +959,9 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
         op.numberIn = numberSlot(state_.numbers - 1);
         op.outPosition = static_cast<uint32_t>(state_.strings.size());
         state_.numbers--;
-        if (emitInlineLetterEquals(op, pc)) return;
-        callStringOp(op);
+        emitLetter(op);
         StrEntry entry;
-        entry.kind = StrEntry::Temp;
+        entry.kind = StrEntry::Letter;
         state_.strings.push_back(entry);
         return;
     }
@@ -1013,7 +1015,7 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
             fusedStringToValue_ = invalidBytecodeIndex;
             callStringOp(op);
             StrEntry entry;
-            entry.kind = StrEntry::Temp;
+            entry.kind = StrEntry::Letter;
             state_.strings.push_back(entry);
             return;
         }
@@ -1025,15 +1027,15 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
         op.outPosition = static_cast<uint32_t>(state_.strings.size());
         state_.values.pop_back();
         state_.numbers--;
-        callStringOp(op);
+        emitLetter(op);
         StrEntry entry;
-        entry.kind = StrEntry::Temp;
+        entry.kind = StrEntry::Letter;
         state_.strings.push_back(entry);
         return;
     }
     case BytecodeOp::ConvertValueToString: {
         const uint32_t depth = static_cast<uint32_t>(state_.values.size());
-        if (valueToStringFeedsLetterOfJoin(pc)) {
+        if (state_.values[depth - 1].kind == ValueEntry::Argument || valueToStringFeedsLetterOfJoin(pc)) {
             StrEntry entry;
             entry.kind = StrEntry::ValueRef;
             entry.valueKind = static_cast<uint8_t>(state_.values[depth - 1].kind);
@@ -1060,17 +1062,11 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
             fusedStringToValue_ = next;
             return;
         }
-        const uint32_t depth = static_cast<uint32_t>(state_.values.size());
         StringOp &op = newStringOp(StringOp::StringToValue);
         op.a = state_.strings.back();
         op.aPosition = static_cast<uint32_t>(state_.strings.size()) - 1;
-        op.outPosition = depth;
         state_.strings.pop_back();
-        callStringOp(op);
-        AbsValue v;
-        v.kind = ValueEntry::Temp;
-        state_.values.push_back(v);
-        maxValues_ = std::max(maxValues_, depth + 1);
+        emitTextResult(op, StringOp::StringToNumber, pc);
         return;
     }
 
