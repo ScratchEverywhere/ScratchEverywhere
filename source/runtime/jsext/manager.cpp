@@ -664,7 +664,7 @@ std::string storagePath(const std::string &filename) {
 
 struct ProjectStorage {
     std::string path;
-    std::map<std::string, std::string> entries;
+    std::map<std::pair<std::string, std::string>, std::string> entries;
     bool keepFile = false;
 };
 
@@ -681,13 +681,36 @@ std::string projectStoragePath() {
     return OS::getScratchFolderLocation() + "extension-data/projects/" + name + ".json";
 }
 
-std::string projectStorageJson(int indent, bool withDeleted) {
+constexpr const char *targetStorageKey = "@targets";
+
+bool addProjectStorage(const std::string &target, const sejson::Value &extensions) {
+    if (!extensions.is_object()) return false;
+    bool added = false;
+    for (const auto &[id, value] : extensions.items())
+        added = projectStorage().entries.emplace(std::make_pair(target, std::string(id)), value.dump()).second || added;
+    return added;
+}
+
+std::string projectStorageFile() {
     sejson::Mut object = sejson::Mut::object();
     for (const auto &[key, json] : projectStorage().entries) {
+        const auto &[target, id] = key;
         const sejson::Doc value = sejson::Doc::parse(json);
-        if (value && (withDeleted || !value.root().is_null())) object[key] = value.root();
+        if (!value) continue;
+        if (target.empty()) object[id] = value.root();
+        else object[targetStorageKey][target][id] = value.root();
     }
-    return object.dump(indent);
+    return object.dump(2);
+}
+
+std::string targetStorageJson(const std::string &target) {
+    sejson::Mut object = sejson::Mut::object();
+    for (const auto &[key, json] : projectStorage().entries) {
+        if (key.first != target) continue;
+        const sejson::Doc value = sejson::Doc::parse(json);
+        if (value && !value.root().is_null()) object[key.second] = value.root();
+    }
+    return object.dump();
 }
 
 void saveProjectStorage() {
@@ -700,7 +723,7 @@ void saveProjectStorage() {
         return;
     }
     std::ofstream out(storage.path, std::ios::binary | std::ios::trunc);
-    out << projectStorageJson(2, true);
+    out << projectStorageFile();
     if (!out.good()) Log::logError("Failed to save extension storage to " + storage.path);
 }
 
@@ -726,7 +749,7 @@ bool hasURLScheme(const std::string &url) {
 
 static void pumpFile(const std::shared_ptr<LoadedFile> &file);
 
-void jsext::loadProjectStorage(const sejson::Value &fromProject) {
+void jsext::loadProjectStorage(const sejson::Value &project) {
     ProjectStorage &storage = projectStorage();
     storage = ProjectStorage{};
     storage.path = projectStoragePath();
@@ -734,19 +757,22 @@ void jsext::loadProjectStorage(const sejson::Value &fromProject) {
     if (const auto text = readTextFile(storage.path)) {
         const sejson::Doc local = sejson::Doc::parse(*text);
         if (local && local.root().is_object()) {
-            for (const auto &[key, value] : local.root().items())
-                storage.entries[std::string(key)] = value.dump();
+            for (const auto &[key, value] : local.root().items()) {
+                if (key != targetStorageKey) storage.entries[{"", std::string(key)}] = value.dump();
+                else if (value.is_object()) {
+                    for (const auto &[target, extensions] : value.items())
+                        addProjectStorage(std::string(target), extensions);
+                }
+            }
         } else {
             Log::logWarning("Extension storage file is not a JSON object, so it will be left alone: " + storage.path);
             storage.keepFile = true;
         }
     }
 
-    bool added = false;
-    if (fromProject.is_object()) {
-        for (const auto &[key, value] : fromProject.items())
-            added = storage.entries.emplace(std::string(key), value.dump()).second || added;
-    }
+    bool added = addProjectStorage("", project["extensionStorage"]);
+    for (const sejson::Value target : project["targets"])
+        added = addProjectStorage(target.value("name", ""), target["extensionStorage"]) || added;
     if (added) saveProjectStorage();
 }
 
@@ -875,16 +901,18 @@ bool jsext::loadSource(const std::string &source, const std::string &filename) {
         return false;
 #endif
     });
-    file->context.defineNative("__se.projectStorageLoad", [](const std::vector<js::Scalar> &) -> js::Scalar {
-        return projectStorageJson(0, false);
+    file->context.defineNative("__se.projectStorageLoad", [](const std::vector<js::Scalar> &args) -> js::Scalar {
+        const auto *target = args.empty() ? nullptr : std::get_if<std::string>(&args[0]);
+        return targetStorageJson(target ? *target : std::string());
     });
     file->context.defineNative("__se.projectStorageSave", [](const std::vector<js::Scalar> &args) -> js::Scalar {
         const auto *json = args.empty() ? nullptr : std::get_if<std::string>(&args[0]);
         if (!json) return std::monostate{};
         const sejson::Doc changes = sejson::Doc::parse(*json);
         if (!changes || !changes.root().is_object()) return std::monostate{};
-        for (const auto &[key, value] : changes.root().items())
-            projectStorage().entries[std::string(key)] = value.dump();
+        for (const auto &[target, extensions] : changes.root().items())
+            for (const auto &[id, value] : extensions.items())
+                projectStorage().entries[{std::string(target), std::string(id)}] = value.dump();
         saveProjectStorage();
         return std::monostate{};
     });

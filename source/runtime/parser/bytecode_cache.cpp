@@ -1199,6 +1199,14 @@ void BytecodeCache::noteExtensions(const sejson::Value &projectJson) {
     if (projectJson.contains("extensions")) meta["extensions"] = projectJson["extensions"];
     if (projectJson.contains("extensionURLs")) meta["extensionURLs"] = projectJson["extensionURLs"];
     if (projectJson.contains("extensionStorage")) meta["extensionStorage"] = projectJson["extensionStorage"];
+    if (projectJson.contains("targets")) {
+        for (const sejson::Value target : projectJson["targets"]) {
+            if (!target.contains("extensionStorage")) continue;
+            sejson::Mut stored = meta["targets"].push_object();
+            stored["name"] = target["name"];
+            stored["extensionStorage"] = target["extensionStorage"];
+        }
+    }
     extensionsJson_ = meta.dump();
 }
 
