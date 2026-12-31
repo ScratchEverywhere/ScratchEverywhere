@@ -466,7 +466,8 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
             } else {
                 loadF(lir::FR0, valueSlot(inline_->argBase + instr.a));
                 storeF(valueSlot(depth), lir::FR0);
-                pushed.kind = argument.kind == ValueEntry::Boolean ? ValueEntry::Boolean : ValueEntry::Number;
+                if (argument.kind == ValueEntry::Argument) pushed = argument;
+                else pushed.kind = argument.kind == ValueEntry::Boolean ? ValueEntry::Boolean : ValueEntry::Number;
             }
             state_.values.push_back(pushed);
             maxValues_ = std::max(maxValues_, depth + 1);
@@ -499,6 +500,7 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
         }
         call.proc = &proc;
         call.procWarp = proc.runWithoutScreenRefresh;
+        call.recursive = recursive_[instr.a] != 0;
         call.numbers = state_.numbers;
         call.booleans = state_.booleans;
         call.values = static_cast<uint32_t>(state_.values.size());
@@ -508,50 +510,40 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
             if (value.kind == ValueEntry::Opaque || value.kind == ValueEntry::Like || value.kind == ValueEntry::Temp || value.kind == ValueEntry::Argument || value.kind == ValueEntry::VarValue) call.checks.push_back({i, value.constant, static_cast<uint8_t>(value.kind)});
         }
         const std::vector<AbsValue> &values = state_.values;
-        call.nativeChecks = call.leanKinds && call.values <= 40 && call.numbers <= 16 && call.booleans <= 16;
-        if (call.leanKinds && values.size() >= call.argCount) {
-            const EntryDescriptor *callee = call.calleeEntry < code_.entries.size() ? &code_.entries[call.calleeEntry] : nullptr;
-            for (uint32_t j = 0; j < call.argCount; j++) {
-                const bool booleanArgument = values[values.size() - call.argCount + j].kind == ValueEntry::Boolean;
-                const bool booleanParameter = callee != nullptr && j < callee->valueKinds.size() && callee->valueKinds[j] == ValueEntry::Boolean;
-                if (booleanArgument || booleanParameter) call.argBoxed |= 1u << j;
-            }
-            if (call.argBoxed != 0) call.nativeChecks = false;
-        }
+        const uint32_t kept = call.values - call.argCount;
+        if (call.leanKinds) planCall(call);
+        bool direct = call.lean && call.resultNumber && call.argBoxed == 0 && call.values <= 40 && call.numbers <= 16 && call.booleans <= 16;
         for (const CallCheck &check : call.checks) {
-            if (check.kind == ValueEntry::Argument && check.constant >= Runtime::maxTypedArguments) call.nativeChecks = false;
-            if (check.kind == ValueEntry::VarValue && check.constant >= code_.promoted.size()) call.nativeChecks = false;
+            if (check.kind == ValueEntry::Argument && check.constant >= Runtime::maxTypedArguments) direct = false;
+            if (check.kind == ValueEntry::VarValue && check.constant >= code_.promoted.size()) direct = false;
         }
-        call.argInvalid = call.argCount >= 32 ? 0 : ~0u << call.argCount;
-        if (values.size() < call.argCount) call.argInvalid = ~0u;
-        else {
-            for (uint32_t j = 0; j < call.argCount; j++) {
-                const AbsValue &arg = values[values.size() - call.argCount + j];
-                if (arg.kind == ValueEntry::Number || arg.kind == ValueEntry::Temp || arg.kind == ValueEntry::Argument || arg.kind == ValueEntry::VarValue) call.argNumbers |= 1u << j;
-                else if (double constantNumber; arg.kind == ValueEntry::Constant && arg.constant < chunk_.constants.size() && chunk_.constants[arg.constant].plainNumber(constantNumber)) call.argNumbers |= 1u << j;
-                if (arg.kind == ValueEntry::Number) continue;
-                if (arg.kind == ValueEntry::Temp || arg.kind == ValueEntry::Argument || arg.kind == ValueEntry::VarValue) call.argFromFrame |= 1u << j;
-                else if (arg.kind == ValueEntry::Constant) {
-                    const int how = Runtime::numberKindOf(chunk_.constants[arg.constant]);
-                    if (how == 1) call.argConstTyped |= 1u << j;
-                    else if (how < 0) call.argInvalid |= 1u << j;
-                } else call.argInvalid |= 1u << j;
+        for (uint32_t j = 0; call.lean && j < call.argCount; j++) {
+            const AbsValue &arg = values[kept + j];
+            if (arg.kind == ValueEntry::Number) {
+                call.argNumbers |= 1u << j;
+                call.argPlain |= 1u << j;
+            } else if (arg.kind == ValueEntry::Constant && arg.constant < chunk_.constants.size()) {
+                double number;
+                if (chunk_.constants[arg.constant].plainNumber(number)) call.argNumbers |= 1u << j;
+                if (Runtime::numberKindOf(chunk_.constants[arg.constant]) == 0) call.argPlain |= 1u << j;
             }
         }
-        const AbsState beforeCall = state_;
         std::vector<lir::Jump *> inlineSlow;
         bool inlined = false;
         if (active_ == nullptr && emitInlineCall(pc, instr, call, inlineSlow)) {
             if (inline_ != nullptr) {
-                addCold([this, inlineSlow, pc, beforeCall]() {
+                if (inlineSlow.empty()) return;
+                call.lean = false;
+                addCold([this, inlineSlow, &call, target = blockStartingAt(proc.entryInstruction)]() {
                     lir::Label *here = lir::emitLabel(c_);
                     for (lir::Jump *jump : inlineSlow)
                         lir::setLabel(jump, here);
-                    emitExitAt(pc, static_cast<uint32_t>(BytecodeJit::Result::Interpret), beforeCall);
+                    emitSlowCall(call, target);
                 });
                 return;
             }
             pending_.push_back({lir::emitJump(c_, lir::JUMP), labelFor(pc + 1)});
+            if (inlineSlow.empty()) return;
             lir::Label *slowHere = lir::emitLabel(c_);
             for (lir::Jump *jump : inlineSlow)
                 lir::setLabel(jump, slowHere);
@@ -560,20 +552,15 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
             inlineAbort_ = true;
             return;
         }
+        if (wide && call.lean && call.resultNumber) shareRestore(call);
         std::vector<lir::Jump *> slowCall;
-        if (call.nativeChecks) {
+        if (direct) {
             emitNativeCall(call, proc.entryInstruction, slowCall);
             lir::Label *slowHere = lir::emitLabel(c_);
             for (lir::Jump *jump : slowCall)
                 lir::setLabel(jump, slowHere);
         }
-        lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::S0, 0);
-        lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::IMM, reinterpret_cast<lir::Word>(&call));
-        callHelper(reinterpret_cast<void *>(&Runtime::jitCall), LIR_ARGS2(W, P, P));
-        lir::Jump *native = lir::emitCmp(c_, lir::EQUAL, lir::R0, 0, lir::IMM, 0);
-        leaveJumps_.push_back(lir::emitJump(c_, lir::JUMP));
-        lir::setLabel(native, lir::emitLabel(c_));
-        pending_.push_back({lir::emitJump(c_, lir::JUMP), labelFor(proc.entryInstruction)});
+        emitSlowCall(call, labelFor(proc.entryInstruction));
         return;
     }
 
@@ -1374,7 +1361,7 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
         return;
 
     case BytecodeOp::Yield: {
-        if (const int procedure = analysis_.procedureAt(pc); procedure >= 0 && static_cast<size_t>(procedure) < chunk_.procedures.size() && chunk_.procedures[procedure].runWithoutScreenRefresh) return;
+        if (runsWithoutRefresh(pc)) return;
         lir::emitOp1(c_, lir::MOV_U32, lir::R0, 0, lir::MEM1(lir::S0), warpOffset());
         lir::Jump *warp = lir::emitCmp(c_, lir::NOT_EQUAL, lir::R0, 0, lir::IMM, 0);
         lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::S0, 0);

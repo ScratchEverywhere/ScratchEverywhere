@@ -188,16 +188,16 @@ struct CallDescriptor {
     bool wantsValue = false;
     uint32_t calleeEntry = 0;
     bool leanKinds = false;
-    mutable int8_t leanCallee = -1;
+    bool lean = false;
     const BytecodeProcedure *proc = nullptr;
     bool procWarp = false;
+    bool recursive = false;
     uint32_t numbers = 0, booleans = 0, values = 0;
     std::vector<CallCheck> checks;
-    mutable int32_t continuation = -1;
-    mutable bool resultNumber = true;
-    mutable uint8_t fast = 0;
-    bool nativeChecks = false;
-    uint32_t argInvalid = 0, argFromFrame = 0, argConstTyped = 0, argNumbers = 0;
+    int32_t continuation = -1;
+    int32_t restore = -1;
+    bool resultNumber = true;
+    uint32_t argNumbers = 0, argPlain = 0;
     uint32_t argBoxed = 0;
 };
 
@@ -248,6 +248,7 @@ struct alignas(64) Context {
     intptr_t secondListCount = 0;
     uint64_t shadowUsed[promotedWords] = {};
     uint32_t warp = 0;
+    uint32_t argNumbers = 0, argPlain = 0;
     int64_t dirty[maxPromoted];
     double slots[maxSlots];
     List *const *lists = nullptr;

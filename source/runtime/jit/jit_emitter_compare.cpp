@@ -1127,17 +1127,8 @@ bool Emitter::guardPlainNumber(const AbsValue &entry, uint32_t position, std::ve
     }
     case ValueEntry::Argument: {
         if (entry.constant >= Runtime::maxTypedArguments) return false;
-        const auto field = [](size_t offset) { return static_cast<lir::Word>(offset); };
-        const auto load32 = [&](lir::Int reg, size_t offset) { lir::emitOp1(c_, lir::MOV_U32, reg, 0, lir::MEM1(lir::S0), field(offset)); };
-        load32(lir::R2, offsetof(Context, lazyDepth));
-        notPlain.push_back(lir::emitCmp(c_, lir::EQUAL, lir::R2, 0, lir::IMM, 0));
-        load32(lir::R0, offsetof(Context, nativeDepth));
-        lir::emitOp2(c_, lir::SUB, lir::R0, 0, lir::R0, 0, lir::IMM, 1);
-        lir::emitOp2(c_, lir::SHL, lir::R0, 0, lir::R0, 0, lir::IMM, Runtime::frameShift);
-        lir::emitOp2(c_, lir::ADD, lir::R0, 0, lir::R0, 0, lir::IMM, reinterpret_cast<lir::Word>(Runtime::frames));
-        lir::emitOp1(c_, lir::MOV_U32, lir::R2, 0, lir::MEM1(lir::R0), field(offsetof(Runtime::NativeFrame, argNumbers)));
-        lir::emitOp2(c_, lir::LSHR, lir::R2, 0, lir::R2, 0, lir::IMM, entry.constant);
-        lir::emitOp2(c_, lir::AND, lir::R2, 0, lir::R2, 0, lir::IMM, 1);
+        lir::emitOp1(c_, lir::MOV_U32, lir::R2, 0, lir::MEM1(lir::S0), static_cast<lir::Word>(offsetof(Context, argNumbers)));
+        lir::emitOp2(c_, lir::AND, lir::R2, 0, lir::R2, 0, lir::IMM, static_cast<lir::Word>(1u << entry.constant));
         notPlain.push_back(lir::emitCmp(c_, lir::EQUAL, lir::R2, 0, lir::IMM, 0));
         return true;
     }

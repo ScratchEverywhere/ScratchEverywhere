@@ -62,8 +62,11 @@ struct AbsState {
 
 struct InlineInfo {
     bool ok = false;
+    bool simple = false;
     std::vector<BytecodeJitIR::BlockId> blocks;
     uint32_t expanded = 0;
+    uint32_t depth = 1;
+    uint32_t wantsPlain = 0;
     uint32_t reserveNumbers = 0, reserveBooleans = 0, reserveValues = 0;
     bool returnsNumber = false;
     bool hasHalt = false;
@@ -473,6 +476,9 @@ class Emitter {
     InlineInstance *inline_ = nullptr;
     std::deque<InlineInstance> inlineInstances_;
     bool inlineAbort_ = false;
+    uint32_t inlinedInstructions_ = 0;
+    std::vector<uint8_t> recursive_;
+    void findRecursive();
     uint32_t inlineReserveNumbers_ = 0, inlineReserveBooleans_ = 0, inlineReserveValues_ = 0;
     void computeInlinable();
     bool inlineSite(BytecodeIndex pc, const BytecodeInstruction &instr, const CallDescriptor &call) const;
@@ -612,7 +618,15 @@ class Emitter {
     }
     void emitCompareJump(const BytecodeInstruction &instr, BytecodeIndex pc);
     BytecodeIndex fr0ItemPc_ = invalidBytecodeIndex;
+    std::vector<const CallDescriptor *> restores_;
+    std::unordered_map<BytecodeIndex, uint32_t> restoreAt_;
+    void planCall(CallDescriptor &call) const;
+    bool runsWithoutRefresh(BytecodeIndex pc) const;
+    bool hasArguments(BytecodeIndex pc) const;
+    void shareRestore(CallDescriptor &call);
+    void emitSlowCall(const CallDescriptor &call, BytecodeJitIR::BlockId target);
     void emitNativeCall(const CallDescriptor &call, BytecodeIndex target, std::vector<lir::Jump *> &slow);
+    void emitCallRestore(const CallDescriptor &call, lir::Label *continuation);
     void emitNativeReturn(const ReturnDescriptor &ret, std::vector<lir::Jump *> &slow);
     enum class Rounding { Floor,
                           Ceiling,

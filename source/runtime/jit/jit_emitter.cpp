@@ -223,7 +223,8 @@ bool Emitter::emit() {
         }
     }
     lir::emitOp1(c_, lir::MOV32, lir::S2, 0, lir::IMM, pollInterval());
-    code_.entryTable.assign(plan_.entryPcs.size(), nullptr);
+    const size_t calls = std::count_if(chunk_.instructions.begin(), chunk_.instructions.end(), [](const BytecodeInstruction &instr) { return isCall(instr.op); });
+    code_.entryTable.assign(plan_.entryPcs.size() + calls, nullptr);
     lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::IMM, reinterpret_cast<lir::Word>(code_.entryTable.data()));
     lir::emitIJump(c_, lir::JUMP, lir::MEM2(lir::R1, lir::S1), lir::WORD_SHIFT);
 
@@ -399,6 +400,10 @@ bool Emitter::emit() {
     c_->entryLabels.assign(plan_.entryPcs.size(), nullptr);
     for (size_t i = 0; i < plan_.entryPcs.size(); i++)
         c_->entryLabels[i] = entryLabels[i] != nullptr ? entryLabels[i] : blockLabels_[blockStartingAt(plan_.entryPcs[i])];
+    for (const CallDescriptor *call : restores_) {
+        c_->entryLabels.push_back(lir::emitLabel(c_));
+        emitCallRestore(*call, c_->entryLabels[call->continuation]);
+    }
     code_.machine = lir::generateCode(c_);
     if (code_.machine == nullptr) {
         lir::freeCompiler(c_);
@@ -421,7 +426,7 @@ bool Emitter::emit() {
             }
         }
     }
-    for (size_t i = 0; i < plan_.entryPcs.size(); i++) {
+    for (size_t i = 0; i < c_->entryLabels.size(); i++) {
         code_.entryTable[i] = ops_.labelAddress != nullptr ? reinterpret_cast<void *>(ops_.labelAddress(c_->entryLabels[i])) : nullptr;
     }
     lir::freeCompiler(c_);

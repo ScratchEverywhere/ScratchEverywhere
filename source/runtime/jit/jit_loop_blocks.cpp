@@ -104,7 +104,7 @@ bool LoopCompiler::gather() {
 }
 
 bool LoopCompiler::canInline(BlockId id, const IR::Instr &call) const {
-    if (call.a >= e_.inlineInfo_.size() || !e_.inlineInfo_[call.a].ok || outlined_.count(call.pc) != 0) return false;
+    if (call.a >= e_.inlineInfo_.size() || !e_.inlineInfo_[call.a].simple || outlined_.count(call.pc) != 0) return false;
     size_t depth = 1;
     for (int32_t site = siteOf(id); site >= 0; site = sites_[site].caller)
         depth++;

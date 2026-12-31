@@ -109,7 +109,7 @@ void LIR_FUNC jitStoreShadow(Context *ctx, const ShadowDescriptor *shadow) {
     const Value *source = nullptr;
     switch (shadow->entry.kind) {
     case ValueEntry::Argument:
-        source = peekArgumentInPlace(ctx, shadow->entry);
+        findArgument(ctx, shadow->entry.constant, source);
         break;
     case ValueEntry::Constant:
         source = &ctx->chunk->constants[shadow->entry.constant];
@@ -176,25 +176,9 @@ static const Value *entryValue(Context *ctx, const ValueEntry &entry, uint32_t p
         return var != nullptr ? std::get_if<Value>(&var->value) : nullptr;
     }
     case ValueEntry::Argument: {
-        const BytecodeThread &thread = *ctx->thread;
-        size_t index;
-        if (ctx->lazyDepth > 0) {
-            const NativeFrame &frame = frames[ctx->nativeDepth - 1];
-            const ExitDescriptor &callState = *frame.call->state;
-            const uint32_t argc = frame.call->argCount;
-            if (entry.constant >= argc || callState.values.size() < argc) return nullptr;
-            const uint32_t at = static_cast<uint32_t>(callState.values.size()) - argc + entry.constant;
-            const ValueEntry &arg = callState.values[at];
-            if (arg.kind == ValueEntry::Constant) return &ctx->chunk->constants[arg.constant];
-            if ((arg.kind == ValueEntry::Number || arg.kind == ValueEntry::Temp || arg.kind == ValueEntry::Argument || arg.kind == ValueEntry::VarValue) && !argumentBoxed(frame, entry.constant)) return nullptr;
-            index = static_cast<size_t>(frame.valueBase) + at;
-        } else {
-            if (thread.callStack.empty()) return nullptr;
-            const BytecodeCallFrame &frame = thread.callStack.back();
-            if (frame.stackBase < frame.argCount || entry.constant >= frame.argCount) return nullptr;
-            index = static_cast<size_t>(frame.stackBase - frame.argCount) + entry.constant;
-        }
-        return index < thread.valueStack.size() ? &thread.valueStack[index] : nullptr;
+        const Value *stored = nullptr;
+        findArgument(ctx, entry.constant, stored);
+        return stored;
     }
     default:
         return nullptr;
@@ -220,17 +204,9 @@ static bool entryNumber(Context *ctx, const ValueEntry &entry, uint32_t position
         break;
     }
     case ValueEntry::Argument:
-        if (ctx->lazyDepth > 0) {
-            const NativeFrame &frame = frames[ctx->nativeDepth - 1];
-            const ExitDescriptor &callState = *frame.call->state;
-            const uint32_t argc = frame.call->argCount;
-            if (entry.constant < argc && callState.values.size() >= argc) {
-                const ValueEntry::Kind kind = callState.values[callState.values.size() - argc + entry.constant].kind;
-                if ((kind == ValueEntry::Number || kind == ValueEntry::Temp || kind == ValueEntry::Argument || kind == ValueEntry::VarValue) && !argumentBoxed(frame, entry.constant)) {
-                    out = ctx->slots[ctx->code->slotValues + entry.constant];
-                    return true;
-                }
-            }
+        if (entry.constant < maxTypedArguments && ((ctx->argNumbers >> entry.constant) & 1) != 0) {
+            out = ctx->slots[ctx->code->slotValues + entry.constant];
+            return true;
         }
         break;
     case ValueEntry::Temp:
