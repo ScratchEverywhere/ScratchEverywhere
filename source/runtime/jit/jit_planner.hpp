@@ -236,7 +236,6 @@ struct Planner {
             return true;
         case BytecodeOp::CallNativeBlocking:
         case BytecodeOp::CallNativeBlockingValue:
-        case BytecodeOp::CallNativeValue:
         case BytecodeOp::CallNativeColor:
             return nativeParamsIslandSafe(instr);
         case BytecodeOp::CallNative:
@@ -244,6 +243,7 @@ struct Planner {
             return nativeShape(instr) == NativeShape::None && nativeParamsIslandSafe(instr);
         case BytecodeOp::CallNativeNumber:
         case BytecodeOp::CallNativeBoolean:
+        case BytecodeOp::CallNativeValue:
             return nativeShape(instr) == NativeShape::None && nativeParamsIslandSafe(instr);
         default:
             return false;
