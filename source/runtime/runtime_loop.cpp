@@ -83,6 +83,7 @@ void Scratch::initializeScratchProject() {
 
     Overlay::load();
 
+    BlockExecutor::tickFrameClock();
     if (!Replay::replaying()) Scratch::greenFlagClicked();
 }
 
@@ -152,7 +153,7 @@ std::pair<bool, bool> Scratch::stepScratchProject(ScriptThread &monitorDisplayTh
         return std::make_pair(true, false);
     }
 
-    if (!forceRedraw || checkFPS) {
+    if ((!forceRedraw && !BytecodeExecutor::passIdle) || checkFPS) {
         forceRedraw = false;
 
 #ifdef ENABLE_CLOUDVARS
@@ -170,9 +171,10 @@ std::pair<bool, bool> Scratch::stepScratchProject(ScriptThread &monitorDisplayTh
 #endif
 
         if (checkFPS) {
-            BlockExecutor::tickFrameClock();
             Input::getInput();
+            BlockExecutor::startFrame();
             BlockExecutor::executeEdgeHats();
+            BlockExecutor::tickFrameClock();
         }
         Replay::recordFrameInputs(checkFPS);
         static const bool diagStall = std::getenv("SE_DIAG_STALL") != nullptr;
@@ -194,7 +196,7 @@ std::pair<bool, bool> Scratch::stepScratchProject(ScriptThread &monitorDisplayTh
         Replay::recordPass();
         int passes = 1;
         if (morePasses) {
-            while ((!forceRedraw || Scratch::turbo) && !shouldStop && work.getTimeMsDouble() < workMs && (!BytecodeExecutor::threads.empty() || !BlockExecutor::threads.empty())) {
+            while ((!forceRedraw || Scratch::turbo) && !shouldStop && !BytecodeExecutor::passIdle && work.getTimeMsDouble() < workMs && (!BytecodeExecutor::threads.empty() || !BlockExecutor::threads.empty())) {
                 forceRedraw = false;
                 BlockExecutor::runThreads();
                 BytecodeExecutor::runThreads();
@@ -307,6 +309,9 @@ std::pair<bool, bool> Scratch::stepScratchProject(ScriptThread &monitorDisplayTh
         pauseRequested = pauseRequested || TouchControls::consumePauseRequest();
 #ifdef __PLAYDATE__
         pauseRequested = pauseRequested || Playdate::consumePauseRequest();
+#elif defined(WII)
+        if (Input::getControllerType() == ControllerType::Wiimote || Input::getControllerType() == ControllerType::WiimoteNunchuk)
+            pauseRequested = pauseRequested || Input::keyHeldDuration["l"] > 0;
 #endif
         if (pauseRequested) {
             MenuManager::changeMenu(MenuId::PauseMenu);
@@ -335,15 +340,39 @@ std::pair<bool, bool> Scratch::stepScratchProject(ScriptThread &monitorDisplayTh
 void Scratch::greenFlagClicked() {
     stopClicked();
     XboxVariableWatch::reset();
-    BlockExecutor::stopClicked = false;
     answer.clear();
-    BlockExecutor::tickFrameClock();
     BlockExecutor::resetTimer();
     BlockExecutor::resetEdgeHats();
 #ifdef ENABLE_JS_EXTENSIONS
     jsext::emit("PROJECT_START");
 #endif
     BlockExecutor::runAllBlocksByOpcode("event_whenflagclicked");
+}
+
+static void resetStoppedSprite(Sprite *sprite) {
+    sprite->ghostEffect = 0.0f;
+    sprite->brightnessEffect = 0.0f;
+    sprite->colorEffect = 0.0f;
+    sprite->fisheyeEffect = 0.0f;
+    sprite->whirlEffect = 0.0f;
+    sprite->pixelateEffect = 0.0f;
+    sprite->mosaicEffect = 0.0f;
+    for (const Sound &sound : sprite->sounds)
+        Mixer::stopSound(sound.fullName);
+}
+
+void Scratch::stopAll() {
+#ifdef ENABLE_JS_EXTENSIONS
+    jsext::emit("PROJECT_STOP_ALL");
+#endif
+    SpeechManager *speechManager = Render::getSpeechManager();
+    for (Sprite *sprite : std::vector<Sprite *>(sprites)) {
+        if (speechManager) speechManager->clearSpeech(sprite);
+        if (sprite->isClone) deleteClone(sprite);
+        else resetStoppedSprite(sprite);
+    }
+    forceRedraw = true;
+    BlockExecutor::stopRunningThreads();
 }
 
 void Scratch::stopClicked() {
@@ -359,6 +388,7 @@ void Scratch::stopClicked() {
     }
     BlockExecutor::threads.clear();
     BytecodeExecutor::stopAllThreads();
+    BlockExecutor::stoppedUpTo = 0;
     for (Sprite *currentSprite : sprites) {
         if (Render::getSpeechManager()) {
             Render::getSpeechManager()->clearSpeech(currentSprite);
@@ -367,15 +397,7 @@ void Scratch::stopClicked() {
             toDelete.push_back(currentSprite);
             continue;
         }
-        currentSprite->ghostEffect = 0.0f;
-        currentSprite->brightnessEffect = 0.0f;
-        currentSprite->colorEffect = 0.0f;
-        currentSprite->fisheyeEffect = 0.0f;
-        currentSprite->whirlEffect = 0.0f;
-        currentSprite->pixelateEffect = 0.0f;
-        currentSprite->mosaicEffect = 0.0f;
-        for (Sound sound : currentSprite->sounds)
-            Mixer::stopSound(sound.fullName);
+        resetStoppedSprite(currentSprite);
     }
     for (auto *spr : toDelete) {
         Scratch::sprites.erase(std::remove(Scratch::sprites.begin(), Scratch::sprites.end(), spr),

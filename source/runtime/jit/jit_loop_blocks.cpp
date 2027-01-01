@@ -104,7 +104,7 @@ bool LoopCompiler::gather() {
 }
 
 bool LoopCompiler::canInline(BlockId id, const IR::Instr &call) const {
-    if (call.a >= e_.inlineInfo_.size() || !e_.inlineInfo_[call.a].ok || outlined_.count(call.pc) != 0) return false;
+    if (call.a >= e_.inlineInfo_.size() || !e_.inlineInfo_[call.a].simple || outlined_.count(call.pc) != 0) return false;
     size_t depth = 1;
     for (int32_t site = siteOf(id); site >= 0; site = sites_[site].caller)
         depth++;
@@ -805,9 +805,11 @@ void LoopCompiler::emitStretch(const Stretch &stretch, const IR::Block &block) {
     const std::vector<uint8_t> leaves(e_.condLeaf_.begin() + first, e_.condLeaf_.begin() + last + 1);
     std::fill(e_.condLeaf_.begin() + first, e_.condLeaf_.begin() + last + 1, uint8_t{0});
     e_.suppressFusion_ = true;
+    e_.fusionEnd_ = last;
     for (BytecodeIndex pc = first; pc <= last; pc++)
         if (!e_.fused_[pc]) e_.emitInstruction(pc);
     e_.suppressFusion_ = false;
+    e_.fusionEnd_ = invalidBytecodeIndex;
     std::copy(fused.begin(), fused.end(), e_.fused_.begin() + first);
     std::copy(leaves.begin(), leaves.end(), e_.condLeaf_.begin() + first);
     e_.flushUncheckedNumbers();

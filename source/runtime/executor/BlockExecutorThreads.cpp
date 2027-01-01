@@ -4,32 +4,88 @@
 #include "blockExecutor.hpp"
 #include "bytecode_executor.hpp"
 #include <algorithm>
+#include <audiostack.hpp>
 #include <cstddef>
 #include <math.hpp>
 #include <renderer.hpp>
 #include <runtime.hpp>
 #include <speech_manager.hpp>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 uint64_t BlockExecutor::nextThreadId() {
-    static uint64_t id = 0;
-    return ++id;
+    return ++lastThreadId;
 }
 
-bool BlockExecutor::isThreadRunning(uint64_t id) {
+void BlockExecutor::finishStoppedThreads() {
+    for (ScriptThread *thread : threads)
+        if (thread->originId <= stoppedUpTo) thread->finished = true;
+    for (BytecodeThread *thread : BytecodeExecutor::threads) {
+        if (thread->id > stoppedUpTo) continue;
+        thread->finished = true;
+        thread->escapedToLegacy = false;
+    }
+    stoppedUpTo = 0;
+}
+
+BlockExecutor::ThreadWait BlockExecutor::waitForThreads(const std::vector<uint64_t> &ids) {
+    bool listed = false;
+    bool active = false;
+    const auto isWaited = [&ids](uint64_t id) { return std::find(ids.begin(), ids.end(), id) != ids.end(); };
+    for (const ScriptThread *t : threads) {
+        if (!isWaited(t->id)) continue;
+        listed = true;
+        active = active || (!t->finished && !t->waitsForFrame);
+    }
+    for (const BytecodeThread *t : BytecodeExecutor::threads) {
+        if (!isWaited(t->id)) continue;
+        listed = true;
+        active = active || (t->escapedToLegacy ? !t->killed : !t->finished && !t->waitsForFrame);
+    }
+    yieldedFrame = listed && !active;
+    if (!listed) return ThreadWait::Over;
+    return active ? ThreadWait::Pass : ThreadWait::Frame;
+}
+
+void BlockExecutor::stopOtherScripts(Sprite *sprite, ScriptThread *except) {
     for (ScriptThread *t : threads) {
-        if (t->id == id) return !t->finished;
+        if (t->sprite != sprite || (except && (t == except || t == except->parentThread))) continue;
+        t->finished = true;
+        t->stoppedByOther = t->originId == t->id;
+        if (!t->waitingSoundName.empty()) {
+            Mixer::stopSound(t->waitingSoundName);
+            t->waitingSoundName.clear();
+        }
     }
     for (BytecodeThread *t : BytecodeExecutor::threads) {
-        if (t->id != id) continue;
-        if (!t->escapedToLegacy) return !t->finished;
-        for (ScriptThread *legacy : threads) {
-            if (legacy->id == t->legacyThreadId) return !legacy->finished;
+        if (t->sprite != sprite || (except && (t->id == except->id || t->legacyThreadId == except->id))) continue;
+        t->finished = true;
+        t->killed = true;
+        t->stoppedByOther = true;
+        if (t->isWaitingForSound && !t->soundName.empty()) {
+            Mixer::stopSound(t->soundName);
+            t->soundName.clear();
+            t->isWaitingForSound = false;
         }
-        return false;
     }
-    return false;
+}
+
+void BlockExecutor::startFrame() {
+    removeFinished(true);
+    BytecodeExecutor::removeFinished(true);
+    firstPass = true;
+}
+
+void BlockExecutor::removeFinished(bool all) {
+    threads.erase(std::remove_if(threads.begin(), threads.end(),
+                                 [all](ScriptThread *thread) {
+                                     if (!thread->finished || (!all && thread->stoppedByOther)) return false;
+                                     thread->clear();
+                                     Pools::threads.push_back(thread);
+                                     return true;
+                                 }),
+                  threads.end());
 }
 
 uint64_t BlockExecutor::startHat(Sprite *sprite, Block *hat, bool shouldRestart) {
@@ -49,32 +105,47 @@ std::string broadcastKey(const std::string &name) {
         key.replace(at, 2, "ss");
     return key;
 }
+
+struct BroadcastReceivers {
+    const void *hats;
+    std::vector<Block *> blocks;
+};
+std::unordered_map<std::string, std::vector<BroadcastReceivers>> broadcastReceivers;
+bool broadcastReceiversKnown = false;
+
+void findBroadcastReceivers() {
+    broadcastReceivers.clear();
+    broadcastReceiversKnown = true;
+    std::unordered_set<const void *> seen;
+    for (Sprite *sprite : Scratch::sprites) {
+        const void *hats = sprite->hats.storage();
+        if (!seen.insert(hats).second) continue;
+        for (Block *hat : sprite->hatsFor("event_whenbroadcastreceived")) {
+            const ParsedField *field = Scratch::getField(*hat, "BROADCAST_OPTION");
+            auto &receivers = broadcastReceivers[broadcastKey(field != nullptr ? field->value : "")];
+            if (receivers.empty() || receivers.back().hats != hats) receivers.push_back({hats, {}});
+            receivers.back().blocks.push_back(hat);
+        }
+    }
+}
 } // namespace
 
-std::vector<uint64_t> BlockExecutor::startBroadcastHats(std::string broadcast) {
-    broadcast = broadcastKey(broadcast);
+void BlockExecutor::resetBroadcastReceivers() {
+    broadcastReceivers.clear();
+    broadcastReceiversKnown = false;
+}
 
-    static const std::string receivedOpcode = "event_whenbroadcastreceived";
-    static const std::string optionField = "BROADCAST_OPTION";
-    struct LoweredOption {
-        std::string raw, lower;
-    };
-    static std::unordered_map<const Block *, LoweredOption> loweredOptions;
+std::vector<uint64_t> BlockExecutor::startBroadcastHats(const std::string &broadcast) {
+    if (!broadcastReceiversKnown) findBroadcastReceivers();
 
     std::vector<uint64_t> startedThreads;
-    for (auto &spr : Scratch::sprites) {
-        const auto hatsIt = spr->hats.find(receivedOpcode);
-        if (hatsIt == spr->hats.end() || hatsIt->second.empty()) continue;
-        for (Block *hat : hatsIt->second) {
-            const ParsedField *field = Scratch::getField(*hat, optionField);
-            static const std::string noValue;
-            const std::string &raw = field != nullptr ? field->value : noValue;
-            LoweredOption &option = loweredOptions[hat];
-            if (option.lower.empty() || option.raw != raw) {
-                option.raw = raw;
-                option.lower = broadcastKey(raw);
-            }
-            if (option.lower == broadcast) startedThreads.push_back(startHat(spr, hat));
+    const auto found = broadcastReceivers.find(broadcastKey(broadcast));
+    if (found == broadcastReceivers.end()) return startedThreads;
+    for (Sprite *sprite : Scratch::sprites) {
+        for (const BroadcastReceivers &receivers : found->second) {
+            if (receivers.hats != sprite->hats.storage()) continue;
+            for (Block *hat : receivers.blocks)
+                startedThreads.push_back(startHat(sprite, hat));
         }
     }
     return startedThreads;
@@ -108,7 +179,8 @@ ScriptThread *BlockExecutor::startThread(Sprite *sprite, Block *block, bool shou
     newThread->nextBlock = block;
     newThread->parentThread = nullptr;
     newThread->finished = false;
-    newThread->checkEdge = false;
+    newThread->stoppedByOther = false;
+    newThread->waitsForFrame = false;
     newThread->id = nextThreadId();
     newThread->originId = newThread->id;
     newThread->sprite = sprite;
@@ -127,35 +199,33 @@ ScriptThread *BlockExecutor::startThread(Sprite *sprite, Block *block, bool shou
 
 void BlockExecutor::runThreads() {
     size_t i = 0;
+    bool anyFinished = false;
     while (i < threads.size()) {
         ScriptThread *thread = threads[i];
-        BlockResult var;
 
-        if (!thread->finished && thread->checkEdge) {
-            thread->checkEdge = false;
-            if (!edgeHatFires(thread->sprite, thread->blockHat)) thread->finished = true;
+        if (startedAfterStop(thread->originId)) {
+            i++;
+            continue;
         }
 
-        if (!thread->finished) {
-            var = runThread(*thread, *thread->sprite);
+        if (firstPass) thread->waitsForFrame = false;
+        if (!thread->finished && !thread->waitsForFrame) {
+            yieldedFrame = false;
+            runThread(*thread, *thread->sprite);
             if (Scratch::shouldStop) return;
+            if (i >= threads.size() || threads[i] != thread) {
+                i++;
+                continue;
+            }
+            thread->waitsForFrame = yieldedFrame;
         }
+        anyFinished = anyFinished || thread->finished;
         i++;
     }
 
-    threads.erase(std::remove_if(threads.begin(), threads.end(),
-                                 [](ScriptThread *thread) {
-                                     if (!thread->finished) return false;
-                                     thread->clear();
-                                     Pools::threads.push_back(thread);
-                                     return true;
-                                 }),
-                  threads.end());
+    removeFinished(anyFinished);
 
     cleanupSprites();
-    if (stopClicked) {
-        Scratch::stopClicked();
-    }
 }
 
 void BlockExecutor::cleanupSprites() {
@@ -176,29 +246,28 @@ void BlockExecutor::removeDeletedSprites() {
     Scratch::sprites.erase(
         std::remove_if(Scratch::sprites.begin(), Scratch::sprites.end(),
                        [](Sprite *s) {
-                           if (s->toDelete) {
-                               for (auto &thread : threads) {
-                                   if (thread->sprite == s) {
-                                       thread->finished = true;
-                                   }
-                               }
-                               for (auto &thread : BytecodeExecutor::threads) {
-                                   if (thread->sprite == s) {
-                                       thread->finished = true;
-                                   }
-                               }
-                               SpeechManager *speechManager = Render::getSpeechManager();
-                               if (speechManager) speechManager->clearSpeech(s);
-                               sortSprites = true;
-#ifdef ENABLE_JS_EXTENSIONS
-                               jsext::emitTargetRemoved(s);
-#endif
-                               delete s;
-                               return true;
-                           }
-                           return false;
+                           if (s->toDelete) deletedSprites.push_back(s);
+                           return s->toDelete;
                        }),
         Scratch::sprites.end());
+
+    const std::vector<Sprite *> removed = std::move(deletedSprites);
+    deletedSprites.clear();
+    for (Sprite *s : removed) {
+        for (auto &thread : threads) {
+            if (thread->sprite == s) thread->finished = true;
+        }
+        for (auto &thread : BytecodeExecutor::threads) {
+            if (thread->sprite == s) thread->finished = true;
+        }
+        SpeechManager *speechManager = Render::getSpeechManager();
+        if (speechManager) speechManager->clearSpeech(s);
+        sortSprites = true;
+#ifdef ENABLE_JS_EXTENSIONS
+        jsext::emitTargetRemoved(s);
+#endif
+        delete s;
+    }
 }
 
 BlockResult BlockExecutor::runThread(ScriptThread &thread, Sprite &sprite) {

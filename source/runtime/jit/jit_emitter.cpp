@@ -141,9 +141,8 @@ bool Emitter::emit() {
     for (BytecodeIndex pc = 2; pc < count; pc++) {
         const BytecodeOp op = chunk_.instructions[pc].op;
         if (op != BytecodeOp::ValueEquals && op != BytecodeOp::ValueLess && op != BytecodeOp::ValueGreater) continue;
-        for (BytecodeIndex operand = pc - 2; operand < pc; operand++) {
-            const BytecodeInstruction &push = chunk_.instructions[operand];
-            if (push.op == BytecodeOp::PushVarValue && push.a < promotedIndex_.size() && promotedIndex_[push.a] >= 0) code_.strictNaN[promotedIndex_[push.a]] = 1;
+        for (uint32_t fromTop = 1; fromTop <= 2; fromTop++) {
+            if (const int32_t k = comparedVariable(pc, fromTop); k >= 0) code_.strictNaN[k] = 1;
         }
     }
 
@@ -151,6 +150,7 @@ bool Emitter::emit() {
     code_.constantNumberKind.assign(chunk_.constants.size() + 1, 2);
     code_.constantNotNumeric.assign(chunk_.constants.size() + 1, 0);
     code_.constantCompareNumber.assign(chunk_.constants.size() + 1, 0);
+    code_.constantKeys.assign(chunk_.constants.size() + 1, 0);
     for (size_t i = 0; i < chunk_.constants.size(); i++) {
         const Value &constant = chunk_.constants[i];
         code_.constantIsNumber[i] = !constant.isString() && (constant.isRealNumber() || constant.isStringTyped());
@@ -158,6 +158,8 @@ bool Emitter::emit() {
                                                                                                                        : 2;
         code_.constantNotNumeric[i] = constant.isString() && !constant.isNumeric();
         code_.constantCompareNumber[i] = code_.constantIsNumber[i] || numericTextConstant(constant);
+        if (constant.isString()) code_.constantKeys[i] = StringPool::textKey(constant.stringId());
+        else if (code_.constantIsNumber[i] && std::isfinite(constant.numberRaw())) code_.constantKeys[i] = Math::keyNumber;
     }
 
     for (BytecodeIndex pc = 0; pc < count; pc++) {
@@ -178,7 +180,7 @@ bool Emitter::emit() {
             maxValues_ = values;
         }
     }
-    if (maxStrings_ > Runtime::maxStrs) return giveUp("string stack too deep for the temporaries: " + std::to_string(maxStrings_));
+    if (maxStrings_ > maxStrs) return giveUp("string stack too deep for the temporaries: " + std::to_string(maxStrings_));
     if (maxValues_ + 2 > Runtime::maxTemps) return giveUp("value stack too deep for the temporaries: " + std::to_string(maxValues_));
     code_.slotBooleans = maxNumbers_;
     code_.slotValues = code_.slotBooleans + maxBooleans_;
@@ -223,7 +225,8 @@ bool Emitter::emit() {
         }
     }
     lir::emitOp1(c_, lir::MOV32, lir::S2, 0, lir::IMM, pollInterval());
-    code_.entryTable.assign(plan_.entryPcs.size(), nullptr);
+    const size_t calls = std::count_if(chunk_.instructions.begin(), chunk_.instructions.end(), [](const BytecodeInstruction &instr) { return isCall(instr.op); });
+    code_.entryTable.assign(plan_.entryPcs.size() + calls, nullptr);
     lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::IMM, reinterpret_cast<lir::Word>(code_.entryTable.data()));
     lir::emitIJump(c_, lir::JUMP, lir::MEM2(lir::R1, lir::S1), lir::WORD_SHIFT);
 
@@ -399,6 +402,10 @@ bool Emitter::emit() {
     c_->entryLabels.assign(plan_.entryPcs.size(), nullptr);
     for (size_t i = 0; i < plan_.entryPcs.size(); i++)
         c_->entryLabels[i] = entryLabels[i] != nullptr ? entryLabels[i] : blockLabels_[blockStartingAt(plan_.entryPcs[i])];
+    for (const CallDescriptor *call : restores_) {
+        c_->entryLabels.push_back(lir::emitLabel(c_));
+        emitCallRestore(*call, c_->entryLabels[call->continuation]);
+    }
     code_.machine = lir::generateCode(c_);
     if (code_.machine == nullptr) {
         lir::freeCompiler(c_);
@@ -421,7 +428,7 @@ bool Emitter::emit() {
             }
         }
     }
-    for (size_t i = 0; i < plan_.entryPcs.size(); i++) {
+    for (size_t i = 0; i < c_->entryLabels.size(); i++) {
         code_.entryTable[i] = ops_.labelAddress != nullptr ? reinterpret_cast<void *>(ops_.labelAddress(c_->entryLabels[i])) : nullptr;
     }
     lir::freeCompiler(c_);

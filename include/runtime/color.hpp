@@ -93,10 +93,9 @@ struct SE_EXPORT PenColor {
         return drawn;
     }
 
-    void set(const Color &color) {
-        const ColorRGBA from = CSBT2RGBA(color);
-        hue = setFromRGB(std::round(from.r), std::round(from.g), std::round(from.b)) / 360 * 100;
-        transparency = color.transparency;
+    void set(const ColorRGBA &rgba) {
+        hue = setFromRGB(rgba.r, rgba.g, rgba.b) / 360 * 100;
+        transparency = rgba.a == 0 ? 0.0f : (1.0f - rgba.a / 255.0f) * 100.0f;
         changed();
     }
 

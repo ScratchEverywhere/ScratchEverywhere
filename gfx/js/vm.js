@@ -556,7 +556,21 @@
 
 	const runtime = new Emitter();
 	const stageInfo = () => JSON.parse(native.stage());
-	const extensionStorage = {};
+	const stores = new Map();
+	const openStore = (name) => {
+		let store = stores.get(name);
+		if (!store) {
+			const data = JSON.parse(host.projectStorageLoad(name));
+			const saved = new Map(
+				Object.entries(data).map((
+					[key, value],
+				) => [key, JSON.stringify(value)]),
+			);
+			store = { data, saved };
+			stores.set(name, store);
+		}
+		return store;
+	};
 
 	const keyboard = {
 		getKeyIsDown: (key) => native.keyDown(String(key)),
@@ -619,7 +633,6 @@
 	Object.assign(runtime, {
 		isPackaged: true,
 		storage,
-		extensionStorage,
 		ioDevices: { keyboard, mouse, userData },
 		getTargetForStage() {
 			refreshTargets();
@@ -684,6 +697,32 @@
 				: started.map((id) => host.threadFor(id));
 		},
 	});
+
+	const storeOf = (target) => {
+		if (!target._store) {
+			const name = native.storageName(target.id);
+			Object.defineProperty(target, "_store", {
+				value: name ? openStore(name) : { data: {} },
+			});
+		}
+		return target._store;
+	};
+	for (
+		const [object, store] of [
+			[runtime, () => openStore("")],
+			[Target.prototype, storeOf],
+		]
+	) {
+		Object.defineProperty(object, "extensionStorage", {
+			enumerable: true,
+			get() {
+				return store(this).data;
+			},
+			set(value) {
+				store(this).data = value;
+			},
+		});
+	}
 
 	const threadsById = new Map();
 
@@ -1132,6 +1171,44 @@
 
 	Scratch.vm = vm;
 
+	const changedEntries = ({ data, saved }) => {
+		const current = data || {};
+		const changes = [];
+		for (const key of new Set([...saved.keys(), ...Object.keys(current)])) {
+			let json;
+			try {
+				json = JSON.stringify(current[key]) ?? "null";
+			} catch (error) {
+				console.warn(
+					`Could not save extensionStorage.${key}: ${error}`,
+				);
+				continue;
+			}
+			if (json === (saved.get(key) ?? "null")) continue;
+			saved.set(key, json);
+			changes.push(`${JSON.stringify(key)}:${json}`);
+		}
+		return changes;
+	};
+	const flushExtensionStorage = () => {
+		const targets = [];
+		for (const [name, store] of stores) {
+			const changes = changedEntries(store);
+			if (changes.length) {
+				targets.push(`${JSON.stringify(name)}:{${changes.join(",")}}`);
+			}
+		}
+		if (targets.length) {
+			host.projectStorageSave(`{${targets.join(",")}}`);
+		}
+	};
+	let lastStorageFlush = host.now();
+	const flushLocalStorage = host.flush;
+	host.flush = () => {
+		flushLocalStorage();
+		flushExtensionStorage();
+	};
+
 	host.vmTargetCreated = (id, sourceId) => {
 		invalidateTargets();
 		const target = getTarget(id);
@@ -1162,6 +1239,12 @@
 		}
 		runtime.emit(event, ...args);
 		vm.emit(event, ...args);
+		if (
+			event === "BEFORE_EXECUTE" && host.now() - lastStorageFlush > 1000
+		) {
+			lastStorageFlush = host.now();
+			flushExtensionStorage();
+		}
 	};
 
 	host.makeUtil = (targetId, key, threadKey, blockId) => {

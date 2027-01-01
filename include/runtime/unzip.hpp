@@ -103,6 +103,7 @@ class SE_EXPORT Unzip {
     static void clearCachedIcon(const std::string &projectPath);
     static void cacheProjectIcon();
     static bool moveProject(const std::string &oldPath, const std::string &newPath, std::string &error);
+    static bool deleteProject(const std::string &projectPath);
     static void *getFileInSB3(const std::string &fileName, size_t *outSize = nullptr);
     static int openFile(std::istream *&file, ProjectFormat format);
     static bool load();

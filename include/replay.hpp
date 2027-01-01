@@ -77,6 +77,7 @@ class DrawScope {
     bool counted = false;
 };
 
+double recordFrameClock();
 void recordFrameInputs(bool polled);
 void recordPass();
 void recordFrameEnd();

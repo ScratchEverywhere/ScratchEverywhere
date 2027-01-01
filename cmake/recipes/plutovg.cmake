@@ -12,9 +12,9 @@ function(_recipe_plutovg_source)
         set(PLUTOVG_TAG "v${CL_REQ_VERSION}")
     endif()
 
-    set(PLUTOVG_PATCHES)
+    set(PLUTOVG_PATCHES PATCHES "${CMAKE_CURRENT_SOURCE_DIR}/cmake/patches/plutovg-image-edges.patch")
     if(XBOX)
-        set(PLUTOVG_PATCHES PATCHES "${CMAKE_CURRENT_SOURCE_DIR}/cmake/patches/plutovg.patch")
+        list(APPEND PLUTOVG_PATCHES "${CMAKE_CURRENT_SOURCE_DIR}/cmake/patches/plutovg.patch")
     endif()
 
     if(XBOX)

@@ -6,6 +6,7 @@
 #include <pixel_snap.hpp>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 #ifdef __UBUNTUTOUCH__
 #ifndef SDL_PIXELFORMAT_RGBA32
@@ -174,7 +175,27 @@ nonstd::expected<void, std::string> Image_SDL2::setInitialTexture() {
     texture = SDL_CreateTextureFromSurface(sdlRenderer, surface);
     SDL_FreeSurface(surface);
 #else
-    texture = SDL_CreateTexture(sdlRenderer, format, SDL_TEXTUREACCESS_STATIC, imgData.width, imgData.height);
+    int texW = imgData.width, texH = imgData.height, texPitch = imgData.pitch;
+    const void *texPixels = imgData.pixels;
+#ifdef __OGC__
+    // current bug in OGC port of SDL2 where images get decoded wrong if dimensions
+    // are not a multiple of 4
+    std::vector<uint16_t> padded;
+    if (imgData.format == ImageFormat::RGB565 && ((texW | texH) & 3)) {
+        texW = (texW + 3) & ~3;
+        texH = (texH + 3) & ~3;
+        texPitch = texW * 2;
+        padded.resize(static_cast<size_t>(texW) * texH);
+        for (int y = 0; y < texH; y++) {
+            const auto *src = reinterpret_cast<const uint16_t *>(
+                static_cast<const uint8_t *>(imgData.pixels) + std::min(y, imgData.height - 1) * imgData.pitch);
+            for (int x = 0; x < texW; x++)
+                padded[static_cast<size_t>(y) * texW + x] = src[std::min(x, imgData.width - 1)];
+        }
+        texPixels = padded.data();
+    }
+#endif
+    texture = SDL_CreateTexture(sdlRenderer, format, SDL_TEXTUREACCESS_STATIC, texW, texH);
 #endif
     if (!texture) {
         return nonstd::make_unexpected("Failed to create texture: " + std::string(SDL_GetError()));
@@ -184,7 +205,7 @@ nonstd::expected<void, std::string> Image_SDL2::setInitialTexture() {
     if (smoothScaling) SDL_SetTextureScaleMode(texture, SDL_ScaleModeLinear);
 
 #ifndef __PS4__
-    if (SDL_UpdateTexture(texture, nullptr, imgData.pixels, imgData.pitch) < 0) {
+    if (SDL_UpdateTexture(texture, nullptr, texPixels, texPitch) < 0) {
         return nonstd::make_unexpected("Failed to update texture: " + std::string(SDL_GetError()));
     }
 #endif

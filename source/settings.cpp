@@ -159,6 +159,21 @@ void SettingsManager::renameRecentProject(const std::string &oldFile, const std:
     outFile << arr.dump(4);
 }
 
+void SettingsManager::removeRecentProject(const std::string &projectFile) {
+    auto played = getPlayedTimes();
+    if (played.erase(projectFile) > 0) savePlayedTimes(played);
+
+    sejson::Mut arr = sejson::Mut::array();
+    bool changed = false;
+    for (const auto &r : getRecentProjects()) {
+        if (r == projectFile) changed = true;
+        else arr.push_back(r);
+    }
+    if (!changed) return;
+    std::ofstream outFile(OS::getConfigFolderLocation() + "Recent.json");
+    outFile << arr.dump(4);
+}
+
 void SettingsManager::addRecentProject(const std::string &projectFile) {
     auto played = getPlayedTimes();
     played[projectFile] = static_cast<long>(std::time(nullptr));

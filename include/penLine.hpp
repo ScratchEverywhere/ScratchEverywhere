@@ -2,7 +2,7 @@
 #include <algorithm>
 
 struct PenLine {
-    float x0, y0, x1, y1;
+    float x0, y0, dx, dy;
     float radius;
     float r, g, b, a;
 };

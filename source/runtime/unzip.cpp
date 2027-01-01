@@ -22,8 +22,8 @@
 #include <image.hpp>
 #include <istream>
 #include <log.hpp>
-#include <menuManager.hpp>
 #include <memory_monitor.hpp>
+#include <menuManager.hpp>
 #include <popupMenu.hpp>
 #include <random>
 #include <settings.hpp>
@@ -501,7 +501,7 @@ bool Unzip::load() {
 }
 
 void Unzip::openScratchProject(void *arg) {
-     setLoadingState(TranslationManager::getTranslation("ui.loading.opening"));
+    setLoadingState(TranslationManager::getTranslation("ui.loading.opening"));
     Unzip::UnpackedInSD = false;
     std::istream *file = nullptr;
 
@@ -520,7 +520,7 @@ void Unzip::openScratchProject(void *arg) {
         Unzip::threadFinished = true;
         return;
     }
-    
+
     setLoadingState(TranslationManager::getTranslation("ui.loading.unzipping"));
     Unzip::loader = createProjectLoader(format);
     Log::log("Project loader created; reading archive...");
@@ -812,6 +812,34 @@ bool Unzip::moveProject(const std::string &oldPath, const std::string &newPath, 
     }
 
     SettingsManager::renameRecentProject(oldPath, newPath);
+    return true;
+}
+
+bool Unzip::deleteProject(const std::string &projectPath) {
+    const std::string root = OS::getScratchFolderLocation();
+
+    FileSystem::removeFile(root + projectPath);
+    if (FileSystem::fileExists(root + projectPath)) return false;
+
+#ifdef ENABLE_DOWNLOAD
+    InstallIndex::remove(projectPath);
+#endif
+    SettingsManager::removeRecentProject(projectPath);
+
+    const std::string stem = projectPath.substr(0, projectPath.find_last_of('.'));
+    for (const char *extension : {".sb3", ".sb2", ".sb"})
+        if (FileSystem::fileExists(root + stem + extension)) return true;
+
+    FileSystem::removeFile(root + stem + ".sb3.json");
+    for (std::string icon = findExternalIcon(projectPath); !icon.empty(); icon = findExternalIcon(projectPath)) {
+        FileSystem::removeFile(icon);
+        if (FileSystem::fileExists(icon)) break;
+    }
+    clearCachedIcon(projectPath);
+
+    const std::string unpacked = unpackedFolderFor(projectPath);
+    const bool unsafe = unpacked.empty() || unpacked.back() == '/' || unpacked == root + "cache/savestates";
+    if (!unsafe && FileSystem::isDirectory(unpacked)) deleteProjectFolder(unpacked);
     return true;
 }
 

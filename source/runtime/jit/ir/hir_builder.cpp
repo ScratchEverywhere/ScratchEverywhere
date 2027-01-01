@@ -115,6 +115,8 @@ bool effectOf(const BytecodeChunk &chunk, const BytecodeInstruction &instr, Effe
     case BytecodeOp::InsertInList:
     case BytecodeOp::ReplaceInList:
         return pop(K::Value, 2);
+    case BytecodeOp::InsertThenDelete:
+        return pop(K::Value, 3);
 
     case BytecodeOp::ItemOfList:
         return pop(K::Value) && push(K::Value);
@@ -311,6 +313,7 @@ Op classify(const BytecodeChunk &chunk, const BytecodeInstruction &instr, uint8_
     case BytecodeOp::DeleteFromList:
     case BytecodeOp::DeleteAllOfList:
     case BytecodeOp::InsertInList:
+    case BytecodeOp::InsertThenDelete:
     case BytecodeOp::ReplaceInList:
         effects = Writes;
         return Op::List;

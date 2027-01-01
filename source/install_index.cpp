@@ -1,5 +1,6 @@
 #ifdef ENABLE_DOWNLOAD
 #include "install_index.hpp"
+#include <algorithm>
 #include <filesystem.hpp>
 #include <fstream>
 #include <log.hpp>
@@ -108,6 +109,13 @@ void InstallIndex::rename(const std::string &oldPath, const std::string &newPath
         }
     }
     if (changed) writeAll(all);
+}
+
+void InstallIndex::remove(const std::string &path) {
+    std::vector<InstalledEntry> all = readAll();
+    const size_t before = all.size();
+    all.erase(std::remove_if(all.begin(), all.end(), [&](const InstalledEntry &entry) { return entry.path == path; }), all.end());
+    if (all.size() != before) writeAll(all);
 }
 
 std::optional<InstalledEntry> InstallIndex::findByPath(const std::string &path) {

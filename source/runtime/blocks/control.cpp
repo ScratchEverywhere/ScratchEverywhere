@@ -130,39 +130,16 @@ SCRATCH_BLOCK(control, stop) {
     if (!Scratch::getInputValueAs(block, "STOP_OPTION", thread, sprite, stopType)) return BlockResult::REPEAT;
 
     if (stopType == "all") {
-        BlockExecutor::stopClicked = true;
-        for (Sprite *currentSprite : Scratch::sprites) {
-            for (ScriptThread *t : BlockExecutor::threads) {
-                if (t->sprite->isClone) t->finished = true;
-            }
-        }
-        for (BytecodeThread *t : BytecodeExecutor::threads) {
-            if (t->sprite->isClone) t->finished = true;
-        }
+        Scratch::stopAll();
         return BlockResult::RETURN;
     };
     if (stopType == "this script") {
         thread->finished = true;
+        thread->stoppedItself = true;
         return BlockResult::RETURN;
     };
     if (stopType == "other scripts in sprite" || stopType == "other scripts in stage") {
-        for (ScriptThread *t : BlockExecutor::threads) {
-            if (thread == t || thread->parentThread == t || t->sprite != sprite) continue;
-            t->finished = true;
-            if (!t->waitingSoundName.empty()) {
-                Mixer::stopSound(t->waitingSoundName);
-                t->waitingSoundName.clear();
-            }
-        }
-        for (BytecodeThread *t : BytecodeExecutor::threads) {
-            if (t->sprite != sprite || t->id == thread->id || t->legacyThreadId == thread->id) continue;
-            t->finished = true;
-            if (t->isWaitingForSound && !t->soundName.empty()) {
-                Mixer::stopSound(t->soundName);
-                t->soundName.clear();
-                t->isWaitingForSound = false;
-            }
-        }
+        BlockExecutor::stopOtherScripts(sprite, thread);
         for (const Sound &sound : sprite->sounds)
             Mixer::setAutoClean(sound.fullName, true);
     }
@@ -173,6 +150,13 @@ SCRATCH_BYTECODE_BLOCK(control, stop) {
     if (Scratch::getFieldValue(*block, "STOP_OPTION") != "this script") return false;
 
     outFirstInstr = compiler.here();
+    if (compiler.stopReturns()) {
+        const BytecodeIndex stopped = static_cast<BytecodeIndex>(compiler.chunk().constants.size());
+        compiler.chunk().constants.push_back(Value(1));
+        compiler.emit(BytecodeOp::PushConstValue, stopped);
+        compiler.emit(BytecodeOp::Return);
+        return true;
+    }
     compiler.emit(BytecodeOp::Halt, 1);
     return true;
 }

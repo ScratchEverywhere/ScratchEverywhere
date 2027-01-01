@@ -146,6 +146,8 @@ const char *mnemonic(BytecodeOp op) {
         return "DeleteAllOfList";
     case BytecodeOp::InsertInList:
         return "InsertInList";
+    case BytecodeOp::InsertThenDelete:
+        return "InsertThenDelete";
     case BytecodeOp::ReplaceInList:
         return "ReplaceInList";
     case BytecodeOp::ItemOfList:
@@ -355,6 +357,7 @@ void appendOperandDetail(std::ostringstream &out, const BytecodeChunk &chunk, co
     case BytecodeOp::DeleteFromList:
     case BytecodeOp::DeleteAllOfList:
     case BytecodeOp::InsertInList:
+    case BytecodeOp::InsertThenDelete:
     case BytecodeOp::ReplaceInList:
     case BytecodeOp::ItemOfList:
     case BytecodeOp::ItemNumOfList:

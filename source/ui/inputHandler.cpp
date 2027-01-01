@@ -56,7 +56,8 @@ std::optional<Direction> InputHandler::Keys::direction() {
 const std::string InputHandler::Tooltip::l() {
     ControllerType type = Input::getControllerType();
     switch (type) {
-    case ControllerType::WiiRemote:
+    case ControllerType::Wiimote:
+    case ControllerType::WiimoteNunchuk:
     case ControllerType::Unknown:
         return "";
     case ControllerType::Xbox:
@@ -72,7 +73,8 @@ const std::string InputHandler::Tooltip::l() {
 const std::string InputHandler::Tooltip::r() {
     ControllerType type = Input::getControllerType();
     switch (type) {
-    case ControllerType::WiiRemote:
+    case ControllerType::Wiimote:
+    case ControllerType::WiimoteNunchuk:
     case ControllerType::Unknown:
         return "";
     case ControllerType::Xbox:

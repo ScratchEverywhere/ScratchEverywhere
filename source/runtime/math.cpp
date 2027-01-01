@@ -5,6 +5,7 @@
 #include "renderer.hpp"
 #include <algorithm>
 #include <cerrno>
+#include <cfloat>
 #include <charconv>
 #include <cstdint>
 #include <cstdlib>
@@ -238,14 +239,10 @@ nonstd::expected<double, std::string> Math::parseNumber(std::string_view str) {
         return conversion;
     }
 
-    if (str.find_first_of("xX") != std::string_view::npos) return nonstd::make_unexpected("Invalid Argument");
-
     size_t e_pos = std::string_view::npos;
     for (size_t i = 0; i < str.size(); i++) {
-        if (str[i] == 'e' || str[i] == 'E') {
-            e_pos = i;
-            break;
-        }
+        if (str[i] == 'x' || str[i] == 'X') return nonstd::make_unexpected("Invalid Argument");
+        if (e_pos == std::string_view::npos && (str[i] == 'e' || str[i] == 'E')) e_pos = i;
     }
     if (e_pos != std::string_view::npos) {
         if (str.find('.', e_pos + 1) != std::string_view::npos) {
@@ -256,7 +253,7 @@ nonstd::expected<double, std::string> Math::parseNumber(std::string_view str) {
     if (!str.empty() && str.front() == '+') {
         str.remove_prefix(1);
         if (str.empty()) return nonstd::make_unexpected("Invalid Argument");
-        if (str.front() == '+' || str.front() == '-') {
+        if (str.front() != '.' && !(str.front() >= '0' && str.front() <= '9')) {
             return nonstd::make_unexpected("Invalid Argument");
         }
     }
@@ -473,6 +470,49 @@ bool Math::caseInsensitiveEqual(std::string_view a, std::string_view b) {
     }
 }
 
+uint32_t Math::foldedKey(std::string_view str) {
+    constexpr size_t limit = 32;
+    uint32_t hash = 2166136261u, packed = 0, first = 0;
+    size_t count = 0;
+    bool exact = true;
+    const auto add = [&](uint32_t unit) {
+        if (count == 0) first = unit;
+        if (count < 4 && unit != 0 && unit < 0x80) packed |= unit << (7 * count);
+        else exact = false;
+        hash = (hash ^ unit) * 16777619u;
+        count++;
+    };
+    bool ascii = true;
+    for (size_t i = 0; i < str.size() && i < limit; i++) {
+        const unsigned char c = static_cast<unsigned char>(str[i]);
+        if (c >= 0x80) {
+            ascii = false;
+            break;
+        }
+        add(asciiLower(c));
+    }
+    if (!ascii) {
+        hash = 2166136261u;
+        packed = 0;
+        count = 0;
+        exact = true;
+        LowerCaseCursor cursor(str);
+        for (uint32_t unit; count < limit && cursor.next(unit);)
+            add(unit);
+    }
+    const uint32_t flags = keyText | (first > '9' ? keyAfterNumbers : 0);
+    if (exact) return (packed << 4) | flags | keyExact;
+    return ((hash ^ (hash >> 15)) << 4) | flags;
+}
+
+uint32_t Math::textKey(std::string_view str) {
+    const uint32_t key = foldedKey(str);
+    if (str.empty()) return key;
+    const unsigned char c = static_cast<unsigned char>(str.front());
+    const bool mayBeNumber = (c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.' || c == 'I' || c >= 0x80 || c <= ' ';
+    return mayBeNumber && parseNumber(str).has_value() ? key | keyNumeric : key;
+}
+
 bool Math::caseInsensitiveLess(std::string_view a, std::string_view b) {
     {
         const size_t n = std::min(a.size(), b.size());
@@ -646,6 +686,40 @@ std::string Math::toString(double number) {
     return std::string(buffer, static_cast<size_t>(length));
 }
 
+std::optional<double> Math::canonicalNumber(std::string_view text) {
+    constexpr size_t longest = 25;
+    const size_t start = !text.empty() && text[0] == '-' ? 1 : 0;
+    if (text.size() <= start || text.size() > longest || text[start] < '0' || text[start] > '9') return std::nullopt;
+    if (text[start] == '0' && text.size() > start + 1 && text[start + 1] != '.') return std::nullopt;
+
+    uint64_t digits = 0;
+    int count = 0, decimals = 0;
+    bool dot = false;
+    for (const char c : text.substr(start)) {
+        if (c == '.' && !dot) {
+            dot = true;
+            continue;
+        }
+        if (c < '0' || c > '9') return std::nullopt;
+        count++;
+        if (count <= 15) digits = digits * 10 + static_cast<uint64_t>(c - '0');
+        if (dot) decimals++;
+    }
+    if (dot && (decimals == 0 || text.back() == '0')) return std::nullopt;
+    if (digits == 0 && count == 1 && start == 1) return std::nullopt;
+
+    const bool plainDivision = FLT_EVAL_METHOD == 0 || FLT_EVAL_METHOD == 1;
+    if (count <= 15 && (decimals == 0 || (plainDivision && (decimals <= 6 || digits >= 1000000000u)))) {
+        static constexpr double powers[] = {1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15};
+        const double value = decimals == 0 ? static_cast<double>(digits) : static_cast<double>(digits) / powers[decimals];
+        return start == 1 ? -value : value;
+    }
+
+    const auto parsed = Math::parseNumber(text);
+    if (!parsed.has_value() || !std::isfinite(*parsed) || Math::toString(*parsed) != text) return std::nullopt;
+    return *parsed;
+}
+
 double Math::jsRound(double value) {
     if (!std::isfinite(value)) return value;
     const double floored = std::floor(value);
@@ -675,7 +749,72 @@ double Math::roundTrig(double value) {
     return std::copysign(digits / 1e10, value);
 }
 
+namespace {
+struct SineTable {
+    double values[450];
+    SineTable() {
+        for (int i = 0; i < 450; i++)
+            values[i] = std::sin(i * (M_PI / 180));
+    }
+} const sineTable;
+
+bool withinFastTrig(double degrees) { return std::fabs(degrees) <= 3600.0; }
+
+void fastSineCosine(double degrees, double &sine, double &cosine) {
+    const int whole = static_cast<int>(degrees);
+    const double x = (degrees - whole) * (M_PI / 180), square = x * x;
+    int index = whole % 360;
+    if (index < 0) index += 360;
+    const double s = sineTable.values[index], c = sineTable.values[index + 90];
+    const double dc = square * (-1.0 / 2 + square * (1.0 / 24 - square * (1.0 / 720)));
+    const double ds = x + x * square * (-1.0 / 6 + square * (1.0 / 120 - square * (1.0 / 5040)));
+    sine = s + (s * dc + c * ds);
+    cosine = c + (c * dc - s * ds);
+}
+
+bool roundFastTrig(double value, double &rounded) {
+    const double scaled = std::fabs(value) * 1e10;
+    const double digits = static_cast<double>(static_cast<int64_t>(scaled + 0.5));
+    if (digits == 0.0 || !(std::fabs(scaled - digits) < 0.499)) return false;
+    rounded = std::copysign(digits / 1e10, value);
+    return true;
+}
+} // namespace
+
+double Math::scratchSin(double degrees) {
+    double sine, cosine, rounded;
+    if (withinFastTrig(degrees)) {
+        fastSineCosine(degrees, sine, cosine);
+        if (roundFastTrig(sine, rounded)) return rounded;
+    }
+    return roundTrig(std::sin(degreesToRadians(degrees)));
+}
+
+double Math::scratchCos(double degrees) {
+    double sine, cosine, rounded;
+    if (withinFastTrig(degrees)) {
+        fastSineCosine(degrees, sine, cosine);
+        if (roundFastTrig(cosine, rounded)) return rounded;
+    }
+    return roundTrig(std::cos(degreesToRadians(degrees)));
+}
+
+void Math::scratchSinCos(double degrees, double &sine, double &cosine) {
+    if (withinFastTrig(degrees)) {
+        double s, c;
+        fastSineCosine(degrees, s, c);
+        if (roundFastTrig(s, sine) && roundFastTrig(c, cosine)) return;
+    }
+    sine = scratchSin(degrees);
+    cosine = scratchCos(degrees);
+}
+
 double Math::scratchTan(double degrees) {
+    double sine, cosine, rounded;
+    if (withinFastTrig(degrees)) {
+        fastSineCosine(degrees, sine, cosine);
+        if (std::fabs(cosine) > 0.25 && roundFastTrig(sine / cosine, rounded)) return rounded;
+    }
     const double angle = std::fmod(degrees, 360.0);
     if (angle == 90.0 || angle == -270.0) return std::numeric_limits<double>::infinity();
     if (angle == -90.0 || angle == 270.0) return -std::numeric_limits<double>::infinity();

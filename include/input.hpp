@@ -24,7 +24,8 @@ enum class SE_EXPORT ControllerType : uint8_t {
     Xbox,
     Playstation,
     Nintendo, // normal controller layout, ex: pro controllers, gamecube, the like
-    WiiRemote,
+    Wiimote,
+    WiimoteNunchuk,
     Unknown,
 };
 

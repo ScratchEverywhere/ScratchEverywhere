@@ -20,6 +20,7 @@ SE_EXPORT std::optional<InstalledEntry> findByPath(const std::string &path);
 SE_EXPORT void record(const InstalledEntry &entry);
 SE_EXPORT void recordRemote(const std::string &source, const std::string &id, const std::string &remoteUpdated, const std::string &checkedAt);
 SE_EXPORT void rename(const std::string &oldPath, const std::string &newPath);
+SE_EXPORT void remove(const std::string &path);
 SE_EXPORT bool isNewer(const std::string &remoteUpdated, const std::string &installedUpdated);
 SE_EXPORT bool outdated(const InstalledEntry &entry);
 } // namespace InstallIndex

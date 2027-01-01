@@ -36,16 +36,16 @@ inline constexpr const char *kMetalPenShader = R"msl(
 using namespace metal;
 
 struct PenLine {
-    packed_float2 a;
-    packed_float2 b;
+    packed_float2 start;
+    packed_float2 diff;
     float radius;
     packed_float4 color;
 };
 
 struct PenOut {
     float4 position [[position]];
-    float2 a [[flat]];
-    float2 b [[flat]];
+    float2 along;
+    float length [[flat]];
     float radius [[flat]];
     float4 color [[flat]];
 };
@@ -55,32 +55,32 @@ vertex PenOut pen_vertex(uint vid [[vertex_id]],
                          constant PenLine *lines [[buffer(0)]],
                          constant float2 &viewSize [[buffer(1)]]) {
     PenLine l = lines[iid];
-    float2 a = float2(l.a), b = float2(l.b);
-    float len = length(b - a);
-    float2 along = len > 1e-3 ? (b - a) / len : float2(1.0, 0.0);
-    float2 across = float2(-along.y, along.x);
-    float reach = l.radius + 1.0;
+    float2 diff = float2(l.diff);
+    float len = length(diff);
+    if (abs(diff.x) < 1e-3 && abs(diff.y) < 1e-3) diff.x = 1e-3;
+    float2 dir = diff / max(len, 1e-3);
+    float reach = l.radius + 1.4142135623730951;
 
-    float2 p = (vid & 1) ? b + along * reach : a - along * reach;
-    p += across * ((vid & 2) ? reach : -reach);
+    float2 corner = float2(vid & 1, vid >> 1);
+    float2 p = corner * float2(len + 2.0 * reach, 2.0 * reach) - reach;
+    p = float2(dir.x * p.x - dir.y * p.y, dir.y * p.x + dir.x * p.y) + float2(l.start);
 
     PenOut out;
-    out.position = float4(p.x / viewSize.x * 2.0 - 1.0,
-                          1.0 - p.y / viewSize.y * 2.0,
-                          0.0, 1.0);
-    out.a = a;
-    out.b = b;
+    out.position = float4(p * (2.0 / viewSize) * float2(1.0, -1.0), 0.0, 1.0);
+    out.along = float2(corner.x * (len + reach * 2.0) - reach, (corner.y - 0.5) * reach + 0.5);
+    out.length = len;
     out.radius = l.radius;
-    out.color = float4(l.color);
+    const float4 color = float4(l.color);
+    out.color = float4(color.rgb * color.a, color.a);
     return out;
 }
 
 fragment float4 pen_fragment(PenOut in [[stage_in]]) {
-    float2 ab = in.b - in.a, ap = in.position.xy - in.a;
-    float h = clamp(dot(ap, ab) / max(dot(ab, ab), 1e-6), 0.0, 1.0);
-    float cover = clamp(in.radius + 0.5 - length(ap - ab * h), 0.0, 1.0);
+    float d = (in.along.x - clamp(in.along.x, 0.0, in.length)) * 0.5 + 0.5;
+    float line = distance(float2(0.5), float2(d, in.along.y)) * 2.0 - (in.radius - 0.5);
+    float cover = clamp(1.0 - line, 0.0, 1.0);
     if (cover <= 0.0) discard_fragment();
-    return float4(in.color.rgb, in.color.a * cover);
+    return in.color * cover;
 }
 )msl";
 

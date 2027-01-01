@@ -218,6 +218,23 @@ SCRATCH_BYTECODE_BLOCK(data, hidelist) {
     return true;
 }
 
+static bool extendsListItem(Block *block, const std::string &listId) {
+    if (block == nullptr) return false;
+    if (block->opcode == "data_itemoflist") return Scratch::getInput(block, "LIST") == nullptr && Scratch::getFieldId(*block, "LIST") == listId;
+    if (block->opcode != "operator_join") return false;
+    for (const char *name : {"STRING1", "STRING2"}) {
+        const ParsedInput *input = Scratch::getInput(block, name);
+        if (input != nullptr && extendsListItem(input->block, listId)) return true;
+    }
+    return false;
+}
+
+static BytecodeIndex listWriteMode(Block *block, const std::string &listId) {
+    const ParsedInput *item = Scratch::getInput(block, "ITEM");
+    const bool joined = item != nullptr && item->block != nullptr && item->block->opcode == "operator_join";
+    return joined && extendsListItem(item->block, listId) ? bytecodeKeepText : invalidBytecodeIndex;
+}
+
 SCRATCH_BLOCK(data, addtolist) {
     Value item;
     if (!Scratch::getInputValue(block, "ITEM", thread, sprite, item)) return BlockResult::REPEAT;
@@ -234,7 +251,7 @@ SCRATCH_BYTECODE_BLOCK(data, addtolist) {
     const std::string &listId = Scratch::getFieldId(*block, "LIST");
     outFirstInstr = compiler.here();
     compiler.compileInput(block, "ITEM", BytecodeStackKind::Value);
-    compiler.emit(BytecodeOp::AddToList, compiler.listSlot(listId));
+    compiler.emit(BytecodeOp::AddToList, compiler.listSlot(listId), listWriteMode(block, listId));
     return true;
 }
 
@@ -340,7 +357,7 @@ SCRATCH_BYTECODE_BLOCK(data, insertatlist) {
     outFirstInstr = compiler.here();
     compiler.compileInput(block, "ITEM", BytecodeStackKind::Value);
     compiler.compileInput(block, "INDEX", BytecodeStackKind::Value);
-    compiler.emit(BytecodeOp::InsertInList, compiler.listSlot(listId));
+    compiler.emit(BytecodeOp::InsertInList, compiler.listSlot(listId), listWriteMode(block, listId));
     return true;
 }
 
@@ -382,7 +399,7 @@ SCRATCH_BYTECODE_BLOCK(data, replaceitemoflist) {
     outFirstInstr = compiler.here();
     compiler.compileInput(block, "ITEM", BytecodeStackKind::Value);
     compiler.compileInput(block, "INDEX", BytecodeStackKind::Value);
-    compiler.emit(BytecodeOp::ReplaceInList, compiler.listSlot(listId));
+    compiler.emit(BytecodeOp::ReplaceInList, compiler.listSlot(listId), listWriteMode(block, listId));
     return true;
 }
 

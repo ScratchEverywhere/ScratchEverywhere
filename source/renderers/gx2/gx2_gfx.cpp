@@ -233,7 +233,7 @@ bool buildSolidProgram() {
 bool buildPenLineProgram() {
     static const AttribDesc attribs[] = {
         {"a_corner", 0, GX2_ATTRIB_FORMAT_FLOAT_32_32},
-        {"a_ends", offsetof(PenLine, x0), GX2_ATTRIB_FORMAT_FLOAT_32_32_32_32, 1, true},
+        {"a_line", offsetof(PenLine, x0), GX2_ATTRIB_FORMAT_FLOAT_32_32_32_32, 1, true},
         {"a_radius", offsetof(PenLine, radius), GX2_ATTRIB_FORMAT_FLOAT_32, 1, true},
         {"a_color", offsetof(PenLine, r), GX2_ATTRIB_FORMAT_FLOAT_32_32_32_32, 1, true},
     };
@@ -764,7 +764,7 @@ void drawUnitQuad() {
 }
 
 void drawPenLines(const PenLine *lines, uint32_t count, const float projection[16]) {
-    static const float corners[8] = {0, -1, 1, -1, 0, 1, 1, 1};
+    static const float corners[8] = {0, 0, 1, 0, 0, 1, 1, 1};
     const size_t cornerBytes = alignUp(sizeof(corners), GX2_VERTEX_BUFFER_ALIGNMENT);
     const size_t lineBytes = count * sizeof(PenLine);
 
@@ -775,7 +775,7 @@ void drawPenLines(const PenLine *lines, uint32_t count, const float projection[1
     GX2Invalidate(GX2_INVALIDATE_MODE_CPU_ATTRIBUTE_BUFFER, stream, alignUp(cornerBytes + lineBytes, GX2_VERTEX_BUFFER_ALIGNMENT));
 
     bindProgram(g.penLine);
-    setBlend(Blend::Alpha);
+    setBlend(Blend::Premultiplied);
     setVertexUniform(g.penLine.uProjection, projection, 16);
     GX2SetAttribBuffer(0, sizeof(corners), 2 * sizeof(float), stream);
     GX2SetAttribBuffer(1, lineBytes, sizeof(PenLine), stream + cornerBytes);

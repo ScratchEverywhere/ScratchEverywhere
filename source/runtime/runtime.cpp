@@ -361,6 +361,7 @@ void Scratch::cleanupScratchProject() {
     BytecodeJit::shutdownBackground();
 #endif
     BytecodeExecutor::stopAllThreads();
+    BlockExecutor::resetBroadcastReceivers();
     MemoryMonitor::logStats("cleanup:after_bytecode_jit");
 
 #ifdef ENABLE_CUSTOM_EXTENSIONS

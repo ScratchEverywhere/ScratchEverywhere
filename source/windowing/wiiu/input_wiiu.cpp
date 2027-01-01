@@ -1,5 +1,6 @@
 #include "input_wiiu.hpp"
 
+#include <algorithm>
 #include <blockExecutor.hpp>
 #include <cmath>
 #include <gamepad_config.hpp>
@@ -17,6 +18,8 @@ static constexpr float GAMEPAD_SCREEN_HEIGHT = 480.0f;
 
 static std::array<int, 2> lastTouch = {0, 0};
 static bool touching = false;
+static bool pointing = false;
+static bool pointerPressed = false;
 
 #define IDX(name) static_cast<size_t>(SCRATCH_KEY_INDEX::name)
 
@@ -86,7 +89,46 @@ void applyExtensionButtons(PadState &state, uint32_t hold) {
     state.buttons[IDX(LEFT_TRIGGER)] |= (hold & WPAD_PRO_TRIGGER_ZR) != 0;
 }
 
-void readExtensionControllers(PadState &state) {
+void applyWiimote(PadState &state, uint32_t hold) {
+    state.buttons[IDX(DPAD_UP)] |= (hold & WPAD_BUTTON_RIGHT) != 0;
+    state.buttons[IDX(DPAD_DOWN)] |= (hold & WPAD_BUTTON_LEFT) != 0;
+    state.buttons[IDX(DPAD_LEFT)] |= (hold & WPAD_BUTTON_UP) != 0;
+    state.buttons[IDX(DPAD_RIGHT)] |= (hold & WPAD_BUTTON_DOWN) != 0;
+    state.buttons[IDX(A)] |= (hold & WPAD_BUTTON_1) != 0;
+    state.buttons[IDX(B)] |= (hold & WPAD_BUTTON_2) != 0;
+    state.buttons[IDX(X)] |= (hold & WPAD_BUTTON_A) != 0;
+    state.buttons[IDX(Y)] |= (hold & WPAD_BUTTON_B) != 0;
+    state.buttons[IDX(START)] |= (hold & WPAD_BUTTON_PLUS) != 0;
+    state.buttons[IDX(BACK)] |= (hold & WPAD_BUTTON_MINUS) != 0;
+}
+
+void applyWiimoteNunchuk(PadState &state, const KPADStatus &status) {
+    const uint32_t hold = status.hold | status.nunchuk.hold;
+    state.buttons[IDX(DPAD_UP)] |= (status.hold & WPAD_BUTTON_UP) != 0;
+    state.buttons[IDX(DPAD_DOWN)] |= (status.hold & WPAD_BUTTON_DOWN) != 0;
+    state.buttons[IDX(DPAD_LEFT)] |= (status.hold & WPAD_BUTTON_LEFT) != 0;
+    state.buttons[IDX(DPAD_RIGHT)] |= (status.hold & WPAD_BUTTON_RIGHT) != 0;
+    state.buttons[IDX(A)] |= (status.hold & WPAD_BUTTON_A) != 0;
+    state.buttons[IDX(B)] |= (status.hold & WPAD_BUTTON_B) != 0;
+    state.buttons[IDX(X)] |= (hold & WPAD_BUTTON_Z) != 0;
+    state.buttons[IDX(Y)] |= (hold & WPAD_BUTTON_C) != 0;
+    state.buttons[IDX(LEFT_TRIGGER)] |= (status.hold & WPAD_BUTTON_1) != 0;
+    state.buttons[IDX(RIGHT_TRIGGER)] |= (status.hold & WPAD_BUTTON_2) != 0;
+    state.buttons[IDX(START)] |= (status.hold & WPAD_BUTTON_PLUS) != 0;
+    state.buttons[IDX(BACK)] |= (status.hold & WPAD_BUTTON_MINUS) != 0;
+    applyStick(state.leftX, state.leftY, status.nunchuk.stick.x, status.nunchuk.stick.y);
+}
+
+void readPointer(const KPADStatus &status) {
+    if (touching || status.posValid <= 0) return;
+    pointing = true;
+    pointerPressed |= (status.hold & WPAD_BUTTON_A) != 0;
+    const float x = std::clamp((status.pos.x + 1.0f) * 0.5f, 0.0f, 1.0f);
+    const float y = std::clamp((status.pos.y + 1.0f) * 0.5f, 0.0f, 1.0f);
+    lastTouch = {static_cast<int>(x * GAMEPAD_SCREEN_WIDTH), static_cast<int>(y * GAMEPAD_SCREEN_HEIGHT)};
+}
+
+void readWirelessControllers(PadState &state) {
     for (int chan = 0; chan < 4; ++chan) {
         KPADStatus status;
         KPADError error = KPAD_ERROR_OK;
@@ -102,6 +144,12 @@ void readExtensionControllers(PadState &state) {
             applyExtensionButtons(state, status.classic.hold);
             applyStick(state.leftX, state.leftY, status.classic.leftStick.x, status.classic.leftStick.y);
             applyStick(state.rightX, state.rightY, status.classic.rightStick.x, status.classic.rightStick.y);
+        } else if (status.extensionType == WPAD_EXT_NUNCHUK || status.extensionType == WPAD_EXT_MPLUS_NUNCHUK) {
+            applyWiimoteNunchuk(state, status);
+            readPointer(status);
+        } else if (status.extensionType == WPAD_EXT_CORE || status.extensionType == WPAD_EXT_MPLUS) {
+            applyWiimote(state, status.hold);
+            readPointer(status);
         }
     }
 }
@@ -140,10 +188,12 @@ void InputDevice_WiiU::getInput() {
     Input::mousePointer.isPressed = false;
     Input::mousePointer.isMoving = false;
     touching = false;
+    pointing = false;
+    pointerPressed = false;
 
     PadState state;
     readGamePad(state);
-    readExtensionControllers(state);
+    readWirelessControllers(state);
 
     if (state.leftX > STICK_DEADZONE_X) state.buttons[IDX(L_STICK_RIGHT)] = true;
     if (state.leftX < -STICK_DEADZONE_X) state.buttons[IDX(L_STICK_LEFT)] = true;
@@ -167,7 +217,7 @@ void InputDevice_WiiU::getInput() {
     if (!Input::inputKeys.empty()) Input::inputKeys.push_back("any");
     BlockExecutor::executeKeyHats();
 
-    if (touching) {
+    if (touching || pointing) {
         const std::array<int, 2> pos = getTouchPosition();
         Input::mousePointer.rawX = pos[0];
         Input::mousePointer.rawY = pos[1];
@@ -175,6 +225,7 @@ void InputDevice_WiiU::getInput() {
         if (Render::renderMode == Render::BOTH_SCREENS) {
             Input::mousePointer.x = (lastTouch[0] / GAMEPAD_SCREEN_WIDTH) * Scratch::projectWidth - (Scratch::projectWidth / 2.0f);
             Input::mousePointer.y = -(lastTouch[1] / GAMEPAD_SCREEN_HEIGHT) * (Scratch::projectHeight / 2.0f);
+            if (pointing) Input::mousePointer.y += Scratch::projectHeight / 2.0f;
         } else {
             const std::array<int, 2> pos = getTouchPosition();
             const auto coords = Scratch::screenToScratchCoords(pos[0], pos[1], Render::getWidth(), Render::getHeight());
@@ -182,7 +233,7 @@ void InputDevice_WiiU::getInput() {
             Input::mousePointer.y = coords.second;
             Input::clampMouseToStage();
         }
-        Input::mousePointer.isPressed = true;
+        Input::mousePointer.isPressed = touching || pointerPressed;
         Input::mousePointer.isMoving = true;
     }
     GamepadConfig::applyCursor();

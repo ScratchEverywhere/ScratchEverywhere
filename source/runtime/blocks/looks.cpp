@@ -130,7 +130,7 @@ SCRATCH_BLOCK_POSITIONAL_VOID(looks, hide) {
 SCRATCH_BLOCK_POSITIONAL_V_VOID(looks, switchcostumeto) {
     const Value &costume = value;
 
-    if (costume.isDouble()) {
+    if (costume.isRealNumber()) {
         Scratch::switchCostume(sprite, costume.isNaN() ? 0 : costume.get<double>() - 1);
         return;
     }
@@ -195,7 +195,7 @@ SCRATCH_BLOCK_POSITIONAL_V_VOID(looks, switchbackdropto) {
 
     const std::string &backdropString = backdrop.asString();
 
-    if (backdrop.isDouble()) {
+    if (backdrop.isRealNumber()) {
         Scratch::switchCostume(Scratch::stageSprite, backdrop.isNaN() ? 0 : backdrop.get<double>() - 1);
         goto end;
     }
@@ -245,7 +245,7 @@ SCRATCH_BLOCK(looks, switchbackdroptoandwait) {
         Value backdrop;
         if (!Scratch::getInputValue(block, "BACKDROP", thread, sprite, backdrop)) return BlockResult::REPEAT;
 
-        if (backdrop.isDouble()) {
+        if (backdrop.isRealNumber()) {
             const double bk = backdrop.isNaN() ? 0 : backdrop.get<double>() - 1;
             if (bk < 0 || bk >= Scratch::stageSprite->costumes.size()) return BlockResult::CONTINUE;
             Scratch::switchCostume(Scratch::stageSprite, bk);
@@ -290,9 +290,7 @@ SCRATCH_BLOCK(looks, switchbackdroptoandwait) {
         state->completedSteps = 1;
         return BlockResult::REPEAT;
     }
-    for (auto &stateID : state->threads) {
-        if (BlockExecutor::isThreadRunning(stateID)) return BlockResult::REPEAT;
-    }
+    if (BlockExecutor::waitForThreads(state->threads) != BlockExecutor::ThreadWait::Over) return BlockResult::REPEAT;
     thread->eraseState(block);
     return BlockResult::CONTINUE;
 }

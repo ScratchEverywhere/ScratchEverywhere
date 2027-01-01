@@ -2,10 +2,8 @@
 #include <cstdio>
 #include <map>
 #include <unordered_map>
-#ifdef SE_JIT
 #include "bytecode_jit.hpp"
 #include "bytecode_poll.hpp"
-#endif
 #include "blockExecutor.hpp"
 #include "math.hpp"
 #include "renderer.hpp"
@@ -50,9 +48,11 @@ int64_t BytecodeExecutor::fastPassesLeft = -1;
 uint64_t BytecodeExecutor::fastPassesTaken = 0;
 Timer *BytecodeExecutor::fastPassTimer = nullptr;
 double BytecodeExecutor::fastPassWorkMs = 0;
+bool BytecodeExecutor::sliceIdle = false;
+bool BytecodeExecutor::passIdle = false;
 
 bool BytecodeExecutor::fastPass(const BytecodeThread &thread) {
-    if (threads.size() != 1 || threads[0] != &thread || !BlockExecutor::threads.empty() || Scratch::shouldStop) return false;
+    if (threads.size() != 1 || threads[0] != &thread || !BlockExecutor::threads.empty() || Scratch::shouldStop || BlockExecutor::stoppedUpTo != 0) return false;
     if (thread.finished || thread.escapedToLegacy || thread.killed) return false;
     if (fastPassesLeft >= 0) {
         if (fastPassesLeft == 0) return false;
@@ -357,6 +357,13 @@ size_t resolveListIndex(const Value &indexValue, size_t size) {
     return static_cast<size_t>(idx);
 }
 
+Value popListItem(BytecodeThread &thread, const BytecodeInstruction &instr) {
+    Value item = popValue(thread, BytecodeStackKind::Value);
+    if (instr.b == bytecodeKeepText) return item;
+    item.compactText();
+    return item;
+}
+
 void listInsert(List &list, const Value &index, Value item) {
     size_t pos;
     SE_LIKELY_IF(index.isDouble()) {
@@ -407,6 +414,19 @@ void listDelete(List &list, const Value &index) {
             list.items.erase(static_cast<size_t>(idx));
         }
     }
+}
+
+void listInsertThenDelete(List &list, const Value &insertAt, Value item, const Value &deleteAt) {
+    const size_t size = list.items.size();
+    if (insertAt.isDouble() && deleteAt.isDouble() && size < BYTECODE_MAX_LIST_ITEMS) {
+        const double inserted = std::floor(insertAt.get<double>()) - 1, erased = std::floor(deleteAt.get<double>()) - 1;
+        if (inserted >= 0 && inserted <= static_cast<double>(size) && erased >= 0 && erased <= static_cast<double>(size)) {
+            list.items.insertThenErase(static_cast<size_t>(inserted), std::move(item), static_cast<size_t>(erased));
+            return;
+        }
+    }
+    listInsert(list, insertAt, std::move(item));
+    listDelete(list, deleteAt);
 }
 
 void listReplace(List &list, const Value &index, const Value &item) {
@@ -510,6 +530,19 @@ void fillBridgeBlock(Block &block, BytecodeThread &thread, BytecodeIndex opSlot)
         const std::string &name = stringAt(thread, thread.chunk->paramNames[start + i]);
         block.inputs.push_back({name, ParsedInput(args[i])});
         block.inputMap[name] = &block.inputs.back().second;
+    }
+}
+
+void copyArguments(BytecodeThread &thread, ScriptThread &target) {
+    target.MyBlocksVariablen.clear();
+    if (thread.callStack.empty()) return;
+
+    const BytecodeCallFrame &frame = thread.callStack.back();
+    const BytecodeProcedure &proc = thread.chunk->procedures[frame.procedureIndex];
+    const size_t argsStart = frame.stackBase >= frame.argCount ? static_cast<size_t>(frame.stackBase - frame.argCount) : 0;
+    for (BytecodeIndex i = 0; i < proc.argumentNamesCount; i++) {
+        const size_t index = argsStart + i;
+        target.MyBlocksVariablen[stringAt(thread, proc.argumentNamesStart + i)] = (i < frame.argCount && index < thread.valueStack.size()) ? thread.valueStack[index] : Value();
     }
 }
 
@@ -830,9 +863,9 @@ double mathOpApply(BytecodeMathOp op, double value) {
     case BytecodeMathOp::Sqrt:
         return std::sqrt(value);
     case BytecodeMathOp::Sin:
-        return Math::roundTrig(std::sin(Math::degreesToRadians(value)));
+        return Math::scratchSin(value);
     case BytecodeMathOp::Cos:
-        return Math::roundTrig(std::cos(Math::degreesToRadians(value)));
+        return Math::scratchCos(value);
     case BytecodeMathOp::Tan:
         return Math::scratchTan(value);
     case BytecodeMathOp::Asin:
@@ -863,6 +896,7 @@ double bytecodeMathOpApply(BytecodeMathOp op, double value) {
 
 void bytecodeListInsert(List &list, const Value &index, Value item) { listInsert(list, index, std::move(item)); }
 void bytecodeListDelete(List &list, const Value &index) { listDelete(list, index); }
+void bytecodeListInsertThenDelete(List &list, const Value &insertAt, Value item, const Value &deleteAt) { listInsertThenDelete(list, insertAt, std::move(item), deleteAt); }
 void bytecodeListReplace(List &list, const Value &index, const Value &item) { listReplace(list, index, item); }
 
 void bytecodeApplyEffect(Sprite *sprite, uint32_t effect, double amount, bool set) {
@@ -931,6 +965,10 @@ static inline void leaveProcedure(BytecodeThread &thread, bool returnsValue) {
     thread.pc = frame.returnInstruction;
 }
 
+static bool isRedrawCheck(const std::vector<BytecodeInstruction> &instructions, BytecodeIndex pc) {
+    return pc + 1 < instructions.size() && instructions[pc].op == BytecodeOp::ConvertValueToBoolean && instructions[pc + 1].op == BytecodeOp::JumpIfFalse && instructions[pc + 1].b == bytecodeSkipRedraw;
+}
+
 static void resumeAfterWait(BytecodeThread &thread) {
     thread.pc++;
     const auto &instructions = thread.chunk->instructions;
@@ -938,17 +976,30 @@ static void resumeAfterWait(BytecodeThread &thread) {
     size_t depth = thread.callStack.size();
     for (int jumps = 0; next < instructions.size();) {
         if (instructions[next].op == BytecodeOp::Jump && jumps++ < 16) next = instructions[next].a;
-        else if (instructions[next].op == BytecodeOp::Halt && instructions[next].a != 1 && depth > 0 && !thread.callStack[depth - 1].wantsValue) next = thread.callStack[--depth].returnInstruction;
-        else break;
+        else if (instructions[next].op == BytecodeOp::Halt && instructions[next].a != 1 && depth > 0) {
+            const BytecodeCallFrame &frame = thread.callStack[depth - 1];
+            if (!frame.wantsValue) next = frame.returnInstruction;
+            else if (isRedrawCheck(instructions, frame.returnInstruction)) next = instructions[frame.returnInstruction + 1].a;
+            else break;
+            depth--;
+        } else break;
     }
     if (next >= instructions.size() || instructions[next].op != BytecodeOp::Yield) return;
-    while (thread.callStack.size() > depth)
+    while (thread.callStack.size() > depth) {
+        const bool unusedResult = thread.callStack.back().wantsValue;
         leaveProcedure(thread, false);
+        if (unusedResult) thread.valueStack.pop_back();
+    }
     thread.pc = next + 1;
 }
 
 void BytecodeExecutor::runThread(BytecodeThread &thread) {
-    if (thread.finished || thread.escapedToLegacy || thread.heldFrameMs == BlockExecutor::frameClockMs) return;
+    sliceIdle = false;
+    if (thread.finished || thread.escapedToLegacy) return;
+    if (thread.heldFrameMs == BlockExecutor::frameClockMs) {
+        sliceIdle = true;
+        return;
+    }
 
     Timer executionTimer(false);
     bool timerStarted = false;
@@ -959,9 +1010,11 @@ void BytecodeExecutor::runThread(BytecodeThread &thread) {
         if (!thread.chunk->jitTried) BytecodeJit::compile(*thread.chunk, *thread.link);
         if (thread.chunk->jit) jitEntries = thread.chunk->jitEntryAt.data();
     }
-
-    if (jitEntries != nullptr && !thread.jitSuppressOnce && !Scratch::shouldStop && BytecodePoll::runSlice(thread)) return;
+    const bool native = jitEntries != nullptr;
+#else
+    constexpr bool native = false;
 #endif
+    if (thread.chunk != nullptr && !(native && thread.jitSuppressOnce) && !Scratch::shouldStop && BytecodePoll::runSlice(thread, native)) return;
 #ifdef SE_BYTECODE_STATS
     const std::vector<BytecodeValueType> *facts = nullptr;
     if (const auto it = factTables.find(thread.chunk); it != factTables.end()) facts = &it->second;
@@ -1163,8 +1216,8 @@ void BytecodeExecutor::runThread(BytecodeThread &thread) {
 
             SE_CASE(AddToList) {
                 List *list = listAt(thread, instr.a);
-                Value item = popValue(thread, BytecodeStackKind::Value);
-                if (list && list->items.size() < MAX_LIST_ITEMS) list->items.push_back(item);
+                Value item = popListItem(thread, instr);
+                if (list && list->items.size() < MAX_LIST_ITEMS) list->items.push_back(std::move(item));
                 thread.pc++;
                 SE_NEXT();
             }
@@ -1184,15 +1237,24 @@ void BytecodeExecutor::runThread(BytecodeThread &thread) {
             SE_CASE(InsertInList) {
                 List *list = listAt(thread, instr.a);
                 Value index = popValue(thread, BytecodeStackKind::Value);
-                Value item = popValue(thread, BytecodeStackKind::Value);
+                Value item = popListItem(thread, instr);
                 if (list) listInsert(*list, index, std::move(item));
+                thread.pc++;
+                SE_NEXT();
+            }
+            SE_CASE(InsertThenDelete) {
+                List *list = listAt(thread, instr.a);
+                const Value deleteAt = popValue(thread, BytecodeStackKind::Value);
+                const Value insertAt = popValue(thread, BytecodeStackKind::Value);
+                Value item = popListItem(thread, instr);
+                if (list) listInsertThenDelete(*list, insertAt, std::move(item), deleteAt);
                 thread.pc++;
                 SE_NEXT();
             }
             SE_CASE(ReplaceInList) {
                 List *list = listAt(thread, instr.a);
                 Value index = popValue(thread, BytecodeStackKind::Value);
-                Value item = popValue(thread, BytecodeStackKind::Value);
+                Value item = popListItem(thread, instr);
                 if (list) listReplace(*list, index, item);
                 thread.pc++;
                 SE_NEXT();
@@ -1392,6 +1454,7 @@ void BytecodeExecutor::runThread(BytecodeThread &thread) {
                 thread.bridgeThread->id = thread.id;
                 thread.bridgeThread->originId = thread.id;
                 thread.bridgeThread->blockHat = thread.hatBlock;
+                copyArguments(thread, *thread.bridgeThread);
 
                 Value outValue;
                 BlockResult result = reporterBlock->blockFunction(reporterBlock, thread.bridgeThread, thread.sprite, &outValue);
@@ -1420,6 +1483,7 @@ void BytecodeExecutor::runThread(BytecodeThread &thread) {
                 thread.bridgeThread->originId = thread.id;
                 thread.bridgeThread->blockHat = thread.hatBlock;
                 thread.bridgeThread->nextBlock = nullptr;
+                copyArguments(thread, *thread.bridgeThread);
 
                 Value outValue;
                 BlockResult result = stmtBlock->blockFunction(stmtBlock, thread.bridgeThread, thread.sprite, &outValue);
@@ -1476,17 +1540,7 @@ void BytecodeExecutor::runThread(BytecodeThread &thread) {
                 }
                 newThread->withoutScreenRefresh = thread.withoutScreenRefresh;
                 newThread->originId = thread.id;
-
-                if (!thread.callStack.empty()) {
-                    const BytecodeCallFrame &frame = thread.callStack.back();
-                    const BytecodeProcedure &proc = thread.chunk->procedures[frame.procedureIndex];
-                    const size_t argsStart = frame.stackBase >= frame.argCount ? static_cast<size_t>(frame.stackBase - frame.argCount) : 0;
-                    for (BytecodeIndex i = 0; i < proc.argumentNamesCount; i++) {
-                        const std::string &argName = stringAt(thread, proc.argumentNamesStart + i);
-                        const size_t idx = argsStart + i;
-                        newThread->MyBlocksVariablen[argName] = (i < frame.argCount && idx < thread.valueStack.size()) ? thread.valueStack[idx] : Value();
-                    }
-                }
+                copyArguments(thread, *newThread);
 
                 thread.legacyThread = newThread;
                 thread.legacyThreadId = newThread->id;
@@ -1670,6 +1724,7 @@ void BytecodeExecutor::runThread(BytecodeThread &thread) {
                     thread.pc++;
                     SE_NEXT();
                 }
+                sliceIdle = true;
                 goto done;
             }
 
@@ -1687,8 +1742,9 @@ void BytecodeExecutor::runThread(BytecodeThread &thread) {
                     goto done;
                 }
 
-                for (uint64_t id : thread.waitHandle) {
-                    if (BlockExecutor::isThreadRunning(id)) goto done;
+                if (BlockExecutor::waitForThreads(thread.waitHandle) != BlockExecutor::ThreadWait::Over) {
+                    sliceIdle = true;
+                    goto done;
                 }
                 thread.waitHandle.clear();
                 thread.isWaitingForBroadcast = false;
@@ -1711,7 +1767,10 @@ void BytecodeExecutor::runThread(BytecodeThread &thread) {
                     thread.pc++;
                     SE_NEXT();
                 }
-                if (!thread.soundName.empty() && Scratch::isSoundStillPlaying(thread.soundName, thread.soundStart)) goto done;
+                if (!thread.soundName.empty() && Scratch::isSoundStillPlaying(thread.soundName, thread.soundStart)) {
+                    sliceIdle = true;
+                    goto done;
+                }
                 Mixer::setAutoClean(thread.soundName, true);
                 thread.soundName.clear();
                 thread.isWaitingForSound = false;
@@ -2169,7 +2228,7 @@ void BytecodeExecutor::dumpThreads() {
         if (thread->isWaitingForBroadcast) {
             std::fprintf(stderr, " waitingOn=[");
             for (uint64_t id : thread->waitHandle)
-                std::fprintf(stderr, " %llu(%s)", static_cast<unsigned long long>(id), BlockExecutor::isThreadRunning(id) ? "running" : "gone");
+                std::fprintf(stderr, " %llu(%s)", static_cast<unsigned long long>(id), BlockExecutor::waitForThreads({id}) != BlockExecutor::ThreadWait::Over ? "running" : "gone");
             std::fprintf(stderr, " ]");
         }
         std::fprintf(stderr, "\n");
@@ -2178,10 +2237,20 @@ void BytecodeExecutor::dumpThreads() {
 
 void BytecodeExecutor::runThreads() {
     size_t i = 0;
+    passIdle = false;
+    bool idle = !threads.empty() && BlockExecutor::threads.empty();
+    bool anyFinished = false;
     while (i < threads.size()) {
         BytecodeThread *thread = threads[i];
 
+        if (BlockExecutor::startedAfterStop(thread->id)) {
+            idle = false;
+            i++;
+            continue;
+        }
+
         if (thread->escapedToLegacy) {
+            idle = false;
             if (!legacyThreadFinished(thread->legacyThreadId)) {
                 i++;
                 continue;
@@ -2207,20 +2276,22 @@ void BytecodeExecutor::runThreads() {
             }
         }
 
-        if (!thread->finished && thread->checkEdge) {
-            thread->checkEdge = false;
-            if (!BlockExecutor::edgeHatFires(thread->sprite, thread->hatBlock)) thread->finished = true;
-        }
-
         if (thread->finished) {
+            anyFinished = true;
+            idle = false;
             i++;
             continue;
         }
 
-        if (!thread->escapedToLegacy) {
+        if (BlockExecutor::firstPass) thread->waitsForFrame = false;
+        if (!thread->escapedToLegacy && !thread->waitsForFrame) {
+            BlockExecutor::yieldedFrame = false;
             runningThread = thread;
             runThread(*thread);
             runningThread = nullptr;
+            thread->waitsForFrame = BlockExecutor::yieldedFrame;
+            anyFinished = anyFinished || (thread->finished && !thread->escapedToLegacy);
+            idle = idle && sliceIdle;
         }
 
         if (i < threads.size() && threads[i] != thread && std::find(threads.begin(), threads.end(), thread) == threads.end()) {
@@ -2233,9 +2304,19 @@ void BytecodeExecutor::runThreads() {
         i++;
     }
 
+    passIdle = idle && BlockExecutor::stoppedUpTo == 0;
+    if (BlockExecutor::stoppedUpTo != 0) {
+        BlockExecutor::finishStoppedThreads();
+        anyFinished = true;
+    }
+    BlockExecutor::firstPass = false;
+    removeFinished(anyFinished);
+}
+
+void BytecodeExecutor::removeFinished(bool all) {
     threads.erase(std::remove_if(threads.begin(), threads.end(),
-                                 [](BytecodeThread *thread) {
-                                     if (!thread->finished || thread->escapedToLegacy) return false;
+                                 [all](BytecodeThread *thread) {
+                                     if (!thread->finished || (thread->escapedToLegacy && !thread->killed) || (!all && thread->stoppedByOther)) return false;
                                      if (thread->bridgeThread) releaseScriptThread(thread->bridgeThread);
                                      unindexThread(thread);
                                      delete thread;

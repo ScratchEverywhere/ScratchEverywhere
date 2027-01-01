@@ -40,17 +40,23 @@ void LIR_FUNC jitListItem(Context *ctx, const ListOpDescriptor *op) {
     tempLazy[op->indexPosition] = 0;
 }
 
+static Value listItemToStore(Context *ctx, const ListOpDescriptor *op) {
+    Value item = materializeEntry(ctx, op->item, op->itemPosition);
+    if (!op->keepText) item.compactText();
+    return item;
+}
+
 void LIR_FUNC jitListReplaceAny(Context *ctx, const ListOpDescriptor *op) {
     List *list = listAt(*ctx->thread, op->list);
     const Value index = materializeEntry(ctx, op->index, op->indexPosition);
-    const Value item = materializeEntry(ctx, op->item, op->itemPosition);
+    const Value item = listItemToStore(ctx, op);
     if (list != nullptr) bytecodeListReplace(*list, index, item);
 }
 
 void LIR_FUNC jitListInsertAny(Context *ctx, const ListOpDescriptor *op) {
     List *list = listAt(*ctx->thread, op->list);
     const Value index = materializeEntry(ctx, op->index, op->indexPosition);
-    Value item = materializeEntry(ctx, op->item, op->itemPosition);
+    Value item = listItemToStore(ctx, op);
     if (list != nullptr) bytecodeListInsert(*list, index, std::move(item));
 }
 
@@ -58,6 +64,14 @@ void LIR_FUNC jitListDeleteAny(Context *ctx, const ListOpDescriptor *op) {
     List *list = listAt(*ctx->thread, op->list);
     const Value index = materializeEntry(ctx, op->index, op->indexPosition);
     if (list != nullptr) bytecodeListDelete(*list, index);
+}
+
+void LIR_FUNC jitListInsertThenDelete(Context *ctx, const ListOpDescriptor *op) {
+    List *list = listAt(*ctx->thread, op->list);
+    const Value insertAt = materializeEntry(ctx, op->index, op->indexPosition);
+    const Value deleteAt = materializeEntry(ctx, op->deleteAt, op->indexPosition + 1);
+    Value item = listItemToStore(ctx, op);
+    if (list != nullptr) bytecodeListInsertThenDelete(*list, insertAt, std::move(item), deleteAt);
 }
 
 void LIR_FUNC jitListItemAny(Context *ctx, const ListOpDescriptor *op) {
@@ -95,7 +109,7 @@ void LIR_FUNC jitStoreShadow(Context *ctx, const ShadowDescriptor *shadow) {
     const Value *source = nullptr;
     switch (shadow->entry.kind) {
     case ValueEntry::Argument:
-        source = peekArgumentInPlace(ctx, shadow->entry);
+        findArgument(ctx, shadow->entry.constant, source);
         break;
     case ValueEntry::Constant:
         source = &ctx->chunk->constants[shadow->entry.constant];
@@ -109,6 +123,7 @@ void LIR_FUNC jitStoreShadow(Context *ctx, const ShadowDescriptor *shadow) {
     if (source != nullptr) shadowValues[shadow->variable] = *source;
     else shadowValues[shadow->variable] = materializeEntry(ctx, shadow->entry, shadow->position);
     const Value &stored = shadowValues[shadow->variable];
+    variableKeys[shadow->variable] = 0;
     ctx->numericTagged[shadow->variable] = stored.isDouble() && !stored.isNaN() ? 1 : 0;
     if (stored.isBoolean()) {
         ctx->slots[ctx->code->slotValues + shadow->position] = stored.asBoolean() ? 1.0 : 0.0;
@@ -132,6 +147,7 @@ void LIR_FUNC jitStoreBoolean(Context *ctx, BytecodeJitLir::Word k, BytecodeJitL
     ctx->slots[ctx->code->slotVariables + k] = value != 0 ? 1.0 : 0.0;
     ctx->numericTagged[k] = booleanTagged;
     shadowValues[k] = Value(value != 0);
+    variableKeys[k] = 0;
     ctx->shadowUsed[k >> 6] |= uint64_t(1) << (k & 63);
     ctx->dirty[k] = Dirty::Shadow;
 }
@@ -140,6 +156,7 @@ void LIR_FUNC jitSetNaN(Context *ctx, BytecodeJitLir::Word k) {
     ctx->slots[ctx->code->slotVariables + k] = 0.0;
     ctx->numericTagged[k] = 0;
     shadowValues[k] = Value(std::numeric_limits<double>::quiet_NaN());
+    variableKeys[k] = 0;
     ctx->shadowUsed[k >> 6] |= uint64_t(1) << (k & 63);
     ctx->dirty[k] = Dirty::Shadow;
 }
@@ -162,25 +179,9 @@ static const Value *entryValue(Context *ctx, const ValueEntry &entry, uint32_t p
         return var != nullptr ? std::get_if<Value>(&var->value) : nullptr;
     }
     case ValueEntry::Argument: {
-        const BytecodeThread &thread = *ctx->thread;
-        size_t index;
-        if (ctx->lazyDepth > 0) {
-            const NativeFrame &frame = frames[ctx->nativeDepth - 1];
-            const ExitDescriptor &callState = *frame.call->state;
-            const uint32_t argc = frame.call->argCount;
-            if (entry.constant >= argc || callState.values.size() < argc) return nullptr;
-            const uint32_t at = static_cast<uint32_t>(callState.values.size()) - argc + entry.constant;
-            const ValueEntry &arg = callState.values[at];
-            if (arg.kind == ValueEntry::Constant) return &ctx->chunk->constants[arg.constant];
-            if ((arg.kind == ValueEntry::Number || arg.kind == ValueEntry::Temp || arg.kind == ValueEntry::Argument || arg.kind == ValueEntry::VarValue) && !argumentBoxed(frame, entry.constant)) return nullptr;
-            index = static_cast<size_t>(frame.valueBase) + at;
-        } else {
-            if (thread.callStack.empty()) return nullptr;
-            const BytecodeCallFrame &frame = thread.callStack.back();
-            if (frame.stackBase < frame.argCount || entry.constant >= frame.argCount) return nullptr;
-            index = static_cast<size_t>(frame.stackBase - frame.argCount) + entry.constant;
-        }
-        return index < thread.valueStack.size() ? &thread.valueStack[index] : nullptr;
+        const Value *stored = nullptr;
+        findArgument(ctx, entry.constant, stored);
+        return stored;
     }
     default:
         return nullptr;
@@ -206,17 +207,9 @@ static bool entryNumber(Context *ctx, const ValueEntry &entry, uint32_t position
         break;
     }
     case ValueEntry::Argument:
-        if (ctx->lazyDepth > 0) {
-            const NativeFrame &frame = frames[ctx->nativeDepth - 1];
-            const ExitDescriptor &callState = *frame.call->state;
-            const uint32_t argc = frame.call->argCount;
-            if (entry.constant < argc && callState.values.size() >= argc) {
-                const ValueEntry::Kind kind = callState.values[callState.values.size() - argc + entry.constant].kind;
-                if ((kind == ValueEntry::Number || kind == ValueEntry::Temp || kind == ValueEntry::Argument || kind == ValueEntry::VarValue) && !argumentBoxed(frame, entry.constant)) {
-                    out = ctx->slots[ctx->code->slotValues + entry.constant];
-                    return true;
-                }
-            }
+        if (entry.constant < maxTypedArguments && ((ctx->argNumbers >> entry.constant) & 1) != 0) {
+            out = ctx->slots[ctx->code->slotValues + entry.constant];
+            return true;
         }
         break;
     case ValueEntry::Temp:
@@ -252,6 +245,41 @@ static const Value &compareOperand(Context *ctx, const ValueEntry &entry, uint32
     return peekEntry(ctx, entry, position, scratch);
 }
 
+static void learnTextKey(Context *ctx, const ValueEntry &entry, uint32_t position, const Value *value) {
+    const uint32_t index = entry.constant;
+    switch (entry.kind) {
+    case ValueEntry::Argument: {
+        if (index >= maxTypedArguments || ((ctx->argNumbers >> index) & 1) != 0 || (((ctx->argTexts >> index) & 1) != 0 && ctx->argKeys[index] != 0)) return;
+        if (value == nullptr) value = entryValue(ctx, entry, position);
+        if (value == nullptr || !value->isString()) return;
+        StringPool::textKey(value->stringId());
+        learnArgumentText(ctx, index, value->stringId());
+        return;
+    }
+    case ValueEntry::VarValue: {
+        const int64_t kind = ctx->dirty[index];
+        if (Dirty::numeric(kind) || variableKeys[index] != 0) return;
+        variableKeyUsed[index >> 6] |= uint64_t(1) << (index & 63);
+        if (kind == Dirty::String) {
+            variableKeys[index] = Math::textKey(stringVariables[index]);
+            return;
+        }
+        if (value == nullptr) value = entryValue(ctx, entry, position);
+        if (value == nullptr && kind == Dirty::Untouched) value = untouchedTextValue(ctx, index);
+        if (value != nullptr && value->isString()) variableKeys[index] = StringPool::textKey(value->stringId());
+        return;
+    }
+    case ValueEntry::ListItem:
+    case ValueEntry::Temp: {
+        if (value == nullptr) value = entryValue(ctx, entry, position);
+        if (value != nullptr && value->isString()) StringPool::textKey(value->stringId());
+        return;
+    }
+    default:
+        return;
+    }
+}
+
 BytecodeJitLir::Word LIR_FUNC jitCompareValues(Context *ctx, const CompareDescriptor *compare) {
     const Value *seenA = nullptr, *seenB = nullptr;
     if (double x, y; entryNumber(ctx, compare->a, compare->aPosition, x, &seenA) && entryNumber(ctx, compare->b, compare->bPosition, y, &seenB) && x == x && y == y) {
@@ -264,6 +292,8 @@ BytecodeJitLir::Word LIR_FUNC jitCompareValues(Context *ctx, const CompareDescri
             return x > y;
         }
     }
+    learnTextKey(ctx, compare->a, compare->aPosition, seenA);
+    learnTextKey(ctx, compare->b, compare->bPosition, seenB);
     if (compare->kind == BytecodeCompareKind::Equals) {
         const bool textA = compare->a.kind == ValueEntry::VarValue && ctx->dirty[compare->a.constant] == Dirty::String;
         const bool textB = compare->b.kind == ValueEntry::VarValue && ctx->dirty[compare->b.constant] == Dirty::String;
@@ -322,7 +352,7 @@ void LIR_FUNC jitListReplace(Context *ctx, const ListOpDescriptor *op) {
     List *list = listAt(*ctx->thread, op->list);
     if (list == nullptr || list->items.empty()) return;
     const size_t position = listPosition(ctx->slots[ctx->code->slotValues + op->indexPosition], list->items.size());
-    if (position < list->items.size()) list->items.set(position, materializeEntry(ctx, op->item, op->itemPosition));
+    if (position < list->items.size()) list->items.set(position, listItemToStore(ctx, op));
 }
 
 void LIR_FUNC jitLoopReplaceText(Value *item, double number) {
@@ -349,13 +379,13 @@ BytecodeJitLir::Word LIR_FUNC jitLoopArgument(Context *ctx, BytecodeJitLir::Word
 
 void LIR_FUNC jitListAdd(Context *ctx, const ListOpDescriptor *op) {
     List *list = listAt(*ctx->thread, op->list);
-    Value item = materializeEntry(ctx, op->item, op->itemPosition);
+    Value item = listItemToStore(ctx, op);
     if (list != nullptr && list->items.size() < BYTECODE_MAX_LIST_ITEMS) list->items.push_back(std::move(item));
 }
 
 void LIR_FUNC jitListInsert(Context *ctx, const ListOpDescriptor *op) {
     List *list = listAt(*ctx->thread, op->list);
-    Value item = materializeEntry(ctx, op->item, op->itemPosition);
+    Value item = listItemToStore(ctx, op);
     if (list == nullptr) return;
     double index = ctx->slots[ctx->code->slotValues + op->indexPosition];
     if (std::isnan(index)) index = 0.0;

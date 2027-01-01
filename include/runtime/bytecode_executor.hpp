@@ -20,6 +20,7 @@ class SE_EXPORT BytecodeExecutor {
     static bool isRunning(Sprite *sprite, Block *hat);
 
     static void stopThread(Sprite *sprite, Block *hat);
+    static void removeFinished(bool all);
 
     static void stopAllThreads();
 
@@ -36,6 +37,9 @@ class SE_EXPORT BytecodeExecutor {
     static Timer *fastPassTimer;
     static double fastPassWorkMs;
     static bool fastPass(const BytecodeThread &thread);
+
+    static bool sliceIdle;
+    static bool passIdle;
 
 #ifdef SE_BYTECODE_STATS
     static std::unordered_map<const BytecodeChunk *, std::vector<BytecodeValueType>> factTables;

@@ -43,28 +43,29 @@ alignas(64) inline Value temps[maxTemps];
 inline uint8_t tempLazy[maxTemps];
 alignas(64) inline Value shadowValues[maxPromoted];
 inline std::vector<double> saveStack;
-struct alignas(64) NativeFrame {
+struct alignas(32) NativeFrame {
     const CallDescriptor *call;
-    uint32_t numberBase;
-    uint32_t booleanBase;
-    uint32_t stringBase;
-    uint32_t valueBase;
     uint32_t flags;
     uint32_t saveTop;
-    uint32_t argNumbers;
+    uint32_t callerNumbers;
+    uint32_t callerPlain;
 };
-inline constexpr int frameShift = 6;
+inline constexpr int frameShift = 5;
 static_assert(sizeof(NativeFrame) == (size_t(1) << frameShift));
 inline constexpr uint32_t lazyFlag = 1, previousWarpFlag = 2;
 inline constexpr uint32_t maxTypedArguments = 30;
 [[gnu::noinline]] Value typedNumberValue(double number);
-inline uint32_t frameTyped(const NativeFrame &frame) { return frame.flags >> 2; }
-bool argumentBoxed(const NativeFrame &frame, uint32_t index);
+enum class ArgumentPlace : uint8_t { Slot,
+                                     Typed,
+                                     Stored,
+                                     Missing };
+ArgumentPlace findArgument(Context *ctx, uint32_t index, const Value *&value);
 inline NativeFrame frames[MAX_CALL_DEPTH + 1];
-inline constexpr uint32_t maxStrs = 64;
 inline std::string strs[maxStrs];
 inline std::string stringVariables[maxPromoted];
 inline int8_t stringAscii[maxPromoted];
+inline uint32_t variableKeys[maxPromoted];
+inline uint64_t variableKeyUsed[promotedWords];
 inline BytecodeJitLir::Word stringChar[maxPromoted];
 inline uint8_t stringNumberValid[maxPromoted];
 
@@ -114,13 +115,13 @@ const ListLayout &listLayout();
 
 struct StringLayout {
     bool ok = false;
+    bool sizeInLastByte = false;
     BytecodeJitLir::Word pointer = 0, size = 0, capacity = 0, buffer = 0, smallCapacity = 0;
 };
 const StringLayout &stringLayout();
 Value materializeVariableSlow(Context *ctx, uint32_t k);
 const Value *untouchedTextValue(Context *ctx, uint32_t k);
 Value materializeEntrySlow(Context *ctx, const ValueEntry &entry, uint32_t position);
-const Value *peekArgumentInPlace(Context *ctx, const ValueEntry &entry);
 
 inline Value materializeVariable(Context *ctx, uint32_t k) {
     const int64_t kind = ctx->dirty[k];
@@ -158,7 +159,7 @@ inline const Value &peekEntry(Context *ctx, const ValueEntry &entry, uint32_t po
         if (tempLazy[position] != 1) return temps[position];
         break;
     case ValueEntry::Argument:
-        if (const Value *inPlace = peekArgumentInPlace(ctx, entry)) return *inPlace;
+        if (const Value *stored = nullptr; findArgument(ctx, entry.constant, stored) == ArgumentPlace::Stored) return *stored;
         break;
     default:
         break;
@@ -213,6 +214,7 @@ double LIR_FUNC jitRepeatRemaining(double counter);
 double LIR_FUNC jitRepeatRound(double counter);
 BytecodeJitLir::Word LIR_FUNC jitCompareUnordered(double a, double b, BytecodeJitLir::Word kind);
 double LIR_FUNC jitMathOp(double value, BytecodeJitLir::Word op);
+void LIR_FUNC jitSineCosine(TrigPair *pair, double angle);
 double LIR_FUNC jitStringIdNumber(BytecodeJitLir::Word id);
 double LIR_FUNC jitRandomInt(double a, double b);
 BytecodeJitLir::Word LIR_FUNC jitYieldPass(Context *ctx);
@@ -222,6 +224,7 @@ void LIR_FUNC jitListItem(Context *ctx, const ListOpDescriptor *op);
 void LIR_FUNC jitListReplaceAny(Context *ctx, const ListOpDescriptor *op);
 void LIR_FUNC jitListInsertAny(Context *ctx, const ListOpDescriptor *op);
 void LIR_FUNC jitListDeleteAny(Context *ctx, const ListOpDescriptor *op);
+void LIR_FUNC jitListInsertThenDelete(Context *ctx, const ListOpDescriptor *op);
 void LIR_FUNC jitListItemAny(Context *ctx, const ListOpDescriptor *op);
 void LIR_FUNC jitResolveListIndex(Context *ctx, const ListOpDescriptor *op);
 void LIR_FUNC jitStoreShadow(Context *ctx, const ShadowDescriptor *shadow);
@@ -253,6 +256,9 @@ void LIR_FUNC jitEnsureStringNumber(Context *ctx, BytecodeJitLir::Word k);
 void LIR_FUNC jitStringCompare(Context *ctx, const StringOp *op);
 void LIR_FUNC jitStringAppend(Context *ctx, const StringOp *op);
 void LIR_FUNC jitLetterOfVariable(Context *ctx, const StringOp *op);
+void LIR_FUNC jitLetterOf(Context *ctx, const StringOp *op);
+void LIR_FUNC jitContains(Context *ctx, const StringOp *op);
+void learnArgumentText(Context *ctx, uint32_t argument, uint32_t id);
 void LIR_FUNC jitStringOp(Context *ctx, const StringOp *op);
 } // namespace BytecodeJitInternal::Runtime
 
