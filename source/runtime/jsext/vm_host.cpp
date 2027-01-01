@@ -24,6 +24,7 @@
 namespace {
 
 std::unordered_map<Sprite *, int> idsBySprite;
+std::unordered_map<Sprite *, std::string> storageNames;
 std::unordered_map<int, Sprite *> spritesById;
 int nextId = 0;
 bool greenFlagPending = false;
@@ -161,6 +162,7 @@ void jsext::vm::pruneHandles() {
     for (auto it = idsBySprite.begin(); it != idsBySprite.end();) {
         if (alive.count(it->first) == 0 || it->first->toDelete) {
             spritesById.erase(it->second);
+            storageNames.erase(it->first);
             it = idsBySprite.erase(it);
         } else {
             ++it;
@@ -178,6 +180,7 @@ void jsext::vm::runDeferred() {
 void jsext::vm::reset() {
     idsBySprite.clear();
     spritesById.clear();
+    storageNames.clear();
     greenFlagPending = false;
 }
 
@@ -192,6 +195,13 @@ void jsext::vm::registerNatives(js::Context &context) {
         for (Sprite *sprite : Scratch::sprites)
             if (sprite != Scratch::stageSprite && !sprite->toDelete) describe(sprite);
         return list.dump();
+    });
+
+    context.defineNative("__se.vm.storageName", [](const std::vector<Scalar> &args) -> Scalar {
+        Sprite *sprite = spriteArg(args);
+        if (!sprite || sprite->isClone) return std::string();
+        const auto it = storageNames.find(sprite);
+        return it == storageNames.end() ? sprite->name : it->second;
     });
 
     context.defineNative("__se.vm.get", [](const std::vector<Scalar> &args) -> Scalar {
@@ -306,10 +316,7 @@ void jsext::vm::registerNatives(js::Context &context) {
     context.defineNative("__se.vm.stopTarget", [](const std::vector<Scalar> &args) -> Scalar {
         Sprite *sprite = spriteArg(args);
         if (!sprite) return false;
-        for (ScriptThread *t : BlockExecutor::threads)
-            if (t->sprite == sprite) t->finished = true;
-        for (BytecodeThread *t : BytecodeExecutor::threads)
-            if (t->sprite == sprite) t->finished = true;
+        BlockExecutor::stopOtherScripts(sprite, nullptr);
         return true;
     });
     context.defineNative("__se.vm.cloneCounter", [](const std::vector<Scalar> &) -> Scalar {
@@ -320,6 +327,7 @@ void jsext::vm::registerNatives(js::Context &context) {
         if (!sprite || sprite->isStage) return false;
         Sprite *original = sprite->isClone && sprite->cloneOriginal ? sprite->cloneOriginal : sprite;
         const std::string name = stringArg(args, 1);
+        storageNames.emplace(original, original->name);
         for (Sprite *other : Scratch::sprites)
             if (other == original || other->cloneOriginal == original) other->name = name;
         return true;
@@ -429,6 +437,7 @@ void jsext::vm::registerNatives(js::Context &context) {
         BytecodeCompiler::clearReservedLiterals();
 
         sprite->name = unusedName(target.value("name", "Sprite"), takenSprites);
+        storageNames[sprite] = "";
 #ifdef ENABLE_CACHING
         BlockExecutor::linkPointers(sprite);
 #endif

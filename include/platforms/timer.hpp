@@ -37,6 +37,11 @@ class SE_EXPORT Timer {
 
     double getTimeMsDouble();
 
+    uint64_t getClockMs() {
+        const uint64_t elapsedNs = static_cast<uint64_t>(getTimeMsDouble() * 1000000.0 + 0.5);
+        return (startTime + elapsedNs) / 1000000 - startTime / 1000000;
+    }
+
     /**
      * Checks if enough time, in milliseconds, has passed since the timer started.
      * @return True if enough time has passed, False otherwise.

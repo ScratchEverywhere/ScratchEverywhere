@@ -279,6 +279,12 @@ static float hitRadius(const Sprite *sprite, const CollisionMask &mask) {
     return unstretchedHitRadius(sprite, mask) * std::max(stretchXOf(sprite), stretchYOf(sprite));
 }
 
+static float touchRadius(const Sprite *sprite, const CollisionMask &mask, float size, bool linear) {
+    const float scale = size / 100.0f;
+    if (!exactShapes) return hitRadius(sprite, mask) * scale + (linear ? 2.0f : 0.0f);
+    return (hitRadius(sprite, mask) + 4.5f * std::max(stretchXOf(sprite), stretchYOf(sprite))) * scale + 1.0f;
+}
+
 static void applyShapeEffects(const Sprite *sprite, float &localX, float &localY) {
     if (sprite->mosaicEffect == 0.0f && sprite->pixelateEffect == 0.0f && sprite->whirlEffect == 0.0f && sprite->fisheyeEffect == 0.0f) return;
 
@@ -423,6 +429,30 @@ struct DrawnMatrix {
     }
 };
 
+static bool touchArea(const Sprite *sprite, float radius, float &minX, float &maxX, float &minY, float &maxY) {
+    const DrawnMatrix m(sprite, drawnCoord(sprite->xPosition), drawnCoord(sprite->yPosition));
+    const double halfWidth = 0.5 * (std::abs(m.m00) + std::abs(m.m10));
+    const double halfHeight = 0.5 * (std::abs(m.m01) + std::abs(m.m11));
+    minX = m.m30 - halfWidth;
+    maxX = m.m30 + halfWidth;
+    minY = m.m31 - halfHeight;
+    maxY = m.m31 + halfHeight;
+    clipToStage(minX, maxX, minY, maxY);
+    minX = std::floor(minX);
+    maxX = std::ceil(maxX);
+    minY = std::floor(minY);
+    maxY = std::ceil(maxY);
+    if (maxX <= minX || maxY <= minY) return false;
+
+    const float x = drawnCoord(sprite->xPosition);
+    const float y = drawnCoord(sprite->yPosition);
+    minX = std::max(minX, std::floor(x - radius));
+    maxX = std::min(maxX, std::ceil(x + radius));
+    minY = std::max(minY, std::floor(y - radius));
+    maxY = std::min(maxY, std::ceil(y + radius));
+    return true;
+}
+
 class SilhouettePlacement {
   public:
     SilhouettePlacement(const CollisionMask &mask, const Sprite *sprite) : mask(mask), linear(touchesLinearly(mask, sprite)) {
@@ -538,17 +568,27 @@ bool collision::spriteInSprite(Sprite *a, Sprite *b) {
 
     const bool linearA = touchesLinearly(*maskA, a);
     const bool linearB = touchesLinearly(*maskB, b);
-    const float radiusA = hitRadius(a, *maskA) * (aSize / 100.0f) + (linearA ? 2.0f : 0.0f);
-    const float radiusB = hitRadius(b, *maskB) * (bSize / 100.0f) + (linearB ? 2.0f : 0.0f);
+    const float radiusA = touchRadius(a, *maskA, aSize, linearA);
+    const float radiusB = touchRadius(b, *maskB, bSize, linearB);
     const float combinedRadius = radiusA + radiusB;
 
     if (distSq > (combinedRadius * combinedRadius)) return false;
 
-    float overlapMinX = std::max(drawnCoord(a->xPosition) - radiusA, drawnCoord(b->xPosition) - radiusB);
-    float overlapMaxX = std::min(drawnCoord(a->xPosition) + radiusA, drawnCoord(b->xPosition) + radiusB);
-    float overlapMinY = std::max(drawnCoord(a->yPosition) - radiusA, drawnCoord(b->yPosition) - radiusB);
-    float overlapMaxY = std::min(drawnCoord(a->yPosition) + radiusA, drawnCoord(b->yPosition) + radiusB);
-    clipToStage(overlapMinX, overlapMaxX, overlapMinY, overlapMaxY);
+    float overlapMinX, overlapMaxX, overlapMinY, overlapMaxY;
+    if (exactShapes) {
+        float otherMinX, otherMaxX, otherMinY, otherMaxY;
+        if (!touchArea(a, radiusA, overlapMinX, overlapMaxX, overlapMinY, overlapMaxY) || !touchArea(b, radiusB, otherMinX, otherMaxX, otherMinY, otherMaxY)) return false;
+        overlapMinX = std::max(overlapMinX, otherMinX);
+        overlapMaxX = std::min(overlapMaxX, otherMaxX);
+        overlapMinY = std::max(overlapMinY, otherMinY);
+        overlapMaxY = std::min(overlapMaxY, otherMaxY);
+    } else {
+        overlapMinX = std::max(drawnCoord(a->xPosition) - radiusA, drawnCoord(b->xPosition) - radiusB);
+        overlapMaxX = std::min(drawnCoord(a->xPosition) + radiusA, drawnCoord(b->xPosition) + radiusB);
+        overlapMinY = std::max(drawnCoord(a->yPosition) - radiusA, drawnCoord(b->yPosition) - radiusB);
+        overlapMaxY = std::min(drawnCoord(a->yPosition) + radiusA, drawnCoord(b->yPosition) + radiusB);
+        clipToStage(overlapMinX, overlapMaxX, overlapMinY, overlapMaxY);
+    }
 
     if (overlapMinX > overlapMaxX || overlapMinY > overlapMaxY) return false;
 
@@ -698,6 +738,16 @@ static bool colorAt(Sprite *sprite, float x, float y, uint8_t &outR, uint8_t &ou
     return true;
 }
 
+static bool colorArea(const Sprite *sprite, float radius, float &minX, float &maxX, float &minY, float &maxY) {
+    if (exactShapes) return touchArea(sprite, radius, minX, maxX, minY, maxY);
+    minX = std::floor(drawnCoord(sprite->xPosition) - radius);
+    maxX = std::ceil(drawnCoord(sprite->xPosition) + radius);
+    minY = std::floor(drawnCoord(sprite->yPosition) - radius);
+    maxY = std::ceil(drawnCoord(sprite->yPosition) + radius);
+    clipToStage(minX, maxX, minY, maxY);
+    return true;
+}
+
 static std::vector<Sprite *> colorEnvironment(Sprite *self, float selfRadius) {
     std::vector<Sprite *> environment;
     for (auto it = Scratch::sprites.rbegin(); it != Scratch::sprites.rend(); ++it) {
@@ -711,7 +761,7 @@ static std::vector<Sprite *> colorEnvironment(Sprite *self, float selfRadius) {
         const auto &costume = candidate->costumes[candidate->currentCostume];
         const float size = !costume.isSVG && !Scratch::bitmapHalfQuality ? candidate->size * 0.5f : candidate->size;
 #endif
-        const float radius = selfRadius + hitRadius(candidate, *mask) * size / 100.0f;
+        const float radius = selfRadius + touchRadius(candidate, *mask, size, false);
         const float dx = candidate->xPosition - self->xPosition;
         const float dy = candidate->yPosition - self->yPosition;
         // The pixel samplers reject points outside these same circles. Cull
@@ -805,7 +855,7 @@ static ColorQuery prepareColorQuery(Sprite *s, const std::shared_ptr<CollisionMa
     q.invSpriteScaleX = 100.0f / (spriteSize * stretchXOf(s));
     q.invSpriteScaleY = 100.0f / (spriteSize * stretchYOf(s));
     q.linear = touchesLinearly(*mask, s);
-    q.radiusWorld = hitRadius(s, *mask) * (spriteSize / 100.0f) + (q.linear ? 2.0f : 0.0f);
+    q.radiusWorld = touchRadius(s, *mask, spriteSize, q.linear);
     const float rad = s->rotationStyle == Sprite::RotationStyle::ALL_AROUND
                           ? Math::degreesToRadians(-(s->rotation - 90))
                           : 0.0f;
@@ -898,6 +948,8 @@ bool collision::isTouchingColor(Sprite *sprite, uint8_t r, uint8_t g, uint8_t b)
 
     const ColorQuery outer = prepareColorQuery(sprite, mask);
     const float scaledRadius = outer.radiusWorld;
+    float minX, maxX, minY, maxY;
+    if (!colorArea(sprite, scaledRadius, minX, maxX, minY, maxY)) return false;
     const auto environment = colorEnvironment(sprite, scaledRadius);
     std::vector<ColorQuery> envQ;
     envQ.reserve(environment.size());
@@ -906,12 +958,6 @@ bool collision::isTouchingColor(Sprite *sprite, uint8_t r, uint8_t g, uint8_t b)
         if (!cm) continue;
         envQ.push_back(prepareColorQuery(c, cm));
     }
-
-    float minX = std::floor(drawnCoord(sprite->xPosition) - scaledRadius);
-    float maxX = std::ceil(drawnCoord(sprite->xPosition) + scaledRadius);
-    float minY = std::floor(drawnCoord(sprite->yPosition) - scaledRadius);
-    float maxY = std::ceil(drawnCoord(sprite->yPosition) + scaledRadius);
-    clipToStage(minX, maxX, minY, maxY);
 
     if (globalRenderer) {
         globalRenderer->penColorIdleFrames = 0;
@@ -938,6 +984,8 @@ bool collision::colorIsTouchingColor(Sprite *sprite, uint8_t maskR, uint8_t mask
 
     const ColorQuery outer = prepareColorQuery(sprite, mask);
     const float scaledRadius = outer.radiusWorld;
+    float minX, maxX, minY, maxY;
+    if (!colorArea(sprite, scaledRadius, minX, maxX, minY, maxY)) return false;
     const auto environment = colorEnvironment(sprite, scaledRadius);
     std::vector<ColorQuery> envQ;
     envQ.reserve(environment.size());
@@ -946,12 +994,6 @@ bool collision::colorIsTouchingColor(Sprite *sprite, uint8_t maskR, uint8_t mask
         if (!cm) continue;
         envQ.push_back(prepareColorQuery(c, cm));
     }
-
-    float minX = std::floor(drawnCoord(sprite->xPosition) - scaledRadius);
-    float maxX = std::ceil(drawnCoord(sprite->xPosition) + scaledRadius);
-    float minY = std::floor(drawnCoord(sprite->yPosition) - scaledRadius);
-    float maxY = std::ceil(drawnCoord(sprite->yPosition) + scaledRadius);
-    clipToStage(minX, maxX, minY, maxY);
 
     if (globalRenderer) {
         globalRenderer->penColorIdleFrames = 0;

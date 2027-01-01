@@ -13,6 +13,7 @@
 #include "runtime.hpp"
 #include "runtime/data/blueprint.hpp"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
@@ -20,6 +21,7 @@
 #include <cstring>
 #include <deque>
 #include <functional>
+#include <limits>
 #include <log.hpp>
 #include <map>
 #include <memory>
@@ -46,7 +48,8 @@ struct StrEntry {
                           Const,
                           Temp,
                           Variable,
-                          ValueRef };
+                          ValueRef,
+                          Letter };
     Kind kind = Opaque;
     uint32_t constant = 0;
     uint8_t valueKind = 0;
@@ -100,7 +103,11 @@ struct StringOp {
                           LengthOfString,
                           ValueToString,
                           StringToValue,
-                          LetterOfJoin };
+                          LetterOfJoin,
+                          StringToNumber,
+                          JoinToValue,
+                          JoinToNumber,
+                          Contains };
     Kind kind = PushVariable;
     BytecodeCompareKind compare = BytecodeCompareKind::Equals;
     void *fn = nullptr;
@@ -147,10 +154,12 @@ struct ValueCallDescriptor {
 
 struct ListOpDescriptor {
     uint32_t list = 0;
+    bool keepText = false;
     uint32_t indexPosition = 0;
     ValueEntry index;
     ValueEntry item;
     uint32_t itemPosition = 0;
+    ValueEntry deleteAt;
 };
 
 struct InlineFrame {
@@ -186,17 +195,23 @@ struct CallDescriptor {
     bool wantsValue = false;
     uint32_t calleeEntry = 0;
     bool leanKinds = false;
-    mutable int8_t leanCallee = -1;
+    bool lean = false;
     const BytecodeProcedure *proc = nullptr;
     bool procWarp = false;
+    bool recursive = false;
     uint32_t numbers = 0, booleans = 0, values = 0;
     std::vector<CallCheck> checks;
-    mutable int32_t continuation = -1;
-    mutable bool resultNumber = true;
-    mutable uint8_t fast = 0;
-    bool nativeChecks = false;
-    uint32_t argInvalid = 0, argFromFrame = 0, argConstTyped = 0, argNumbers = 0;
+    int32_t continuation = -1;
+    int32_t restore = -1;
+    bool resultNumber = true;
+    uint32_t argNumbers = 0, argPlain = 0;
     uint32_t argBoxed = 0;
+};
+
+struct TrigPair {
+    double angle = std::numeric_limits<double>::quiet_NaN();
+    double sine = 0;
+    double cosine = 0;
 };
 
 struct ReturnDescriptor {
@@ -215,6 +230,9 @@ inline std::atomic<size_t> &liveCodeBytes() {
 struct Code;
 
 inline constexpr uint32_t constantPoolSize = 64;
+
+inline constexpr uint32_t maxStrs = 64;
+inline constexpr int32_t noLetter = 128;
 
 namespace Dirty {
 inline constexpr int64_t Untouched = 0;
@@ -246,6 +264,7 @@ struct alignas(64) Context {
     intptr_t secondListCount = 0;
     uint64_t shadowUsed[promotedWords] = {};
     uint32_t warp = 0;
+    uint32_t argNumbers = 0, argPlain = 0;
     int64_t dirty[maxPromoted];
     double slots[maxSlots];
     List *const *lists = nullptr;
@@ -261,6 +280,15 @@ struct alignas(64) Context {
     double loadedNumber[maxPromoted];
     uint8_t plainLoaded[maxPromoted];
     uint8_t numericTagged[maxPromoted];
+    static constexpr size_t maxArgumentKeys = 32;
+    uint32_t argTexts = 0;
+    uint32_t argTextIds[maxArgumentKeys];
+    uint32_t argKeys[maxArgumentKeys];
+    uint32_t argLetterCounts[maxArgumentKeys];
+    const char *argLetters[maxArgumentKeys];
+    int32_t letters[maxStrs];
+    uint32_t argLetterSetsKnown = 0;
+    uint32_t argLetterSets[maxArgumentKeys][noLetter / 32 + 1];
     double pool[constantPoolSize];
     static constexpr size_t maxLoopLists = 8;
     intptr_t loopLists[maxLoopLists * 2];
@@ -291,8 +319,11 @@ struct Code {
     std::vector<uint8_t> constantNumberKind;
     std::vector<uint8_t> constantNotNumeric;
     std::vector<uint8_t> constantCompareNumber;
+    std::vector<uint32_t> constantKeys;
     std::deque<StringOp> stringOps;
+    std::deque<std::array<uint8_t, noLetter + 1>> letterTables;
     std::deque<double> doubles;
+    std::deque<TrigPair> trigPairs;
     std::deque<CompareDescriptor> compares;
     std::deque<CallDescriptor> calls;
     std::deque<ReturnDescriptor> returns;

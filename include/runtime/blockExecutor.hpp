@@ -67,7 +67,6 @@ class SE_EXPORT BlockExecutor {
     static void executeKeyHats();
     static void executeEdgeHats();
 
-    static bool edgeHatFires(Sprite *sprite, Block *hat);
     static void resetEdgeHats();
     static void doSpriteClicking();
 
@@ -86,7 +85,22 @@ class SE_EXPORT BlockExecutor {
     static std::vector<ScriptThread *> threads;
 
     static uint64_t nextThreadId();
-    static bool isThreadRunning(uint64_t id);
+    static uint64_t lastThreadId;
+
+    static void stopRunningThreads() { stoppedUpTo = lastThreadId; }
+    static bool startedAfterStop(uint64_t id) { return stoppedUpTo != 0 && id > stoppedUpTo; }
+    static void finishStoppedThreads();
+    static uint64_t stoppedUpTo;
+
+    enum class ThreadWait { Over,
+                            Pass,
+                            Frame };
+    static ThreadWait waitForThreads(const std::vector<uint64_t> &ids);
+    static bool yieldedFrame;
+    static bool firstPass;
+    static void startFrame();
+    static void removeFinished(bool all);
+    static void stopOtherScripts(Sprite *sprite, ScriptThread *except);
 
     /**
      * Starts the script under a hat block.
@@ -99,14 +113,13 @@ class SE_EXPORT BlockExecutor {
      * Starts every "when I receive" hat listening for the given broadcast (case-insensitive).
      * @return the ids of the threads that were started.
      */
-    static std::vector<uint64_t> startBroadcastHats(std::string broadcast);
+    static std::vector<uint64_t> startBroadcastHats(const std::string &broadcast);
+    static void resetBroadcastReceivers();
 
     // If true, all sprites will be sorted at the end of the frame.
     static bool sortSprites;
     static bool spritesPendingDelete;
-
-    // If true, the project will stop at the end of the frame.
-    static bool stopClicked;
+    static std::vector<Sprite *> deletedSprites;
 
     /**
      * Goes through every `block` in every `sprite` to find and run a block with the specified `opCode`.

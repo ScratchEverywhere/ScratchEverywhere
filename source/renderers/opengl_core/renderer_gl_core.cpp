@@ -117,10 +117,10 @@ static void flushPenBatch() {
     ensurePenBuffers();
 
     float proj[16];
-    buildOrtho(proj, 0.0f, (float)penWidth, (float)penHeight, 0.0f);
+    buildOrtho(proj, -penWidth / 2.0f, penWidth / 2.0f, penHeight / 2.0f, -penHeight / 2.0f);
 
     glEnable(GL_BLEND);
-    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
 
     glUseProgram(penLineProgram);
     glUniformMatrix4fv(glGetUniformLocation(penLineProgram, "u_projection"), 1, GL_FALSE, proj);
@@ -131,6 +131,7 @@ static void flushPenBatch() {
 
     glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, (GLsizei)penBatch.size());
     glBindVertexArray(0);
+    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
 
     penBatch.clear();
 }
@@ -315,49 +316,51 @@ void main() {
 static const char *kPenLineVert =
     SE_GL_SHADER_VERSION
     R"glsl(
-layout(location = 0) in vec4 a_ends;
+layout(location = 0) in vec4 a_line;
 layout(location = 1) in float a_radius;
 layout(location = 2) in vec4 a_color;
 
-out vec2 v_pos;
-flat out vec4 v_ends;
+out vec2 v_along;
+flat out float v_length;
 flat out float v_radius;
 flat out vec4 v_color;
 
 uniform mat4 u_projection;
 
 void main() {
-    float reach = a_radius + 1.0;
-    vec2 dir = a_ends.zw - a_ends.xy;
-    float len = length(dir);
-    vec2 along = len > 0.0 ? dir / len : vec2(1.0, 0.0);
-    vec2 across = vec2(-along.y, along.x);
-    vec2 p = (gl_VertexID & 1) != 0 ? a_ends.zw + along * reach : a_ends.xy - along * reach;
-    p += across * ((gl_VertexID & 2) != 0 ? reach : -reach);
+    vec2 diff = a_line.zw;
+    float len = length(diff);
+    if (abs(diff.x) < 1e-3 && abs(diff.y) < 1e-3) diff.x = 1e-3;
+    vec2 dir = diff / max(len, 1e-3);
+    float reach = a_radius + 1.4142135623730951;
+
+    vec2 corner = vec2(gl_VertexID & 1, gl_VertexID >> 1);
+    vec2 p = corner * vec2(len + 2.0 * reach, 2.0 * reach) - reach;
+    p = vec2(dir.x * p.x - dir.y * p.y, dir.y * p.x + dir.x * p.y) + a_line.xy;
+
     gl_Position = u_projection * vec4(p, 0.0, 1.0);
-    v_pos = p;
-    v_ends = a_ends;
+    v_along = vec2(corner.x * (len + reach * 2.0) - reach, (corner.y - 0.5) * reach + 0.5);
+    v_length = len;
     v_radius = a_radius;
-    v_color = a_color;
+    v_color = vec4(a_color.rgb * a_color.a, a_color.a);
 }
 )glsl";
 
 static const char *kPenLineFrag =
     SE_GL_SHADER_VERSION SE_GL_FRAG_PRECISION
     R"glsl(
-in vec2 v_pos;
-flat in vec4 v_ends;
+in vec2 v_along;
+flat in float v_length;
 flat in float v_radius;
 flat in vec4 v_color;
 out vec4 frag_color;
 
 void main() {
-    vec2 ab = v_ends.zw - v_ends.xy;
-    vec2 ap = v_pos - v_ends.xy;
-    float h = clamp(dot(ap, ab) / max(dot(ab, ab), 1e-6), 0.0, 1.0);
-    float cover = clamp(v_radius + 0.5 - length(ap - ab * h), 0.0, 1.0);
+    float d = (v_along.x - clamp(v_along.x, 0.0, v_length)) * 0.5 + 0.5;
+    float line = distance(vec2(0.5), vec2(d, v_along.y)) * 2.0 - (v_radius - 0.5);
+    float cover = clamp(1.0 - line, 0.0, 1.0);
     if (cover <= 0.0) discard;
-    frag_color = vec4(v_color.rgb, v_color.a * cover);
+    frag_color = v_color * cover;
 }
 )glsl";
 
@@ -896,7 +899,7 @@ void Renderer_GLCore::penMoveAccurate(double x1, double y1, double x2, double y2
     float r = rgbColor.r / 255.0f, g = rgbColor.g / 255.0f, b = rgbColor.b / 255.0f;
 
     penBegin(std::min(px1, px2) - radius, std::min(py1, py2) - radius, std::max(px1, px2) + radius, std::max(py1, py2) + radius);
-    appendPenLine({px1, py1, px2, py2, radius, r, g, b, alpha});
+    appendPenLine({static_cast<float>(dx1 - penWidth / 2.0), static_cast<float>(dy1 - penHeight / 2.0), static_cast<float>(dx2 - dx1), static_cast<float>(dy2 - dy1), radius, r, g, b, alpha});
 }
 
 void Renderer_GLCore::penDotAccurate(Sprite *sprite) {
@@ -904,8 +907,9 @@ void Renderer_GLCore::penDotAccurate(Sprite *sprite) {
     if (penFBO == 0) return;
 
     const double scale = penHeight / static_cast<double>(Scratch::projectHeight);
-    float px = (float)((sprite->xPosition + penOffset) * scale + penWidth / 2.0);
-    float py = (float)(-(sprite->yPosition + penOffset) * scale + penHeight / 2.0);
+    const double dx = (sprite->xPosition + penOffset) * scale + penWidth / 2.0;
+    const double dy = -(sprite->yPosition + penOffset) * scale + penHeight / 2.0;
+    const float px = (float)dx, py = (float)dy;
     float radius = (float)((sprite->penData.size / 2.0) * scale);
 
     if (!rectOverlapsPenCanvas(px - radius - 1.0f, py - radius - 1.0f, px + radius + 1.0f, py + radius + 1.0f)) return;
@@ -915,7 +919,7 @@ void Renderer_GLCore::penDotAccurate(Sprite *sprite) {
     float r = rgbColor.r / 255.0f, g = rgbColor.g / 255.0f, b = rgbColor.b / 255.0f;
 
     penBegin(px - radius, py - radius, px + radius, py + radius);
-    appendPenLine({px, py, px, py, radius, r, g, b, alpha});
+    appendPenLine({static_cast<float>(dx - penWidth / 2.0), static_cast<float>(dy - penHeight / 2.0), 0.0f, 0.0f, radius, r, g, b, alpha});
 }
 
 void Renderer_GLCore::penStamp(Sprite *sprite) {
@@ -952,6 +956,11 @@ void Renderer_GLCore::penStamp(Sprite *sprite) {
     params.flip = (sprite->rotationStyle == sprite->LEFT_RIGHT && sprite->rotation < 0);
     params.opacity = 1.0f - std::clamp(sprite->ghostEffect, 0.0, 100.0) * 0.01f;
     params.brightness = sprite->brightnessEffect;
+    params.colorEffect = sprite->colorEffect;
+    params.fisheyeEffect = sprite->fisheyeEffect;
+    params.whirlEffect = sprite->whirlEffect;
+    params.pixelateEffect = sprite->pixelateEffect;
+    params.mosaicEffect = sprite->mosaicEffect;
     params.blend = true;
 
     penBegin(-INFINITY, -INFINITY, INFINITY, INFINITY);

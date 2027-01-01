@@ -575,6 +575,11 @@ void MenuManager::render() {
 #ifdef __PLAYDATE__
     stepProjectLoad();
 #endif
+#ifdef WII
+    if ((currentMenu != MenuId::Ingame && currentMenu != MenuId::PauseMenu) &&
+        (Input::getControllerType() == ControllerType::Wiimote || Input::getControllerType() == ControllerType::WiimoteNunchuk) &&
+        Input::keyHeldDuration["l"] > 0) OS::toExit = true;
+#endif
 }
 
 void MenuManager::buildMenuBar(UI::Builder &b) {

@@ -71,11 +71,12 @@ nonstd::expected<void, std::string> FileSystem::createDirectory(const std::strin
     std::string p = path;
     std::replace(p.begin(), p.end(), '\\', '/');
 
+    const std::string root = OS::getFilesystemRootPrefix() + "/";
     size_t pos = 0;
     while ((pos = p.find('/', pos)) != std::string::npos) {
         std::string dir = p.substr(0, pos++);
         if (dir.empty() || dir.back() == ':') continue;
-        if (dir == OS::getFilesystemRootPrefix()) continue;
+        if (root.rfind(dir + "/", 0) == 0) continue;
 
         struct stat st;
         if (stat(dir.c_str(), &st) != 0) {

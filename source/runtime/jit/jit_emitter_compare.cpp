@@ -416,7 +416,7 @@ void Emitter::emitLeafTestFloat(BytecodeCompareKind kind, bool jumpIfTrue, Opera
     routeJump(lir::emitFCmp(c_, type, left, 0, right, rightOffset), target);
     lir::Label *fall = lir::emitLabel(c_);
 
-    addCold([this, unordered, fall, kind, jumpIfTrue, target, notPlain, general, a, b, shortcuts, top]() {
+    addCold([this, unordered, fall, kind, jumpIfTrue, target, notPlain, general, a, b, shortcuts, top, compared = compared_]() {
         if (unordered != nullptr) {
             lir::setLabel(unordered, lir::emitLabel(c_));
             loadOperand(lir::FR0, a);
@@ -442,14 +442,219 @@ void Emitter::emitLeafTestFloat(BytecodeCompareKind kind, bool jumpIfTrue, Opera
                 lir::setLabel(jump, here);
             for (lir::Jump *jump : toGeneral)
                 lir::setLabel(jump, here);
-            lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::S0, 0);
-            lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::IMM, reinterpret_cast<lir::Word>(general));
-            callHelper(reinterpret_cast<void *>(&Runtime::jitCompareValues), LIR_ARGS2(W, P, P));
+            emitCompareGeneral(*general, compared, [&](lir::Jump *jump, bool result) {
+                if (result == jumpIfTrue) routeJump(jump, target);
+                else lir::setLabel(jump, fall); });
             lir::Jump *skip = lir::emitCmp(c_, jumpIfTrue ? lir::EQUAL : lir::NOT_EQUAL, lir::R0, 0, lir::IMM, 0);
             routeUnconditional(target);
             lir::setLabel(skip, fall);
         }
     });
+}
+
+bool Emitter::emitTextKey(const AbsValue &entry, uint32_t position, lir::Int key, uint32_t sameId, const std::function<void(lir::Jump *, bool)> &outcome, std::vector<lir::Jump *> &general) {
+    std::vector<lir::Jump *> number, done;
+    const auto bindAll = [&](const std::vector<lir::Jump *> &jumps) {
+        lir::Label *at = lir::emitLabel(c_);
+        for (lir::Jump *jump : jumps)
+            lir::setLabel(jump, at);
+    };
+    const auto finish = [&](uint32_t numberSlotAt) {
+        if (!number.empty()) {
+            done.push_back(lir::emitJump(c_, lir::JUMP));
+            bindAll(number);
+        }
+        loadF(lir::FR0, numberSlotAt);
+        lir::emitFOp2(c_, lir::SUB_F64, lir::FR1, 0, lir::FR0, 0, lir::FR0, 0);
+        general.push_back(lir::emitFCmp(c_, lir::UNORDERED, lir::FR1, 0, lir::FR1, 0));
+        lir::emitOp1(c_, lir::MOV, key, 0, lir::IMM, static_cast<lir::Word>(Math::keyNumber));
+        bindAll(done);
+    };
+    const auto known = [&]() { general.push_back(lir::emitCmp(c_, lir::EQUAL, key, 0, lir::IMM, 0)); };
+    const auto keyOfValue = [&]() {
+        const Runtime::ListLayout &layout = Runtime::listLayout();
+        static const StringPool::KeyLayout keys = StringPool::keyLayout();
+        lir::emitOp1(c_, lir::MOV_U8, lir::R0, 0, lir::MEM1(lir::R1), layout.tag);
+        lir::Jump *notNumber = lir::emitCmp(c_, lir::NOT_EQUAL, lir::R0, 0, lir::IMM, layout.numberTag);
+        lir::emitFOp1(c_, lir::MOV_F64, lir::FR0, 0, lir::MEM1(lir::R1), layout.number);
+        lir::emitFOp2(c_, lir::SUB_F64, lir::FR1, 0, lir::FR0, 0, lir::FR0, 0);
+        general.push_back(lir::emitFCmp(c_, lir::UNORDERED, lir::FR1, 0, lir::FR1, 0));
+        lir::emitOp1(c_, lir::MOV, key, 0, lir::IMM, static_cast<lir::Word>(Math::keyNumber));
+        done.push_back(lir::emitJump(c_, lir::JUMP));
+        lir::setLabel(notNumber, lir::emitLabel(c_));
+        general.push_back(lir::emitCmp(c_, lir::NOT_EQUAL, lir::R0, 0, lir::IMM, layout.stringTag));
+        lir::emitOp1(c_, lir::MOV_U32, lir::R0, 0, lir::MEM1(lir::R1), layout.number);
+        if (sameId != 0) outcome(lir::emitCmp(c_, lir::EQUAL, lir::R0, 0, lir::IMM, static_cast<lir::Word>(sameId)), true);
+        emitPoolEntry();
+        lir::emitOp1(c_, lir::MOV_U32, key, 0, lir::MEM1(lir::R2), static_cast<lir::Word>(keys.key));
+        known();
+    };
+
+    switch (entry.kind) {
+    case ValueEntry::Number:
+        finish(valueSlot(position));
+        return true;
+    case ValueEntry::Argument: {
+        const lir::Word bit = static_cast<lir::Word>(1u << entry.constant);
+        lir::emitOp1(c_, lir::MOV_U32, lir::R2, 0, lir::MEM1(lir::S0), static_cast<lir::Word>(offsetof(Context, argTexts)));
+        lir::emitOp2(c_, lir::AND, lir::R2, 0, lir::R2, 0, lir::IMM, bit);
+        lir::Jump *unknown = lir::emitCmp(c_, lir::EQUAL, lir::R2, 0, lir::IMM, 0);
+        const lir::Word at = static_cast<lir::Word>(entry.constant * sizeof(uint32_t));
+        if (sameId != 0) {
+            lir::emitOp1(c_, lir::MOV_U32, lir::R0, 0, lir::MEM1(lir::S0), static_cast<lir::Word>(offsetof(Context, argTextIds)) + at);
+            outcome(lir::emitCmp(c_, lir::EQUAL, lir::R0, 0, lir::IMM, static_cast<lir::Word>(sameId)), true);
+        }
+        lir::emitOp1(c_, lir::MOV_U32, key, 0, lir::MEM1(lir::S0), static_cast<lir::Word>(offsetof(Context, argKeys)) + at);
+        done.push_back(lir::emitJump(c_, lir::JUMP));
+        lir::setLabel(unknown, lir::emitLabel(c_));
+        lir::emitOp1(c_, lir::MOV_U32, lir::R2, 0, lir::MEM1(lir::S0), static_cast<lir::Word>(offsetof(Context, argNumbers)));
+        lir::emitOp2(c_, lir::AND, lir::R2, 0, lir::R2, 0, lir::IMM, bit);
+        number.push_back(lir::emitCmp(c_, lir::NOT_EQUAL, lir::R2, 0, lir::IMM, 0));
+        general.push_back(lir::emitJump(c_, lir::JUMP));
+        finish(valueSlot(position));
+        return true;
+    }
+    case ValueEntry::VarValue: {
+        lir::emitOp1(c_, lir::MOV, lir::R2, 0, lir::MEM1(lir::S0), dirtyOffset(entry.constant));
+        lir::Jump *constantKind = lir::emitCmp(c_, lir::SIG_GREATER_EQUAL, lir::R2, 0, lir::IMM, Dirty::Constant);
+        number.push_back(lir::emitCmp(c_, lir::SIG_GREATER_EQUAL, lir::R2, 0, lir::IMM, Dirty::RawNumber));
+        lir::Jump *text = lir::emitCmp(c_, lir::EQUAL, lir::R2, 0, lir::IMM, Dirty::String);
+        lir::emitOp1(c_, lir::MOV_U8, lir::R2, 0, lir::MEM1(lir::S0), static_cast<lir::Word>(offsetof(Context, numericTagged)) + static_cast<lir::Word>(entry.constant));
+        number.push_back(lir::emitCmp(c_, lir::EQUAL, lir::R2, 0, lir::IMM, 1));
+        lir::setLabel(text, lir::emitLabel(c_));
+        lir::emitOp1(c_, lir::MOV_U32, key, 0, lir::MEM0(), reinterpret_cast<lir::Word>(&Runtime::variableKeys[entry.constant]));
+        known();
+        done.push_back(lir::emitJump(c_, lir::JUMP));
+        lir::setLabel(constantKind, lir::emitLabel(c_));
+        lir::emitOp2(c_, lir::SUB, lir::R2, 0, lir::R2, 0, lir::IMM, Dirty::Constant);
+        lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::IMM, reinterpret_cast<lir::Word>(code_.constantKeys.data()));
+        lir::emitOp1(c_, lir::MOV_U32, key, 0, lir::MEM2(lir::R0, lir::R2), 2);
+        known();
+        finish(variableSlot(entry.constant));
+        return true;
+    }
+    case ValueEntry::ListItem: {
+        std::vector<lir::Jump *> empty;
+        emitListItemAddress(entry.constant, itemIndex(entry, valueSlot(position)), empty);
+        keyOfValue();
+        done.push_back(lir::emitJump(c_, lir::JUMP));
+        bindAll(empty);
+        lir::emitOp1(c_, lir::MOV, key, 0, lir::IMM, static_cast<lir::Word>(Math::keyEmpty));
+        bindAll(done);
+        return true;
+    }
+    case ValueEntry::Temp:
+        lir::emitOp1(c_, lir::MOV_U8, lir::R2, 0, lir::MEM0(), reinterpret_cast<lir::Word>(&Runtime::tempLazy[position]));
+        number.push_back(lir::emitCmp(c_, lir::NOT_EQUAL, lir::R2, 0, lir::IMM, 0));
+        lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::IMM, reinterpret_cast<lir::Word>(&Runtime::temps[position]));
+        keyOfValue();
+        finish(valueSlot(position));
+        return true;
+    default:
+        return false;
+    }
+}
+
+void Emitter::emitTextCompare(const CompareDescriptor &compare, const std::array<AbsValue, 2> &sides, const std::function<void(lir::Jump *, bool)> &outcome, std::vector<lir::Jump *> &general) {
+    const uint32_t positions[2] = {compare.aPosition, compare.bPosition};
+    uint32_t constants[2] = {0, 0}, ids[2] = {0, 0};
+    int texts = 0;
+    for (int side = 0; side < 2; side++) {
+        const AbsValue &entry = sides[side];
+        switch (entry.kind) {
+        case ValueEntry::Number:
+            break;
+        case ValueEntry::Constant:
+            if (entry.constant >= chunk_.constants.size() || code_.constantKeys[entry.constant] == 0) return;
+            constants[side] = code_.constantKeys[entry.constant];
+            if (chunk_.constants[entry.constant].isString()) ids[side] = chunk_.constants[entry.constant].stringId();
+            break;
+        case ValueEntry::Argument:
+            if (entry.constant >= Runtime::maxTypedArguments) return;
+            texts++;
+            break;
+        case ValueEntry::VarValue:
+            if (entry.constant >= code_.promoted.size()) return;
+            texts++;
+            break;
+        case ValueEntry::ListItem:
+        case ValueEntry::Temp:
+            if (!Runtime::listLayout().ok) return;
+            texts++;
+            break;
+        default:
+            return;
+        }
+    }
+    if (texts == 0) return;
+
+    const bool equals = compare.kind == BytecodeCompareKind::Equals;
+    for (int side = 0; side < 2; side++) {
+        const ValueEntry::Kind other = sides[1 - side].kind;
+        if ((constants[side] & Math::keyNumeric) != 0 && (other == ValueEntry::VarValue || (equals && other == ValueEntry::ListItem))) return;
+    }
+    const lir::Int registers[2] = {lir::R3, lir::R0};
+    lir::Int keys[2];
+    lir::Word words[2] = {0, 0};
+    for (int side = 0; side < 2; side++) {
+        keys[side] = registers[side];
+        if (constants[side] != 0) {
+            keys[side] = lir::IMM;
+            words[side] = static_cast<lir::Word>(constants[side]);
+        } else {
+            emitTextKey(sides[side], positions[side], keys[side], equals ? ids[1 - side] : 0, outcome, general);
+        }
+    }
+
+    if (equals) {
+        if ((constants[0] | constants[1]) == 0 || ((constants[0] | constants[1]) & Math::keyNumeric) != 0) {
+            lir::emitOp2(c_, lir::AND, lir::R1, 0, keys[0], words[0], keys[1], words[1]);
+            lir::emitOp2(c_, lir::AND, lir::R1, 0, lir::R1, 0, lir::IMM, Math::keyNumeric);
+            general.push_back(lir::emitCmp(c_, lir::NOT_EQUAL, lir::R1, 0, lir::IMM, 0));
+        }
+        lir::emitOp2(c_, lir::XOR, lir::R1, 0, keys[0], words[0], keys[1], words[1]);
+        outcome(lir::emitCmp(c_, lir::GREATER, lir::R1, 0, lir::IMM, Math::keyNumeric), false);
+        if ((constants[0] | constants[1]) != 0) {
+            if (((constants[0] | constants[1]) & Math::keyExact) != 0) outcome(lir::emitJump(c_, lir::JUMP), true);
+        } else {
+            lir::emitOp2(c_, lir::AND, lir::R1, 0, lir::R0, 0, lir::IMM, Math::keyExact);
+            outcome(lir::emitCmp(c_, lir::NOT_EQUAL, lir::R1, 0, lir::IMM, 0), true);
+        }
+        return;
+    }
+
+    for (int low = 0; low < 2; low++) {
+        const int high = 1 - low;
+        const bool result = (compare.kind == BytecodeCompareKind::Less) == (low == 0);
+        if (constants[high] != Math::keyEmpty && (constants[low] == 0 || constants[low] == Math::keyEmpty)) {
+            lir::Jump *notEmpty = constants[low] == 0 ? lir::emitCmp(c_, lir::NOT_EQUAL, keys[low], 0, lir::IMM, Math::keyEmpty) : nullptr;
+            if (constants[high] == 0) outcome(lir::emitCmp(c_, lir::NOT_EQUAL, keys[high], 0, lir::IMM, Math::keyEmpty), result);
+            else outcome(lir::emitJump(c_, lir::JUMP), result);
+            if (notEmpty != nullptr) lir::setLabel(notEmpty, lir::emitLabel(c_));
+        }
+        const uint32_t kindBits = Math::keyAfterNumbers | Math::keyNumeric;
+        if ((constants[low] == 0 || constants[low] == Math::keyNumber) && (constants[high] == 0 || (constants[high] & kindBits) == Math::keyAfterNumbers)) {
+            lir::Jump *notNumber = constants[low] == 0 ? lir::emitCmp(c_, lir::NOT_EQUAL, keys[low], 0, lir::IMM, Math::keyNumber) : nullptr;
+            if (constants[high] == 0) {
+                lir::emitOp2(c_, lir::AND, lir::R1, 0, keys[high], 0, lir::IMM, kindBits);
+                outcome(lir::emitCmp(c_, lir::EQUAL, lir::R1, 0, lir::IMM, Math::keyAfterNumbers), result);
+            } else {
+                outcome(lir::emitJump(c_, lir::JUMP), result);
+            }
+            if (notNumber != nullptr) lir::setLabel(notNumber, lir::emitLabel(c_));
+        }
+    }
+}
+
+void Emitter::emitCompareGeneral(const CompareDescriptor &compare, const std::array<AbsValue, 2> &sides, const std::function<void(lir::Jump *, bool)> &outcome) {
+    std::vector<lir::Jump *> general;
+    emitTextCompare(compare, sides, outcome, general);
+    lir::Label *here = lir::emitLabel(c_);
+    for (lir::Jump *jump : general)
+        lir::setLabel(jump, here);
+    lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::S0, 0);
+    lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::IMM, reinterpret_cast<lir::Word>(&compare));
+    callHelper(reinterpret_cast<void *>(&Runtime::jitCompareValues), LIR_ARGS2(W, P, P));
 }
 
 bool Emitter::itemShortcutFor(BytecodeIndex compare, const AbsValue &other, bool otherIsLast, int otherIndex, ItemShortcut &out) const {
@@ -688,6 +893,7 @@ bool Emitter::emitLeafItemString(BytecodeCompareKind kind, bool jumpIfTrue, uint
     compare.aPosition = depth - 2;
     compare.b = describe(other);
     compare.bPosition = depth - 1;
+    compared_ = {item, other};
     state_.values.pop_back();
     state_.values.pop_back();
 
@@ -699,13 +905,13 @@ bool Emitter::emitLeafItemString(BytecodeCompareKind kind, bool jumpIfTrue, uint
     for (lir::Jump *jump : toFall)
         lir::setLabel(jump, fall);
     const CompareDescriptor *described = &compare;
-    addCold([this, general, fall, jumpIfTrue, target, described]() {
+    addCold([this, general, fall, jumpIfTrue, target, described, compared = compared_]() {
         lir::Label *here = lir::emitLabel(c_);
         for (lir::Jump *jump : general)
             lir::setLabel(jump, here);
-        lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::S0, 0);
-        lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::IMM, reinterpret_cast<lir::Word>(described));
-        callHelper(reinterpret_cast<void *>(&Runtime::jitCompareValues), LIR_ARGS2(W, P, P));
+        emitCompareGeneral(*described, compared, [&](lir::Jump *jump, bool result) {
+            if (result == jumpIfTrue) routeJump(jump, target);
+            else lir::setLabel(jump, fall); });
         lir::Jump *skip = lir::emitCmp(c_, jumpIfTrue ? lir::EQUAL : lir::NOT_EQUAL, lir::R0, 0, lir::IMM, 0);
         routeUnconditional(target);
         lir::setLabel(skip, fall);
@@ -746,6 +952,7 @@ bool Emitter::emitLeafTextConstant(BytecodeCompareKind kind, bool jumpIfTrue, ui
     compare.aPosition = depth - 2;
     compare.b = describe(state_.values[depth - 1]);
     compare.bPosition = depth - 1;
+    compared_ = {state_.values[depth - 2], state_.values[depth - 1]};
     std::vector<lir::Jump *> general, notEqual;
     emitTextConstantCompare(depth, side, general, notEqual);
     state_.values.pop_back();
@@ -759,13 +966,13 @@ bool Emitter::emitLeafTextConstant(BytecodeCompareKind kind, bool jumpIfTrue, ui
             lir::setLabel(jump, fall);
     }
     const CompareDescriptor *described = &compare;
-    addCold([this, general, fall, jumpIfTrue, target, described]() {
+    addCold([this, general, fall, jumpIfTrue, target, described, compared = compared_]() {
         lir::Label *here = lir::emitLabel(c_);
         for (lir::Jump *jump : general)
             lir::setLabel(jump, here);
-        lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::S0, 0);
-        lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::IMM, reinterpret_cast<lir::Word>(described));
-        callHelper(reinterpret_cast<void *>(&Runtime::jitCompareValues), LIR_ARGS2(W, P, P));
+        emitCompareGeneral(*described, compared, [&](lir::Jump *jump, bool result) {
+            if (result == jumpIfTrue) routeJump(jump, target);
+            else lir::setLabel(jump, fall); });
         lir::Jump *skip = lir::emitCmp(c_, jumpIfTrue ? lir::EQUAL : lir::NOT_EQUAL, lir::R0, 0, lir::IMM, 0);
         routeUnconditional(target);
         lir::setLabel(skip, fall);
@@ -977,6 +1184,7 @@ void Emitter::emitLeaf(const CondTree &, const CondNode &node, const CondTarget 
             }
             if (constSkipped) b = {true, 0, constValue, -1, true};
             if (recordItem) condItem_ = CondItem{true, node.rangeStart, itemEnd, depth0, numbers0, recordedItem};
+            compared_ = {state_.values[depth - 2], state_.values[depth - 1]};
             state_.values.pop_back();
             state_.values.pop_back();
             emitLeafTest(kind, jumpIfTrue, a, b, target, notPlain, &compare, shortcuts);
@@ -1127,17 +1335,8 @@ bool Emitter::guardPlainNumber(const AbsValue &entry, uint32_t position, std::ve
     }
     case ValueEntry::Argument: {
         if (entry.constant >= Runtime::maxTypedArguments) return false;
-        const auto field = [](size_t offset) { return static_cast<lir::Word>(offset); };
-        const auto load32 = [&](lir::Int reg, size_t offset) { lir::emitOp1(c_, lir::MOV_U32, reg, 0, lir::MEM1(lir::S0), field(offset)); };
-        load32(lir::R2, offsetof(Context, lazyDepth));
-        notPlain.push_back(lir::emitCmp(c_, lir::EQUAL, lir::R2, 0, lir::IMM, 0));
-        load32(lir::R0, offsetof(Context, nativeDepth));
-        lir::emitOp2(c_, lir::SUB, lir::R0, 0, lir::R0, 0, lir::IMM, 1);
-        lir::emitOp2(c_, lir::SHL, lir::R0, 0, lir::R0, 0, lir::IMM, Runtime::frameShift);
-        lir::emitOp2(c_, lir::ADD, lir::R0, 0, lir::R0, 0, lir::IMM, reinterpret_cast<lir::Word>(Runtime::frames));
-        lir::emitOp1(c_, lir::MOV_U32, lir::R2, 0, lir::MEM1(lir::R0), field(offsetof(Runtime::NativeFrame, argNumbers)));
-        lir::emitOp2(c_, lir::LSHR, lir::R2, 0, lir::R2, 0, lir::IMM, entry.constant);
-        lir::emitOp2(c_, lir::AND, lir::R2, 0, lir::R2, 0, lir::IMM, 1);
+        lir::emitOp1(c_, lir::MOV_U32, lir::R2, 0, lir::MEM1(lir::S0), static_cast<lir::Word>(offsetof(Context, argNumbers)));
+        lir::emitOp2(c_, lir::AND, lir::R2, 0, lir::R2, 0, lir::IMM, static_cast<lir::Word>(1u << entry.constant));
         notPlain.push_back(lir::emitCmp(c_, lir::EQUAL, lir::R2, 0, lir::IMM, 0));
         return true;
     }

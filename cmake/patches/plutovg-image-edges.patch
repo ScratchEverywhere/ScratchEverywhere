@@ -1,0 +1,17 @@
+--- a/source/plutovg-blend.c
++++ b/source/plutovg-blend.c
+@@ -797,11 +797,9 @@
+             while(b < end) {
+                 int px = x >> 16;
+                 int py = y >> 16;
+-                if((px < 0) || (px >= image_width) || (py < 0) || (py >= image_height)) {
+-                    *b = 0x00000000;
+-                } else {
+-                    *b = ((const uint32_t*)(texture->data + py * texture->stride))[px];
+-                }
++                px = plutovg_clamp(px, 0, image_width - 1);
++                py = plutovg_clamp(py, 0, image_height - 1);
++                *b = ((const uint32_t*)(texture->data + py * texture->stride))[px];
+ 
+                 x += fdx;
+                 y += fdy;

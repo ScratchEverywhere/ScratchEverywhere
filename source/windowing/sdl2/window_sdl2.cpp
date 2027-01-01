@@ -274,8 +274,10 @@ void WindowSDL2::pollEvents() {
             const char *name = SDL_GameControllerName(controller);
             if (!name) break;
             Log::log("[SDL2] Controller connected: " + std::string(name));
-            if (SDL_strstr(name, "Wii")) {
-                Input::setControllerType(ControllerType::WiiRemote);
+            if (SDL_strstr(name, "Nunchuk")) {
+                Input::setControllerType(ControllerType::WiimoteNunchuk);
+            } else if (SDL_strstr(name, "Wii")) {
+                Input::setControllerType(ControllerType::Wiimote);
             } else if (SDL_strstr(name, "Nintendo")) {
                 Input::setControllerType(ControllerType::Nintendo);
             } else if (SDL_strstr(name, "Xbox")) {

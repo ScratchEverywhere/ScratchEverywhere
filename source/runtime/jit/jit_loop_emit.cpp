@@ -564,38 +564,13 @@ void LoopCompiler::emitReplace(const IR::Instr &instr) {
 
 void LoopCompiler::emitRounding(lir::Int out, int kind, std::function<void()> general) {
     lir::Builder *c = e_.c_;
-    lir::Jump *unrepresentable;
-    if constexpr (lir::floatToWordOverflowsToMinimum) {
-        lir::emitFOp1(c, lir::CONV_SW_FROM_F64, lir::R0, 0, lir::FR0, 0);
-        unrepresentable = lir::emitCmp(c, lir::EQUAL, lir::R0, 0, lir::IMM, static_cast<lir::Word>(static_cast<lir::UWord>(1) << (sizeof(lir::Word) * 8 - 1)));
-    } else {
-        lir::emitFOp1(c, lir::ABS_F64, lir::FR1, 0, lir::FR0, 0);
-        lir::emitFSet64(c, lir::FR2, wide ? 4503599627370496.0 : 1073741824.0);
-        unrepresentable = lir::emitFCmp(c, lir::UNORDERED_OR_GREATER_EQUAL, lir::FR1, 0, lir::FR2, 0);
-        lir::emitFOp1(c, lir::CONV_SW_FROM_F64, lir::R0, 0, lir::FR0, 0);
-    }
-    lir::emitFOp1(c, lir::CONV_F64_FROM_SW, lir::FR1, 0, lir::R0, 0);
-    const bool up = kind == static_cast<int>(Emitter::Rounding::Ceiling);
-    lir::Jump *exact = lir::emitFCmp(c, up ? lir::ORDERED_GREATER_EQUAL : lir::ORDERED_LESS_EQUAL, lir::FR1, 0, lir::FR0, 0);
-    lir::emitFSet64(c, lir::FR2, 1.0);
-    lir::emitFOp2(c, up ? lir::ADD_F64 : lir::SUB_F64, lir::FR1, 0, lir::FR1, 0, lir::FR2, 0);
-    lir::setLabel(exact, lir::emitLabel(c));
-    if (kind == static_cast<int>(Emitter::Rounding::Round)) {
-        lir::emitFOp2(c, lir::SUB_F64, lir::FR2, 0, lir::FR0, 0, lir::FR1, 0);
-        lir::emitFSet64(c, lir::FR3, 0.5);
-        lir::Jump *down = lir::emitFCmp(c, lir::ORDERED_LESS, lir::FR2, 0, lir::FR3, 0);
-        lir::emitFSet64(c, lir::FR2, 1.0);
-        lir::emitFOp2(c, lir::ADD_F64, lir::FR1, 0, lir::FR1, 0, lir::FR2, 0);
-        lir::setLabel(down, lir::emitLabel(c));
-    }
-    lir::emitFSet64(c, lir::FR2, 0.0);
-    lir::Jump *zero = lir::emitFCmp(c, lir::ORDERED_EQUAL, lir::FR1, 0, lir::FR2, 0);
+    const std::vector<lir::Jump *> slow = e_.emitRoundingSteps(static_cast<Emitter::Rounding>(kind));
     lir::emitFOp1(c, lir::MOV_F64, out, 0, lir::FR1, 0);
     lir::Label *done = lir::emitLabel(c);
-    addCold([this, c, unrepresentable, zero, done, out, general]() {
+    addCold([c, slow, done, out, general]() {
         lir::Label *here = lir::emitLabel(c);
-        lir::setLabel(unrepresentable, here);
-        lir::setLabel(zero, here);
+        for (lir::Jump *jump : slow)
+            lir::setLabel(jump, here);
         general();
         lir::emitFOp1(c, lir::MOV_F64, out, 0, lir::FR0, 0);
         lir::setLabel(lir::emitJump(c, lir::JUMP), done);
@@ -744,6 +719,19 @@ void LoopCompiler::emitCalculation(const IR::Instr &instr) {
         lir::emitFOp1(c, lir::MOV_F64, lir::FR0, 0, inRegister(value, lir::FR0), 0);
         if (op == BytecodeMathOp::Floor || op == BytecodeMathOp::Ceiling) {
             emitRounding(out, static_cast<int>(op == BytecodeMathOp::Floor ? Emitter::Rounding::Floor : Emitter::Rounding::Ceiling), general);
+            return;
+        }
+        const bool trig = op == BytecodeMathOp::Sin || op == BytecodeMathOp::Cos;
+        if (TrigPair *pair = trig ? e_.sharedTrig(instr.pc) : nullptr) {
+            lir::Label *loaded;
+            lir::Jump *other = e_.emitTrigLoad(pair, op == BytecodeMathOp::Cos, loaded);
+            lir::emitFOp1(c, lir::MOV_F64, out, 0, lir::FR0, 0);
+            addCold([this, c, pair, other, loaded]() {
+                lir::setLabel(other, lir::emitLabel(c));
+                emitCall(reinterpret_cast<void *>(&Runtime::jitSineCosine), LIR_ARGS2V(P, F64));
+                lir::emitOp1(c, lir::MOV, lir::R0, 0, lir::IMM, reinterpret_cast<lir::Word>(pair));
+                lir::setLabel(lir::emitJump(c, lir::JUMP), loaded);
+            });
             return;
         }
         general();

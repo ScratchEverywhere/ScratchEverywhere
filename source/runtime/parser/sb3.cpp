@@ -235,6 +235,7 @@ Sprite *Parser::loadSpriteSb3(const sejson::Value &target, bool useBytecodeCache
     // Variables
     if (target.contains("variables") && !target["variables"].empty()) {
         Parser::log("\tVariables:");
+        std::unordered_map<std::string, std::string> idByName;
         for (const auto &[id, data] : target["variables"].items()) {
             Variable newVariable;
             newVariable.id = id;
@@ -255,6 +256,8 @@ Sprite *Parser::loadSpriteSb3(const sejson::Value &target, bool useBytecodeCache
             newVariable.cloud = data.size() == 3;
             Scratch::cloudProject = Scratch::cloudProject || newVariable.cloud;
 #endif
+            const auto [first, added] = idByName.emplace(newVariable.name, newVariable.id);
+            if (!added) newSprite->firstVariableIds.emplace(first->first, first->second);
             newSprite->variables[newVariable.id] = newVariable;
             // Parser::log("\t\t" + newVariable.name + " = " + newVariable.value.asString()); // TODO: reimplement
         }
@@ -976,7 +979,7 @@ void Parser::resolveVariableTypes(Sprite *sprite) {
             case ParsedInput::BLOCK:
                 switch (input->block->blockFunction.type) {
                 case Type::Number:
-                    if (!std::holds_alternative<double>(var->value)) shouldDemote = true;
+                    if (!std::holds_alternative<double>(var->value) || BytecodeCompiler::mayProduceNaN(input->block)) shouldDemote = true;
                     break;
                 case Type::String:
                     if (!std::holds_alternative<std::shared_ptr<const std::string>>(var->value)) shouldDemote = true;

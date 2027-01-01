@@ -187,7 +187,7 @@ void Renderer_Metal::penMoveAccurate(double x1, double y1, double x2, double y2,
     const float reach = radius + 1.0f;
     if (!clipSegmentToRect(px1, py1, px2, py2, -reach, -reach, penWidth + reach, penHeight + reach)) return;
 
-    appendPenLine(sprite, static_cast<float>(px1), static_cast<float>(py1), static_cast<float>(px2), static_cast<float>(py2), radius);
+    appendPenLine(sprite, px1, py1, px2, py2, radius);
 }
 
 void Renderer_Metal::penDotAccurate(Sprite *sprite) {
@@ -195,24 +195,25 @@ void Renderer_Metal::penDotAccurate(Sprite *sprite) {
     if (!penTexture) return;
 
     const double scale = penHeight / static_cast<double>(Scratch::projectHeight);
-    const float px = static_cast<float>((sprite->xPosition + penOffset) * scale + penWidth / 2.0);
-    const float py = static_cast<float>(-(sprite->yPosition + penOffset) * scale + penHeight / 2.0);
+    const double px = (sprite->xPosition + penOffset) * scale + penWidth / 2.0;
+    const double py = -(sprite->yPosition + penOffset) * scale + penHeight / 2.0;
     const float radius = static_cast<float>((sprite->penData.size / 2.0) * scale);
 
     appendPenLine(sprite, px, py, px, py, radius);
 }
 
-void Renderer_Metal::appendPenLine(Sprite *sprite, float x0, float y0, float x1, float y1, float radius) {
+void Renderer_Metal::appendPenLine(Sprite *sprite, double x0, double y0, double x1, double y1, float radius) {
     const float reach = radius + 1.0f;
-    const float minX = std::min(x0, x1) - reach, minY = std::min(y0, y1) - reach;
-    const float maxX = std::max(x0, x1) + reach, maxY = std::max(y0, y1) + reach;
+    const float minX = static_cast<float>(std::min(x0, x1)) - reach, minY = static_cast<float>(std::min(y0, y1)) - reach;
+    const float maxX = static_cast<float>(std::max(x0, x1)) + reach, maxY = static_cast<float>(std::max(y0, y1)) + reach;
     if (!rectOverlapsCanvas(minX, minY, maxX, maxY, penWidth, penHeight)) return;
 
     const ColorRGBA rgb = sprite->penData.color.rgb();
     const float alpha = (100.0f - static_cast<float>(sprite->penData.color.transparency)) / 100.0f;
 
     penBegin(minX, minY, maxX, maxY);
-    penBatch.push_back({x0, y0, x1, y1, radius, rgb.r / 255.0f, rgb.g / 255.0f, rgb.b / 255.0f, alpha});
+    penBatch.push_back({static_cast<float>(x0 - penWidth / 2.0), static_cast<float>(y0 - penHeight / 2.0),
+                        static_cast<float>(x1 - x0), static_cast<float>(y1 - y0), radius, rgb.r / 255.0f, rgb.g / 255.0f, rgb.b / 255.0f, alpha});
     if (penBatch.size() >= kPenBatchFlushLines) flushPenBatch();
 }
 
@@ -254,6 +255,11 @@ void Renderer_Metal::penStamp(Sprite *sprite) {
     params.flip = (sprite->rotationStyle == sprite->LEFT_RIGHT && sprite->rotation < 0);
     params.opacity = 1.0f - std::clamp(sprite->ghostEffect, 0.0, 100.0) * 0.01f;
     params.brightness = sprite->brightnessEffect;
+    params.colorEffect = sprite->colorEffect;
+    params.fisheyeEffect = sprite->fisheyeEffect;
+    params.whirlEffect = sprite->whirlEffect;
+    params.pixelateEffect = sprite->pixelateEffect;
+    params.mosaicEffect = sprite->mosaicEffect;
     params.blend = true;
 
     penBegin(-INFINITY, -INFINITY, INFINITY, INFINITY);

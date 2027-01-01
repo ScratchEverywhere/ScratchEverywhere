@@ -32,7 +32,6 @@ class SE_EXPORT StringPool {
                                           ASCII,
                                           INDEXED };
         Utf16State utf16State = Utf16State::NOT_BUILT;
-        std::vector<uint32_t> utf16Offsets;
         bool letterRead = false;
 
         enum class NumericState : uint8_t { NOT_COMPUTED,
@@ -40,10 +39,19 @@ class SE_EXPORT StringPool {
                                             NOT_NUMERIC };
         NumericState numericState = NumericState::NOT_COMPUTED;
         bool hasDot = false;
-        double numericValue = 0.0;
+
+        enum class CanonicalState : uint8_t { NOT_COMPUTED,
+                                              CANONICAL,
+                                              TEXT };
+        CanonicalState canonicalState = CanonicalState::NOT_COMPUTED;
 
         bool deduped = false;
 
+        uint32_t textKey = 0;
+        uint32_t letterCount = 0;
+        const char *letters = nullptr;
+        std::vector<uint32_t> utf16Offsets;
+        double numericValue = 0.0;
         size_t hash = 0;
     };
 
@@ -77,9 +85,11 @@ class SE_EXPORT StringPool {
         void push_back(Entry &&e) {
             const size_t chunk = size_ >> chunkBits;
             if (chunk >= chunks_.size()) chunks_.emplace_back(new Entry[chunkSize]);
+            directory_ = chunks_.data();
             chunks_[chunk][size_ & (chunkSize - 1)] = std::move(e);
             ++size_;
         }
+        const void *directoryAddress() const { return &directory_; }
         /// Adds one chunk's memory to bytes and moves on to the next. Returns whether any are left.
         bool memoryBytes(size_t &nextChunk, size_t &bytes) const {
             if (nextChunk == 0) bytes += chunks_.capacity() * sizeof(chunks_[0]) + chunks_.size() * chunkSize * sizeof(Entry);
@@ -103,6 +113,8 @@ class SE_EXPORT StringPool {
 
       private:
         std::vector<std::unique_ptr<Entry[]>> chunks_;
+        static_assert(sizeof(std::unique_ptr<Entry[]>) == sizeof(Entry *));
+        const void *directory_ = nullptr;
         size_t size_ = 0;
     };
     static EntryStore &storageRef();
@@ -117,13 +129,23 @@ class SE_EXPORT StringPool {
     static const std::string &get(uint32_t id);
 
     static size_t utf16Length(uint32_t id);
-    static void utf16LetterAt(uint32_t id, double index, std::string &out);
+    static int32_t letterAt(uint32_t id, double index, std::string &out);
+    static const char *letters(uint32_t id, uint32_t &count);
+    static uint32_t knownTextKey(uint32_t id);
     static std::string utf16CharAt(uint32_t id, size_t index);
     static uint32_t utf16CharId(uint32_t id, size_t index);
 
     static bool isAscii(uint32_t id);
     static bool isNumeric(uint32_t id, bool &hasDot);
     static double toNumber(uint32_t id);
+    static bool canonicalNumber(uint32_t id, double &out);
+    /// Math::textKey of the text
+    static uint32_t textKey(uint32_t id);
+    struct KeyLayout {
+        const void *directory;
+        size_t chunkBits, entrySize, key, letters, letterCount;
+    };
+    static KeyLayout keyLayout();
     static void resetAll();
 
     static size_t memoryBytes();
@@ -262,6 +284,12 @@ class SE_EXPORT Value {
         Value v(d);
         v.flags = FLAG_STRING_TYPED;
         return v;
+    }
+
+    SE_FORCEINLINE void compactText() {
+        double number;
+        if (tag != Tag::STRING_ID || storage.stringId == 0 || !StringPool::canonicalNumber(storage.stringId, number)) return;
+        *this = stringTypedNumber(number);
     }
 
     Value(const Value &other) : tag(other.tag), flags(other.flags) {

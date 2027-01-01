@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <memory>
 #include <nonstd/expected.hpp>
+#include <optional>
 #include <ryu/d2s.h>
 #include <se_export.hpp>
 #include <string>
@@ -19,6 +20,15 @@ namespace Math {
 
 SE_EXPORT bool isNumber(const std::string &str);
 SE_EXPORT nonstd::expected<double, std::string> parseNumber(std::string_view str);
+
+inline constexpr uint32_t keyNumeric = 1;
+inline constexpr uint32_t keyAfterNumbers = 2;
+inline constexpr uint32_t keyExact = 4;
+inline constexpr uint32_t keyText = 8;
+inline constexpr uint32_t keyEmpty = keyText | keyExact;
+inline constexpr uint32_t keyNumber = keyNumeric;
+SE_EXPORT uint32_t foldedKey(std::string_view str);
+SE_EXPORT uint32_t textKey(std::string_view str);
 
 SE_EXPORT size_t utf16Length(std::string_view str);
 SE_EXPORT std::string utf16CharAt(std::string_view str, size_t utf16Index);
@@ -53,6 +63,7 @@ SE_EXPORT bool caseInsensitiveEqual(std::string_view a, std::string_view b);
 SE_EXPORT bool caseInsensitiveLess(std::string_view a, std::string_view b);
 
 SE_EXPORT std::string toString(double number);
+SE_EXPORT std::optional<double> canonicalNumber(std::string_view text);
 
 SE_EXPORT int color(int r, int g, int b, int a);
 
@@ -60,6 +71,9 @@ SE_EXPORT double jsRound(double value);
 SE_EXPORT size_t wrapIndex(double index, size_t count);
 
 SE_EXPORT double roundTrig(double value);
+SE_EXPORT double scratchSin(double degrees);
+SE_EXPORT double scratchCos(double degrees);
+SE_EXPORT void scratchSinCos(double degrees, double &sine, double &cosine);
 SE_EXPORT double scratchTan(double degrees);
 
 SE_EXPORT double degreesToRadians(double degrees);

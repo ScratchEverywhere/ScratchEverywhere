@@ -71,7 +71,9 @@ struct SE_EXPORT ScriptThread {
     std::unordered_map<Block *, BlockState *> states;
     int finished = true;
     bool withoutScreenRefresh = false;
-    bool checkEdge = false;
+    bool stoppedItself = false;
+    bool stoppedByOther = false;
+    bool waitsForFrame = false;
 
     std::string waitingSoundName;
 
@@ -122,6 +124,7 @@ struct SE_EXPORT ScriptThread {
 
             curr->finished = true;
             curr->withoutScreenRefresh = false;
+            curr->stoppedItself = false;
             curr->returnValue = Value();
             curr->MyBlocksVariablen.clear();
             curr->callStack.clear();
@@ -527,6 +530,7 @@ class SE_EXPORT Sprite {
     int spriteHeight = 0;
     float spriteWidthExact = 0.0f;
     float spriteHeightExact = 0.0f;
+    bool centerOutsideImage = false;
 
     struct {
         bool down = false;
@@ -544,11 +548,16 @@ class SE_EXPORT Sprite {
     std::unordered_map<std::string, Variable> variables;
     std::unordered_map<std::string, Variable *> variablesByName;
     size_t variablesByNameFor = static_cast<size_t>(-1);
+    std::unordered_map<std::string, std::string> firstVariableIds;
     Variable *findVariableByName(const std::string &name) {
         if (variablesByNameFor != variables.size()) {
             variablesByName.clear();
             for (auto &entry : variables)
                 variablesByName.emplace(entry.second.name, &entry.second);
+            for (const auto &[sharedName, id] : firstVariableIds) {
+                const auto first = variables.find(id);
+                if (first != variables.end()) variablesByName[sharedName] = &first->second;
+            }
             variablesByNameFor = variables.size();
         }
         const auto it = variablesByName.find(name);

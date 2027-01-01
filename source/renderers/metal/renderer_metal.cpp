@@ -159,7 +159,7 @@ bool Renderer_Metal::createPipelines() {
     if (spriteBlendPipeline) spriteOpaquePipeline = makePipeline(device, kMetalSpriteShader, "sprite_vertex", "sprite_fragment", SpriteBlend::Opaque, kDrawablePixelFormat, frameSamples, failure);
     if (spriteOpaquePipeline) spritePremultipliedPipeline = makePipeline(device, kMetalSpriteShader, "sprite_vertex", "sprite_fragment", SpriteBlend::Premultiplied, kDrawablePixelFormat, frameSamples, failure);
     if (spritePremultipliedPipeline) textPipeline = makePipeline(device, kMetalTextShader, "text_vertex", "text_fragment", SpriteBlend::Alpha, kDrawablePixelFormat, frameSamples, failure);
-    if (textPipeline) penLinePipeline = makePipeline(device, kMetalPenShader, "pen_vertex", "pen_fragment", SpriteBlend::Alpha, penFormat, penSamples, failure);
+    if (textPipeline) penLinePipeline = makePipeline(device, kMetalPenShader, "pen_vertex", "pen_fragment", SpriteBlend::Premultiplied, penFormat, penSamples, failure);
     if (penLinePipeline) penSpritePipeline = makePipeline(device, kMetalSpriteShader, "sprite_vertex", "sprite_fragment", SpriteBlend::Alpha, penFormat, penSamples, failure);
     if (!penSpritePipeline) {
         error = failure;

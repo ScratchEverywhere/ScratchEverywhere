@@ -677,6 +677,11 @@ std::string buildSnapshot(Sprite *sprite, uint32_t base, uint32_t end) {
             break;
         }
     }
+    writeU32(out, static_cast<uint32_t>(sprite->firstVariableIds.size()));
+    for (const auto &[name, id] : sprite->firstVariableIds) {
+        writeString(out, name);
+        writeString(out, id);
+    }
 
     writeU32(out, static_cast<uint32_t>(sprite->lists.size()));
     for (const auto &[id, list] : sprite->lists) {
@@ -920,6 +925,13 @@ Sprite *loadSnapshot(const std::string &snapshot, BytecodeChunk &&chunk) {
             return nullptr;
         }
         sprite->variables[var.id] = std::move(var);
+    }
+
+    if (!readU32(in, count)) return nullptr;
+    for (uint32_t i = 0; i < count; i++) {
+        std::string name, id;
+        if (!readString(in, name) || !readString(in, id)) return nullptr;
+        sprite->firstVariableIds.emplace(std::move(name), std::move(id));
     }
 
     if (!readU32(in, count)) return nullptr;
@@ -1186,6 +1198,15 @@ void BytecodeCache::noteExtensions(const sejson::Value &projectJson) {
     sejson::Mut meta = sejson::Mut::object();
     if (projectJson.contains("extensions")) meta["extensions"] = projectJson["extensions"];
     if (projectJson.contains("extensionURLs")) meta["extensionURLs"] = projectJson["extensionURLs"];
+    if (projectJson.contains("extensionStorage")) meta["extensionStorage"] = projectJson["extensionStorage"];
+    if (projectJson.contains("targets")) {
+        for (const sejson::Value target : projectJson["targets"]) {
+            if (!target.contains("extensionStorage")) continue;
+            sejson::Mut stored = meta["targets"].push_object();
+            stored["name"] = target["name"];
+            stored["extensionStorage"] = target["extensionStorage"];
+        }
+    }
     extensionsJson_ = meta.dump();
 }
 

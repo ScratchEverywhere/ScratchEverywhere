@@ -55,6 +55,13 @@ class SE_EXPORT BytecodeCompiler {
     BytecodeIndex registerProcedure(Block *definitionBlock, const std::string &proccode);
     BytecodeIndex procedureSlot(Block *definitionBlock) const;
 
+    static bool drawsRandom(const ParsedInput *input);
+    static bool mayProduceNaN(Block *block);
+    void findRedrawingCalls(const std::vector<Block *> &roots);
+    bool redrawsInputs(Block *call) const { return redrawingCalls_.count(call) != 0; }
+    void setCurrentProcedure(Block *definitionBlock) { stopReturns_ = stopReturningProcedures_.count(definitionBlock) != 0; }
+    bool stopReturns() const { return stopReturns_; }
+
     bool inStatementContext() const { return statementContext_; }
     uint32_t blockDepth() const { return blockDepth_; }
     void recordCallSite(BytecodeIndex pc) {
@@ -67,6 +74,8 @@ class SE_EXPORT BytecodeCompiler {
     void setCurrentArgumentNames(const std::vector<std::string> *names) { currentArgumentNames_ = names; }
 
   private:
+    bool mergeDelete(Block *insert, Block *stopBlock);
+
     Sprite *sprite_ = nullptr;
     BytecodeChunk chunk_;
     BytecodeLinkTable link_;
@@ -78,6 +87,9 @@ class SE_EXPORT BytecodeCompiler {
     std::unordered_map<Block *, BytecodeIndex> procedureSlotMap_;
 
     const std::vector<std::string> *currentArgumentNames_ = nullptr;
+    std::unordered_set<Block *> redrawingCalls_;
+    std::unordered_set<Block *> stopReturningProcedures_;
+    bool stopReturns_ = false;
     bool statementContext_ = false;
     bool keepNaN_ = false;
     uint32_t blockDepth_ = 0;

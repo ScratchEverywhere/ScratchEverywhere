@@ -15,6 +15,7 @@
 #include "runtime.hpp"
 #include "runtime/data/blueprint.hpp"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
@@ -62,8 +63,11 @@ struct AbsState {
 
 struct InlineInfo {
     bool ok = false;
+    bool simple = false;
     std::vector<BytecodeJitIR::BlockId> blocks;
     uint32_t expanded = 0;
+    uint32_t depth = 1;
+    uint32_t wantsPlain = 0;
     uint32_t reserveNumbers = 0, reserveBooleans = 0, reserveValues = 0;
     bool returnsNumber = false;
     bool hasHalt = false;
@@ -473,6 +477,9 @@ class Emitter {
     InlineInstance *inline_ = nullptr;
     std::deque<InlineInstance> inlineInstances_;
     bool inlineAbort_ = false;
+    uint32_t inlinedInstructions_ = 0;
+    std::vector<uint8_t> recursive_;
+    void findRecursive();
     uint32_t inlineReserveNumbers_ = 0, inlineReserveBooleans_ = 0, inlineReserveValues_ = 0;
     void computeInlinable();
     bool inlineSite(BytecodeIndex pc, const BytecodeInstruction &instr, const CallDescriptor &call) const;
@@ -490,10 +497,22 @@ class Emitter {
     bool topNumberNonNan(BytecodeIndex pc) const;
     bool boxedNumberNonNan(BytecodeIndex pc) const;
 
+    int32_t comparedVariable(BytecodeIndex compare, uint32_t fromTop) const {
+        BytecodeAbstractState state;
+        if (!analysis_.stateBefore(compare, state) || state.values.size() < fromTop) return -1;
+        const size_t depth = state.values.size() - fromTop;
+        BytecodeIndex push = compare;
+        while (push > 0) {
+            push--;
+            if (fromTop == 1 || !analysis_.stateBefore(push, state) || state.values.size() <= depth) break;
+        }
+        const BytecodeInstruction &instr = chunk_.instructions[push];
+        return instr.op == BytecodeOp::PushVarValue && instr.a < promotedIndex_.size() ? promotedIndex_[instr.a] : -1;
+    }
+
     bool strictVarOperand(BytecodeIndex compare) const {
-        for (BytecodeIndex q = compare >= 2 ? compare - 2 : 0; q < compare; q++) {
-            const BytecodeInstruction &push = chunk_.instructions[q];
-            if (push.op == BytecodeOp::PushVarValue && push.a < promotedIndex_.size() && promotedIndex_[push.a] >= 0 && code_.strictNaN[promotedIndex_[push.a]]) return true;
+        for (uint32_t fromTop = 1; fromTop <= 2; fromTop++) {
+            if (const int32_t k = comparedVariable(compare, fromTop); k >= 0 && code_.strictNaN[k]) return true;
         }
         return false;
     }
@@ -576,7 +595,21 @@ class Emitter {
     }
 
     bool emitInlineAppend(StringOp &op);
-    bool emitInlineLetterEquals(StringOp &letter, BytecodeIndex pc);
+    void emitPoolEntry();
+    void emitLetterOfPooled(uint32_t numberIn, uint32_t outPosition, std::vector<lir::Jump *> &slow);
+    void emitLetterAt(uint32_t numberIn, uint32_t outPosition, std::vector<lir::Jump *> &slow);
+    void emitLetter(StringOp &op);
+    bool emitLetterTable(StringOp &op);
+    void emitContains(StringOp &op);
+    bool emitLetterAppend(StringOp &op);
+    void emitStringToNumber(StringOp &op);
+    void emitTextResult(StringOp &op, StringOp::Kind number, BytecodeIndex conversion);
+    void emitColdStringOp(StringOp &op, std::vector<lir::Jump *> slow);
+    static lir::Word letterOffset(uint32_t position) { return static_cast<lir::Word>(offsetof(Context, letters) + position * sizeof(int32_t)); }
+    bool canAbsorb(BytecodeIndex pc, BytecodeOp op) const;
+    std::map<std::tuple<uint32_t, int, bool>, const uint8_t *> letterTables_;
+    BytecodeIndex absorbedEnd_ = 0, absorbedFrom_ = 0;
+    BytecodeIndex fusionEnd_ = invalidBytecodeIndex;
 
     void callStringOp(StringOp &op) {
         lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::S0, 0);
@@ -584,6 +617,8 @@ class Emitter {
         void *helper = reinterpret_cast<void *>(&Runtime::jitStringOp);
         if (op.kind == StringOp::Compare) helper = reinterpret_cast<void *>(&Runtime::jitStringCompare);
         else if (op.kind == StringOp::LetterOfVariable) helper = reinterpret_cast<void *>(&Runtime::jitLetterOfVariable);
+        else if (op.kind == StringOp::Contains) helper = reinterpret_cast<void *>(&Runtime::jitContains);
+        else if (op.kind == StringOp::LetterOf) helper = reinterpret_cast<void *>(&Runtime::jitLetterOf);
         else if (op.kind == StringOp::AppendVariable) helper = reinterpret_cast<void *>(&Runtime::jitStringAppend);
         callHelper(helper, LIR_ARGS2V(P, P));
     }
@@ -612,12 +647,29 @@ class Emitter {
     }
     void emitCompareJump(const BytecodeInstruction &instr, BytecodeIndex pc);
     BytecodeIndex fr0ItemPc_ = invalidBytecodeIndex;
+    std::vector<const CallDescriptor *> restores_;
+    std::unordered_map<BytecodeIndex, uint32_t> restoreAt_;
+    void planCall(CallDescriptor &call) const;
+    bool runsWithoutRefresh(BytecodeIndex pc) const;
+    bool hasArguments(BytecodeIndex pc) const;
+    void shareRestore(CallDescriptor &call);
+    void emitSlowCall(const CallDescriptor &call, BytecodeJitIR::BlockId target);
     void emitNativeCall(const CallDescriptor &call, BytecodeIndex target, std::vector<lir::Jump *> &slow);
+    void emitCallRestore(const CallDescriptor &call, lir::Label *continuation);
     void emitNativeReturn(const ReturnDescriptor &ret, std::vector<lir::Jump *> &slow);
     enum class Rounding { Floor,
                           Ceiling,
                           Round };
+    std::vector<lir::Jump *> emitRoundingSteps(Rounding kind);
     void emitInlineRounding(Rounding kind, uint32_t slot, std::function<void()> general);
+    static bool isSineOrCosine(const BytecodeInstruction &instr) {
+        return instr.op == BytecodeOp::MathOp && (instr.b == static_cast<BytecodeIndex>(BytecodeMathOp::Sin) || instr.b == static_cast<BytecodeIndex>(BytecodeMathOp::Cos));
+    }
+    bool trigPairsFound_ = false;
+    std::unordered_map<BytecodeIndex, TrigPair *> trigPairs_;
+    bool trigAngle(BytecodeIndex pc, std::vector<uint64_t> &key) const;
+    TrigPair *sharedTrig(BytecodeIndex pc);
+    lir::Jump *emitTrigLoad(const TrigPair *pair, bool cosine, lir::Label *&loaded);
     struct Operand {
         bool immediate = false;
         uint32_t slot = 0;
@@ -718,6 +770,10 @@ class Emitter {
     void emitLeafTest(BytecodeCompareKind kind, bool jumpIfTrue, Operand a, Operand b, const CondTarget &target, const std::vector<lir::Jump *> &notPlain = {}, const CompareDescriptor *general = nullptr, const Shortcuts &shortcuts = {});
     bool emitLeafItemString(BytecodeCompareKind kind, bool jumpIfTrue, uint32_t depth, const CondTarget &target);
     void emitLeafTestFloat(BytecodeCompareKind kind, bool jumpIfTrue, Operand a, Operand b, const CondTarget &target, const std::vector<lir::Jump *> &notPlain, const CompareDescriptor *general, const Shortcuts &shortcuts = {});
+    std::array<AbsValue, 2> compared_;
+    bool emitTextKey(const AbsValue &entry, uint32_t position, lir::Int key, uint32_t sameId, const std::function<void(lir::Jump *, bool)> &outcome, std::vector<lir::Jump *> &general);
+    void emitTextCompare(const CompareDescriptor &compare, const std::array<AbsValue, 2> &sides, const std::function<void(lir::Jump *, bool)> &outcome, std::vector<lir::Jump *> &general);
+    void emitCompareGeneral(const CompareDescriptor &compare, const std::array<AbsValue, 2> &sides, const std::function<void(lir::Jump *, bool)> &outcome);
     static bool guardable(const AbsValue &entry, const Code &code, const BytecodeChunk &chunk);
     static bool numericTextConstant(const Value &constant);
     int textConstantSide(BytecodeCompareKind kind, uint32_t depth) const;

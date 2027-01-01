@@ -84,6 +84,16 @@ class ValueList {
         if (begin_ == end_) begin_ = end_ = base_;
     }
 
+    void insertThenErase(size_t inserted, Value value, size_t erased) {
+        if (erased == inserted) return;
+        const size_t target = erased > inserted ? inserted : inserted - 1;
+        const size_t source = erased > inserted ? erased - 1 : erased;
+        begin_[source].~Value();
+        if (source > target) relocate(begin_ + target + 1, begin_ + target, source - target);
+        else relocate(begin_ + source, begin_ + source + 1, target - source);
+        ::new (static_cast<void *>(begin_ + target)) Value(std::move(value));
+    }
+
     void clear() {
         for (Value *value = begin_; value != end_; value++)
             value->~Value();

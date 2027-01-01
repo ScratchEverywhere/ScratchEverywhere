@@ -48,7 +48,6 @@ std::array<uint32_t, 128> &StringPool::asciiIdsRef() {
             e.data = std::move(text);
             e.refCount = 1;
             e.pinned = true;
-            e.utf16State = Entry::Utf16State::ASCII;
             e.deduped = true;
             e.hash = hash;
 
@@ -131,8 +130,12 @@ void StringPool::release(uint32_t id) {
         e.data.clear();
         e.deduped = false;
         e.numericState = Entry::NumericState::NOT_COMPUTED;
+        e.canonicalState = Entry::CanonicalState::NOT_COMPUTED;
         e.utf16State = Entry::Utf16State::NOT_BUILT;
         e.letterRead = false;
+        e.letters = nullptr;
+        e.letterCount = 0;
+        e.textKey = 0;
         std::vector<uint32_t>().swap(e.utf16Offsets);
         freeSlots.push_back(id);
     }
@@ -146,6 +149,10 @@ void StringPool::ensureUtf16(Entry &entry) {
         bits |= static_cast<unsigned char>(c);
     if (bits < 0x80) {
         entry.utf16State = Entry::Utf16State::ASCII;
+        if (entry.data.size() <= UINT32_MAX) {
+            entry.letters = entry.data.data();
+            entry.letterCount = static_cast<uint32_t>(entry.data.size());
+        }
         return;
     }
     entry.utf16Offsets = Math::utf16Index(entry.data);
@@ -181,6 +188,44 @@ double StringPool::toNumber(uint32_t id) {
     return e.numericState == Entry::NumericState::NUMERIC ? e.numericValue : 0.0;
 }
 
+uint32_t StringPool::textKey(uint32_t id) {
+    auto &pool = storageRef();
+    Entry &e = pool[id < pool.size() ? id : 0];
+    if (e.textKey == 0) {
+        if (e.numericState == Entry::NumericState::NOT_COMPUTED) computeNumeric(e);
+        e.textKey = Math::foldedKey(e.data) | (e.numericState == Entry::NumericState::NUMERIC ? Math::keyNumeric : 0);
+    }
+    return e.textKey;
+}
+
+#if defined(__clang__) || defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Winvalid-offsetof"
+#endif
+StringPool::KeyLayout StringPool::keyLayout() {
+    return {storageRef().directoryAddress(), EntryStore::chunkBits, sizeof(Entry), offsetof(Entry, textKey), offsetof(Entry, letters), offsetof(Entry, letterCount)};
+}
+#if defined(__clang__) || defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
+
+bool StringPool::canonicalNumber(uint32_t id, double &out) {
+    if (id == 0) return false;
+    auto &pool = storageRef();
+    Entry &e = pool[id < pool.size() ? id : 0];
+    if (e.canonicalState == Entry::CanonicalState::NOT_COMPUTED) {
+        const auto number = Math::canonicalNumber(e.data);
+        e.canonicalState = number.has_value() ? Entry::CanonicalState::CANONICAL : Entry::CanonicalState::TEXT;
+        if (number.has_value()) {
+            e.numericState = Entry::NumericState::NUMERIC;
+            e.numericValue = *number;
+            e.hasDot = e.data.find('.') != std::string::npos;
+        }
+    }
+    out = e.numericValue;
+    return e.canonicalState == Entry::CanonicalState::CANONICAL;
+}
+
 size_t StringPool::utf16Length(uint32_t id) {
     auto &pool = storageRef();
     Entry &e = pool[id < pool.size() ? id : 0];
@@ -189,26 +234,40 @@ size_t StringPool::utf16Length(uint32_t id) {
     return e.utf16Offsets.empty() ? 0 : e.utf16Offsets.size() - 1;
 }
 
-void StringPool::utf16LetterAt(uint32_t id, double index, std::string &out) {
+static int32_t letterCode(const std::string &letter) {
+    if (letter.empty()) return 128;
+    return letter.size() == 1 && static_cast<unsigned char>(letter[0]) < 0x80 ? static_cast<unsigned char>(letter[0]) : -1;
+}
+
+int32_t StringPool::letterAt(uint32_t id, double index, std::string &out) {
     auto &pool = storageRef();
     Entry &e = pool[id < pool.size() ? id : 0];
-    out.clear();
-    if (!(index >= 0)) return;
+    if (!(index >= 0) || index >= static_cast<double>(e.data.size())) return 128;
     if (e.utf16State == Entry::Utf16State::NOT_BUILT) {
-        if (!e.letterRead) {
+        if (!e.letterRead && e.data.size() > 64) {
             e.letterRead = true;
-            if (index < static_cast<double>(e.data.size())) out = Math::utf16CharAt(std::string_view(e.data), static_cast<size_t>(index));
-            return;
+            out = Math::utf16CharAt(std::string_view(e.data), static_cast<size_t>(index));
+            return letterCode(out);
         }
         ensureUtf16(e);
     }
-    if (e.utf16State == Entry::Utf16State::ASCII) {
-        if (index < static_cast<double>(e.data.size())) out.push_back(e.data[static_cast<size_t>(index)]);
-        return;
-    }
-    if (e.utf16Offsets.empty() || index >= static_cast<double>(e.utf16Offsets.size() - 1)) return;
     const size_t at = static_cast<size_t>(index);
+    if (e.utf16State == Entry::Utf16State::ASCII) return static_cast<unsigned char>(e.data[at]);
+    if (at + 1 >= e.utf16Offsets.size()) return 128;
     out = Math::utf16UnitAt(e.data, e.utf16Offsets[at], e.utf16Offsets[at + 1] - e.utf16Offsets[at]);
+    return letterCode(out);
+}
+
+const char *StringPool::letters(uint32_t id, uint32_t &count) {
+    auto &pool = storageRef();
+    const Entry &e = pool[id < pool.size() ? id : 0];
+    count = e.letterCount;
+    return e.letters;
+}
+
+uint32_t StringPool::knownTextKey(uint32_t id) {
+    auto &pool = storageRef();
+    return pool[id < pool.size() ? id : 0].textKey;
 }
 
 std::string StringPool::utf16CharAt(uint32_t id, size_t index) {
@@ -275,7 +334,6 @@ void StringPool::resetAll() {
         e.data = text;
         e.refCount = 1;
         e.pinned = true;
-        e.utf16State = Entry::Utf16State::ASCII;
         e.deduped = true;
         e.hash = hash;
         pool.push_back(std::move(e));
