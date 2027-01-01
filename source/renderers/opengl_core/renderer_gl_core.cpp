@@ -42,6 +42,7 @@ const SpriteUniforms &getSpriteUniforms() {
         cache.mosaic = glGetUniformLocation(spriteProgram, "u_mosaic");
         cache.texSize = glGetUniformLocation(spriteProgram, "u_tex_size");
         cache.premult = glGetUniformLocation(spriteProgram, "u_premult");
+        cache.crop = glGetUniformLocation(spriteProgram, "u_crop");
         glUniform1i(cache.tex, 0); // the program is bound by the caller
         cachedProgram = spriteProgram;
     }
@@ -219,6 +220,7 @@ uniform float u_pixelate;
 uniform float u_mosaic;
 uniform float u_premult;
 uniform vec2  u_tex_size;
+uniform vec4  u_crop;
 
 const float epsilon = 1e-3;
 const vec2 kCenter = vec2(0.5, 0.5);
@@ -279,12 +281,21 @@ void main() {
 
     uv = centered + kCenter;
 
+    vec2 cropSize = u_crop.zw - u_crop.xy;
     vec2 uvDx = dFdx(uv);
     vec2 uvDy = dFdy(uv);
+    if (abs(u_mosaic) > 0.001) {
+        // uv jumps by 1 between tiles
+        uvDx -= round(uvDx);
+        uvDy -= round(uvDy);
+    }
+    uvDx /= cropSize;
+    uvDy /= cropSize;
 
-    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
+    if (any(lessThan(uv, u_crop.xy)) || any(greaterThan(uv, u_crop.zw))) {
         discard;
     }
+    uv = (uv - u_crop.xy) / cropSize;
 
     vec4 color = textureGrad(u_tex, uv, uvDx, uvDy);
     if (color.a < 0.001) discard;
@@ -1100,6 +1111,7 @@ void Renderer_GLCore::renderPenLayer() {
     glUniform1f(su.mosaic, 0.0f);
     glUniform2f(su.texSize, (float)penWidth, (float)penHeight);
     glUniform1f(su.premult, 0.0f);
+    glUniform4f(su.crop, 0.0f, 0.0f, 1.0f, 1.0f);
 
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, penTexture);

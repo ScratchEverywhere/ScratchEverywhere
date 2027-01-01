@@ -8,8 +8,10 @@
 
 namespace {
 void setSpriteConstants(float opacity, float brightness, float colorEffect, float fisheyeEffect, float whirlEffect,
-                        float pixelateEffect, float mosaicEffect, float premult, float texW, float texH) {
+                        float pixelateEffect, float mosaicEffect, float premult, float texW, float texH,
+                        float cropLeft = 0.0f, float cropTop = 0.0f, float cropRight = 1.0f, float cropBottom = 1.0f) {
     FLOAT size[2] = {texW, texH};
+    FLOAT crop[4] = {cropLeft, cropTop, cropRight, cropBottom};
     ID3DXConstantTable_SetFloat(pPixelShaderConstantTable, pDev, ID3DXConstantTable_GetConstantByName(pPixelShaderConstantTable, nullptr, "u_opacity"), opacity);
     ID3DXConstantTable_SetFloat(pPixelShaderConstantTable, pDev, ID3DXConstantTable_GetConstantByName(pPixelShaderConstantTable, nullptr, "u_brightness"), brightness);
     ID3DXConstantTable_SetFloat(pPixelShaderConstantTable, pDev, ID3DXConstantTable_GetConstantByName(pPixelShaderConstantTable, nullptr, "u_color"), colorEffect);
@@ -19,6 +21,7 @@ void setSpriteConstants(float opacity, float brightness, float colorEffect, floa
     ID3DXConstantTable_SetFloat(pPixelShaderConstantTable, pDev, ID3DXConstantTable_GetConstantByName(pPixelShaderConstantTable, nullptr, "u_mosaic"), mosaicEffect);
     ID3DXConstantTable_SetFloat(pPixelShaderConstantTable, pDev, ID3DXConstantTable_GetConstantByName(pPixelShaderConstantTable, nullptr, "u_premult"), premult);
     ID3DXConstantTable_SetFloatArray(pPixelShaderConstantTable, pDev, ID3DXConstantTable_GetConstantByName(pPixelShaderConstantTable, nullptr, "u_tex_size"), size, 2);
+    ID3DXConstantTable_SetFloatArray(pPixelShaderConstantTable, pDev, ID3DXConstantTable_GetConstantByName(pPixelShaderConstantTable, nullptr, "u_crop"), crop, 4);
 }
 
 IDirect3DPixelShader9 *bindSpriteShader() {
@@ -52,9 +55,12 @@ void Image_D3D9::render(ImageRenderParams &params) {
     if (this->pTex == nullptr) return;
 
     IDirect3DPixelShader9 *previousShader = nullptr;
-    if (premultiplied) previousShader = bindSpriteShader();
+    const bool needsShader = premultiplied || imgData.isCropped();
+    const CropBounds crop = cropBounds();
+    if (needsShader) previousShader = bindSpriteShader();
     setSpriteConstants(opacity, (float)brightness, colorEffect, fisheyeEffect, whirlEffect, pixelateEffect, mosaicEffect,
-                       premultiplied ? 1.0f : 0.0f, (float)this->getWidth(), (float)this->getHeight());
+                       premultiplied ? 1.0f : 0.0f, (float)this->getWidth(), (float)this->getHeight(),
+                       crop.left, crop.top, crop.right, crop.bottom);
 
     float px = params.x;
     float py = params.y;
@@ -138,7 +144,7 @@ void Image_D3D9::render(ImageRenderParams &params) {
         if (mipmapped) IDirect3DDevice9_SetSamplerState(pDev, 0, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
     }
     IDirect3DDevice9_SetTexture(pDev, 0, nullptr);
-    if (premultiplied) restoreShader(previousShader);
+    if (needsShader) restoreShader(previousShader);
 
     this->freeTimer = this->maxFreeTimer;
 }
@@ -248,13 +254,13 @@ void Image_D3D9::setInitialTexture() {
     HRESULT hr = E_FAIL;
     if (isSVGImage && this->imgData.format == ImageFormat::RGBA8) {
         hr = IDirect3DDevice9_CreateTexture(
-            pDev, this->imgData.width, this->imgData.height, 0, D3DUSAGE_AUTOGENMIPMAP,
+            pDev, this->imgData.storedWidth(), this->imgData.storedHeight(), 0, D3DUSAGE_AUTOGENMIPMAP,
             d3dFormat, D3DPOOL_MANAGED, &this->pTex, nullptr);
         mipmapped = SUCCEEDED(hr) && this->pTex;
     }
     if (!mipmapped) {
         hr = IDirect3DDevice9_CreateTexture(
-            pDev, this->imgData.width, this->imgData.height, 1, 0,
+            pDev, this->imgData.storedWidth(), this->imgData.storedHeight(), 1, 0,
             d3dFormat, D3DPOOL_MANAGED, &this->pTex, nullptr);
     }
     if (FAILED(hr) || !this->pTex) {
@@ -273,25 +279,26 @@ void Image_D3D9::setInitialTexture() {
 
     const uint8_t *srcBase = static_cast<const uint8_t *>(this->imgData.pixels);
     uint8_t *dstBase = static_cast<uint8_t *>(locked.pBits);
-    const size_t defaultSrcPitch = static_cast<size_t>(this->imgData.width) *
+    const int storedWidth = this->imgData.storedWidth();
+    const size_t defaultSrcPitch = static_cast<size_t>(storedWidth) *
                                    (this->imgData.format == ImageFormat::RGBA8 ? 4 : 2);
     const size_t srcPitch = this->imgData.pitch > 0 ? static_cast<size_t>(this->imgData.pitch) : defaultSrcPitch;
 
-    for (int y = 0; y < this->imgData.height; y++) {
+    for (int y = 0; y < this->imgData.storedHeight(); y++) {
         const uint8_t *srcRow = srcBase + static_cast<size_t>(y) * srcPitch;
         uint8_t *dstRow = dstBase + static_cast<size_t>(y) * static_cast<size_t>(locked.Pitch);
 
         if (this->imgData.format == ImageFormat::RGBA4) {
             const uint16_t *src16 = reinterpret_cast<const uint16_t *>(srcRow);
             uint16_t *dst16 = reinterpret_cast<uint16_t *>(dstRow);
-            for (int x = 0; x < this->imgData.width; x++) {
+            for (int x = 0; x < storedWidth; x++) {
                 const uint16_t px = src16[x];
                 dst16[x] = static_cast<uint16_t>(((px & 0x000F) << 12) | (px >> 4));
             }
         } else if (this->imgData.format == ImageFormat::RGB565) {
-            std::memcpy(dstRow, srcRow, static_cast<size_t>(this->imgData.width) * sizeof(uint16_t));
+            std::memcpy(dstRow, srcRow, static_cast<size_t>(storedWidth) * sizeof(uint16_t));
         } else {
-            for (int x = 0; x < this->imgData.width; x++) {
+            for (int x = 0; x < storedWidth; x++) {
                 if (premultiplied) {
                     const uint32_t a = srcRow[x * 4 + 3];
                     dstRow[x * 4 + 0] = static_cast<uint8_t>((srcRow[x * 4 + 2] * a + 127) / 255);
@@ -324,6 +331,7 @@ nonstd::expected<void, std::string> Image_D3D9::refreshTexture() {
 
 Image_D3D9::Image_D3D9(std::string filePath, ZipArchive *zip, bool bitmapHalfQuality, float scale) {
     maxTextureSize = {32767, 32767};
+    cropAlignment = 64;
 
     this->pTex = nullptr;
 
@@ -338,6 +346,7 @@ Image_D3D9::Image_D3D9(std::string filePath, ZipArchive *zip, bool bitmapHalfQua
 
 Image_D3D9::Image_D3D9(std::string filePath, bool fromScratchProject, bool bitmapHalfQuality, float scale) {
     maxTextureSize = {32767, 32767};
+    cropAlignment = 64;
 
     this->pTex = nullptr;
 

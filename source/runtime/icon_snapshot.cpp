@@ -41,6 +41,11 @@ void sample(const ImageData &data, float x, float y, float out[4]) {
     const auto texel = [&](int tx, int ty, float weight) {
         tx = std::clamp(tx, 0, data.width - 1);
         ty = std::clamp(ty, 0, data.height - 1);
+        if (data.isCropped()) {
+            tx -= data.crop.x;
+            ty -= data.crop.y;
+            if (tx < 0 || tx >= data.crop.w || ty < 0 || ty >= data.crop.h) return;
+        }
         const uint8_t *p = static_cast<const uint8_t *>(data.pixels) + ty * data.pitch + tx * 4;
         const float a = p[3] / 255.0f;
         out[0] += p[0] * a * weight;
@@ -65,7 +70,7 @@ void drawSprite(Canvas &canvas, Sprite *sprite) {
     ImageData data = image->getPixels();
     const bool ownsBuffers = Render::currentRenderer == Renderers::Citro2D || Render::currentRenderer == Renderers::GL2D;
     bool restored = false;
-    if (data.pixels && !ownsBuffers && data.pitch > 0 && data.pitch < data.width * 4) {
+    if (data.pixels && !ownsBuffers && data.pitch > 0 && data.pitch < data.storedWidth() * 4) {
         image->releaseColorData();
         data = image->getPixels();
     }

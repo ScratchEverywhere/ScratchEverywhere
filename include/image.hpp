@@ -63,6 +63,11 @@ struct SE_EXPORT ImageData {
     int pitch = 0;
     void *pixels = nullptr;
     float scale = 1.0f;
+    ImageSubrect crop;
+
+    bool isCropped() const { return crop.w > 0; }
+    int storedWidth() const { return isCropped() ? crop.w : width; }
+    int storedHeight() const { return isCropped() ? crop.h : height; }
 };
 
 #ifdef ENABLE_SVG
@@ -87,6 +92,9 @@ class SE_EXPORT Image {
     inline nonstd::expected<unsigned char *, std::string> loadRasterFromMemory(const unsigned char *data, size_t size, int &width, int &height, bool bitmapHalfQuality = false,
                                                                                const unsigned char *textData = nullptr, size_t textSize = 0);
     void setOpaque();
+#ifdef ENABLE_SVG
+    unsigned char *rasterizeSVG(int width, int height, ImageSubrect &crop);
+#endif
     bool rgba8Torgba4();
     bool rgba8Torgba565();
 
@@ -109,6 +117,13 @@ class SE_EXPORT Image {
     bool logicalSizeKnown = false;
     float logicalHeight = 0.0f;
     bool isSVGImage = false;
+
+    int cropAlignment = 0;
+
+    struct CropBounds {
+        float left = 0.0f, top = 0.0f, right = 1.0f, bottom = 1.0f;
+    };
+    CropBounds cropBounds() const;
 
     void discardColorData();
     virtual nonstd::expected<void, std::string> refreshTexture() = 0;
@@ -207,7 +222,7 @@ class SE_EXPORT Image {
 #endif
 
     inline size_t cpuBytes() const {
-        return (imgData.pixels ? static_cast<size_t>(imgData.pitch) * imgData.height : 0) + alpha8.capacity()
+        return (imgData.pixels ? static_cast<size_t>(imgData.pitch) * imgData.storedHeight() : 0) + alpha8.capacity()
 #ifdef __XBOX__
                + alphaMask.capacity()
 #endif

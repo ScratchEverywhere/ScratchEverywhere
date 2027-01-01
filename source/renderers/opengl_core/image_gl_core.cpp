@@ -167,6 +167,8 @@ void Image_GLCore::render(ImageRenderParams &params) {
     glUniform1f(su.mosaic, mosaicEffect);
     glUniform2f(su.texSize, getWidth(), getHeight());
     glUniform1f(su.premult, premultiplied ? 1.0f : 0.0f);
+    const CropBounds crop = cropBounds();
+    glUniform4f(su.crop, crop.left, crop.top, crop.right, crop.bottom);
 
     if (params.subrect) {
         float verts[] = {
@@ -252,6 +254,7 @@ void Image_GLCore::renderNineslice(double xPos, double yPos,
     glUniform1f(su.mosaic, 0.0f);
     glUniform2f(su.texSize, imgW, imgH);
     glUniform1f(su.premult, premultiplied ? 1.0f : 0.0f);
+    glUniform4f(su.crop, 0.0f, 0.0f, 1.0f, 1.0f);
 
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, textureID);
@@ -336,7 +339,7 @@ void Image_GLCore::setInitialTexture() {
     std::vector<uint8_t> premultPixels;
     premultiplied = false;
     if (imgData.format == ImageFormat::RGBA8 && imgData.pixels && !isOpaque) {
-        const size_t count = static_cast<size_t>(imgData.width) * imgData.height;
+        const size_t count = static_cast<size_t>(imgData.storedWidth()) * imgData.storedHeight();
         premultPixels.resize(count * 4);
         const uint8_t *src = static_cast<const uint8_t *>(imgData.pixels);
         for (size_t p = 0; p < count; ++p) {
@@ -350,7 +353,7 @@ void Image_GLCore::setInitialTexture() {
         premultiplied = true;
     }
     glTexImage2D(GL_TEXTURE_2D, 0, internalFormat,
-                 imgData.width, imgData.height,
+                 imgData.storedWidth(), imgData.storedHeight(),
                  0, format, type, uploadPixels);
     if (type != GL_UNSIGNED_BYTE) glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
 
@@ -378,6 +381,7 @@ Image_GLCore::Image_GLCore(std::string filePath, bool fromScratchProject, bool b
     GLint glMaxTextureSize = 0;
     glGetIntegerv(GL_MAX_TEXTURE_SIZE, &glMaxTextureSize);
     maxTextureSize = {(unsigned)glMaxTextureSize, (unsigned)glMaxTextureSize};
+    cropAlignment = 64;
 
     const auto result = initCached(filePath, fromScratchProject, bitmapHalfQuality, scale);
     if (!result.has_value()) {
@@ -391,6 +395,7 @@ Image_GLCore::Image_GLCore(std::string filePath, ZipArchive *zip, bool bitmapHal
     GLint glMaxTextureSize = 0;
     glGetIntegerv(GL_MAX_TEXTURE_SIZE, &glMaxTextureSize);
     maxTextureSize = {(unsigned)glMaxTextureSize, (unsigned)glMaxTextureSize};
+    cropAlignment = 64;
 
     const auto result = initCached(filePath, zip, bitmapHalfQuality, scale);
     if (!result.has_value()) {

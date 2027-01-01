@@ -416,7 +416,7 @@ nonstd::expected<std::shared_ptr<Image>, std::string> createImageFromZip(std::st
 }
 
 void Image::setOpaque() {
-    if (!imgData.pixels || imgData.width <= 0 || imgData.height <= 0) {
+    if (!imgData.pixels || imgData.width <= 0 || imgData.height <= 0 || imgData.isCropped()) {
         isOpaque = false;
         return;
     }
@@ -437,19 +437,20 @@ void Image::setOpaque() {
 bool Image::rgba8Torgba4() {
     if (!imgData.pixels || imgData.width <= 0 || imgData.height <= 0 || imgData.format != ImageFormat::RGBA8) return true;
 
-    const size_t totalPixels = static_cast<size_t>(imgData.width) * static_cast<size_t>(imgData.height);
+    const int width = imgData.storedWidth(), height = imgData.storedHeight();
+    const size_t totalPixels = static_cast<size_t>(width) * static_cast<size_t>(height);
     uint16_t *dst = static_cast<uint16_t *>(malloc(totalPixels * sizeof(uint16_t)));
     if (!dst) return false;
 
     const uint8_t *pixels = static_cast<const uint8_t *>(imgData.pixels);
-    const size_t srcPitch = imgData.pitch > 0 ? static_cast<size_t>(imgData.pitch) : static_cast<size_t>(imgData.width) * 4;
+    const size_t srcPitch = imgData.pitch > 0 ? static_cast<size_t>(imgData.pitch) : static_cast<size_t>(width) * 4;
     constexpr size_t pitch = 4;
 
-    for (int y = 0; y < imgData.height; y++) {
+    for (int y = 0; y < height; y++) {
         const uint8_t *srcRow = pixels + static_cast<size_t>(y) * srcPitch;
-        uint16_t *dstRow = dst + static_cast<size_t>(y) * static_cast<size_t>(imgData.width);
+        uint16_t *dstRow = dst + static_cast<size_t>(y) * static_cast<size_t>(width);
 
-        for (int x = 0; x < imgData.width; x++) {
+        for (int x = 0; x < width; x++) {
             const uint16_t r = static_cast<uint16_t>(srcRow[x * pitch + 0] >> 4);
             const uint16_t g = static_cast<uint16_t>(srcRow[x * pitch + 1] >> 4);
             const uint16_t b = static_cast<uint16_t>(srcRow[x * pitch + 2] >> 4);
@@ -460,7 +461,7 @@ bool Image::rgba8Torgba4() {
 
     free(imgData.pixels);
     imgData.pixels = dst;
-    imgData.pitch = imgData.width * 2;
+    imgData.pitch = width * 2;
     imgData.format = ImageFormat::RGBA4;
     return true;
 }
@@ -468,19 +469,20 @@ bool Image::rgba8Torgba4() {
 bool Image::rgba8Torgba565() {
     if (!imgData.pixels || imgData.width <= 0 || imgData.height <= 0 || imgData.format != ImageFormat::RGBA8) return true;
 
-    const size_t totalPixels = static_cast<size_t>(imgData.width) * static_cast<size_t>(imgData.height);
+    const int width = imgData.storedWidth(), height = imgData.storedHeight();
+    const size_t totalPixels = static_cast<size_t>(width) * static_cast<size_t>(height);
     uint16_t *dst = static_cast<uint16_t *>(malloc(totalPixels * sizeof(uint16_t)));
     if (!dst) return false;
 
     const uint8_t *pixels = static_cast<const uint8_t *>(imgData.pixels);
-    const size_t srcPitch = imgData.pitch > 0 ? static_cast<size_t>(imgData.pitch) : static_cast<size_t>(imgData.width) * 4;
+    const size_t srcPitch = imgData.pitch > 0 ? static_cast<size_t>(imgData.pitch) : static_cast<size_t>(width) * 4;
     constexpr size_t pitch = 4;
 
-    for (int y = 0; y < imgData.height; y++) {
+    for (int y = 0; y < height; y++) {
         const uint8_t *srcRow = pixels + static_cast<size_t>(y) * srcPitch;
-        uint16_t *dstRow = dst + static_cast<size_t>(y) * static_cast<size_t>(imgData.width);
+        uint16_t *dstRow = dst + static_cast<size_t>(y) * static_cast<size_t>(width);
 
-        for (int x = 0; x < imgData.width; x++) {
+        for (int x = 0; x < width; x++) {
             const uint16_t r = static_cast<uint16_t>(srcRow[x * pitch + 0] >> 3);
             const uint16_t g = static_cast<uint16_t>(srcRow[x * pitch + 1] >> 2);
             const uint16_t b = static_cast<uint16_t>(srcRow[x * pitch + 2] >> 3);
@@ -490,7 +492,7 @@ bool Image::rgba8Torgba565() {
 
     free(imgData.pixels);
     imgData.pixels = dst;
-    imgData.pitch = imgData.width * 2;
+    imgData.pitch = width * 2;
     imgData.format = ImageFormat::RGB565;
     return true;
 }
@@ -576,8 +578,98 @@ static std::pair<float, float> svgViewBoxOrigin(lunasvg::Document &document) {
 }
 #endif
 
+#ifdef ENABLE_SVG
+unsigned char *Image::rasterizeSVG(int width, int height, ImageSubrect &crop) {
+    constexpr int minSavedPixels = 128 * 128;
+    const auto savedPixels = [&](const ImageSubrect &part) {
+        return static_cast<int64_t>(width) * height - static_cast<int64_t>(part.w) * part.h;
+    };
+
+    const float scaleX = width / svgDocument->width();
+    const float scaleY = height / svgDocument->height();
+    const bool canCrop = cropAlignment > 0 && reloadInfo.fromProject;
+
+    ImageSubrect drawn{0, 0, width, height};
+    if (canCrop && svgDocument->querySelectorAll("text").empty()) {
+        constexpr float margin = 2.0f;
+        const lunasvg::Box box = svgDocument->boundingBox();
+        const float left = box.x * scaleX - margin, right = (box.x + box.w) * scaleX + margin;
+        const float top = box.y * scaleY - margin, bottom = (box.y + box.h) * scaleY + margin;
+        if (std::isfinite(left) && std::isfinite(right) && std::isfinite(top) && std::isfinite(bottom)) {
+            const auto limit = [](float value, int max) { return static_cast<int>(std::clamp(value, 0.0f, static_cast<float>(max))); };
+            ImageSubrect part;
+            part.x = std::min(limit(std::floor(left), width), width - 1);
+            part.y = std::min(limit(std::floor(top), height), height - 1);
+            part.w = std::max(1, limit(std::ceil(right), width) - part.x);
+            part.h = std::max(1, limit(std::ceil(bottom), height) - part.y);
+            if (savedPixels(part) >= minSavedPixels) drawn = part;
+        }
+    }
+
+    lunasvg::Bitmap bitmap(drawn.w, drawn.h);
+    if (!bitmap.valid()) return nullptr;
+    bitmap.clear(0);
+    svgDocument->render(bitmap, lunasvg::Matrix(scaleX, 0, 0, scaleY, -drawn.x, -drawn.y));
+
+    crop = {};
+    ImageSubrect kept{0, 0, width, height};
+    if (canCrop && static_cast<int64_t>(width) * height > minSavedPixels) {
+        int left = drawn.w, right = -1, top = drawn.h, bottom = -1;
+        for (int y = 0; y < drawn.h; y++) {
+            const uint32_t *row = reinterpret_cast<const uint32_t *>(bitmap.data() + static_cast<size_t>(y) * bitmap.stride());
+            int first = 0;
+            while (first < drawn.w && (row[first] >> 24) == 0)
+                first++;
+            if (first == drawn.w) continue;
+            int last = drawn.w - 1;
+            while ((row[last] >> 24) == 0)
+                last--;
+            left = std::min(left, first);
+            right = std::max(right, last);
+            top = std::min(top, y);
+            bottom = y;
+        }
+
+        ImageSubrect part{0, 0, 1, 1};
+        if (right >= 0) {
+            const int padding = std::max(1, cropAlignment / 4);
+            const auto alignDown = [&](int value) { return std::max(0, value) / cropAlignment * cropAlignment; };
+            part.x = alignDown(drawn.x + left - padding);
+            part.y = alignDown(drawn.y + top - padding);
+            part.w = std::min(width, alignDown(drawn.x + right + padding + cropAlignment)) - part.x;
+            part.h = std::min(height, alignDown(drawn.y + bottom + padding + cropAlignment)) - part.y;
+        }
+        if (savedPixels(part) >= minSavedPixels) crop = kept = part;
+    }
+
+    const size_t rowBytes = static_cast<size_t>(kept.w) * 4;
+    unsigned char *pixels = static_cast<unsigned char *>(malloc(rowBytes * kept.h));
+#ifdef __XBOX__
+    if (!pixels) {
+        Scratch::freeUnusedCostumeImages(this);
+        pixels = static_cast<unsigned char *>(malloc(rowBytes * kept.h));
+    }
+#endif
+    if (!pixels) return nullptr;
+
+    const int left = std::max(kept.x, drawn.x), right = std::min(kept.x + kept.w, drawn.x + drawn.w);
+    const int top = std::max(kept.y, drawn.y), bottom = std::min(kept.y + kept.h, drawn.y + drawn.h);
+    const bool covered = left == kept.x && top == kept.y && right == kept.x + kept.w && bottom == kept.y + kept.h;
+    if (!covered) std::memset(pixels, 0, rowBytes * kept.h);
+    if (left < right) {
+        for (int y = top; y < bottom; y++) {
+            reorderPixels(bitmap.data() + static_cast<size_t>(y - drawn.y) * bitmap.stride() + static_cast<size_t>(left - drawn.x) * 4,
+                          pixels + static_cast<size_t>(y - kept.y) * rowBytes + static_cast<size_t>(left - kept.x) * 4,
+                          static_cast<size_t>(right - left) * 4);
+        }
+    }
+    return pixels;
+}
+#endif
+
 nonstd::expected<unsigned char *, std::string> Image::loadSVGFromMemory(const char *data, size_t size, int &width, int &height, float scale, bool scratch2) {
 #ifdef ENABLE_SVG
+    imgData.crop = {};
     if constexpr (maxScale != 0)
         if (scale > maxScale) scale = maxScale;
 
@@ -673,12 +765,6 @@ nonstd::expected<unsigned char *, std::string> Image::loadSVGFromMemory(const ch
     width = std::max(1, (int)(docW * finalScale));
     height = std::max(1, (int)(docH * finalScale));
     imgData.scale = finalScale;
-
-    auto bitmap = svgDocument->renderToBitmap(width, height);
-    if (!bitmap.valid()) {
-        svgDocument.reset();
-        return nonstd::make_unexpected("LunaSVG failed to render SVG to bitmap");
-    }
 #else
     width = std::max(1, (int)(svgDocument->width() * finalScale));
     height = std::max(1, (int)(svgDocument->height() * finalScale));
@@ -689,31 +775,18 @@ nonstd::expected<unsigned char *, std::string> Image::loadSVGFromMemory(const ch
         svgDocument.reset();
         return (unsigned char *)calloc(1, 4);
     }
-
-    auto bitmap = svgDocument->renderToBitmap(width, height);
-    if (!bitmap.valid()) return nonstd::make_unexpected("LunaSVG failed to render SVG to bitmap");
 #endif
 
-    unsigned char *src = bitmap.data();
-    const size_t pixelsSize = width * height * 4;
-    unsigned char *dst = (unsigned char *)malloc(pixelsSize);
-#ifdef __XBOX__
-    if (!dst) {
-        Scratch::freeUnusedCostumeImages(this);
-        dst = (unsigned char *)malloc(pixelsSize);
-    }
-#endif
+    unsigned char *dst = rasterizeSVG(width, height, imgData.crop);
     if (!dst) {
 #ifdef __XBOX__
         svgDocument.reset();
 #endif
-        return nonstd::make_unexpected("Failed to allocate SVG pixels buffer");
+        return nonstd::make_unexpected("No memory to render SVG");
     }
-
-    reorderPixels(src, dst, pixelsSize);
     releaseSVGDocumentIfFinal(scale, finalScale);
 
-    imgData.pitch = width * 4;
+    imgData.pitch = imgData.storedWidth() * 4;
     imgData.format = ImageFormat::RGBA8;
 
 #if defined(__XBOX__)
@@ -769,21 +842,9 @@ nonstd::expected<void, std::string> Image::resizeSVG(float scale) {
     const int width = std::max(1, (int)(svgDocument->width() * finalScale));
     const int height = std::max(1, (int)(svgDocument->height() * finalScale));
 
-    auto bitmap = svgDocument->renderToBitmap(width, height);
-    if (!bitmap.valid()) return nonstd::make_unexpected("LunaSVG failed to render SVG to bitmap");
-
-    unsigned char *src = bitmap.data();
-    const size_t pixelsSize = width * height * 4;
-    unsigned char *dst = (unsigned char *)malloc(pixelsSize);
-#ifdef __XBOX__
-    if (!dst) {
-        Scratch::freeUnusedCostumeImages(this);
-        dst = (unsigned char *)malloc(pixelsSize);
-    }
-#endif
-    if (!dst) return nonstd::make_unexpected("Failed to allocate SVG pixels buffer");
-
-    reorderPixels(src, dst, pixelsSize);
+    ImageSubrect crop;
+    unsigned char *dst = rasterizeSVG(width, height, crop);
+    if (!dst) return nonstd::make_unexpected("No memory to render SVG");
     releaseSVGDocumentIfFinal(scale, finalScale);
 
     const bool wasRGBA4 = (imgData.format == ImageFormat::RGBA4);
@@ -794,7 +855,8 @@ nonstd::expected<void, std::string> Image::resizeSVG(float scale) {
     imgData.width = width;
     imgData.height = height;
     imgData.scale = finalScale;
-    imgData.pitch = width * 4;
+    imgData.crop = crop;
+    imgData.pitch = imgData.storedWidth() * 4;
     imgData.pixels = dst;
     imgData.format = ImageFormat::RGBA8;
 
@@ -939,6 +1001,7 @@ unsigned char *Image::resizeRaster(const unsigned char *srcPixels, int srcW, int
 nonstd::expected<unsigned char *, std::string> Image::loadRasterFromMemory(const unsigned char *data, size_t size, int &width, int &height, bool bitmapHalfQuality,
                                                                            const unsigned char *textData, size_t textSize) {
 #ifdef ENABLE_BITMAP
+    imgData.crop = {};
     int channels;
     unsigned char *pixels = stbi_load_from_memory(data, size, &width, &height, &channels, 4);
 #if defined(__XBOX__)
@@ -1225,19 +1288,20 @@ void Image::discardColorData() {
     if (!isOpaque) {
         if (imgData.format != ImageFormat::RGBA8 && imgData.format != ImageFormat::RGBA4) return;
 
-        alpha8.resize(static_cast<size_t>(imgData.width) * imgData.height);
-        for (int y = 0; y < imgData.height; y++) {
+        const int width = imgData.storedWidth(), height = imgData.storedHeight();
+        alpha8.resize(static_cast<size_t>(width) * height);
+        for (int y = 0; y < height; y++) {
             const uint8_t *rowBytes = static_cast<const uint8_t *>(imgData.pixels) + static_cast<size_t>(y) * imgData.pitch;
-            uint8_t *out = alpha8.data() + static_cast<size_t>(y) * imgData.width;
+            uint8_t *out = alpha8.data() + static_cast<size_t>(y) * width;
 
             if (imgData.format == ImageFormat::RGBA4) {
                 const uint16_t *row = reinterpret_cast<const uint16_t *>(rowBytes);
-                for (int x = 0; x < imgData.width; x++) {
+                for (int x = 0; x < width; x++) {
                     const uint8_t a4 = static_cast<uint8_t>(row[x] & 0x000F);
                     out[x] = static_cast<uint8_t>((a4 << 4) | a4);
                 }
             } else {
-                for (int x = 0; x < imgData.width; x++)
+                for (int x = 0; x < width; x++)
                     out[x] = rowBytes[x * 4 + 3];
             }
         }
@@ -1273,11 +1337,16 @@ Image::~Image() {
 uint8_t Image::getAlphaAt(int x, int y) const {
     if (x < 0 || x >= imgData.width || y < 0 || y >= imgData.height) return 0;
     if (isOpaque) return 255;
+    if (imgData.isCropped()) {
+        x -= imgData.crop.x;
+        y -= imgData.crop.y;
+        if (x < 0 || x >= imgData.crop.w || y < 0 || y >= imgData.crop.h) return 0;
+    }
 #ifdef __XBOX__
     if (!alphaMask.empty())
         return ((alphaMask[static_cast<size_t>(y) * alphaMaskPitch + (x >> 3)] >> (x & 7)) & 1) ? 255 : 0;
 #endif
-    if (!imgData.pixels) return alpha8.empty() ? 0 : alpha8[static_cast<size_t>(y) * imgData.width + x];
+    if (!imgData.pixels) return alpha8.empty() ? 0 : alpha8[static_cast<size_t>(y) * imgData.storedWidth() + x];
 
     const uint8_t *row = static_cast<const uint8_t *>(imgData.pixels) + static_cast<size_t>(y) * imgData.pitch;
     switch (imgData.format) {
@@ -1300,6 +1369,11 @@ uint8_t Image::getAlphaAt(int x, int y) const {
 void Image::getColorAt(int x, int y, uint8_t &r, uint8_t &g, uint8_t &b) const {
     r = g = b = 0;
     if (!imgData.pixels || x < 0 || x >= imgData.width || y < 0 || y >= imgData.height) return;
+    if (imgData.isCropped()) {
+        x -= imgData.crop.x;
+        y -= imgData.crop.y;
+        if (x < 0 || x >= imgData.crop.w || y < 0 || y >= imgData.crop.h) return;
+    }
 
     const uint8_t *row = static_cast<const uint8_t *>(imgData.pixels) + static_cast<size_t>(y) * imgData.pitch;
     switch (imgData.format) {
@@ -1328,6 +1402,13 @@ void Image::getColorAt(int x, int y, uint8_t &r, uint8_t &g, uint8_t &b) const {
     default: // PAL8 keeps no CPU palette
         break;
     }
+}
+
+Image::CropBounds Image::cropBounds() const {
+    if (!imgData.isCropped()) return {};
+    const ImageSubrect &crop = imgData.crop;
+    return {static_cast<float>(crop.x) / imgData.width, static_cast<float>(crop.y) / imgData.height,
+            static_cast<float>(crop.x + crop.w) / imgData.width, static_cast<float>(crop.y + crop.h) / imgData.height};
 }
 
 int Image::getWidth() {
@@ -1361,6 +1442,19 @@ ImageData Image::getPixels(ImageSubrect rect) {
         return out;
     }
 
+    out.width = rect.w;
+    out.height = rect.h;
+
+    if (imgData.isCropped()) {
+        const ImageSubrect &crop = imgData.crop;
+        const int left = std::max(rect.x, crop.x), right = std::min(rect.x + rect.w, crop.x + crop.w);
+        const int top = std::max(rect.y, crop.y), bottom = std::min(rect.y + rect.h, crop.y + crop.h);
+        if (left >= right || top >= bottom) return {};
+        out.crop = {left - rect.x, top - rect.y, right - left, bottom - top};
+        rect.x = left - crop.x;
+        rect.y = top - crop.y;
+    }
+
     const int bytesPerPixel = imgData.format == ImageFormat::PAL8                                               ? 1
                               : (imgData.format == ImageFormat::RGBA4 || imgData.format == ImageFormat::RGB565) ? 2
                                                                                                                 : 4;
@@ -1369,8 +1463,6 @@ ImageData Image::getPixels(ImageSubrect rect) {
         rect.y * imgData.pitch +
         rect.x * bytesPerPixel;
 
-    out.width = rect.w;
-    out.height = rect.h;
     out.scale = imgData.scale;
     out.format = imgData.format;
     out.pitch = imgData.pitch;
@@ -1380,7 +1472,7 @@ ImageData Image::getPixels(ImageSubrect rect) {
 }
 
 namespace {
-constexpr uint8_t kCacheVersion = 4;
+constexpr uint8_t kCacheVersion = 5;
 constexpr uint32_t kMaxCachePayload = 64u * 1024u * 1024u;
 
 enum CacheFlags : uint8_t {
@@ -1408,9 +1500,13 @@ struct CacheHeader {
     float logicalHeight;
     float viewOffsetX;
     float viewOffsetY;
+    uint16_t cropX;
+    uint16_t cropY;
+    uint16_t cropWidth;
+    uint16_t cropHeight;
     uint32_t payloadBytes;
 };
-static_assert(sizeof(CacheHeader) == 44, "CacheHeader must have no padding");
+static_assert(sizeof(CacheHeader) == 52, "CacheHeader must have no padding");
 
 size_t bytesPerPixel(ImageFormat format) {
     switch (format) {
@@ -1496,9 +1592,15 @@ bool Image::loadFromCache(const std::string &filePath, bool fromScratchProject, 
             header.imageWidth > 0 && header.imageHeight > 0 && bpp > 0 &&
             std::isfinite(header.scale) && header.scale > 0.0f &&
             header.payloadBytes > 0 && header.payloadBytes <= kMaxCachePayload;
+    const ImageSubrect crop{header.cropX, header.cropY, header.cropWidth, header.cropHeight};
+    const int storedWidth = crop.w > 0 ? crop.w : header.imageWidth;
+    const int storedHeight = crop.w > 0 ? crop.h : header.imageHeight;
+    if (valid && crop.w > 0) {
+        valid = cropAlignment > 0 && crop.h > 0 && crop.x + crop.w <= header.imageWidth && crop.y + crop.h <= header.imageHeight;
+    }
     if (valid && !native) {
-        valid = header.textureWidth == header.imageWidth && header.textureHeight == header.imageHeight &&
-                header.payloadBytes == static_cast<size_t>(header.imageWidth) * header.imageHeight * bpp;
+        valid = header.textureWidth == storedWidth && header.textureHeight == storedHeight &&
+                header.payloadBytes == static_cast<size_t>(storedWidth) * storedHeight * bpp;
     }
 
     void *payload = nullptr;
@@ -1528,7 +1630,8 @@ bool Image::loadFromCache(const std::string &filePath, bool fromScratchProject, 
     imgData.width = header.imageWidth;
     imgData.height = header.imageHeight;
     imgData.format = format;
-    imgData.pitch = native ? 0 : static_cast<int>(header.imageWidth * bpp);
+    imgData.pitch = native ? 0 : static_cast<int>(storedWidth * bpp);
+    imgData.crop = crop;
     imgData.scale = header.scale;
     imgData.pixels = payload;
 
@@ -1573,16 +1676,17 @@ void Image::addToCache() {
     const size_t bpp = bytesPerPixel(imgData.format);
     if (!imgData.pixels || bpp == 0 || imgData.width <= 0 || imgData.height <= 0) return;
 
-    const size_t rowBytes = static_cast<size_t>(imgData.width) * bpp;
+    const int height = imgData.storedHeight();
+    const size_t rowBytes = static_cast<size_t>(imgData.storedWidth()) * bpp;
     const size_t pitch = imgData.pitch > 0 ? static_cast<size_t>(imgData.pitch) : rowBytes;
-    CacheWriter cache(*this, imgData.width, imgData.height, rowBytes * imgData.height);
+    CacheWriter cache(*this, imgData.storedWidth(), height, rowBytes * height);
     if (!cache.ok()) return;
 
     const uint8_t *pixels = static_cast<const uint8_t *>(imgData.pixels);
     if (pitch == rowBytes) {
-        if (!cache.write(pixels, rowBytes * imgData.height)) return;
+        if (!cache.write(pixels, rowBytes * height)) return;
     } else {
-        for (int y = 0; y < imgData.height; y++)
+        for (int y = 0; y < height; y++)
             if (!cache.write(pixels + static_cast<size_t>(y) * pitch, rowBytes)) return;
     }
     cache.finish();
@@ -1645,6 +1749,10 @@ Image::CacheWriter::CacheWriter(Image &image, int textureWidth, int textureHeigh
     header.logicalHeight = image.logicalHeight;
     header.viewOffsetX = image.svgViewOffset.first;
     header.viewOffsetY = image.svgViewOffset.second;
+    header.cropX = static_cast<uint16_t>(data.crop.x);
+    header.cropY = static_cast<uint16_t>(data.crop.y);
+    header.cropWidth = static_cast<uint16_t>(data.crop.w);
+    header.cropHeight = static_cast<uint16_t>(data.crop.h);
     header.payloadBytes = static_cast<uint32_t>(payloadBytes);
 
     if (fwrite(&header, sizeof(header), 1, file) != 1) abort();
