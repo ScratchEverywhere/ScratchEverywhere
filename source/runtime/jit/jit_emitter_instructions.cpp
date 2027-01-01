@@ -213,50 +213,7 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
             shadow.variable = k;
             shadow.entry = describe(top);
             shadow.position = position;
-
-            const auto emitBoxed = [this, k, position, &shadow]() {
-                lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::S0, 0);
-                lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::IMM, reinterpret_cast<lir::Word>(&shadow));
-                callHelper(reinterpret_cast<void *>(&Runtime::jitStoreShadow), LIR_ARGS2V(P, P));
-                loadF(lir::FR0, valueSlot(position));
-                lir::Jump *ordered = lir::emitFCmp(c_, lir::ORDERED_EQUAL, lir::FR0, 0, lir::FR0, 0);
-                lir::emitFSet64(c_, lir::FR0, 0.0);
-                lir::setLabel(ordered, lir::emitLabel(c_));
-                storeF(variableSlot(k), lir::FR0);
-                lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::S0), dirtyOffset(k), lir::IMM, Dirty::Shadow);
-            };
-
-            if (top.kind == ValueEntry::VarValue && top.constant < code_.promoted.size()) {
-                const uint32_t source = top.constant;
-                lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::MEM1(lir::S0), dirtyOffset(source));
-                lir::Jump *boxed = lir::emitCmp(c_, lir::SIG_LESS, lir::R0, 0, lir::IMM, Dirty::RawNumber);
-                moveF(variableSlot(k), variableSlot(source));
-                lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::S0), dirtyOffset(k), lir::R0, 0);
-                lir::Label *done = lir::emitLabel(c_);
-
-                addCold([this, boxed, done, source, position, emitBoxed]() {
-                    lir::setLabel(boxed, lir::emitLabel(c_));
-                    loadF(lir::FR0, variableSlot(source));
-                    storeF(valueSlot(position), lir::FR0);
-                    emitBoxed();
-                    lir::setLabel(lir::emitJump(c_, lir::JUMP), done);
-                });
-            } else if (top.kind == ValueEntry::Temp) {
-                lir::emitOp1(c_, lir::MOV_U8, lir::R2, 0, lir::MEM0(), reinterpret_cast<lir::Word>(&Runtime::tempLazy[position]));
-                lir::Jump *boxedTemp = lir::emitCmp(c_, lir::NOT_EQUAL, lir::R2, 0, lir::IMM, 1);
-                loadF(lir::FR0, valueSlot(position));
-                storeF(variableSlot(k), lir::FR0);
-                lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::S0), dirtyOffset(k), lir::IMM, Dirty::ValueNumber);
-                guardNanWrite(lir::FR0, nextPc, k);
-                lir::Label *done = lir::emitLabel(c_);
-                addCold([this, boxedTemp, done, emitBoxed]() {
-                    lir::setLabel(boxedTemp, lir::emitLabel(c_));
-                    emitBoxed();
-                    lir::setLabel(lir::emitJump(c_, lir::JUMP), done);
-                });
-            } else {
-                emitBoxed();
-            }
+            emitStoreBoxed(top, shadow, nextPc);
         }
         return;
     }
@@ -538,7 +495,7 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
                 call.argPlain |= 1u << j;
             } else if (arg.kind == ValueEntry::Constant && arg.constant < chunk_.constants.size()) {
                 double number;
-                if (chunk_.constants[arg.constant].plainNumber(number)) call.argNumbers |= 1u << j;
+                if (Runtime::numberKindOf(chunk_.constants[arg.constant]) >= 0 && chunk_.constants[arg.constant].plainNumber(number)) call.argNumbers |= 1u << j;
                 if (Runtime::numberKindOf(chunk_.constants[arg.constant]) == 0) call.argPlain |= 1u << j;
             }
         }

@@ -415,6 +415,7 @@ static double numberOfText(std::string_view text) {
 static void setTemp(Context *ctx, uint32_t position, std::string_view text) {
     Value value{text};
     ctx->slots[ctx->code->slotValues + position] = value.numberRaw();
+    value.numericFast();
     temps[position] = std::move(value);
     tempLazy[position] = 0;
     ctx->tempHigh = std::max(ctx->tempHigh, position + 1);

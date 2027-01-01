@@ -35,6 +35,7 @@ void LIR_FUNC jitListItem(Context *ctx, const ListOpDescriptor *op) {
         tempLazy[op->indexPosition] = 1;
         return;
     }
+    if (source->isString()) source->numericFast();
     item = *source;
     ctx->slots[ctx->code->slotValues + op->indexPosition] = item.numberRaw();
     tempLazy[op->indexPosition] = 0;

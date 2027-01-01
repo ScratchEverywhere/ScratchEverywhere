@@ -596,6 +596,12 @@ class Emitter {
 
     bool emitInlineAppend(StringOp &op);
     void emitPoolEntry();
+    static lir::Word typedNumberTag();
+    void emitMarkShadow(uint32_t k);
+    void emitShadowStored(uint32_t k, bool number);
+    void emitStoreTextNumber(uint32_t k, bool tagLoaded, std::vector<lir::Jump *> &slow);
+    void emitMoveText(uint32_t k, uint32_t position, std::vector<lir::Jump *> &slow);
+    void emitStoreBoxed(const AbsValue &source, const ShadowDescriptor &shadow, BytecodeIndex next);
     void emitLetterOfPooled(uint32_t numberIn, uint32_t outPosition, std::vector<lir::Jump *> &slow);
     void emitLetterAt(uint32_t numberIn, uint32_t outPosition, std::vector<lir::Jump *> &slow);
     void emitLetter(StringOp &op);
