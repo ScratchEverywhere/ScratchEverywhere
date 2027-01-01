@@ -132,8 +132,9 @@ class SE_EXPORT Scratch {
     /** Drops unused costume images, the least useful first, until `bytes` are freed. Returns how much was.
      *  Leaves alone the ones used in the last `minIdleFrames`. */
     static size_t freeCostumeImages(size_t bytes, bool evictHidden = false, uint32_t minIdleFrames = 0);
-    /** Gives every image one quality level less until the project stops, also the ones in use. */
-    static bool lowerImageQuality();
+    /** Loads images again at a lower quality, the largest first and also the ones in use, until `bytes` are freed.
+     *  New images get that quality too, until the project stops. Returns how much was freed. */
+    static size_t lowerImageQuality(size_t bytes);
     static void reclaimMemory(bool hard);
 
     static bool releaseProjectArchive();

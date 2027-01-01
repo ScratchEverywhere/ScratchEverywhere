@@ -280,12 +280,12 @@ static bool textureModeFits(int w, int h, XboxTextureBudget::Format format, bool
     if (s_buildCompactCache && (format == XboxTextureBudget::Format::RGBA32 || format == XboxTextureBudget::Format::Raw16)) return false;
     const auto projection = XboxTextureBudget::project(w, h, format, tiled, cache, cachedInput);
     if (!XboxTextureBudget::fits(projection, getAvailablePhysicalMemory(), textureMemoryReserve())) return false;
-    if (!OS::isEnhancedPlatform()) return true;
 
-    // Free memory counts all 128 MB, but textures only get the first 64. Uncompressed ones leave part of that alone, so
-    // that the images after this one still fit when compressed.
+    // Uncompressed textures leave part of the memory alone, so that the images after this one still fit when compressed.
+    // Asking for the block also covers 128 MB consoles, where textures only get the first 64 MB of what is free.
     const bool compressed = format == XboxTextureBudget::Format::DXT1 || format == XboxTextureBudget::Format::DXT5;
-    return Renderer_Xbox::hasTextureMemory(projection.resident * (compressed ? 1 : 5));
+    if (compressed) return Renderer_Xbox::hasTextureMemory(projection.resident);
+    return Renderer_Xbox::hasTextureMemory(projection.resident * (OS::isEnhancedPlatform() ? 5 : 8));
 }
 
 // Small sprites/pixel art suffer visible block artifacts under 4x4 DXT quantization even when

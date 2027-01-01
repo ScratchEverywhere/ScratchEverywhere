@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <extension_assets.hpp>
+#include <functional>
 #include <image.hpp>
 #include <image_geometry.hpp>
 #include <log.hpp>
@@ -346,7 +347,7 @@ static void retryMissingCostumes() {
         return true;
     };
     bool loaded = load();
-    if (!loaded && Scratch::lowerImageQuality()) {
+    if (!loaded && Scratch::lowerImageQuality(1) > 0) {
         Scratch::costumeRetries.clear(); // there may be room for all of them now
         loaded = load();
     }
@@ -429,26 +430,44 @@ size_t Scratch::freeCostumeImages(size_t bytes, bool evictHidden, uint32_t minId
     return freed;
 }
 
-bool Scratch::lowerImageQuality() {
-    if (textureQuality <= Image::lowestUsefulQuality()) return false;
-#ifdef __XBOX__
-    textureQuality = Image::lowestUsefulQuality(); // Medium is no smaller than High on a 128 MB console
-#else
-    textureQuality--;
-#endif
-    qualityLowered = true;
+// Loads images above the current quality again, the largest first, until `bytes` are freed. Only does as many as it has
+// to, because each takes a while.
+static size_t shrinkImages(size_t bytes) {
+    std::vector<std::pair<size_t, std::string>> images;
+    for (const auto &[name, image] : Scratch::costumeImages)
+        if (name != "SE__Missingno" && image->getQuality() > Scratch::textureQuality) images.emplace_back(image->gpuBytes() + image->cpuBytes(), name);
+    std::sort(images.begin(), images.end(), std::greater<>());
 
-    std::unordered_set<std::string> names;
-    for (const auto &[name, image] : costumeImages)
-        if (name != "SE__Missingno" && image->getQuality() > textureQuality) names.insert(name);
-    Log::log("Lowering image quality to save memory: " + std::to_string(names.size()) + " images.");
-    dropCostumeImages(names);
-    for (Sprite *sprite : sprites) {
-        const std::string *current = currentCostumeName(sprite);
-        if (current && (sprite->visible || sprite->isStage) && names.count(*current)) loadCurrentCostumeImage(sprite);
+    size_t freed = 0;
+    for (const auto &[size, name] : images) {
+        if (freed >= bytes) break;
+        dropCostumeImages({name});
+        for (Sprite *sprite : Scratch::sprites) {
+            const std::string *current = currentCostumeName(sprite);
+            if (current && *current == name && (sprite->visible || sprite->isStage)) Scratch::loadCurrentCostumeImage(sprite);
+        }
+        const auto it = Scratch::costumeImages.find(name);
+        const size_t now = it == Scratch::costumeImages.end() ? 0 : it->second->gpuBytes() + it->second->cpuBytes();
+        if (now > size / 4 * 3) break; // the rest are smaller, and as good as compressed already
+        freed += size - now;
     }
-    forceRedraw = true;
-    return true;
+    return freed;
+}
+
+size_t Scratch::lowerImageQuality(size_t bytes) {
+    size_t freed = shrinkImages(bytes);
+    while (freed < bytes && textureQuality > Image::lowestUsefulQuality()) {
+#ifdef __XBOX__
+        textureQuality = Image::lowestUsefulQuality(); // Medium is no smaller than High on a 128 MB console
+#else
+        textureQuality--;
+#endif
+        qualityLowered = true;
+        Log::log("Lowering image quality to save memory.");
+        freed += shrinkImages(bytes - freed);
+    }
+    if (freed > 0) forceRedraw = true;
+    return freed;
 }
 
 bool Scratch::releaseProjectArchive() {
@@ -471,7 +490,7 @@ void Scratch::reclaimMemory(bool hard) {
         // Hidden sprites only give up their costumes when everything unused wasn't enough.
         size_t freed = freeCostumeImages(SIZE_MAX);
         if (freed < needed) freed += freeCostumeImages(needed - freed, true);
-        if (freed < needed && smartQuality) lowerImageQuality();
+        if (freed < needed && smartQuality) lowerImageQuality(needed - freed);
         return;
     }
 

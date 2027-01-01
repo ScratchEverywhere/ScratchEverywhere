@@ -38,7 +38,7 @@ Thresholds defaultThresholds() {
     const size_t reserveFloor = warningReserveBytes() * 2;
 #if defined(__NDS__)
     return {0.85f, 0.95f, 256 * 1024, 96 * 1024, reserveFloor};
-#elif defined(__3DS__) || defined(WII) || defined(GAMECUBE) || defined(PSP) || defined(__PSP__) || defined(VITA)
+#elif defined(__3DS__) || defined(WII) || defined(GAMECUBE) || defined(PSP) || defined(__PSP__) || defined(VITA) || defined(__XBOX__)
     return {0.85f, 0.95f, 4 * 1024 * 1024, 2 * 1024 * 1024, reserveFloor};
 #else
     return {0.85f, 0.95f, 0, 0, reserveFloor};

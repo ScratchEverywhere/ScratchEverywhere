@@ -453,8 +453,13 @@ static uint8_t smartQualityFor(int width, int height, size_t heldBytes) {
     OS::MemoryStats stats;
     if (lowest == SmartQuality::High || !OS::getMemoryStats(stats) || stats.totalBytes == 0) return SmartQuality::High;
     const auto thresholds = MemoryMonitor::defaultThresholds();
+#ifdef __XBOX__
+    constexpr size_t lowFreeBytes = 0; // the reclaimer's mark is too low to decode another large image
+#else
+    const size_t lowFreeBytes = thresholds.lowFreeBytes;
+#endif
     SmartQuality::Level level = SmartQuality::pick(width, height, {stats.availableBytes + heldBytes, stats.totalBytes}, {stats.secondaryAvailable, stats.secondaryTotal},
-                                                   {thresholds.lowRatio, thresholds.lowFreeBytes}, lowest);
+                                                   {thresholds.lowRatio, lowFreeBytes}, lowest);
 #ifdef __XBOX__
     // Leaves room for one more texture of the largest size.
     constexpr size_t largestTexture = 1024 * 1024 * 4;
