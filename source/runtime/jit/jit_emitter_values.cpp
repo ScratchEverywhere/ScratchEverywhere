@@ -28,7 +28,7 @@ void Emitter::emitMarkShadow(uint32_t k) {
 
 void Emitter::emitShadowStored(uint32_t k, bool number) {
     lir::emitOp1(c_, lir::MOV_U8, lir::MEM1(lir::S0), static_cast<lir::Word>(offsetof(Context, numericTagged) + k), lir::IMM, number ? 1 : 0);
-    lir::emitOp1(c_, lir::MOV32, lir::MEM0(), reinterpret_cast<lir::Word>(&Runtime::variableKeys[k]), lir::IMM, 0);
+    lir::emitOp1(c_, lir::MOV32, lir::MEM0(), reinterpret_cast<lir::Word>(&Runtime::textVariables[k].key), lir::IMM, 0);
     lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::S0), dirtyOffset(k), lir::IMM, Dirty::Shadow);
 }
 

@@ -848,7 +848,7 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
         op.aPosition = static_cast<uint32_t>(state_.strings.size()) - 1;
         op.a = state_.strings.back();
         state_.strings.pop_back();
-        if (op.kind == StringOp::AppendVariable && (emitInlineAppend(op) || emitLetterAppend(op))) return;
+        if (op.kind == StringOp::AppendVariable ? emitInlineAppend(op) || emitLetterAppend(op) : emitStoreText(op)) return;
         callStringOp(op);
         return;
     }
@@ -886,7 +886,7 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
         if (op.compare == BytecodeCompareKind::Equals && var.kind == StrEntry::Variable && literal >= 0) {
             const uint32_t k = var.constant;
             lir::Jump *slow = lir::emitCmp(c_, lir::NOT_EQUAL, lir::MEM1(lir::S0), dirtyOffset(k), lir::IMM, Dirty::String);
-            lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::IMM, reinterpret_cast<lir::Word>(&Runtime::stringChar[k]));
+            lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::IMM, reinterpret_cast<lir::Word>(&Runtime::textVariables[k].letter));
             lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::MEM1(lir::R0), 0);
             lir::emitOp2U(c_, lir::SUB | lir::SET_Z, lir::R0, 0, lir::IMM, literal);
             storeFlag(op.numberOut, lir::EQUAL);

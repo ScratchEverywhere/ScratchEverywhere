@@ -696,7 +696,7 @@ Result run(const BytecodeChunk &chunk, BytecodeThread &thread, uint32_t entryId,
             }
         }
     };
-    forEachSet(ctx.stringVariableUsed, [](uint32_t k) { std::string().swap(Runtime::stringVariables[k]); });
+    forEachSet(ctx.stringVariableUsed, [](uint32_t k) { std::string().swap(Runtime::textVariables[k].text); });
     forEachSet(ctx.shadowUsed, [](uint32_t k) { Runtime::shadowValues[k] = Value(); });
     return result;
 }

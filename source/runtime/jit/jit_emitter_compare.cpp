@@ -522,7 +522,7 @@ bool Emitter::emitTextKey(const AbsValue &entry, uint32_t position, lir::Int key
         lir::emitOp1(c_, lir::MOV_U8, lir::R2, 0, lir::MEM1(lir::S0), static_cast<lir::Word>(offsetof(Context, numericTagged)) + static_cast<lir::Word>(entry.constant));
         number.push_back(lir::emitCmp(c_, lir::EQUAL, lir::R2, 0, lir::IMM, 1));
         lir::setLabel(text, lir::emitLabel(c_));
-        lir::emitOp1(c_, lir::MOV_U32, key, 0, lir::MEM0(), reinterpret_cast<lir::Word>(&Runtime::variableKeys[entry.constant]));
+        lir::emitOp1(c_, lir::MOV_U32, key, 0, lir::MEM0(), reinterpret_cast<lir::Word>(&Runtime::textVariables[entry.constant].key));
         known();
         done.push_back(lir::emitJump(c_, lir::JUMP));
         lir::setLabel(constantKind, lir::emitLabel(c_));

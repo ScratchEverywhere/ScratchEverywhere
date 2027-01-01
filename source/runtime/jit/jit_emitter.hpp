@@ -608,6 +608,7 @@ class Emitter {
     bool emitLetterTable(StringOp &op);
     void emitContains(StringOp &op);
     bool emitLetterAppend(StringOp &op);
+    bool emitStoreText(StringOp &op);
     void emitStringToNumber(StringOp &op);
     void emitTextResult(StringOp &op, StringOp::Kind number, BytecodeIndex conversion);
     void emitColdStringOp(StringOp &op, std::vector<lir::Jump *> slow);
@@ -636,7 +637,7 @@ class Emitter {
         lir::Label *back = lir::emitLabel(c_);
         addCold([this, holdsString, back, k]() {
             lir::setLabel(holdsString, lir::emitLabel(c_));
-            lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::IMM, reinterpret_cast<lir::Word>(&Runtime::stringNumberValid[k]));
+            lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::IMM, reinterpret_cast<lir::Word>(&Runtime::textVariables[k].numberValid));
             lir::emitOp1(c_, lir::MOV_U8, lir::R0, 0, lir::MEM1(lir::R0), 0);
             lir::setLabel(lir::emitCmp(c_, lir::NOT_EQUAL, lir::R0, 0, lir::IMM, 0), back);
             lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::S0, 0);

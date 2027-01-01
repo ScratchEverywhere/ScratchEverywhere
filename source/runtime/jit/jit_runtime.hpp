@@ -62,12 +62,15 @@ enum class ArgumentPlace : uint8_t { Slot,
 ArgumentPlace findArgument(Context *ctx, uint32_t index, const Value *&value);
 inline NativeFrame frames[MAX_CALL_DEPTH + 1];
 inline std::string strs[maxStrs];
-inline std::string stringVariables[maxPromoted];
-inline int8_t stringAscii[maxPromoted];
-inline uint32_t variableKeys[maxPromoted];
+struct TextVariable {
+    std::string text;
+    BytecodeJitLir::Word letter = -1;
+    uint32_t key = 0;
+    int8_t ascii = -1;
+    uint8_t numberValid = 0;
+};
+inline TextVariable textVariables[maxPromoted];
 inline uint64_t variableKeyUsed[promotedWords];
-inline BytecodeJitLir::Word stringChar[maxPromoted];
-inline uint8_t stringNumberValid[maxPromoted];
 
 inline int64_t bitsOf(double d) {
     int64_t bits;
@@ -119,6 +122,7 @@ struct StringLayout {
     BytecodeJitLir::Word pointer = 0, size = 0, capacity = 0, buffer = 0, smallCapacity = 0;
 };
 const StringLayout &stringLayout();
+BytecodeJitLir::Word singleLetter(std::string_view text);
 Value materializeVariableSlow(Context *ctx, uint32_t k);
 const Value *untouchedTextValue(Context *ctx, uint32_t k);
 Value materializeEntrySlow(Context *ctx, const ValueEntry &entry, uint32_t position);

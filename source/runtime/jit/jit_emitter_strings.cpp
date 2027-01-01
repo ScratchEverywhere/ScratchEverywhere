@@ -1,13 +1,16 @@
 #ifdef SE_JIT
 
+#include "conversions.hpp"
 #include "jit_emitter.hpp"
 #include "jit_runtime.hpp"
 #include "jit_types.hpp"
+#include "math.hpp"
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -30,7 +33,7 @@ bool Emitter::emitInlineAppend(StringOp &op) {
     const uint32_t k = op.variable;
     std::vector<lir::Jump *> slow;
     slow.push_back(lir::emitCmp(c_, lir::NOT_EQUAL, lir::MEM1(lir::S0), dirtyOffset(k), lir::IMM, Dirty::String));
-    lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::IMM, reinterpret_cast<lir::Word>(&Runtime::stringVariables[k]));
+    lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::IMM, reinterpret_cast<lir::Word>(&Runtime::textVariables[k]));
     lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::MEM1(lir::R0), layout.size);
     slow.push_back(lir::emitCmp(c_, lir::EQUAL, lir::R1, 0, lir::IMM, 0));
     lir::emitOp1(c_, lir::MOV, lir::R2, 0, lir::MEM1(lir::R0), layout.pointer);
@@ -45,18 +48,84 @@ bool Emitter::emitInlineAppend(StringOp &op) {
     lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::R2), 0, lir::IMM, static_cast<lir::Word>(bits));
     lir::emitOp2(c_, lir::ADD, lir::R1, 0, lir::R1, 0, lir::IMM, static_cast<lir::Word>(literal.size()));
     lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::R0), layout.size, lir::R1, 0);
-    lir::emitOp1(c_, lir::MOV32, lir::MEM0(), reinterpret_cast<lir::Word>(&Runtime::variableKeys[k]), lir::IMM, 0);
+    lir::emitOp1(c_, lir::MOV32, lir::MEM1(lir::R0), offsetof(Runtime::TextVariable, key), lir::IMM, 0);
     bool asciiLiteral = true;
     for (const unsigned char byte : literal)
         asciiLiteral &= byte < 0x80;
-    if (!asciiLiteral) {
-        lir::emitOp1(c_, lir::MOV, lir::R2, 0, lir::IMM, reinterpret_cast<lir::Word>(&Runtime::stringAscii[k]));
-        lir::emitOp1(c_, lir::MOV_U8, lir::MEM1(lir::R2), 0, lir::IMM, 0);
+    if (!asciiLiteral) lir::emitOp1(c_, lir::MOV_U8, lir::MEM1(lir::R0), offsetof(Runtime::TextVariable, ascii), lir::IMM, 0);
+    lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::R0), offsetof(Runtime::TextVariable, letter), lir::IMM, -1);
+    lir::emitOp1(c_, lir::MOV_U8, lir::MEM1(lir::R0), offsetof(Runtime::TextVariable, numberValid), lir::IMM, 0);
+    emitColdStringOp(op, std::move(slow));
+    return true;
+}
+
+bool Emitter::emitStoreText(StringOp &op) {
+    const Runtime::StringLayout &layout = Runtime::stringLayout();
+    if (op.variable >= maxPromoted || (!layout.ok && !layout.sizeInLastByte)) return false;
+    const bool letter = op.a.kind == StrEntry::Letter;
+    if (!letter && (op.a.kind != StrEntry::Const || op.a.constant >= chunk_.stringConstants.size() || chunk_.stringConstants[op.a.constant].size() > 7)) return false;
+
+    struct LetterFacts {
+        std::array<uint32_t, noLetter> keys{};
+        std::array<uint8_t, noLetter> lower{};
+    };
+    static const LetterFacts facts = [] {
+        LetterFacts all;
+        for (int c = 0; c < noLetter; c++) {
+            const char text = static_cast<char>(c);
+            all.keys[c] = Math::textKey(std::string_view(&text, 1));
+            all.lower[c] = static_cast<uint8_t>(Runtime::singleLetter(std::string_view(&text, 1)));
+        }
+        return all;
+    }();
+    using Runtime::TextVariable;
+    const lir::Opnd field = lir::MEM1(lir::R0);
+    const uint32_t k = op.variable;
+    const size_t size = letter ? 1 : chunk_.stringConstants[op.a.constant].size();
+    std::vector<lir::Jump *> slow;
+    slow.push_back(lir::emitCmp(c_, lir::NOT_EQUAL, lir::MEM1(lir::S0), dirtyOffset(k), lir::IMM, Dirty::String));
+    if (letter) {
+        lir::emitOp1(c_, lir::MOV_U32, lir::R1, 0, lir::MEM1(lir::S0), letterOffset(op.aPosition));
+        slow.push_back(lir::emitCmp(c_, lir::GREATER_EQUAL, lir::R1, 0, lir::IMM, noLetter));
     }
-    lir::emitOp1(c_, lir::MOV, lir::R2, 0, lir::IMM, reinterpret_cast<lir::Word>(&Runtime::stringChar[k]));
-    lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::R2), 0, lir::IMM, -1);
-    lir::emitOp1(c_, lir::MOV, lir::R2, 0, lir::IMM, reinterpret_cast<lir::Word>(&Runtime::stringNumberValid[k]));
-    lir::emitOp1(c_, lir::MOV_U8, lir::MEM1(lir::R2), 0, lir::IMM, 0);
+    lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::IMM, reinterpret_cast<lir::Word>(&Runtime::textVariables[k]));
+    lir::Int at = lir::R0;
+    if (layout.sizeInLastByte) {
+        lir::emitOp1(c_, lir::MOV_U8, lir::R2, 0, lir::MEM1(lir::R0), 23);
+        slow.push_back(lir::emitCmp(c_, lir::GREATER_EQUAL, lir::R2, 0, lir::IMM, 0x80));
+        lir::emitOp1(c_, lir::MOV_U8, lir::MEM1(lir::R0), 23, lir::IMM, static_cast<lir::Word>(size));
+    } else {
+        lir::emitOp1(c_, lir::MOV, lir::R2, 0, lir::MEM1(lir::R0), layout.pointer);
+        lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::R0), layout.size, lir::IMM, static_cast<lir::Word>(size));
+        at = lir::R2;
+    }
+    if (letter) {
+        lir::emitOp1(c_, lir::MOV_U8, lir::MEM1(at), 0, lir::R1, 0);
+        lir::emitOp1(c_, lir::MOV_U8, lir::MEM1(at), 1, lir::IMM, 0);
+        lir::emitOp1(c_, lir::MOV, lir::R2, 0, lir::IMM, reinterpret_cast<lir::Word>(facts.keys.data()));
+        lir::emitOp1(c_, lir::MOV_U32, lir::R2, 0, lir::MEM2(lir::R2, lir::R1), 2);
+        lir::emitOp1(c_, lir::MOV32, field, offsetof(TextVariable, key), lir::R2, 0);
+        lir::emitOp1(c_, lir::MOV, lir::R2, 0, lir::IMM, reinterpret_cast<lir::Word>(facts.lower.data()));
+        lir::emitOp1(c_, lir::MOV_U8, lir::R2, 0, lir::MEM2(lir::R2, lir::R1), 0);
+        lir::emitOp1(c_, lir::MOV, field, offsetof(TextVariable, letter), lir::R2, 0);
+        lir::emitOp1(c_, lir::MOV_U8, field, offsetof(TextVariable, ascii), lir::IMM, 1);
+        lir::emitOp1(c_, lir::MOV_U8, field, offsetof(TextVariable, numberValid), lir::IMM, 0);
+    } else {
+        const std::string &text = chunk_.stringConstants[op.a.constant];
+        lir::Word words[8 / sizeof(lir::Word)] = {};
+        std::memcpy(words, text.data(), text.size());
+        for (size_t i = 0; i * sizeof(lir::Word) <= text.size(); i++)
+            lir::emitOp1(c_, lir::MOV, lir::MEM1(at), static_cast<lir::Word>(i * sizeof(lir::Word)), lir::IMM, words[i]);
+        bool ascii = true;
+        for (const unsigned char byte : text)
+            ascii &= byte < 0x80;
+        const double number = Conversions::stringToNumber(text);
+        lir::emitOp1(c_, lir::MOV32, field, offsetof(TextVariable, key), lir::IMM, static_cast<int32_t>(Math::textKey(text)));
+        lir::emitOp1(c_, lir::MOV, field, offsetof(TextVariable, letter), lir::IMM, Runtime::singleLetter(text));
+        lir::emitOp1(c_, lir::MOV_U8, field, offsetof(TextVariable, ascii), lir::IMM, ascii ? 1 : 0);
+        lir::emitOp1(c_, lir::MOV_U8, field, offsetof(TextVariable, numberValid), lir::IMM, 1);
+        storeImmF(variableSlot(k), number == number ? number : 0.0);
+    }
     emitColdStringOp(op, std::move(slow));
     return true;
 }
@@ -118,9 +187,9 @@ void Emitter::emitLetter(StringOp &op) {
             lir::Jump *read = lir::emitJump(c_, lir::JUMP);
             lir::setLabel(notShadow, lir::emitLabel(c_));
             slow.push_back(lir::emitCmp(c_, lir::NOT_EQUAL, lir::R0, 0, lir::IMM, Dirty::String));
-            lir::emitOp1(c_, lir::MOV_U8, lir::R1, 0, lir::MEM0(), reinterpret_cast<lir::Word>(&Runtime::stringAscii[k]));
+            lir::emitOp1(c_, lir::MOV_U8, lir::R1, 0, lir::MEM0(), reinterpret_cast<lir::Word>(&Runtime::textVariables[k].ascii));
             slow.push_back(lir::emitCmp(c_, lir::NOT_EQUAL, lir::R1, 0, lir::IMM, 1));
-            lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::IMM, reinterpret_cast<lir::Word>(&Runtime::stringVariables[k]));
+            lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::IMM, reinterpret_cast<lir::Word>(&Runtime::textVariables[k]));
             lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::MEM1(lir::R0), layout.size);
             lir::emitOp1(c_, lir::MOV, lir::R2, 0, lir::MEM1(lir::R0), layout.pointer);
             emitLetterAt(op.numberIn, op.outPosition, slow);
@@ -215,7 +284,7 @@ bool Emitter::emitLetterAppend(StringOp &op) {
     slow.push_back(lir::emitCmp(c_, lir::NOT_EQUAL, lir::MEM1(lir::S0), dirtyOffset(k), lir::IMM, Dirty::String));
     lir::emitOp1(c_, lir::MOV_U32, lir::R4, 0, lir::MEM1(lir::S0), letterOffset(op.aPosition));
     slow.push_back(lir::emitCmp(c_, lir::GREATER_EQUAL, lir::R4, 0, lir::IMM, noLetter));
-    lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::IMM, reinterpret_cast<lir::Word>(&Runtime::stringVariables[k]));
+    lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::IMM, reinterpret_cast<lir::Word>(&Runtime::textVariables[k]));
     if (layout.sizeInLastByte) {
         lir::emitOp1(c_, lir::MOV, lir::R3, 0, lir::MEM1(lir::R0), 16);
         lir::Jump *large = lir::emitCmp(c_, lir::SIG_LESS, lir::R3, 0, lir::IMM, 0);
@@ -255,9 +324,9 @@ bool Emitter::emitLetterAppend(StringOp &op) {
         lir::emitOp2(c_, lir::ADD, lir::R2, 0, lir::R2, 0, lir::IMM, 1);
         lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::R0), layout.size, lir::R2, 0);
     }
-    lir::emitOp1(c_, lir::MOV32, lir::MEM0(), reinterpret_cast<lir::Word>(&Runtime::variableKeys[k]), lir::IMM, 0);
-    lir::emitOp1(c_, lir::MOV, lir::MEM0(), reinterpret_cast<lir::Word>(&Runtime::stringChar[k]), lir::IMM, -1);
-    lir::emitOp1(c_, lir::MOV_U8, lir::MEM0(), reinterpret_cast<lir::Word>(&Runtime::stringNumberValid[k]), lir::IMM, 0);
+    lir::emitOp1(c_, lir::MOV32, lir::MEM1(lir::R0), offsetof(Runtime::TextVariable, key), lir::IMM, 0);
+    lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::R0), offsetof(Runtime::TextVariable, letter), lir::IMM, -1);
+    lir::emitOp1(c_, lir::MOV_U8, lir::MEM1(lir::R0), offsetof(Runtime::TextVariable, numberValid), lir::IMM, 0);
     emitColdStringOp(op, std::move(slow));
     return true;
 }
