@@ -1,34 +1,34 @@
 #pragma once
-#include "mainMenu.hpp"
-#include <se_export.hpp>
-#ifdef __XBOX__
-#include <map>
+#include "menuManager.hpp"
+#include "settingsMenu.hpp"
+#include <cstdint>
+#include <replay.hpp>
 #include <string>
-#endif
+#include <timer.hpp>
 
-class SE_EXPORT PauseMenu : public Menu {
+class SE_EXPORT PauseMenu : public SettingsMenu {
   private:
-    enum class Action { None, Resume, Exit, GreenFlag, Stop };
-    Action pendingAction = Action::None;
-    void requestAction(Action action);
-    void finishAction(Action action);
-#ifdef __XBOX__
+    static constexpr int SIDEBAR_WIDTH = 300;
+    static constexpr uint32_t SLIDE_MS = 250;
+    static constexpr uint16_t SIDEBAR_SCROLL_ID = 0xF030;
     std::map<std::string, std::string> gameControls;
-#endif
+    Timer slideTimer{false};
+    bool slideStarted = false;
+    bool slideDone = false;
+    bool stepped = false;
+    bool showingSaveStates = false;
+    uint32_t confirmDeleteSlot = 0;
+    std::string saveStateStatus;
+    void replayControls(UI::Builder &b, const Replay::Status &status);
+    void pauseToggle(UI::Builder &b, const std::string &name, bool &value);
+    void loadSaveState(uint32_t slot);
+    void renameSaveState(uint32_t slot);
+    void deleteSaveState(uint32_t slot);
+
   public:
-    ControlObject *pauseControl = nullptr;
-    ButtonObject *backButton = nullptr;
-    ButtonObject *exitProjectButton = nullptr;
-    ButtonObject *flagButton = nullptr;
-    ButtonObject *stopButton = nullptr;
-    ButtonObject *turboButton = nullptr;
-
     bool shouldUnpause = false;
-
     PauseMenu();
-    ~PauseMenu();
-
-    void init() override;
-    void render() override;
-    void cleanup() override;
+    ~PauseMenu() override;
+    void build(UI::Builder &b) override;
+    void callback(UI::Builder &b) override;
 };

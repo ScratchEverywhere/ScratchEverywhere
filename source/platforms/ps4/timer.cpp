@@ -1,20 +1,25 @@
 #include <orbis/libkernel.h>
 #include <timer.hpp>
 
-Timer::Timer(const bool autoStart) {
+static uint64_t nowNs(bool realTime) {
+    if (!realTime && Timer::virtualClockActive()) return static_cast<uint64_t>(Timer::virtualClockNs());
+    const uint64_t ticks = sceKernelReadTsc();
+    const uint64_t freq = sceKernelGetTscFrequency();
+    return (ticks / freq) * 1000000000ULL + (ticks % freq) * 1000000000ULL / freq;
+}
+
+Timer::Timer(const bool autoStart, const bool realTime) : realTime(realTime) {
     if (autoStart) start();
 }
 
 void Timer::start() {
-    startTime = sceKernelReadTsc() * 1000;
+    startTime = nowNs(realTime);
 }
 
 uint64_t Timer::getTimeMs() {
-    uint64_t currentTime = sceKernelReadTsc() * 1000;
-    return (currentTime - startTime) / sceKernelGetTscFrequency();
+    return (nowNs(realTime) - startTime) / 1000000;
 }
 
 double Timer::getTimeMsDouble() {
-    uint64_t currentTime = sceKernelReadTsc() * 1000;
-    return static_cast<double>((currentTime - startTime)) / sceKernelGetTscFrequency();
+    return static_cast<double>(nowNs(realTime) - startTime) / 1000000.0;
 }

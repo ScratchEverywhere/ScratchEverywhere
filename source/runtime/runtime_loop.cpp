@@ -1,7 +1,14 @@
+#ifdef ENABLE_JS_EXTENSIONS
+#include <jsext/manager.hpp>
+#endif
 #include "audiostack.hpp"
 #include "blockExecutor.hpp"
 #include "bytecode_executor.hpp"
+#include "interpolation.hpp"
+#include "memoryWarning.hpp"
+#include "menuManager.hpp"
 #include "parser/parser.hpp"
+#include "replay.hpp"
 #include "runtime.hpp"
 #include "translation.hpp"
 #include "unzip.hpp"
@@ -10,13 +17,26 @@
 #include <cstdio>
 #include <input.hpp>
 #include <iostream>
+#include <log.hpp>
+#include <memory_monitor.hpp>
+#include <optional>
 #include <os.hpp>
+#include <overlay.hpp>
 #include <renderer.hpp>
 #include <speech_manager.hpp>
+#ifdef __PLAYDATE__
+#include <playdate.hpp>
+#endif
+#include <touch_controls.hpp>
 #include <utility>
 
+#include <ingameMenu.hpp>
 #ifdef ENABLE_MENU
 #include <pauseMenu.hpp>
+#endif
+#ifdef __XBOX360__
+#include <platforms/xbox360/frame_times.hpp>
+#include <windowing/xbox360/window_xbox360.hpp>
 #endif
 
 #ifdef ENABLE_INSPECTOR
@@ -29,15 +49,19 @@
 #endif
 
 void Scratch::initializeScratchProject() {
+    if (!Replay::begin()) shouldStop = true;
+    const std::string projectName = Unzip::getProjectName();
+    Render::setWindowTitle(projectName.empty() ? "Scratch Everywhere!" : projectName);
+
     Parser::loadUsernameFromSettings();
 #ifdef ENABLE_CLOUDVARS
-    if (cloudProject) Parser::initMist();
+    if (cloudProject) Parser::initCloud();
 #endif
     Scratch::nextProject = false;
-
-#ifdef ENABLE_MENU
-    Scratch::pauseMenu = nullptr;
+#ifdef __XBOX360__
+    WindowXbox360::clearPauseRequest();
 #endif
+
 #ifdef ENABLE_CACHING
     for (auto &sprite : sprites) {
         BlockExecutor::linkPointers(sprite);
@@ -45,6 +69,8 @@ void Scratch::initializeScratchProject() {
 #endif
 
     Scratch::tempo = 60;
+    Interpolation::reset();
+    Input::clearLatched();
 
     if (Render::currentRenderer == Renderers::Citro2D) {
         // Render first before running any blocks, otherwise 3DS rendering may get weird
@@ -53,36 +79,45 @@ void Scratch::initializeScratchProject() {
 
     Render::setRenderScale();
 
-    Scratch::greenFlagClicked();
+    TouchControls::init();
 
-    if (debugVars) fpsTimer.start();
+    Overlay::load();
+
+    BlockExecutor::tickFrameClock();
+    if (!Replay::replaying()) Scratch::greenFlagClicked();
 }
 
 std::pair<bool, bool> Scratch::stepScratchProject(ScriptThread &monitorDisplayThread) {
     if (!Render::appShouldRun()) {
-        // appShouldRun() only ever returns false when the platform wants the app
-        // to quit (OS::toExit, or the window/ProcUI saying so) -- never because
-        // the project merely ended. Mark it explicitly so mainLoop() goes straight
-        // to exitApp() instead of reconstructing the main menu just to discard it.
         OS::toExit = true;
-#ifdef ENABLE_MENU
-        if (pauseMenu != nullptr) {
-            MenuManager::cleanup();
-            pauseMenu = nullptr;
-        }
-#endif
         return std::make_pair(false, false);
     }
 #ifdef ENABLE_MENU
-    if (pauseMenu != nullptr) {
-        MenuManager::render();
+    const bool browserProject = projectType == ProjectType::UNEMBEDDED || (projectType == ProjectType::UNZIPPED && Unzip::UnpackedInSD);
+    if (MenuManager::currentMenu == MenuId::PauseMenu) {
+        PauseMenu *pauseMenu = reinterpret_cast<PauseMenu *>(MenuManager::loadedMenus[MenuId::PauseMenu].get());
+        Input::getInput();
+        Render::renderSprites();
+        if (Input::keyHeldDuration["escape"] == 1) pauseMenu->shouldUnpause = true;
         if (pauseMenu->shouldUnpause) {
-            MenuManager::cleanup();
-            pauseMenu = nullptr;
+            MenuManager::changeMenu(MenuId::Ingame);
+            MenuManager::toUnload = MenuId::PauseMenu;
+            UI::Theme::loadIngameFonts();
+#ifdef __XBOX360__
+            WindowXbox360::clearPauseRequest();
+#endif
         }
         return std::make_pair(Render::appShouldRun(), false);
     }
+#ifdef __XBOX360__
+    if (WindowXbox360::consumePauseRequest() && browserProject) {
+        MenuManager::changeMenu(MenuId::PauseMenu);
+        UI::Theme::loadMenuFonts();
+        return std::make_pair(true, false);
+    }
 #endif
+#endif
+    if (Replay::replaying()) return Replay::stepFrame(monitorDisplayThread);
 
     bool forcedStep = false;
 #ifdef ENABLE_INSPECTOR
@@ -96,57 +131,84 @@ std::pair<bool, bool> Scratch::stepScratchProject(ScriptThread &monitorDisplayTh
     }
 #endif
 
-    const bool checkFPS = forcedStep || Render::checkFramerate();
+    Interpolation::refresh();
+    const bool interpolating = Interpolation::enabled();
+    const bool checkFPS = forcedStep || (interpolating ? Interpolation::stepDue() : Render::checkFramerate());
     if (Scratch::turbo) forceRedraw = false;
+
+    if (!checkFPS) Input::sample();
+
+    if (interpolating && !checkFPS) {
+        if (Interpolation::extraFrameDue()) {
+#ifdef ENABLE_CUSTOM_EXTENSIONS
+            extensions::runUpdateFunctions(extensions::PRE_RENDER);
+#endif
+            Interpolation::apply();
+            Render::renderSprites();
+            Interpolation::restore();
+#ifdef ENABLE_CUSTOM_EXTENSIONS
+            extensions::runUpdateFunctions(extensions::POST_RENDER);
+#endif
+        }
+        return std::make_pair(true, false);
+    }
 
     if (!forceRedraw || checkFPS) {
         forceRedraw = false;
 
-        float currentFPS;
-        if (debugVars) {
-            double frameTimeMs = fpsTimer.getTimeMsDouble();
-            fpsTimer.start();
-            currentFPS = (frameTimeMs > 0) ? (1000.0f / frameTimeMs) : 0;
-        }
-
-        Timer scriptTimer(false);
-        if (debugVars) scriptTimer.start();
-
-#ifdef __XBOX__
-        // Bypasses the NXDK's broken std::to_string(double) implementation
-        auto formatMs = [](double timeMs) -> std::string {
-            int ms = static_cast<int>(timeMs);
-            int us = static_cast<int>((timeMs - ms) * 1000.0);
-            std::string usStr = std::to_string(std::abs(us));
-            if (usStr.length() == 1) usStr = "00" + usStr;
-            else if (usStr.length() == 2) usStr = "0" + usStr;
-            return std::to_string(ms) + "." + usStr + " ms";
-        };
+#ifdef ENABLE_CLOUDVARS
+        Parser::updateCloud();
 #endif
+
+        Overlay::beginFrame(checkFPS);
+        if (interpolating && checkFPS) Interpolation::beginStep();
 
 #ifdef ENABLE_CUSTOM_EXTENSIONS
         extensions::runUpdateFunctions(extensions::PRE_UPDATE);
 #endif
+#ifdef ENABLE_JS_EXTENSIONS
+        jsext::update();
+#endif
 
         if (checkFPS) {
+            BlockExecutor::tickFrameClock();
             Input::getInput();
-            BlockExecutor::executeWhenGreaterThanHats();
+            BlockExecutor::executeEdgeHats();
         }
+        Replay::recordFrameInputs(checkFPS);
         static const bool diagStall = std::getenv("SE_DIAG_STALL") != nullptr;
         Timer diagTimer(false);
         if (diagStall) diagTimer.start();
+#ifdef __XBOX360__
+        std::optional<Xbox360FrameTimeScope> scriptTime(xbox360FrameTimes.scriptsUs);
+#endif
+        Timer work(false);
+        const bool morePasses = checkFPS && !forcedStep && Scratch::FPS > 0;
+        const double workMs = morePasses ? 0.75 * 1000.0 / Scratch::FPS : 0.0;
+        if (morePasses) {
+            work.start();
+            BytecodeExecutor::fastPassTimer = &work;
+            BytecodeExecutor::fastPassWorkMs = workMs;
+        }
         BlockExecutor::runThreads();
         BytecodeExecutor::runThreads();
-        if (checkFPS && !forcedStep && Scratch::FPS > 0) {
-            const double workMs = 0.75 * 1000.0 / Scratch::FPS;
-            Timer work(false);
-            work.start();
+        Replay::recordPass();
+        int passes = 1;
+        if (morePasses) {
             while ((!forceRedraw || Scratch::turbo) && !shouldStop && work.getTimeMsDouble() < workMs && (!BytecodeExecutor::threads.empty() || !BlockExecutor::threads.empty())) {
                 forceRedraw = false;
                 BlockExecutor::runThreads();
                 BytecodeExecutor::runThreads();
+                Replay::recordPass();
+                passes++;
             }
         }
+#ifdef __XBOX360__
+        scriptTime.reset();
+#endif
+        Overlay::setPasses(passes);
+        BytecodeExecutor::fastPassTimer = nullptr;
+        Replay::recordFrameEnd();
         if (diagStall) {
             static double average = 0, atOnset = 0;
             static int lightStreak = 0, cooldown = 0;
@@ -169,6 +231,9 @@ std::pair<bool, bool> Scratch::stepScratchProject(ScriptThread &monitorDisplayTh
         // cleanup pass. Reconcile the sprite list again before rendering so a stale
         // frame of clones is not drawn behind the freshly generated ones.
         BlockExecutor::cleanupSprites();
+#ifdef ENABLE_JS_EXTENSIONS
+        jsext::emit("AFTER_EXECUTE");
+#endif
         XboxVariableWatch::sample();
         // Auto-clean sounds are retired by the audio worker and destroyed here, off the
         // real-time thread, so decoder/buffer frees never stall audio mixing.
@@ -186,14 +251,8 @@ std::pair<bool, bool> Scratch::stepScratchProject(ScriptThread &monitorDisplayTh
         Inspector::processCommands();
 #endif
 
-#ifdef __XBOX__
-        if (debugVars) stageSprite->variables["SE!__ScriptTime"].value = Value(formatMs(scriptTimer.getTimeMsDouble()));
-#else
-        if (debugVars) stageSprite->variables["SE!__ScriptTime"].value = Value(std::to_string(scriptTimer.getTimeMsDouble()) + " ms");
-#endif
-
-        Timer renderTimer(false);
-        if (debugVars) renderTimer.start();
+        Overlay::endScripts();
+        if (checkFPS) Overlay::beginRender();
 
         BlockExecutor::updateMonitors(&monitorDisplayThread);
         SpeechManager *speechManager = Render::getSpeechManager();
@@ -201,14 +260,25 @@ std::pair<bool, bool> Scratch::stepScratchProject(ScriptThread &monitorDisplayTh
             speechManager->update();
         }
         if (checkFPS) {
+            if (interpolating) Interpolation::endStep();
 #ifdef ENABLE_CUSTOM_EXTENSIONS
             extensions::runUpdateFunctions(extensions::PRE_RENDER);
 #endif
 
+            Interpolation::apply();
             Render::renderSprites();
+            Interpolation::restore();
+#ifdef ENABLE_MENU
+            {
+                static bool wasLive = false;
+                const bool live = MenuManager::currentMenu != MenuId::Ingame || IngameMenu::hasLiveContent();
+                if (live || wasLive) MenuManager::builder.dirty = true;
+                wasLive = live;
+            }
+#endif
             Scratch::flushCostumeImages();
-
-            if (debugVars) stageSprite->variables["SE!__FPS"].value = Value(std::to_string(std::clamp(static_cast<int>(currentFPS), 0, FPS)));
+            MemoryMonitor::update();
+            if (MemoryMonitor::takePendingWarning() && MemoryWarning::show()) shouldStop = true;
 
 #ifdef ENABLE_CUSTOM_EXTENSIONS
             extensions::runUpdateFunctions(extensions::POST_RENDER);
@@ -216,13 +286,13 @@ std::pair<bool, bool> Scratch::stepScratchProject(ScriptThread &monitorDisplayTh
         }
 #ifdef ENABLE_MENU
 
-        const bool browserProject = projectType == ProjectType::UNEMBEDDED || (projectType == ProjectType::UNZIPPED && Unzip::UnpackedInSD);
-#ifdef __XBOX__
-        // Count wall time, not game frames: slow projects must remain escapable.
+#ifdef __XBOX360__
+        bool pauseRequested = false;
+#else
         static Timer pauseHoldTimer(false);
         static bool holdingPauseStart = false;
         bool pauseRequested = false;
-        const bool startHeld = std::find(Input::inputButtons.begin(), Input::inputButtons.end(), "start") != Input::inputButtons.end();
+        const bool startHeld = browserProject && Input::keyHeldDuration["1"] > 0;
         if (browserProject && startHeld) {
             if (!holdingPauseStart) {
                 pauseHoldTimer.start();
@@ -233,21 +303,28 @@ std::pair<bool, bool> Scratch::stepScratchProject(ScriptThread &monitorDisplayTh
             holdingPauseStart = false;
         }
         if (pauseRequested) holdingPauseStart = false;
+#endif
+        pauseRequested = pauseRequested || (browserProject && Input::keyHeldDuration["escape"] == 1);
+        pauseRequested = pauseRequested || TouchControls::consumePauseRequest();
+#ifdef __PLAYDATE__
+        pauseRequested = pauseRequested || Playdate::consumePauseRequest();
+#elif defined(WII)
+        if (Input::getControllerType() == ControllerType::Wiimote || Input::getControllerType() == ControllerType::WiimoteNunchuk)
+            pauseRequested = pauseRequested || Input::keyHeldDuration["l"] > 0;
+
 #elif defined(__ANDROID__)
-        const bool pauseRequested = browserProject && Input::keyHeldDuration["back"] > (FPS / 30.0f);
-#else
-        const bool pauseRequested = browserProject && Input::keyHeldDuration["1"] > 90 * (FPS / 30.0f);
+        pauseRequested = pauseRequested || Input::keyHeldDuration["back"] > 0;
 #endif
         if (pauseRequested) {
-            pauseMenu = new PauseMenu();
-            MenuManager::changeMenu(pauseMenu);
+            MenuManager::changeMenu(MenuId::PauseMenu);
+            UI::Theme::loadMenuFonts();
             return std::make_pair(true, false);
         }
 
 #endif
 
         if (shouldStop) {
-            if (projectType != ProjectType::UNEMBEDDED && !(projectType == ProjectType::UNZIPPED && Unzip::UnpackedInSD)) {
+            if (!Scratch::nextProject && projectType != ProjectType::UNEMBEDDED && !(projectType == ProjectType::UNZIPPED && Unzip::UnpackedInSD)) {
                 OS::toExit = true;
                 cleanupScratchProject();
                 return std::make_pair(false, false);
@@ -256,11 +333,7 @@ std::pair<bool, bool> Scratch::stepScratchProject(ScriptThread &monitorDisplayTh
             shouldStop = false;
             return std::make_pair(false, true);
         }
-#ifdef __XBOX__
-        if (debugVars) stageSprite->variables["SE!__RenderTime"].value = Value(formatMs(renderTimer.getTimeMsDouble()));
-#else
-        if (debugVars) stageSprite->variables["SE!__RenderTime"].value = Value(std::to_string(renderTimer.getTimeMsDouble()) + " ms");
-#endif
+        if (checkFPS) Overlay::endRender();
     }
 
     return std::make_pair(true, false);
@@ -269,14 +342,45 @@ std::pair<bool, bool> Scratch::stepScratchProject(ScriptThread &monitorDisplayTh
 void Scratch::greenFlagClicked() {
     stopClicked();
     XboxVariableWatch::reset();
-    BlockExecutor::stopClicked = false;
     answer.clear();
-    BlockExecutor::timer.start();
-    BlockExecutor::resetWhenGreaterThanHats();
+    BlockExecutor::resetTimer();
+    BlockExecutor::resetEdgeHats();
+#ifdef ENABLE_JS_EXTENSIONS
+    jsext::emit("PROJECT_START");
+#endif
     BlockExecutor::runAllBlocksByOpcode("event_whenflagclicked");
 }
 
+static void resetStoppedSprite(Sprite *sprite) {
+    sprite->ghostEffect = 0.0f;
+    sprite->brightnessEffect = 0.0f;
+    sprite->colorEffect = 0.0f;
+    sprite->fisheyeEffect = 0.0f;
+    sprite->whirlEffect = 0.0f;
+    sprite->pixelateEffect = 0.0f;
+    sprite->mosaicEffect = 0.0f;
+    for (const Sound &sound : sprite->sounds)
+        Mixer::stopSound(sound.fullName);
+}
+
+void Scratch::stopAll() {
+#ifdef ENABLE_JS_EXTENSIONS
+    jsext::emit("PROJECT_STOP_ALL");
+#endif
+    SpeechManager *speechManager = Render::getSpeechManager();
+    for (Sprite *sprite : std::vector<Sprite *>(sprites)) {
+        if (speechManager) speechManager->clearSpeech(sprite);
+        if (sprite->isClone) deleteClone(sprite);
+        else resetStoppedSprite(sprite);
+    }
+    forceRedraw = true;
+    BlockExecutor::stopRunningThreads();
+}
+
 void Scratch::stopClicked() {
+#ifdef ENABLE_JS_EXTENSIONS
+    jsext::emit("PROJECT_STOP_ALL");
+#endif
     Scratch::cloneCount = 0;
 
     std::vector<Sprite *> toDelete;
@@ -286,6 +390,7 @@ void Scratch::stopClicked() {
     }
     BlockExecutor::threads.clear();
     BytecodeExecutor::stopAllThreads();
+    BlockExecutor::stoppedUpTo = 0;
     for (Sprite *currentSprite : sprites) {
         if (Render::getSpeechManager()) {
             Render::getSpeechManager()->clearSpeech(currentSprite);
@@ -294,15 +399,7 @@ void Scratch::stopClicked() {
             toDelete.push_back(currentSprite);
             continue;
         }
-        currentSprite->ghostEffect = 0.0f;
-        currentSprite->brightnessEffect = 0.0f;
-        currentSprite->colorEffect = 0.0f;
-        currentSprite->fisheyeEffect = 0.0f;
-        currentSprite->whirlEffect = 0.0f;
-        currentSprite->pixelateEffect = 0.0f;
-        currentSprite->mosaicEffect = 0.0f;
-        for (Sound sound : currentSprite->sounds)
-            Mixer::stopSound(sound.fullName);
+        resetStoppedSprite(currentSprite);
     }
     for (auto *spr : toDelete) {
         Scratch::sprites.erase(std::remove(Scratch::sprites.begin(), Scratch::sprites.end(), spr),
@@ -323,43 +420,4 @@ void Scratch::stopClicked() {
         Scratch::sprites[i]->layer = (Scratch::sprites.size() - 1) - i;
     }
     BlockExecutor::sortSprites = false;
-}
-
-void Scratch::createDebugMonitor(const std::string &name, int x, int y) {
-    Variable newVariable;
-    newVariable.id = name;
-    newVariable.name = name;
-    newVariable.value = Value(0);
-
-    stageSprite->variables[newVariable.id] = newVariable;
-
-    Monitor newMonitor;
-    newMonitor.displayName = newVariable.name;
-    newMonitor.id = newVariable.id;
-    newMonitor.opcode = "data_variable";
-    newMonitor.parameters["VARIABLE"] = newVariable.name;
-    newMonitor.visible = true;
-    newMonitor.x = x;
-    newMonitor.y = y;
-    newMonitor.spriteName = "";
-    newMonitor.mode = "67"; // i dont think this matters
-
-    Render::monitors[newMonitor.id] = newMonitor;
-}
-
-void Scratch::toggleDebugVars(const bool enabled) {
-    if (enabled) {
-        createDebugMonitor("SE!__FPS", 0, 0);
-        createDebugMonitor("SE!__ScriptTime", 0, 30);
-        createDebugMonitor("SE!__RenderTime", 0, 60);
-        debugVars = true;
-    } else if (!enabled && debugVars) {
-        stageSprite->variables.erase("SE!__FPS");
-        stageSprite->variables.erase("SE!__ScriptTime");
-        stageSprite->variables.erase("SE!__RenderTime");
-        Render::monitors.erase("SE!__FPS");
-        Render::monitors.erase("SE!__ScriptTime");
-        Render::monitors.erase("SE!__RenderTime");
-        debugVars = false;
-    }
 }

@@ -322,7 +322,7 @@ std::string Scratch::getListName(Block &block) {
     return "";
 }
 
-std::vector<Value> *Scratch::getListItems(Block &block, Sprite *sprite) {
+ValueList *Scratch::getListItems(Block &block, Sprite *sprite) {
     const std::string &listId = Scratch::getFieldId(block, "LIST");
 
     List *targetList = nullptr;
@@ -346,7 +346,7 @@ std::vector<Value> *Scratch::getListItems(Block &block, Sprite *sprite) {
     return targetList ? &targetList->items : nullptr;
 }
 
-std::vector<Value> *Scratch::getListItems(const std::string &name, Sprite *sprite) {
+ValueList *Scratch::getListItems(const std::string &name, Sprite *sprite) {
     // Computed SB2 selectors contain names rather than SB3 IDs. A sprite's
     // local list shadows a stage list with the same name.
     for (Sprite *owner : {sprite, stageSprite}) {

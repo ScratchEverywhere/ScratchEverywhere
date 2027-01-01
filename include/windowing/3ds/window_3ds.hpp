@@ -6,6 +6,9 @@
 #include <window.hpp>
 
 class SE_EXPORT Window3DS : public WindowSE {
+  private:
+    bool vsync = false;
+
   public:
     Window3DS(int width, int height, const std::string &title);
     void cleanup() override;
@@ -20,7 +23,9 @@ class SE_EXPORT Window3DS : public WindowSE {
     float getPixelDensity() const override;
     void *getHandle() override;
 
-  private:
+    virtual void setVsync(bool enable) override;
+    virtual bool getVsync() const override;
+
     int width = 400;
     int height = 240;
 };

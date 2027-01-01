@@ -1,4 +1,5 @@
 #include "blockUtils.hpp"
+#include <bytecode.hpp>
 #include <cmath>
 #include <math.hpp>
 #include <renderer.hpp>
@@ -8,7 +9,7 @@
 constexpr unsigned int MAX_LIST_ITEMS = 200000;
 
 namespace {
-bool resolveListItems(Block *block, ScriptThread *thread, Sprite *sprite, std::vector<Value> *&items) {
+bool resolveListItems(Block *block, ScriptThread *thread, Sprite *sprite, ValueList *&items) {
     if (Scratch::getInput(block, "LIST")) {
         std::string name;
         if (!Scratch::getInputValueAs(block, "LIST", thread, sprite, name)) return false;
@@ -92,6 +93,9 @@ Block *matchSelfAppend(Block *setBlock, const std::string &varId) {
 SCRATCH_BYTECODE_BLOCK(data, setvariableto) {
     const std::string &varId = Scratch::getFieldId(*block, "VARIABLE");
     Variable *var = BlockExecutor::getVariable(varId, compiler.sprite());
+#ifdef ENABLE_CLOUDVARS
+    if (var != nullptr && var->cloud) return false;
+#endif
     BytecodeStackKind varKind = BytecodeStackKind::Value;
     if (var != nullptr) {
         if (std::holds_alternative<double>(var->value)) varKind = BytecodeStackKind::Number;
@@ -109,7 +113,8 @@ SCRATCH_BYTECODE_BLOCK(data, setvariableto) {
         }
     }
 
-    compiler.compileInput(block, "VALUE", varKind);
+    if (varKind == BytecodeStackKind::Number) compiler.compileInputKeepNaN(block, "VALUE", varKind);
+    else compiler.compileInput(block, "VALUE", varKind);
 
     BytecodeIndex slot = compiler.variableSlot(varId);
     switch (varKind) {
@@ -142,6 +147,10 @@ SCRATCH_BLOCK(data, changevariableby) {
 }
 SCRATCH_BYTECODE_BLOCK(data, changevariableby) {
     const std::string &varId = Scratch::getFieldId(*block, "VARIABLE");
+#ifdef ENABLE_CLOUDVARS
+    Variable *var = BlockExecutor::getVariable(varId, compiler.sprite());
+    if (var != nullptr && var->cloud) return false;
+#endif
 
     outFirstInstr = compiler.here();
     compiler.compileInput(block, "VALUE", BytecodeStackKind::Number);
@@ -209,11 +218,28 @@ SCRATCH_BYTECODE_BLOCK(data, hidelist) {
     return true;
 }
 
+static bool extendsListItem(Block *block, const std::string &listId) {
+    if (block == nullptr) return false;
+    if (block->opcode == "data_itemoflist") return Scratch::getInput(block, "LIST") == nullptr && Scratch::getFieldId(*block, "LIST") == listId;
+    if (block->opcode != "operator_join") return false;
+    for (const char *name : {"STRING1", "STRING2"}) {
+        const ParsedInput *input = Scratch::getInput(block, name);
+        if (input != nullptr && extendsListItem(input->block, listId)) return true;
+    }
+    return false;
+}
+
+static BytecodeIndex listWriteMode(Block *block, const std::string &listId) {
+    const ParsedInput *item = Scratch::getInput(block, "ITEM");
+    const bool joined = item != nullptr && item->block != nullptr && item->block->opcode == "operator_join";
+    return joined && extendsListItem(item->block, listId) ? bytecodeKeepText : invalidBytecodeIndex;
+}
+
 SCRATCH_BLOCK(data, addtolist) {
     Value item;
     if (!Scratch::getInputValue(block, "ITEM", thread, sprite, item)) return BlockResult::REPEAT;
 
-    std::vector<Value> *items;
+    ValueList *items;
     if (!resolveListItems(block, thread, sprite, items)) return BlockResult::REPEAT;
 
     if (items && items->size() < MAX_LIST_ITEMS) items->push_back(item);
@@ -225,7 +251,7 @@ SCRATCH_BYTECODE_BLOCK(data, addtolist) {
     const std::string &listId = Scratch::getFieldId(*block, "LIST");
     outFirstInstr = compiler.here();
     compiler.compileInput(block, "ITEM", BytecodeStackKind::Value);
-    compiler.emit(BytecodeOp::AddToList, compiler.listSlot(listId));
+    compiler.emit(BytecodeOp::AddToList, compiler.listSlot(listId), listWriteMode(block, listId));
     return true;
 }
 
@@ -233,7 +259,7 @@ SCRATCH_BLOCK(data, deleteoflist) {
     Value index;
     if (!Scratch::getInputValue(block, "INDEX", thread, sprite, index)) return BlockResult::REPEAT;
 
-    std::vector<Value> *items;
+    ValueList *items;
     if (!resolveListItems(block, thread, sprite, items)) return BlockResult::REPEAT;
 
     if (!items) return BlockResult::CONTINUE;
@@ -250,8 +276,8 @@ SCRATCH_BLOCK(data, deleteoflist) {
     }
 
     if ((indexStr == "random" || indexStr == "any") && !items->empty()) {
-        int idx = rand() % items->size();
-        items->erase(items->begin() + idx);
+        int idx = fastRandomIntBetween(0, items->size() - 1);
+        items->erase(idx);
         return BlockResult::CONTINUE;
     }
 
@@ -261,7 +287,7 @@ SCRATCH_BLOCK(data, deleteoflist) {
 
         // Check if the index is within bounds
         if (ind >= 0 && ind < static_cast<double>(items->size())) {
-            items->erase(items->begin() + ind); // Remove the item at the index
+            items->erase(static_cast<size_t>(ind)); // Remove the item at the index
         }
     }
 
@@ -277,7 +303,7 @@ SCRATCH_BYTECODE_BLOCK(data, deleteoflist) {
 }
 
 SCRATCH_BLOCK(data, deletealloflist) {
-    std::vector<Value> *items;
+    ValueList *items;
     if (!resolveListItems(block, thread, sprite, items)) return BlockResult::REPEAT;
     if (items) items->clear();
     return BlockResult::CONTINUE;
@@ -294,7 +320,7 @@ SCRATCH_BLOCK(data, insertatlist) {
     if (!Scratch::getInputValue(block, "ITEM", thread, sprite, item) ||
         !Scratch::getInputValue(block, "INDEX", thread, sprite, index)) return BlockResult::REPEAT;
 
-    std::vector<Value> *items;
+    ValueList *items;
     if (!resolveListItems(block, thread, sprite, items)) return BlockResult::REPEAT;
 
     if (!items) return BlockResult::CONTINUE;
@@ -307,8 +333,8 @@ SCRATCH_BLOCK(data, insertatlist) {
     }
 
     if (indexStr == "random" || indexStr == "any") {
-        int idx = rand() % (items->size() + 1);
-        items->insert(items->begin() + idx, item);
+        int idx = fastRandomIntBetween(0, items->size());
+        items->insert(static_cast<size_t>(idx), item);
         if (items->size() > MAX_LIST_ITEMS) items->pop_back();
         return BlockResult::CONTINUE;
     }
@@ -318,7 +344,7 @@ SCRATCH_BLOCK(data, insertatlist) {
         const double idx = std::floor(d) - 1; // Convert to 0-based index
 
         if (idx >= 0 && idx <= static_cast<double>(items->size())) {
-            items->insert(items->begin() + idx, item); // Insert the item at the index
+            items->insert(static_cast<size_t>(idx), item); // Insert the item at the index
             if (items->size() > MAX_LIST_ITEMS) items->pop_back();
         }
     }
@@ -331,7 +357,7 @@ SCRATCH_BYTECODE_BLOCK(data, insertatlist) {
     outFirstInstr = compiler.here();
     compiler.compileInput(block, "ITEM", BytecodeStackKind::Value);
     compiler.compileInput(block, "INDEX", BytecodeStackKind::Value);
-    compiler.emit(BytecodeOp::InsertInList, compiler.listSlot(listId));
+    compiler.emit(BytecodeOp::InsertInList, compiler.listSlot(listId), listWriteMode(block, listId));
     return true;
 }
 
@@ -340,19 +366,19 @@ SCRATCH_BLOCK(data, replaceitemoflist) {
     if (!Scratch::getInputValue(block, "ITEM", thread, sprite, item) ||
         !Scratch::getInputValue(block, "INDEX", thread, sprite, index)) return BlockResult::REPEAT;
 
-    std::vector<Value> *items;
+    ValueList *items;
     if (!resolveListItems(block, thread, sprite, items)) return BlockResult::REPEAT;
 
     if (!items || items->empty()) return BlockResult::CONTINUE;
 
     std::string indexStr = index.asString();
     if (indexStr == "last") {
-        items->back() = item;
+        items->set(items->size() - 1, item);
         return BlockResult::CONTINUE;
     }
 
     if ((indexStr == "random" || indexStr == "any")) {
-        (*items)[rand() % items->size()] = item;
+        items->set(static_cast<size_t>(fastRandomIntBetween(0, items->size() - 1)), item);
         return BlockResult::CONTINUE;
     }
 
@@ -361,7 +387,7 @@ SCRATCH_BLOCK(data, replaceitemoflist) {
         double idx = std::floor(d) - 1;
 
         if (idx >= 0 && idx < static_cast<double>(items->size())) {
-            (*items)[idx] = item;
+            items->set(static_cast<size_t>(idx), item);
         }
     }
 
@@ -373,7 +399,7 @@ SCRATCH_BYTECODE_BLOCK(data, replaceitemoflist) {
     outFirstInstr = compiler.here();
     compiler.compileInput(block, "ITEM", BytecodeStackKind::Value);
     compiler.compileInput(block, "INDEX", BytecodeStackKind::Value);
-    compiler.emit(BytecodeOp::ReplaceInList, compiler.listSlot(listId));
+    compiler.emit(BytecodeOp::ReplaceInList, compiler.listSlot(listId), listWriteMode(block, listId));
     return true;
 }
 
@@ -381,7 +407,7 @@ SCRATCH_BLOCK(data, itemoflist) {
     Value indexStrVal;
     if (!Scratch::getInputValue(block, "INDEX", thread, sprite, indexStrVal)) return BlockResult::REPEAT;
 
-    std::vector<Value> *items;
+    ValueList *items;
     if (!resolveListItems(block, thread, sprite, items)) return BlockResult::REPEAT;
 
     if (!items || items->empty()) {
@@ -393,14 +419,14 @@ SCRATCH_BLOCK(data, itemoflist) {
     if (indexStr == "last") *outValue = items->back();
 
     else if (indexStr == "random" || indexStr == "any") {
-        int idx = rand() % items->size();
-        *outValue = (*items)[idx];
+        int idx = fastRandomIntBetween(0, items->size() - 1);
+        *outValue = items->get(idx);
     } else {
         double d = indexStrVal.get<double>();
         if (std::isfinite(d)) {
             double index = std::floor(d) - 1;
             if (index >= 0 && index < static_cast<double>(items->size())) {
-                *outValue = (*items)[index];
+                *outValue = items->get(static_cast<size_t>(index));
             } else *outValue = Value();
         } else *outValue = Value();
     }
@@ -421,12 +447,12 @@ SCRATCH_BLOCK_DOUBLE(data, itemnumoflist) {
     Value itemToFind;
     if (!Scratch::getInputValue(block, "ITEM", thread, sprite, itemToFind)) return BlockResult::REPEAT;
 
-    std::vector<Value> *items;
+    ValueList *items;
     if (!resolveListItems(block, thread, sprite, items)) return BlockResult::REPEAT;
 
     if (items) {
         int index = 1;
-        for (auto &item : *items) {
+        for (const auto &item : *items) {
             if (item == itemToFind) {
                 *outValue = index;
                 return BlockResult::CONTINUE;
@@ -449,7 +475,7 @@ SCRATCH_BYTECODE_BLOCK(data, itemnumoflist) {
 }
 
 SCRATCH_BLOCK_DOUBLE(data, lengthoflist) {
-    std::vector<Value> *items;
+    ValueList *items;
     if (!resolveListItems(block, thread, sprite, items)) return BlockResult::REPEAT;
     if (items) *outValue = items->size();
     else *outValue = 0;
@@ -467,7 +493,7 @@ SCRATCH_BLOCK_BOOLEAN(data, listcontainsitem) {
     Value itemToFind;
     if (!Scratch::getInputValue(block, "ITEM", thread, sprite, itemToFind)) return BlockResult::REPEAT;
 
-    std::vector<Value> *items;
+    ValueList *items;
     if (!resolveListItems(block, thread, sprite, items)) return BlockResult::REPEAT;
 
     if (items) {
@@ -504,7 +530,7 @@ SCRATCH_BYTECODE_BLOCK(data, variable) {
 }
 
 SCRATCH_BLOCK_STRING(data, listcontents) {
-    std::vector<Value> *items;
+    ValueList *items;
     if (!resolveListItems(block, thread, sprite, items)) return BlockResult::REPEAT;
     std::string ret = "";
     bool allSingle = true;
@@ -521,16 +547,16 @@ SCRATCH_BLOCK_STRING(data, listcontents) {
         for (const auto &item : *items) {
             if (allSingle) {
                 if (const auto *ref = item.tryGetStringRef()) {
-                    ret += *ref;
+                    Math::appendString(ret, *ref);
                 } else {
-                    ret += item.asString();
+                    Math::appendString(ret, item.asString());
                 }
             } else {
                 if (i > 0) ret += " ";
                 if (const auto *ref = item.tryGetStringRef()) {
-                    ret += *ref;
+                    Math::appendString(ret, *ref);
                 } else {
-                    ret += item.asString();
+                    Math::appendString(ret, item.asString());
                 }
             }
 

@@ -11,6 +11,7 @@ TextObjectGX2::TextObjectGX2(std::string txt, double posX, double posY, std::str
 }
 
 void TextObjectGX2::uploadAtlas(FontGeneration &gen) {
+    gen.gpuBitsPerPixel = 8;
     GX2Gfx::Texture *texture = static_cast<GX2Gfx::Texture *>(gen.backendHandle);
     if (!texture) {
         texture = new GX2Gfx::Texture();
@@ -69,6 +70,7 @@ void TextObjectGX2::render(int xPos, int yPos) {
     float *verts = static_cast<float *>(GX2Gfx::streamAllocate(bytes));
     if (!verts) return;
 
+    const BlockRotation rot = blockRotation(drawX, drawY);
     float *out = verts;
     for (size_t li = 0; li < layoutLines.size(); ++li) {
         const float lineX = drawX;
@@ -80,11 +82,17 @@ void TextObjectGX2::render(int xPos, int yPos) {
             const float qx1 = lineX + q.x1 * glyphScale;
             const float qy1 = lineY + q.y1 * glyphScale;
 
+            float ax = qx0, ay = qy0, bx = qx1, by = qy0, cx = qx1, cy = qy1, dx = qx0, dy = qy1;
+            rot.apply(ax, ay);
+            rot.apply(bx, by);
+            rot.apply(cx, cy);
+            rot.apply(dx, dy);
+
             const float quad[16] = {
-                qx0, qy0, q.s0, q.t0,
-                qx1, qy0, q.s1, q.t0,
-                qx1, qy1, q.s1, q.t1,
-                qx0, qy1, q.s0, q.t1};
+                ax, ay, q.s0, q.t0,
+                bx, by, q.s1, q.t0,
+                cx, cy, q.s1, q.t1,
+                dx, dy, q.s0, q.t1};
             for (int i = 0; i < 16; ++i)
                 out[i] = quad[i];
             out += 16;

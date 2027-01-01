@@ -1,4 +1,5 @@
 #pragma once
+#include <cstddef>
 #include <se_export.hpp>
 #include <settings.hpp>
 #include <string>
@@ -8,6 +9,14 @@ namespace OS {
 extern bool toExit;
 extern bool loadedSettings;
 extern std::string *customProjectsPath;
+
+#if defined(__PC__) && !defined(__EMSCRIPTEN__)
+#define SE_FILE_DROP
+#endif
+
+#ifdef SE_FILE_DROP
+extern std::string pendingOpenFile;
+#endif
 
 /**
  * Initialize platform specific stuffs
@@ -36,9 +45,9 @@ inline std::string getCustomScratchFolderLocation() {
     if (!loadedSettings) {
         loadedSettings = true;
 
-        nlohmann::json json = SettingsManager::getConfigSettings();
+        sejson::Mut json = SettingsManager::getConfigSettings();
 
-        if (json.contains("ProjectsPath") && json["ProjectsPath"].is_string() && json.contains("UseProjectsPath") && json["UseProjectsPath"].is_boolean() && json["UseProjectsPath"] == true) customProjectsPath = new std::string(json["ProjectsPath"].get<std::string>());
+        if (json.contains("ProjectsPath") && json["ProjectsPath"].is_string() && json.contains("UseProjectsPath") && json["UseProjectsPath"].is_boolean() && json["UseProjectsPath"].get<bool>()) customProjectsPath = new std::string(json["ProjectsPath"].get<std::string>());
     }
 
     if (customProjectsPath != nullptr) return customProjectsPath->back() == '/' ? *customProjectsPath : *customProjectsPath + "/";
@@ -108,8 +117,23 @@ SE_EXPORT void deInitWifi();
  * Gets the device's nickname, or the user's custom username if set.
  */
 SE_EXPORT std::string getUsername();
-} // namespace OS
 
-#ifdef __XBOX__
-#include "xbox/xbox_iostream_injector.hpp"
+struct MemoryStats {
+    size_t totalBytes = 0;       // total bytes we can use (system RAM, heap size, etc.)
+    size_t availableBytes = 0;   // available memory
+    size_t processBytes = 0;     // used bytes by the entire app (all threads)
+    size_t largestFreeBlock = 0; // largest single allocation that would succeed (fragmentation)
+    size_t secondaryTotal = 0;   // separate pool such as 3DS linear memory (0 if none)
+    size_t secondaryAvailable = 0;
+    const char *secondaryName = nullptr; // what the separate pool is called: "linear" (3DS), "cdram" (Vita)
+    size_t heapInUse = 0;                // malloc'd bytes the app holds (0 if unknown).
+    size_t graphicsBytes = 0;            // memory the OS says the process holds for graphics, textures included (0 if it can't say)
+    size_t heapReserved = 0;             // bytes the allocator has taken from the OS, including freed ones it hasn't returned
+};
+
+SE_EXPORT bool getMemoryStats(MemoryStats &out);
+#ifdef VITA // SDL2 uses an arena for Graphics Memory on Vita
+void captureTexturePool();
+void setTexturePoolUsage(size_t (*usedBytes)());
 #endif
+} // namespace OS

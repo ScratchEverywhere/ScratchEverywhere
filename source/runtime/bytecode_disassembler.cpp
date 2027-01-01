@@ -70,6 +70,8 @@ const char *mathOpName(BytecodeMathOp op) {
         return "e ^";
     case BytecodeMathOp::Pow10:
         return "10 ^";
+    case BytecodeMathOp::NanToZero:
+        return "nan to zero";
     }
     return "<unknown mathop>";
 }
@@ -144,6 +146,8 @@ const char *mnemonic(BytecodeOp op) {
         return "DeleteAllOfList";
     case BytecodeOp::InsertInList:
         return "InsertInList";
+    case BytecodeOp::InsertThenDelete:
+        return "InsertThenDelete";
     case BytecodeOp::ReplaceInList:
         return "ReplaceInList";
     case BytecodeOp::ItemOfList:
@@ -353,6 +357,7 @@ void appendOperandDetail(std::ostringstream &out, const BytecodeChunk &chunk, co
     case BytecodeOp::DeleteFromList:
     case BytecodeOp::DeleteAllOfList:
     case BytecodeOp::InsertInList:
+    case BytecodeOp::InsertThenDelete:
     case BytecodeOp::ReplaceInList:
     case BytecodeOp::ItemOfList:
     case BytecodeOp::ItemNumOfList:
@@ -447,7 +452,7 @@ void appendOperandDetail(std::ostringstream &out, const BytecodeChunk &chunk, co
                 const BytecodePositionalFn &fn = link->positional[instr.a];
                 if (fn.nn_n || fn.n_n || fn.b_b || fn.bb_b || fn.ss_s || fn.ss_b || fn.s_n || fn.ns_s ||
                     fn.voidFn || fn.n_void || fn.nn_void || fn.s_void || fn.sn_void || fn.c_void ||
-                    fn.spriteS_n || fn.spriteS_b || fn.sprite_n || fn.sprite_b || fn.sprite_s || fn.v_void || fn.v_b || fn.spriteSS_v) out << " [positional fast path]";
+                    fn.spriteS_n || fn.spriteS_b || fn.sprite_n || fn.sprite_b || fn.sprite_s || fn.v_void || fn.v_b || fn.spriteV_b || fn.spriteSS_v) out << " [positional fast path]";
             }
         }
         return;
@@ -513,6 +518,10 @@ std::string disassemble(const BytecodeChunk &chunk, const BytecodeLinkTable *lin
     writeInstructions(out, chunk, link);
 
     return out.str();
+}
+
+const char *opMnemonic(BytecodeOp op) {
+    return mnemonic(op);
 }
 
 } // namespace BytecodeDisassembler

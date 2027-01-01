@@ -1,4 +1,5 @@
 #include "blockUtils.hpp"
+#include <bytecode.hpp>
 #include "runtime/blockExecutor.hpp"
 #include <audio.hpp>
 #include <blockExecutor.hpp>
@@ -13,13 +14,13 @@
 
 static bool targetPosition(const std::string &name, double &x, double &y) {
     if (name == "_mouse_") {
-        x = Input::mousePointer.x;
-        y = Input::mousePointer.y;
+        x = Input::mouseX();
+        y = Input::mouseY();
         return true;
     }
     if (name == "_random_") {
-        x = std::round(Scratch::projectWidth * (rand() / (RAND_MAX + 1.0) - 0.5));
-        y = std::round(Scratch::projectHeight * (rand() / (RAND_MAX + 1.0) - 0.5));
+        x = std::round(Scratch::projectWidth * (fastRandomDouble() - 0.5));
+        y = std::round(Scratch::projectHeight * (fastRandomDouble() - 0.5));
         return true;
     }
     for (Sprite *currentSprite : Scratch::sprites) {
@@ -33,7 +34,7 @@ static bool targetPosition(const std::string &name, double &x, double &y) {
 
 static void pointTowardsName(Sprite *sprite, const std::string &name) {
     if (name == "_random_") {
-        Scratch::setDirection(sprite, std::round(rand() / (RAND_MAX + 1.0) * 360) - 180);
+        Scratch::setDirection(sprite, std::round(fastRandomDouble() * 360) - 180);
         return;
     }
 
@@ -174,7 +175,7 @@ SCRATCH_BLOCK(motion, glideto) {
     BlockState *state = thread->getState(block);
     if (state->completedSteps == 1) {
     glide:
-        const int elapsedTime = state->waitTimer.getTimeMs();
+        const int elapsedTime = state->waitTimer.getClockMs();
 
         if (elapsedTime >= state->waitDuration) {
             Scratch::gotoXY(sprite, state->glideEndX, state->glideEndY);
@@ -219,7 +220,7 @@ SCRATCH_BLOCK(motion, glidesecstoxy) {
 
     if (state->completedSteps == 1) {
     glide:
-        const int elapsedTime = state->waitTimer.getTimeMs();
+        const int elapsedTime = state->waitTimer.getClockMs();
         if (elapsedTime >= state->waitDuration) {
             Scratch::gotoXY(sprite, state->glideEndX, state->glideEndY);
             thread->eraseState(block);
@@ -293,7 +294,7 @@ static void ifOnEdgeBounce(Sprite *sprite) {
     const double halfWidth = Scratch::projectWidth / 2.0;
     const double halfHeight = Scratch::projectHeight / 2.0;
 
-    const collision::AABB bounds = collision::getFenceBounds(sprite);
+    collision::AABB bounds = collision::getDrawnBounds(sprite);
 
     const double distLeft = std::max(0.0, halfWidth + bounds.left);
     const double distTop = std::max(0.0, halfHeight - bounds.top);
@@ -336,6 +337,7 @@ static void ifOnEdgeBounce(Sprite *sprite) {
     }
 
     Scratch::setDirection(sprite, Math::radiansToDegrees(atan2(dy, dx)) + 90.0);
+    bounds = collision::getDrawnBounds(sprite);
 
     double dxCorrection = 0;
     double dyCorrection = 0;

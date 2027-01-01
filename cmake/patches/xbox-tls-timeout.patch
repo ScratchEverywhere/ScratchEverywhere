@@ -1,0 +1,33 @@
+--- a/src/network/tls/tls.hpp
++++ b/src/network/tls/tls.hpp
+@@ -168,6 +168,10 @@
+ // then owns (and closes, even when the handshake fails). The certificate must be hostName's (a name or an address).
+ [[nodiscard]] Result Secure(Connection &connection, int socket, const char *hostName, const ClientSettings &settings);
+ 
++// Changes subsequent read/write waits; 0 means the minimum 1 ms poll.
++// One thread uses a connection at a time, including this call.
++[[nodiscard]] Result SetTimeout(Connection &connection, std::chrono::milliseconds timeout);
++
+ // Sends all of data; sent (or null) gets how much went.
+ [[nodiscard]] Result Send(Connection &connection, std::span<const std::byte> data, size_t *sent = nullptr);
+ 
+--- a/src/network/tls/connection.cpp
++++ b/src/network/tls/connection.cpp
+@@ -499,6 +499,17 @@
+         return connected;
+     }
+     return Secure(connection, socketDescriptor, hostName, settings);
++}
++
++Result SetTimeout(Connection &connection, std::chrono::milliseconds timeout)
++{
++    auto *state = ConnectionAccess::StateOf(connection);
++    if (!state) return Result::CLOSED;
++    auto ms = timeout.count();
++    if (ms < 0 || ms > 2147483647) return Result::INVALID_ARGUMENT;
++    state->timeoutMilliseconds = ms == 0 ? 1 : static_cast<int>(ms);
++    mbedtls_ssl_conf_read_timeout(&state->config, static_cast<uint32_t>(state->timeoutMilliseconds));
++    return Result::SUCCESS;
+ }
+ 
+ // --- Transfers

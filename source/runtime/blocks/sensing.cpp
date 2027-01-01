@@ -4,31 +4,46 @@
 #include <cmath>
 #include <collision.hpp>
 #include <input.hpp>
+#include <replay.hpp>
 #include <types.hpp>
 #include <utility>
 #include <value.hpp>
 #include <vector>
 
 SCRATCH_BLOCK(sensing, resettimer) {
-    BlockExecutor::timer.start();
+    BlockExecutor::resetTimer();
     return BlockResult::CONTINUE;
 }
 SCRATCH_BLOCK_SIGNATURE(sensing, resettimer);
 SCRATCH_BLOCK_POSITIONAL_VOID(sensing, resettimer) {
-    BlockExecutor::timer.start();
+    BlockExecutor::resetTimer();
 }
 
 SCRATCH_BLOCK(sensing, askandwait) {
-    std::string input;
-    if (!Scratch::getInputValueAs(block, "QUESTION", thread, sprite, input)) return BlockResult::REPEAT;
-    Scratch::answer = Input::openSoftwareKeyboard(input.c_str());
+    BlockState *state = thread->getState(block);
+    if (!Render::createSpeechManager()) return BlockResult::CONTINUE;
+    SpeechManager *speechManager = Render::getSpeechManager();
+    if (state->completedSteps == 0) {
+        std::string message;
+        if (!Scratch::getInputValueAs(block, "QUESTION", thread, sprite, message)) return BlockResult::REPEAT;
 
-    return BlockResult::CONTINUE;
+        Input::startTextInput(message);
+
+        if (speechManager) speechManager->showSpeech(sprite, message, -1, "say");
+        state->completedSteps = 1;
+        return BlockResult::REPEAT;
+    }
+
+    if (!Input::isTextInputActive()) {
+        thread->eraseState(block);
+        if (speechManager) speechManager->showSpeech(sprite, "", 0.01, "say");
+        Scratch::answer = Input::inputText;
+        Input::inputText.clear();
+        return BlockResult::CONTINUE_IMMEDIATELY;
+    }
+    return BlockResult::REPEAT;
 }
-SCRATCH_BLOCK_SIGNATURE(sensing, askandwait, {"QUESTION", BytecodeStackKind::String});
-SCRATCH_BLOCK_POSITIONAL_S_VOID(sensing, askandwait) {
-    Scratch::answer = Input::openSoftwareKeyboard(str.c_str());
-}
+SCRATCH_BLOCK_BLOCKING_SIGNATURE(sensing, askandwait, {"QUESTION", BytecodeStackKind::String});
 
 SCRATCH_BLOCK(sensing, setdragmode) {
     const std::string mode = Scratch::getFieldValue(*block, "DRAG_MODE");
@@ -49,12 +64,20 @@ SCRATCH_BYTECODE_BLOCK(sensing, setdragmode) {
     return true;
 }
 
+void BlockExecutor::tickFrameClock() {
+    frameClockMs = Timer::virtualClockActive() ? TimeSE::getVirtualUnixMs() : clock.getTimeMs();
+}
+
+void BlockExecutor::resetTimer() {
+    timerStartMs = frameClockMs;
+}
+
+double BlockExecutor::timerSeconds() {
+    return (frameClockMs - timerStartMs) / 1000.0;
+}
+
 SCRATCH_BLOCK_POSITIONAL_SPRITE_N(sensing, timer) {
-#if defined(__XBOX__)
-    return BlockExecutor::timer.getTimeMsDouble() / 1000.0;
-#else
-    return BlockExecutor::timer.getTimeMs() / 1000.0;
-#endif
+    return Replay::timerReading(BlockExecutor::timerSeconds());
 }
 SCRATCH_BLOCK_DOUBLE(sensing, timer) {
     *outValue = block_sensing_timer_pos_(sprite);
@@ -62,36 +85,51 @@ SCRATCH_BLOCK_DOUBLE(sensing, timer) {
 }
 SCRATCH_BLOCK_SIGNATURE(sensing, timer);
 
+namespace {
+Sprite *sensingOfTarget(const std::string &object) {
+    if (object == "_stage_") return Scratch::stageSprite;
+    for (Sprite *currentSprite : Scratch::sprites) {
+        if (!currentSprite->isClone && !currentSprite->isStage && currentSprite->name == object) return currentSprite;
+    }
+    return nullptr;
+}
+
+Value valueOfVariable(const Variable &variable) {
+    Value result(0);
+    std::visit([&result](auto &&v) {
+        using T = std::decay_t<decltype(v)>;
+        if constexpr (std::is_same_v<T, Value>) {
+            result = v;
+        } else {
+            result = Value(v);
+        }
+    },
+               variable.value);
+    return result;
+}
+} // namespace
+
+Variable *sensingOfVariable(const std::string &object, const std::string &value, Sprite *&target) {
+    target = sensingOfTarget(object);
+    if (!target) return nullptr;
+    if (target->isStage) {
+        if (value == "background #" || value == "backdrop #" || value == "backdrop name" || value == "volume") return nullptr;
+    } else {
+        if (value == "x position" || value == "y position" || value == "direction" || value == "costume #" || value == "costume name" || value == "size" || value == "volume") return nullptr;
+    }
+    return target->findVariableByName(value);
+}
+
+Value sensingOfVariableValue(const Variable &variable) {
+    return valueOfVariable(variable);
+}
+
 SCRATCH_BLOCK_POSITIONAL_SPRITE_SS_V(sensing, of) {
     const std::string &object = str1;
     const std::string &value = str2;
-    Value result(0);
 
-    Sprite *spriteObject = nullptr;
-    if (object == "_stage_") {
-        spriteObject = Scratch::stageSprite;
-    } else {
-        for (Sprite *currentSprite : Scratch::sprites) {
-            if (!currentSprite->isClone && !currentSprite->isStage && currentSprite->name == object) {
-                spriteObject = currentSprite;
-                break;
-            }
-        }
-    }
-
-    if (!spriteObject) return result;
-
-    const auto setOutFromVar = [&result](const Variable &variable) {
-        std::visit([&result](auto &&v) {
-            using T = std::decay_t<decltype(v)>;
-            if constexpr (std::is_same_v<T, Value>) {
-                result = v;
-            } else {
-                result = Value(v);
-            }
-        },
-                   variable.value);
-    };
+    Sprite *spriteObject = sensingOfTarget(object);
+    if (!spriteObject) return Value(0);
 
     if (spriteObject->isStage) {
         if (value == "background #" || value == "backdrop #") {
@@ -111,13 +149,8 @@ SCRATCH_BLOCK_POSITIONAL_SPRITE_SS_V(sensing, of) {
         if (value == "volume") return Value(static_cast<double>(spriteObject->volume));
     }
 
-    for (const auto &[id, variable] : spriteObject->variables) {
-        if (value == variable.name) {
-            setOutFromVar(variable);
-            break;
-        }
-    }
-    return result;
+    if (const Variable *variable = spriteObject->findVariableByName(value)) return valueOfVariable(*variable);
+    return Value(0);
 }
 SCRATCH_BLOCK(sensing, of) {
     std::string object;
@@ -132,7 +165,7 @@ SCRATCH_BLOCK(sensing, of) {
 SCRATCH_BLOCK_SIGNATURE(sensing, of, {"OBJECT", BytecodeStackKind::String}, {"PROPERTY", BytecodeStackKind::String});
 
 SCRATCH_BLOCK_POSITIONAL_SPRITE_N(sensing, mousex) {
-    return Input::mousePointer.x;
+    return Input::mouseX();
 }
 SCRATCH_BLOCK_DOUBLE(sensing, mousex) {
     *outValue = block_sensing_mousex_pos_(sprite);
@@ -141,7 +174,7 @@ SCRATCH_BLOCK_DOUBLE(sensing, mousex) {
 SCRATCH_BLOCK_SIGNATURE(sensing, mousex);
 
 SCRATCH_BLOCK_POSITIONAL_SPRITE_N(sensing, mousey) {
-    return Input::mousePointer.y;
+    return Input::mouseY();
 }
 SCRATCH_BLOCK_DOUBLE(sensing, mousey) {
     *outValue = block_sensing_mousey_pos_(sprite);
@@ -159,8 +192,8 @@ SCRATCH_BLOCK_DOUBLE(sensing, distanceto) {
     }
 
     if (distanceTo == "_mouse_") {
-        const double dx = Input::mousePointer.x - sprite->xPosition;
-        const double dy = Input::mousePointer.y - sprite->yPosition;
+        const double dx = Input::mouseX() - sprite->xPosition;
+        const double dy = Input::mouseY() - sprite->yPosition;
         *outValue = std::sqrt(dx * dx + dy * dy);
         return BlockResult::CONTINUE;
     }
@@ -180,8 +213,8 @@ SCRATCH_BLOCK_POSITIONAL_SPRITE_S_N(sensing, distanceto) {
     if (sprite->isStage) return 10000;
 
     if (str == "_mouse_") {
-        const double dx = Input::mousePointer.x - sprite->xPosition;
-        const double dy = Input::mousePointer.y - sprite->yPosition;
+        const double dx = Input::mouseX() - sprite->xPosition;
+        const double dy = Input::mouseY() - sprite->yPosition;
         return std::sqrt(dx * dx + dy * dy);
     }
 
@@ -245,9 +278,10 @@ SCRATCH_BLOCK_STRING(sensing, answer) {
 SCRATCH_BLOCK_SIGNATURE(sensing, answer);
 
 SCRATCH_BLOCK_POSITIONAL_V_B(sensing, keypressed) {
-    const Value &keyOption = value;
+    if (Input::inputKeys.empty()) return false;
+    const std::string key = Input::convertToKey(value);
     for (const std::string &button : Input::inputKeys) {
-        if (Input::convertToKey(keyOption) == button) return true;
+        if (key == button) return true;
     }
     return false;
 }
@@ -260,39 +294,27 @@ SCRATCH_BLOCK_BOOLEAN(sensing, keypressed) {
 }
 SCRATCH_BLOCK_SIGNATURE(sensing, keypressed, {"KEY_OPTION", BytecodeStackKind::Value});
 
+bool Scratch::isTouchingObject(Sprite *sprite, const std::string &targetName) {
+    if (targetName == "_mouse_") return isColliding("mouse", sprite);
+    if (targetName == "_edge_") return isColliding("edge", sprite);
+    for (size_t i = 0; i < sprites.size(); i++) {
+        Sprite *currentSprite = sprites[i];
+        if (currentSprite == sprite) continue;
+        if (currentSprite->name == targetName && isColliding("sprite", sprite, currentSprite, targetName)) return true;
+    }
+    return false;
+}
+
 SCRATCH_BLOCK_BOOLEAN(sensing, touchingobject) {
     std::string touchingObject;
     if (!Scratch::getInputValueAs(block, "TOUCHINGOBJECTMENU", thread, sprite, touchingObject)) return BlockResult::REPEAT;
 
-    if (touchingObject == "_mouse_")
-        *outValue = Scratch::isColliding("mouse", sprite);
-    else if (touchingObject == "_edge_")
-        *outValue = Scratch::isColliding("edge", sprite);
-    else {
-        *outValue = false;
-        for (size_t i = 0; i < Scratch::sprites.size(); i++) {
-            Sprite *currentSprite = Scratch::sprites[i];
-            if (currentSprite == sprite) continue;
-            if (currentSprite->name == touchingObject &&
-                Scratch::isColliding("sprite", sprite, currentSprite, touchingObject)) {
-                *outValue = true;
-                return BlockResult::CONTINUE;
-            }
-        }
-    }
+    *outValue = Scratch::isTouchingObject(sprite, touchingObject);
     return BlockResult::CONTINUE;
 }
 SCRATCH_BLOCK_SIGNATURE(sensing, touchingobject, {"TOUCHINGOBJECTMENU", BytecodeStackKind::String});
 SCRATCH_BLOCK_POSITIONAL_SPRITE_S_B(sensing, touchingobject) {
-    if (str == "_mouse_") return Scratch::isColliding("mouse", sprite);
-    if (str == "_edge_") return Scratch::isColliding("edge", sprite);
-
-    for (size_t i = 0; i < Scratch::sprites.size(); i++) {
-        Sprite *currentSprite = Scratch::sprites[i];
-        if (currentSprite == sprite) continue;
-        if (currentSprite->name == str && Scratch::isColliding("sprite", sprite, currentSprite, str)) return true;
-    }
-    return false;
+    return Scratch::isTouchingObject(sprite, str);
 }
 
 static uint8_t toColorByte(float channel) {
@@ -308,6 +330,10 @@ SCRATCH_BLOCK_BOOLEAN(sensing, touchingcolor) {
     return BlockResult::CONTINUE;
 }
 SCRATCH_BLOCK_SIGNATURE(sensing, touchingcolor, {"COLOR", BytecodeStackKind::Value});
+SCRATCH_BLOCK_POSITIONAL_SPRITE_V_B(sensing, touchingcolor) {
+    const ColorRGBA rgb = value.asRGB();
+    return collision::isTouchingColor(sprite, toColorByte(rgb.r), toColorByte(rgb.g), toColorByte(rgb.b));
+}
 
 SCRATCH_BLOCK_BOOLEAN(sensing, coloristouchingcolor) {
     Value maskColor;
@@ -335,11 +361,14 @@ SCRATCH_BLOCK_BOOLEAN(sensing, mousedown) {
 SCRATCH_BLOCK_SIGNATURE(sensing, mousedown);
 
 SCRATCH_BLOCK_POSITIONAL_SPRITE_S(sensing, username) {
+    if (Replay::replaying()) return Replay::username("");
+    std::string name;
 #ifdef ENABLE_CLOUDVARS
-    if (Scratch::cloudProject) return Scratch::cloudUsername;
+    if (Scratch::cloudProject) name = Scratch::cloudUsername;
+    else
 #endif
-    if (Scratch::useCustomUsername) return Scratch::customUsername;
-    return OS::getUsername();
+        name = Scratch::useCustomUsername ? Scratch::customUsername : OS::getUsername();
+    return Replay::username(name);
 }
 SCRATCH_BLOCK_STRING(sensing, username) {
     *outValue = block_sensing_username_pos_(sprite);

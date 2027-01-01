@@ -7,6 +7,7 @@
 #include "jit_types.hpp"
 #include "runtime.hpp"
 #include "runtime/data/blueprint.hpp"
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -15,55 +16,127 @@
 #include <cstring>
 #include <deque>
 #include <functional>
-#include <sljitLir.h>
+#include <map>
 #include <string>
 #include <vector>
 
 namespace BytecodeJitInternal {
 
-void Emitter::emitInlineRounding(Rounding kind, uint32_t slot, std::function<void()> general) {
-    loadF(SLJIT_FR0, slot);
-#if (defined SLJIT_CONFIG_X86 && SLJIT_CONFIG_X86)
-    sljit_emit_fop1(c_, SLJIT_CONV_SW_FROM_F64, SLJIT_R0, 0, SLJIT_FR0, 0);
-    sljit_jump *unrepresentable = sljit_emit_cmp(c_, SLJIT_EQUAL, SLJIT_R0, 0, SLJIT_IMM, static_cast<sljit_sw>(static_cast<sljit_uw>(1) << (sizeof(sljit_sw) * 8 - 1)));
-#else
-    sljit_emit_fop1(c_, SLJIT_ABS_F64, SLJIT_FR1, 0, SLJIT_FR0, 0);
-    sljit_emit_fset64(c_, SLJIT_FR2, wide ? 4503599627370496.0 : 1073741824.0);
-    sljit_jump *unrepresentable = sljit_emit_fcmp(c_, SLJIT_UNORDERED_OR_GREATER_EQUAL, SLJIT_FR1, 0, SLJIT_FR2, 0);
-    sljit_emit_fop1(c_, SLJIT_CONV_SW_FROM_F64, SLJIT_R0, 0, SLJIT_FR0, 0);
-#endif
-    sljit_emit_fop1(c_, SLJIT_CONV_F64_FROM_SW, SLJIT_FR1, 0, SLJIT_R0, 0);
-    if (kind == Rounding::Ceiling) {
-        sljit_jump *exact = sljit_emit_fcmp(c_, SLJIT_ORDERED_GREATER_EQUAL, SLJIT_FR1, 0, SLJIT_FR0, 0);
-        sljit_emit_fset64(c_, SLJIT_FR2, 1.0);
-        sljit_emit_fop2(c_, SLJIT_ADD_F64, SLJIT_FR1, 0, SLJIT_FR1, 0, SLJIT_FR2, 0);
-        sljit_set_label(exact, sljit_emit_label(c_));
+std::vector<lir::Jump *> Emitter::emitRoundingSteps(Rounding kind) {
+    constexpr lir::Word minimum = static_cast<lir::Word>(static_cast<lir::UWord>(1) << (sizeof(lir::Word) * 8 - 1));
+    std::vector<lir::Jump *> slow;
+    if constexpr (lir::floatToWordOverflowsToMinimum) {
+        lir::emitFOp1(c_, lir::CONV_SW_FROM_F64, lir::R0, 0, lir::FR0, 0);
+        slow.push_back(lir::emitCmp(c_, lir::EQUAL, lir::R0, 0, lir::IMM, minimum));
     } else {
-        sljit_jump *exact = sljit_emit_fcmp(c_, SLJIT_ORDERED_LESS_EQUAL, SLJIT_FR1, 0, SLJIT_FR0, 0);
-        sljit_emit_fset64(c_, SLJIT_FR2, 1.0);
-        sljit_emit_fop2(c_, SLJIT_SUB_F64, SLJIT_FR1, 0, SLJIT_FR1, 0, SLJIT_FR2, 0);
-        sljit_set_label(exact, sljit_emit_label(c_));
-        if (kind == Rounding::Round) {
-            sljit_emit_fop2(c_, SLJIT_SUB_F64, SLJIT_FR2, 0, SLJIT_FR0, 0, SLJIT_FR1, 0);
-            sljit_emit_fset64(c_, SLJIT_FR3, 0.5);
-            sljit_jump *down = sljit_emit_fcmp(c_, SLJIT_ORDERED_LESS, SLJIT_FR2, 0, SLJIT_FR3, 0);
-            sljit_emit_fset64(c_, SLJIT_FR2, 1.0);
-            sljit_emit_fop2(c_, SLJIT_ADD_F64, SLJIT_FR1, 0, SLJIT_FR1, 0, SLJIT_FR2, 0);
-            sljit_set_label(down, sljit_emit_label(c_));
+        lir::emitFOp1(c_, lir::ABS_F64, lir::FR1, 0, lir::FR0, 0);
+        lir::emitFSet64(c_, lir::FR2, wide ? 4503599627370496.0 : 1073741824.0);
+        slow.push_back(lir::emitFCmp(c_, lir::UNORDERED_OR_GREATER_EQUAL, lir::FR1, 0, lir::FR2, 0));
+        lir::emitFOp1(c_, lir::CONV_SW_FROM_F64, lir::R0, 0, lir::FR0, 0);
+    }
+    lir::emitFOp1(c_, lir::CONV_F64_FROM_SW, lir::FR1, 0, lir::R0, 0);
+    if (kind == Rounding::Round) {
+        lir::emitFOp2(c_, lir::SUB_F64, lir::FR1, 0, lir::FR0, 0, lir::FR1, 0);
+        lir::emitFSet64(c_, lir::FR2, 0.5);
+        lir::emitFOp1(c_, lir::CMP_F64 | lir::SET_F_LESS, lir::FR1, 0, lir::FR2, 0);
+        lir::emitOpFlags(c_, lir::MOV, lir::R1, 0, lir::F_LESS);
+        lir::emitFSet64(c_, lir::FR2, -0.5);
+        lir::emitFOp1(c_, lir::CMP_F64 | lir::SET_F_LESS, lir::FR1, 0, lir::FR2, 0);
+        lir::emitOpFlags(c_, lir::MOV, lir::R2, 0, lir::F_LESS);
+        lir::emitOp2(c_, lir::ADD, lir::R0, 0, lir::R0, 0, lir::IMM, 1);
+        lir::emitOp2(c_, lir::SUB, lir::R0, 0, lir::R0, 0, lir::R1, 0);
+        lir::emitOp2(c_, lir::SUB, lir::R0, 0, lir::R0, 0, lir::R2, 0);
+    } else {
+        const bool up = kind == Rounding::Ceiling;
+        lir::emitFOp1(c_, lir::CMP_F64 | (up ? lir::SET_F_GREATER : lir::SET_F_LESS), lir::FR0, 0, lir::FR1, 0);
+        lir::emitOpFlags(c_, lir::MOV, lir::R1, 0, up ? lir::F_GREATER : lir::F_LESS);
+        lir::emitOp2(c_, up ? lir::ADD : lir::SUB, lir::R0, 0, lir::R0, 0, lir::R1, 0);
+    }
+    if constexpr (!wide && lir::floatToWordOverflowsToMinimum) slow.push_back(lir::emitCmp(c_, lir::EQUAL, lir::R0, 0, lir::IMM, minimum));
+    slow.push_back(lir::emitCmp(c_, lir::EQUAL, lir::R0, 0, lir::IMM, 0));
+    lir::emitFOp1(c_, lir::CONV_F64_FROM_SW, lir::FR1, 0, lir::R0, 0);
+    return slow;
+}
+
+void Emitter::emitInlineRounding(Rounding kind, uint32_t slot, std::function<void()> general) {
+    loadF(lir::FR0, slot);
+    const std::vector<lir::Jump *> slow = emitRoundingSteps(kind);
+    storeF(slot, lir::FR1);
+    lir::Label *done = lir::emitLabel(c_);
+
+    addCold([this, slow, done, general]() {
+        lir::Label *here = lir::emitLabel(c_);
+        for (lir::Jump *jump : slow)
+            lir::setLabel(jump, here);
+        general();
+        lir::setLabel(lir::emitJump(c_, lir::JUMP), done);
+    });
+}
+
+bool Emitter::trigAngle(BytecodeIndex pc, std::vector<uint64_t> &key) const {
+    constexpr BytecodeIndex longest = 16;
+    BytecodeIndex start = 0;
+    for (const BytecodeProcedure &procedure : chunk_.procedures)
+        if (procedure.entryInstruction <= pc) start = std::max(start, procedure.entryInstruction);
+    for (const BytecodeScript &script : chunk_.scripts)
+        if (script.entryInstruction <= pc) start = std::max(start, script.entryInstruction);
+    key.assign(1, start);
+    BytecodeIndex at = pc;
+    for (int needed = 1; needed > 0;) {
+        if (at == start || pc - at == longest) return false;
+        const BytecodeInstruction &instr = chunk_.instructions[--at];
+        uint64_t operand = instr.a;
+        switch (instr.op) {
+        case BytecodeOp::PushConstNumber:
+            std::memcpy(&operand, &chunk_.numberConstants[instr.a], sizeof(operand));
+            needed--;
+            break;
+        case BytecodeOp::PushArg:
+        case BytecodeOp::PushVarNumber:
+        case BytecodeOp::PushVarValue:
+            needed--;
+            break;
+        case BytecodeOp::ConvertValueToNumber:
+        case BytecodeOp::MathOp:
+            break;
+        case BytecodeOp::CallNativeNumber:
+            if (!arithmeticShape(plan_.nativeShape(instr))) return false;
+            needed++;
+            break;
+        default:
+            return false;
+        }
+        key.push_back(static_cast<uint64_t>(instr.op) << 32 | instr.b);
+        key.push_back(operand);
+    }
+    return true;
+}
+
+TrigPair *Emitter::sharedTrig(BytecodeIndex pc) {
+    if (!trigPairsFound_) {
+        trigPairsFound_ = true;
+        std::map<std::vector<uint64_t>, std::vector<BytecodeIndex>> angles;
+        std::vector<uint64_t> key;
+        for (BytecodeIndex at = 0; at < chunk_.instructions.size(); at++)
+            if (isSineOrCosine(chunk_.instructions[at]) && trigAngle(at, key)) angles[key].push_back(at);
+        for (const auto &[angle, places] : angles) {
+            const bool both = std::any_of(places.begin(), places.end(), [&](BytecodeIndex at) { return chunk_.instructions[at].b != chunk_.instructions[places[0]].b; });
+            if (!both) continue;
+            TrigPair *pair = &code_.trigPairs.emplace_back();
+            for (const BytecodeIndex at : places)
+                trigPairs_[at] = pair;
         }
     }
-    sljit_emit_fset64(c_, SLJIT_FR2, 0.0);
-    sljit_jump *zero = sljit_emit_fcmp(c_, SLJIT_ORDERED_EQUAL, SLJIT_FR1, 0, SLJIT_FR2, 0);
-    storeF(slot, SLJIT_FR1);
-    sljit_label *done = sljit_emit_label(c_);
+    const auto found = trigPairs_.find(pc);
+    return found == trigPairs_.end() ? nullptr : found->second;
+}
 
-    addCold([this, unrepresentable, zero, done, general]() {
-        sljit_label *here = sljit_emit_label(c_);
-        sljit_set_label(unrepresentable, here);
-        sljit_set_label(zero, here);
-        general();
-        sljit_set_label(sljit_emit_jump(c_, SLJIT_JUMP), done);
-    });
+lir::Jump *Emitter::emitTrigLoad(const TrigPair *pair, bool cosine, lir::Label *&loaded) {
+    lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::IMM, reinterpret_cast<lir::Word>(pair));
+    lir::Jump *other = lir::emitFCmp(c_, lir::UNORDERED_OR_NOT_EQUAL, lir::FR0, 0, lir::MEM1(lir::R0), offsetof(TrigPair, angle));
+    loaded = lir::emitLabel(c_);
+    lir::emitFOp1(c_, lir::MOV_F64, lir::FR0, 0, lir::MEM1(lir::R0), cosine ? offsetof(TrigPair, cosine) : offsetof(TrigPair, sine));
+    return other;
 }
 
 bool Emitter::emitInlineMotion(const BytecodeInstruction &instr, NativeShape shape) {
@@ -94,65 +167,67 @@ bool Emitter::emitInlineMotion(const BytecodeInstruction &instr, NativeShape sha
     code_.doubles.push_back(Scratch::projectHeight * 0.3);
     const double *limitY = &code_.doubles.back();
 
-    sljit_emit_op1(c_, SLJIT_MOV, SLJIT_R0, 0, SLJIT_MEM1(SLJIT_S0), offsetof(Context, sprite));
-    std::vector<sljit_jump *> slow;
-    sljit_emit_op1(c_, SLJIT_MOV_U8, SLJIT_R1, 0, SLJIT_MEM1(SLJIT_R0), offsetof(Sprite, isStage));
-    slow.push_back(sljit_emit_cmp(c_, SLJIT_NOT_EQUAL, SLJIT_R1, 0, SLJIT_IMM, 0));
-    sljit_emit_op1(c_, SLJIT_MOV_U8, SLJIT_R1, 0, SLJIT_MEM1(SLJIT_R0), offsetof(Sprite, penData.down));
-    slow.push_back(sljit_emit_cmp(c_, SLJIT_NOT_EQUAL, SLJIT_R1, 0, SLJIT_IMM, 0));
+    lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::MEM1(lir::S0), offsetof(Context, sprite));
+    std::vector<lir::Jump *> slow;
+    lir::emitOp1(c_, lir::MOV_U8, lir::R1, 0, lir::MEM1(lir::R0), offsetof(Sprite, isStage));
+    slow.push_back(lir::emitCmp(c_, lir::NOT_EQUAL, lir::R1, 0, lir::IMM, 0));
+    lir::emitOp1(c_, lir::MOV_U8, lir::R1, 0, lir::MEM1(lir::R0), offsetof(Sprite, penData.down));
+    slow.push_back(lir::emitCmp(c_, lir::NOT_EQUAL, lir::R1, 0, lir::IMM, 0));
+    lir::emitOp1(c_, lir::MOV_U8, lir::R1, 0, lir::MEM1(lir::R0), offsetof(Sprite, centerOutsideImage));
+    slow.push_back(lir::emitCmp(c_, lir::NOT_EQUAL, lir::R1, 0, lir::IMM, 0));
 
-    const sljit_sw xOffset = offsetof(Sprite, xPosition), yOffset = offsetof(Sprite, yPosition);
+    const lir::Word xOffset = offsetof(Sprite, xPosition), yOffset = offsetof(Sprite, yPosition);
     switch (kind) {
     case ChangeX:
-        loadF(SLJIT_FR1, first);
-        sljit_emit_fop2(c_, SLJIT_ADD_F64, SLJIT_FR0, 0, SLJIT_MEM1(SLJIT_R0), xOffset, SLJIT_FR1, 0);
-        sljit_emit_fop1(c_, SLJIT_MOV_F64, SLJIT_FR1, 0, SLJIT_MEM1(SLJIT_R0), yOffset);
+        loadF(lir::FR1, first);
+        lir::emitFOp2(c_, lir::ADD_F64, lir::FR0, 0, lir::MEM1(lir::R0), xOffset, lir::FR1, 0);
+        lir::emitFOp1(c_, lir::MOV_F64, lir::FR1, 0, lir::MEM1(lir::R0), yOffset);
         break;
     case ChangeY:
-        loadF(SLJIT_FR1, first);
-        sljit_emit_fop2(c_, SLJIT_ADD_F64, SLJIT_FR1, 0, SLJIT_MEM1(SLJIT_R0), yOffset, SLJIT_FR1, 0);
-        sljit_emit_fop1(c_, SLJIT_MOV_F64, SLJIT_FR0, 0, SLJIT_MEM1(SLJIT_R0), xOffset);
+        loadF(lir::FR1, first);
+        lir::emitFOp2(c_, lir::ADD_F64, lir::FR1, 0, lir::MEM1(lir::R0), yOffset, lir::FR1, 0);
+        lir::emitFOp1(c_, lir::MOV_F64, lir::FR0, 0, lir::MEM1(lir::R0), xOffset);
         break;
     case SetX:
-        loadF(SLJIT_FR0, first);
-        sljit_emit_fop1(c_, SLJIT_MOV_F64, SLJIT_FR1, 0, SLJIT_MEM1(SLJIT_R0), yOffset);
+        loadF(lir::FR0, first);
+        lir::emitFOp1(c_, lir::MOV_F64, lir::FR1, 0, lir::MEM1(lir::R0), yOffset);
         break;
     case SetY:
-        loadF(SLJIT_FR1, first);
-        sljit_emit_fop1(c_, SLJIT_MOV_F64, SLJIT_FR0, 0, SLJIT_MEM1(SLJIT_R0), xOffset);
+        loadF(lir::FR1, first);
+        lir::emitFOp1(c_, lir::MOV_F64, lir::FR0, 0, lir::MEM1(lir::R0), xOffset);
         break;
     case GoTo:
-        loadF(SLJIT_FR0, first);
-        loadF(SLJIT_FR1, second);
+        loadF(lir::FR0, first);
+        loadF(lir::FR1, second);
         break;
     }
 
-    sljit_emit_fop1(c_, SLJIT_ABS_F64, SLJIT_FR2, 0, SLJIT_FR0, 0);
-    slow.push_back(sljit_emit_fcmp(c_, SLJIT_UNORDERED_OR_GREATER_EQUAL, SLJIT_FR2, 0, SLJIT_MEM0(), reinterpret_cast<sljit_sw>(limitX)));
-    sljit_emit_fop1(c_, SLJIT_ABS_F64, SLJIT_FR2, 0, SLJIT_FR1, 0);
-    slow.push_back(sljit_emit_fcmp(c_, SLJIT_UNORDERED_OR_GREATER_EQUAL, SLJIT_FR2, 0, SLJIT_MEM0(), reinterpret_cast<sljit_sw>(limitY)));
+    lir::emitFOp1(c_, lir::ABS_F64, lir::FR2, 0, lir::FR0, 0);
+    slow.push_back(lir::emitFCmp(c_, lir::UNORDERED_OR_GREATER_EQUAL, lir::FR2, 0, lir::MEM0(), reinterpret_cast<lir::Word>(limitX)));
+    lir::emitFOp1(c_, lir::ABS_F64, lir::FR2, 0, lir::FR1, 0);
+    slow.push_back(lir::emitFCmp(c_, lir::UNORDERED_OR_GREATER_EQUAL, lir::FR2, 0, lir::MEM0(), reinterpret_cast<lir::Word>(limitY)));
 
-    sljit_emit_fop1(c_, SLJIT_MOV_F64, SLJIT_MEM1(SLJIT_R0), xOffset, SLJIT_FR0, 0);
-    sljit_emit_fop1(c_, SLJIT_MOV_F64, SLJIT_MEM1(SLJIT_R0), yOffset, SLJIT_FR1, 0);
-    sljit_emit_op1(c_, SLJIT_MOV_U8, SLJIT_R1, 0, SLJIT_MEM1(SLJIT_R0), offsetof(Sprite, visible));
-    sljit_jump *hidden = sljit_emit_cmp(c_, SLJIT_EQUAL, SLJIT_R1, 0, SLJIT_IMM, 0);
-    sljit_emit_op1(c_, SLJIT_MOV_U8, SLJIT_MEM0(), reinterpret_cast<sljit_sw>(&Scratch::forceRedraw), SLJIT_IMM, 1);
-    sljit_set_label(hidden, sljit_emit_label(c_));
-    sljit_label *done = sljit_emit_label(c_);
+    lir::emitFOp1(c_, lir::MOV_F64, lir::MEM1(lir::R0), xOffset, lir::FR0, 0);
+    lir::emitFOp1(c_, lir::MOV_F64, lir::MEM1(lir::R0), yOffset, lir::FR1, 0);
+    lir::emitOp1(c_, lir::MOV_U8, lir::R1, 0, lir::MEM1(lir::R0), offsetof(Sprite, visible));
+    lir::Jump *hidden = lir::emitCmp(c_, lir::EQUAL, lir::R1, 0, lir::IMM, 0);
+    lir::emitOp1(c_, lir::MOV_U8, lir::MEM0(), reinterpret_cast<lir::Word>(&Scratch::forceRedraw), lir::IMM, 1);
+    lir::setLabel(hidden, lir::emitLabel(c_));
+    lir::Label *done = lir::emitLabel(c_);
 
     addCold([this, slow, done, shape, first, second, &fn]() {
-        const sljit_label *here = sljit_emit_label(c_);
-        for (sljit_jump *jump : slow)
-            sljit_set_label(jump, const_cast<sljit_label *>(here));
-        sljit_emit_op1(c_, SLJIT_MOV, SLJIT_R0, 0, SLJIT_MEM1(SLJIT_S0), offsetof(Context, sprite));
-        loadF(SLJIT_FR0, first);
+        const lir::Label *here = lir::emitLabel(c_);
+        for (lir::Jump *jump : slow)
+            lir::setLabel(jump, const_cast<lir::Label *>(here));
+        lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::MEM1(lir::S0), offsetof(Context, sprite));
+        loadF(lir::FR0, first);
         if (shape == NativeShape::VoidNumber) {
-            callHelper(reinterpret_cast<void *>(fn.n_void), SLJIT_ARGS2V(P, F64));
+            callHelper(reinterpret_cast<void *>(fn.n_void), LIR_ARGS2V(P, F64));
         } else {
-            loadF(SLJIT_FR1, second);
-            callHelper(reinterpret_cast<void *>(fn.nn_void), SLJIT_ARGS3V(P, F64, F64));
+            loadF(lir::FR1, second);
+            callHelper(reinterpret_cast<void *>(fn.nn_void), LIR_ARGS3V(P, F64, F64));
         }
-        sljit_set_label(sljit_emit_jump(c_, SLJIT_JUMP), done);
+        lir::setLabel(lir::emitJump(c_, lir::JUMP), done);
     });
     return true;
 }
@@ -164,84 +239,84 @@ bool Emitter::emitConstantMod(const BytecodeInstruction &instr, double divisor) 
     const uint64_t d = static_cast<uint64_t>(std::fabs(divisor));
     const uint64_t magic = UINT64_C(0xFFFFFFFFFFFFFFFF) / d + 1;
     const bool negativeDivisor = divisor < 0;
-    const sljit_s32 source = readF(a, SLJIT_FR0);
-    const sljit_s32 out = destF(a, SLJIT_FR0);
+    const lir::Int source = readF(a, lir::FR0);
+    const lir::Int out = destF(a, lir::FR0);
 
-    sljit_jump *shadowDone = nullptr;
-    std::vector<sljit_jump *> notShadow;
+    lir::Jump *shadowDone = nullptr;
+    std::vector<lir::Jump *> notShadow;
     if (shadowSupported && !negativeDivisor && active_ != nullptr && active_->shadowSlot >= 0 && currentPc_ >= 2 && !analysis_.isBlockStart(currentPc_) && !analysis_.isBlockStart(currentPc_ - 1) &&
         chunk_.instructions[currentPc_ - 2].op == BytecodeOp::PushVarNumber) {
         const int64_t source = plan_.promotedVariable(chunk_.instructions[currentPc_ - 2]);
         if (source >= 0 && static_cast<size_t>(source) < promotedIndex_.size() && promotedIndex_[source] >= 0 && variableSlot(static_cast<uint32_t>(promotedIndex_[source])) == static_cast<uint32_t>(active_->shadowSlot)) {
-            sljit_emit_op2u(c_, SLJIT_SUB | SLJIT_SET_OVERFLOW, SLJIT_S1, 0, SLJIT_IMM, 1);
-            notShadow.push_back(sljit_emit_jump(c_, SLJIT_OVERFLOW));
-            notShadow.push_back(sljit_emit_cmp(c_, SLJIT_SIG_LESS_EQUAL, SLJIT_S1, 0, SLJIT_IMM, 0));
-            notShadow.push_back(sljit_emit_cmp(c_, SLJIT_SIG_GREATER, SLJIT_S1, 0, SLJIT_IMM, 0x7fffffff));
-            sljit_emit_op1(c_, SLJIT_MOV, SLJIT_R1, 0, SLJIT_S1, 0);
-            sljit_emit_op1(c_, SLJIT_MOV, SLJIT_R0, 0, SLJIT_IMM, static_cast<sljit_sw>(magic));
-            sljit_emit_op0(c_, SLJIT_LMUL_UW);
-            sljit_emit_op1(c_, SLJIT_MOV, SLJIT_R1, 0, SLJIT_IMM, static_cast<sljit_sw>(d));
-            sljit_emit_op0(c_, SLJIT_LMUL_UW);
-            sljit_emit_fop1(c_, SLJIT_CONV_F64_FROM_S32, out, 0, SLJIT_R1, 0);
-            shadowDone = sljit_emit_jump(c_, SLJIT_JUMP);
-            sljit_label *generic = sljit_emit_label(c_);
-            for (sljit_jump *jump : notShadow)
-                sljit_set_label(jump, generic);
+            lir::emitOp2U(c_, lir::SUB | lir::SET_OVERFLOW, lir::S1, 0, lir::IMM, 1);
+            notShadow.push_back(lir::emitJump(c_, lir::OVERFLOW_SET));
+            notShadow.push_back(lir::emitCmp(c_, lir::SIG_LESS_EQUAL, lir::S1, 0, lir::IMM, 0));
+            notShadow.push_back(lir::emitCmp(c_, lir::SIG_GREATER, lir::S1, 0, lir::IMM, 0x7fffffff));
+            lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::S1, 0);
+            lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::IMM, static_cast<lir::Word>(magic));
+            lir::emitOp0(c_, lir::LMUL_UW);
+            lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::IMM, static_cast<lir::Word>(d));
+            lir::emitOp0(c_, lir::LMUL_UW);
+            lir::emitFOp1(c_, lir::CONV_F64_FROM_S32, out, 0, lir::R1, 0);
+            shadowDone = lir::emitJump(c_, lir::JUMP);
+            lir::Label *generic = lir::emitLabel(c_);
+            for (lir::Jump *jump : notShadow)
+                lir::setLabel(jump, generic);
         }
     }
-    std::vector<sljit_jump *> slow;
-    sljit_emit_fop1(c_, SLJIT_CONV_S32_FROM_F64, SLJIT_R0, 0, source, 0);
-    sljit_emit_fop1(c_, SLJIT_CONV_F64_FROM_S32, SLJIT_FR2, 0, SLJIT_R0, 0);
-    slow.push_back(sljit_emit_fcmp(c_, SLJIT_UNORDERED_OR_NOT_EQUAL, source, 0, SLJIT_FR2, 0));
+    std::vector<lir::Jump *> slow;
+    lir::emitFOp1(c_, lir::CONV_S32_FROM_F64, lir::R0, 0, source, 0);
+    lir::emitFOp1(c_, lir::CONV_F64_FROM_S32, lir::FR2, 0, lir::R0, 0);
+    slow.push_back(lir::emitFCmp(c_, lir::UNORDERED_OR_NOT_EQUAL, source, 0, lir::FR2, 0));
 
-    sljit_emit_op1(c_, SLJIT_MOV_S32, SLJIT_R0, 0, SLJIT_R0, 0);
-    sljit_jump *negative = negativeDivisor ? sljit_emit_jump(c_, SLJIT_JUMP) : sljit_emit_cmp(c_, SLJIT_SIG_LESS_EQUAL, SLJIT_R0, 0, SLJIT_IMM, 0);
-    sljit_emit_op1(c_, SLJIT_MOV_U32, SLJIT_R1, 0, SLJIT_R0, 0);
-    sljit_emit_op1(c_, SLJIT_MOV, SLJIT_R0, 0, SLJIT_IMM, static_cast<sljit_sw>(magic));
-    sljit_emit_op0(c_, SLJIT_LMUL_UW);
-    sljit_emit_op1(c_, SLJIT_MOV, SLJIT_R1, 0, SLJIT_IMM, static_cast<sljit_sw>(d));
-    sljit_emit_op0(c_, SLJIT_LMUL_UW);
-    sljit_emit_fop1(c_, SLJIT_CONV_F64_FROM_S32, out, 0, SLJIT_R1, 0);
-    sljit_label *joined = sljit_emit_label(c_);
-    if (shadowDone != nullptr) sljit_set_label(shadowDone, joined);
+    lir::emitOp1(c_, lir::MOV_S32, lir::R0, 0, lir::R0, 0);
+    lir::Jump *negative = negativeDivisor ? lir::emitJump(c_, lir::JUMP) : lir::emitCmp(c_, lir::SIG_LESS_EQUAL, lir::R0, 0, lir::IMM, 0);
+    lir::emitOp1(c_, lir::MOV_U32, lir::R1, 0, lir::R0, 0);
+    lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::IMM, static_cast<lir::Word>(magic));
+    lir::emitOp0(c_, lir::LMUL_UW);
+    lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::IMM, static_cast<lir::Word>(d));
+    lir::emitOp0(c_, lir::LMUL_UW);
+    lir::emitFOp1(c_, lir::CONV_F64_FROM_S32, out, 0, lir::R1, 0);
+    lir::Label *joined = lir::emitLabel(c_);
+    if (shadowDone != nullptr) lir::setLabel(shadowDone, joined);
     commitF(a, out);
 
     addCold([this, slow, negative, joined, a, b, &fn, magic, d, divisor, negativeDivisor, source, out]() {
-        sljit_set_label(negative, sljit_emit_label(c_));
+        lir::setLabel(negative, lir::emitLabel(c_));
         // m = a >> 31 is 0 or -1 and |a| = (a ^ m) - m, all in the integer unit
-        sljit_emit_op2(c_, SLJIT_ASHR32, SLJIT_R2, 0, SLJIT_R0, 0, SLJIT_IMM, 31);
-        sljit_emit_op2(c_, SLJIT_XOR32, SLJIT_R1, 0, SLJIT_R0, 0, SLJIT_R2, 0);
-        sljit_emit_op2(c_, SLJIT_SUB32, SLJIT_R1, 0, SLJIT_R1, 0, SLJIT_R2, 0);
-        sljit_emit_op1(c_, SLJIT_MOV_U32, SLJIT_R1, 0, SLJIT_R1, 0);
-        sljit_emit_op1(c_, SLJIT_MOV, SLJIT_R0, 0, SLJIT_IMM, static_cast<sljit_sw>(magic));
-        sljit_emit_op0(c_, SLJIT_LMUL_UW);
-        sljit_emit_op1(c_, SLJIT_MOV, SLJIT_R1, 0, SLJIT_IMM, static_cast<sljit_sw>(d));
-        sljit_emit_op0(c_, SLJIT_LMUL_UW);
-        sljit_jump *zero = sljit_emit_cmp(c_, SLJIT_EQUAL, SLJIT_R1, 0, SLJIT_IMM, 0);
+        lir::emitOp2(c_, lir::ASHR32, lir::R2, 0, lir::R0, 0, lir::IMM, 31);
+        lir::emitOp2(c_, lir::XOR32, lir::R1, 0, lir::R0, 0, lir::R2, 0);
+        lir::emitOp2(c_, lir::SUB32, lir::R1, 0, lir::R1, 0, lir::R2, 0);
+        lir::emitOp1(c_, lir::MOV_U32, lir::R1, 0, lir::R1, 0);
+        lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::IMM, static_cast<lir::Word>(magic));
+        lir::emitOp0(c_, lir::LMUL_UW);
+        lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::IMM, static_cast<lir::Word>(d));
+        lir::emitOp0(c_, lir::LMUL_UW);
+        lir::Jump *zero = lir::emitCmp(c_, lir::EQUAL, lir::R1, 0, lir::IMM, 0);
         // the result for a negative a is -r, or d - r when the signs of a and the divisor agree: ((r ^ m) - m) + (divisor & mask)
-        sljit_emit_op2(c_, SLJIT_XOR, SLJIT_R1, 0, SLJIT_R1, 0, SLJIT_R2, 0);
-        sljit_emit_op2(c_, SLJIT_SUB, SLJIT_R1, 0, SLJIT_R1, 0, SLJIT_R2, 0);
-        if (negativeDivisor) sljit_emit_op2(c_, SLJIT_XOR, SLJIT_R0, 0, SLJIT_R2, 0, SLJIT_IMM, -1);
-        else sljit_emit_op1(c_, SLJIT_MOV, SLJIT_R0, 0, SLJIT_R2, 0);
-        sljit_emit_op2(c_, SLJIT_AND, SLJIT_R0, 0, SLJIT_R0, 0, SLJIT_IMM, static_cast<sljit_sw>(divisor));
-        sljit_emit_op2(c_, SLJIT_ADD, SLJIT_R1, 0, SLJIT_R1, 0, SLJIT_R0, 0);
-        sljit_emit_fop1(c_, SLJIT_CONV_F64_FROM_S32, out, 0, SLJIT_R1, 0);
-        sljit_set_label(sljit_emit_jump(c_, SLJIT_JUMP), joined);
+        lir::emitOp2(c_, lir::XOR, lir::R1, 0, lir::R1, 0, lir::R2, 0);
+        lir::emitOp2(c_, lir::SUB, lir::R1, 0, lir::R1, 0, lir::R2, 0);
+        if (negativeDivisor) lir::emitOp2(c_, lir::XOR, lir::R0, 0, lir::R2, 0, lir::IMM, -1);
+        else lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::R2, 0);
+        lir::emitOp2(c_, lir::AND, lir::R0, 0, lir::R0, 0, lir::IMM, static_cast<lir::Word>(divisor));
+        lir::emitOp2(c_, lir::ADD, lir::R1, 0, lir::R1, 0, lir::R0, 0);
+        lir::emitFOp1(c_, lir::CONV_F64_FROM_S32, out, 0, lir::R1, 0);
+        lir::setLabel(lir::emitJump(c_, lir::JUMP), joined);
         // a multiple of the divisor: zero with the sign of a
-        sljit_set_label(zero, sljit_emit_label(c_));
-        sljit_emit_fset64(c_, SLJIT_FR3, 0.0);
-        sljit_emit_fop2(c_, SLJIT_MUL_F64, out, 0, source, 0, SLJIT_FR3, 0);
-        sljit_set_label(sljit_emit_jump(c_, SLJIT_JUMP), joined);
+        lir::setLabel(zero, lir::emitLabel(c_));
+        lir::emitFSet64(c_, lir::FR3, 0.0);
+        lir::emitFOp2(c_, lir::MUL_F64, out, 0, source, 0, lir::FR3, 0);
+        lir::setLabel(lir::emitJump(c_, lir::JUMP), joined);
 
-        sljit_label *here = sljit_emit_label(c_);
-        for (sljit_jump *jump : slow)
-            sljit_set_label(jump, here);
+        lir::Label *here = lir::emitLabel(c_);
+        for (lir::Jump *jump : slow)
+            lir::setLabel(jump, here);
         storeImmF(b, divisor);
-        loadF(SLJIT_FR0, a);
-        loadF(SLJIT_FR1, b);
-        callHelper(reinterpret_cast<void *>(fn.nn_n), SLJIT_ARGS2(F64, F64, F64));
-        storeF(a, SLJIT_FR0);
-        sljit_set_label(sljit_emit_jump(c_, SLJIT_JUMP), joined);
+        loadF(lir::FR0, a);
+        loadF(lir::FR1, b);
+        callHelper(reinterpret_cast<void *>(fn.nn_n), LIR_ARGS2(F64, F64, F64));
+        storeF(a, lir::FR0);
+        lir::setLabel(lir::emitJump(c_, lir::JUMP), joined);
     });
     return true;
 }
@@ -252,44 +327,44 @@ void Emitter::emitInlineMod(const BytecodeInstruction &instr) {
     }
     const BytecodePositionalFn &fn = link_.positional[instr.a];
     const uint32_t a = numberSlot(state_.numbers - 2), b = numberSlot(state_.numbers - 1);
-    loadF(SLJIT_FR0, a);
-    loadF(SLJIT_FR1, b);
+    loadF(lir::FR0, a);
+    loadF(lir::FR1, b);
 
-    std::vector<sljit_jump *> slow;
-    sljit_emit_fop1(c_, SLJIT_CONV_S32_FROM_F64, SLJIT_R0, 0, SLJIT_FR0, 0);
-    sljit_emit_fop1(c_, SLJIT_CONV_F64_FROM_S32, SLJIT_FR2, 0, SLJIT_R0, 0);
-    slow.push_back(sljit_emit_fcmp(c_, SLJIT_UNORDERED_OR_NOT_EQUAL, SLJIT_FR0, 0, SLJIT_FR2, 0));
-    sljit_emit_fop1(c_, SLJIT_CONV_S32_FROM_F64, SLJIT_R1, 0, SLJIT_FR1, 0);
-    sljit_emit_fop1(c_, SLJIT_CONV_F64_FROM_S32, SLJIT_FR2, 0, SLJIT_R1, 0);
-    slow.push_back(sljit_emit_fcmp(c_, SLJIT_UNORDERED_OR_NOT_EQUAL, SLJIT_FR1, 0, SLJIT_FR2, 0));
-    slow.push_back(sljit_emit_cmp(c_, SLJIT_EQUAL | SLJIT_32, SLJIT_R1, 0, SLJIT_IMM, 0));
-    slow.push_back(sljit_emit_cmp(c_, SLJIT_EQUAL | SLJIT_32, SLJIT_R1, 0, SLJIT_IMM, -1));
+    std::vector<lir::Jump *> slow;
+    lir::emitFOp1(c_, lir::CONV_S32_FROM_F64, lir::R0, 0, lir::FR0, 0);
+    lir::emitFOp1(c_, lir::CONV_F64_FROM_S32, lir::FR2, 0, lir::R0, 0);
+    slow.push_back(lir::emitFCmp(c_, lir::UNORDERED_OR_NOT_EQUAL, lir::FR0, 0, lir::FR2, 0));
+    lir::emitFOp1(c_, lir::CONV_S32_FROM_F64, lir::R1, 0, lir::FR1, 0);
+    lir::emitFOp1(c_, lir::CONV_F64_FROM_S32, lir::FR2, 0, lir::R1, 0);
+    slow.push_back(lir::emitFCmp(c_, lir::UNORDERED_OR_NOT_EQUAL, lir::FR1, 0, lir::FR2, 0));
+    slow.push_back(lir::emitCmp(c_, lir::EQUAL | lir::OP32, lir::R1, 0, lir::IMM, 0));
+    slow.push_back(lir::emitCmp(c_, lir::EQUAL | lir::OP32, lir::R1, 0, lir::IMM, -1));
 
-    sljit_emit_op1(c_, SLJIT_MOV32, SLJIT_R2, 0, SLJIT_R1, 0);
-    sljit_emit_op0(c_, SLJIT_DIVMOD_S32);
-    sljit_jump *zero = sljit_emit_cmp(c_, SLJIT_EQUAL | SLJIT_32, SLJIT_R1, 0, SLJIT_IMM, 0);
-    sljit_emit_op2(c_, SLJIT_XOR | SLJIT_32, SLJIT_R0, 0, SLJIT_R1, 0, SLJIT_R2, 0);
-    sljit_jump *sameSign = sljit_emit_cmp(c_, SLJIT_SIG_GREATER_EQUAL | SLJIT_32, SLJIT_R0, 0, SLJIT_IMM, 0);
-    sljit_emit_op2(c_, SLJIT_ADD | SLJIT_32, SLJIT_R1, 0, SLJIT_R1, 0, SLJIT_R2, 0);
-    sljit_set_label(sameSign, sljit_emit_label(c_));
-    sljit_emit_fop1(c_, SLJIT_CONV_F64_FROM_S32, SLJIT_FR0, 0, SLJIT_R1, 0);
-    sljit_jump *stored = sljit_emit_jump(c_, SLJIT_JUMP);
+    lir::emitOp1(c_, lir::MOV32, lir::R2, 0, lir::R1, 0);
+    lir::emitOp0(c_, lir::DIVMOD_S32);
+    lir::Jump *zero = lir::emitCmp(c_, lir::EQUAL | lir::OP32, lir::R1, 0, lir::IMM, 0);
+    lir::emitOp2(c_, lir::XOR | lir::OP32, lir::R0, 0, lir::R1, 0, lir::R2, 0);
+    lir::Jump *sameSign = lir::emitCmp(c_, lir::SIG_GREATER_EQUAL | lir::OP32, lir::R0, 0, lir::IMM, 0);
+    lir::emitOp2(c_, lir::ADD | lir::OP32, lir::R1, 0, lir::R1, 0, lir::R2, 0);
+    lir::setLabel(sameSign, lir::emitLabel(c_));
+    lir::emitFOp1(c_, lir::CONV_F64_FROM_S32, lir::FR0, 0, lir::R1, 0);
+    lir::Jump *stored = lir::emitJump(c_, lir::JUMP);
 
-    sljit_set_label(zero, sljit_emit_label(c_));
-    sljit_emit_fset64(c_, SLJIT_FR2, 0.0);
-    sljit_emit_fop2(c_, SLJIT_MUL_F64, SLJIT_FR0, 0, SLJIT_FR0, 0, SLJIT_FR2, 0);
-    sljit_set_label(stored, sljit_emit_label(c_));
-    sljit_label *done = sljit_emit_label(c_);
-    storeF(a, SLJIT_FR0);
+    lir::setLabel(zero, lir::emitLabel(c_));
+    lir::emitFSet64(c_, lir::FR2, 0.0);
+    lir::emitFOp2(c_, lir::MUL_F64, lir::FR0, 0, lir::FR0, 0, lir::FR2, 0);
+    lir::setLabel(stored, lir::emitLabel(c_));
+    lir::Label *done = lir::emitLabel(c_);
+    storeF(a, lir::FR0);
 
     addCold([this, slow, done, a, b, &fn]() {
-        sljit_label *here = sljit_emit_label(c_);
-        for (sljit_jump *jump : slow)
-            sljit_set_label(jump, here);
-        loadF(SLJIT_FR0, a);
-        loadF(SLJIT_FR1, b);
-        callHelper(reinterpret_cast<void *>(fn.nn_n), SLJIT_ARGS2(F64, F64, F64));
-        sljit_set_label(sljit_emit_jump(c_, SLJIT_JUMP), done);
+        lir::Label *here = lir::emitLabel(c_);
+        for (lir::Jump *jump : slow)
+            lir::setLabel(jump, here);
+        loadF(lir::FR0, a);
+        loadF(lir::FR1, b);
+        callHelper(reinterpret_cast<void *>(fn.nn_n), LIR_ARGS2(F64, F64, F64));
+        lir::setLabel(lir::emitJump(c_, lir::JUMP), done);
     });
 }
 

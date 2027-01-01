@@ -48,9 +48,11 @@ Installation instructions for Scratch Everywhere! can be found on the
 [website](https://ScratchEverywhere.github.io/install).
 
 **Scratch Everywhere! does not come with any Scratch projects.** You will need
-to manually download them from the Scratch website and place them onto your
-console. [ScratchBox](https://scratchbox.dev) has many projects that work well
-with Scratch Everywhere!.
+to download them yourself (for example, from the Scratch website or a modded
+editor like TurboWarp) and place them onto your device. On platforms that can
+connect to the internet, Scratch Everywhere! also supports downloading projects
+from [ScratchBox](https://scratchbox.dev/), which has many projects designed for
+Scratch Everywhere!, as well as from the official Scratch website.
 
 ## Controls
 
@@ -61,6 +63,10 @@ with Scratch Everywhere!.
 **3DS, PS Vita, Wii U GamePad, Handheld Switch:** Use the touchscreen.
 
 **Wii Remote:** Use the Wii sensor bar to control the mouse.
+
+**Playdate:** Set the project's Crank setting to _Both Axes_. Turn the crank to
+move the mouse (hold B to move it up and down instead) and press A to click
+while the crank is undocked.
 
 **Other Controllers:** Enter Mouse Mode by holding L. Use the D-pad to move the
 mouse, and press R to click.

@@ -7,9 +7,9 @@
 #include <variant>
 
 #ifdef ENABLE_CLOUDVARS
-#include <mist/mist.hpp>
+#include <net/cloud.hpp>
 
-extern std::unique_ptr<MistConnection> cloudConnection;
+extern std::unique_ptr<CloudProvider> cloudConnection;
 #endif
 
 void BlockExecutor::setVariableValue(const std::string &variableId, const Value &newValue, Sprite *sprite) {
@@ -17,7 +17,7 @@ void BlockExecutor::setVariableValue(const std::string &variableId, const Value 
         std::visit([&newValue, &var](auto &&current) {
             using T = std::decay_t<decltype(current)>;
             if constexpr (std::is_same_v<T, double>) {
-                var.value = newValue.asDouble();
+                var.value = newValue.numberRaw();
             } else if constexpr (std::is_same_v<T, std::shared_ptr<const std::string>>) {
                 if (newValue.isString()) var.value = newValue.getStringPtr();
                 else var.value = std::make_shared<std::string>(newValue.asString());
@@ -28,6 +28,9 @@ void BlockExecutor::setVariableValue(const std::string &variableId, const Value 
             }
         },
                    var.value);
+#ifdef ENABLE_CLOUDVARS
+        if (var.cloud && cloudConnection) cloudConnection->updateVariable(var.name, getVariableValueAs<std::string>(&var));
+#endif
     };
 
     // Set sprite variable
@@ -43,19 +46,20 @@ void BlockExecutor::setVariableValue(const std::string &variableId, const Value 
     auto globalIt = Scratch::stageSprite->variables.find(variableId);
     if (globalIt != Scratch::stageSprite->variables.end()) {
         assignToVar(globalIt->second);
-#ifdef ENABLE_CLOUDVARS
-        if (globalIt->second.cloud) {
-            if (cloudConnection) {
-                cloudConnection->set(globalIt->second.name, getVariableValueAs<std::string>(&globalIt->second));
-            }
-        }
-#endif
         return;
     }
 
     if (sprite != nullptr) {
-        sprite->variables[variableId].value = newValue;
+        createVariable(variableId, sprite).value = newValue;
     }
+}
+
+Variable &BlockExecutor::createVariable(const std::string &variableId, Sprite *sprite) {
+    Variable &variable = sprite->variables[variableId];
+    variable.id = variableId;
+    const auto named = Scratch::unresolvedVariableNames.find(variableId);
+    variable.name = named != Scratch::unresolvedVariableNames.end() ? named->second : variableId;
+    return variable;
 }
 
 Variable *BlockExecutor::getVariable(const std::string &variableId, Sprite *sprite) {
@@ -121,8 +125,9 @@ T BlockExecutor::getVariableValueAs(const std::string &variableId, Sprite *sprit
     }
 
     if (sprite != nullptr) {
-        sprite->variables[variableId].value = Value(0);
-        return getVariableValueAs<T>(&sprite->variables[variableId]);
+        Variable &variable = createVariable(variableId, sprite);
+        variable.value = Value(0);
+        return getVariableValueAs<T>(&variable);
     }
 
     return getVariableValueAs<T>(nullptr);
@@ -156,7 +161,8 @@ Value BlockExecutor::getListValue(const std::string &listId, Sprite *sprite) {
                 }
             }
             for (const auto &item : listIt->second.items) {
-                result += item.asString() + seperator;
+                Math::appendString(result, item.asString());
+                result += seperator;
             }
             if (!result.empty() && !seperator.empty()) result.pop_back();
             return Value(result);
@@ -175,7 +181,8 @@ Value BlockExecutor::getListValue(const std::string &listId, Sprite *sprite) {
             }
         }
         for (const auto &item : globalListIt->second.items) {
-            result += item.asString() + seperator;
+            Math::appendString(result, item.asString());
+            result += seperator;
         }
         if (!result.empty() && !seperator.empty()) result.pop_back();
         return Value(result);
@@ -184,7 +191,7 @@ Value BlockExecutor::getListValue(const std::string &listId, Sprite *sprite) {
     if (sprite != nullptr) {
         List newList;
         newList.id = listId;
-        newList.items = {};
+        newList.items.clear();
         sprite->lists[listId] = newList;
     }
 
@@ -195,7 +202,7 @@ Value BlockExecutor::getListValue(const std::string &listId, Sprite *sprite) {
 void BlockExecutor::handleCloudVariableChange(const std::string &name, const std::string &value) {
     if (!Scratch::stageSprite) return;
     for (auto it = Scratch::stageSprite->variables.begin(); it != Scratch::stageSprite->variables.end(); ++it) {
-        if (it->second.name != name) continue;
+        if (it->second.name != name || !it->second.cloud) continue;
         it->second.value = Value(value);
         return;
     }

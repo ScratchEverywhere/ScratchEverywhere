@@ -15,8 +15,18 @@ class SE_EXPORT WindowSDL2 : public WindowSE {
 
     int getWidth() const override;
     int getHeight() const override;
+    int getScreenWidth() const override;
+    int getScreenHeight() const override;
+    void setTitle(const std::string &title) override;
     float getPixelDensity() const override;
+    float getRefreshRate() const override;
     void *getHandle() override;
+
+    virtual void setVsync(bool enable) override;
+    virtual bool getVsync() const override;
+
+    bool canOpenURL() const override;
+    bool openURL(const std::string &url) override;
 
   private:
     void calculatePixelDensity();
@@ -26,4 +36,5 @@ class SE_EXPORT WindowSDL2 : public WindowSE {
     int height = 0;
     float pixelDensity = 1.0f;
     bool shouldCloseFlag = false;
+    bool vsync = false;
 };

@@ -17,8 +17,8 @@ void Image_GL::render(ImageRenderParams &params) {
     float x = params.x;
     float y = params.y;
     double rotation = Math::radiansToDegrees(params.rotation);
-    float scaleX = params.scale;
-    float scaleY = params.scale;
+    float scaleX = params.scale * params.stretchX;
+    float scaleY = params.scale * params.stretchY;
     const float opacity = params.opacity;
     bool centered = params.centered;
     const bool flip = params.flip;
@@ -44,17 +44,18 @@ void Image_GL::render(ImageRenderParams &params) {
     }
 
     glPushMatrix();
-    if (flip) x += renderWidth * std::abs(scaleX);
+    if (flip && !centered) {
+        x += renderWidth * std::abs(scaleX);
+    }
     glTranslatef(x, y, 0.0f);
     glRotatef(rotation, 0.0f, 0.0f, 1.0f);
 
-    if (centered) {
-        glTranslatef((-renderWidth / 2) * scaleY, (-renderHeight / 2) * scaleY, 0.0f);
-    }
-
     if (flip) scaleX = -std::abs(scaleX);
-
     glScalef(scaleX, scaleY, 1.0f);
+
+    if (centered) {
+        glTranslatef(-renderWidth / 2.0f, -renderHeight / 2.0f, 0.0f);
+    }
 
     glBegin(GL_QUADS);
 
@@ -79,11 +80,11 @@ void Image_GL::render(ImageRenderParams &params) {
         glTexCoord2f(0.0f, 0.0f);
         glVertex2f(0.0f, 0.0f);
         glTexCoord2f(1.0f, 0.0f);
-        glVertex2f(imgData.width, 0.0f);
+        glVertex2f(renderWidth, 0.0f);
         glTexCoord2f(1.0f, 1.0f);
-        glVertex2f(imgData.width, imgData.height);
+        glVertex2f(renderWidth, renderHeight);
         glTexCoord2f(0.0f, 1.0f);
-        glVertex2f(0.0f, imgData.height);
+        glVertex2f(0.0f, renderHeight);
     }
 
     glEnd();
@@ -93,7 +94,6 @@ void Image_GL::render(ImageRenderParams &params) {
     freeTimer = maxFreeTimer;
 }
 
-// FIXME: destination width/height are used as source here...
 void Image_GL::renderNineslice(double xPos, double yPos, double width, double height, double padding, bool centered) {
     glBindTexture(GL_TEXTURE_2D, textureID);
     glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
@@ -106,8 +106,8 @@ void Image_GL::renderNineslice(double xPos, double yPos, double width, double he
         destY -= (float)height / 2.0f;
     }
 
-    float imgW = (float)width;
-    float imgH = (float)height;
+    float imgW = (float)imgData.width;
+    float imgH = (float)imgData.height;
     float p = (float)padding;
     float w = (float)width;
     float h = (float)height;
@@ -159,13 +159,37 @@ void *Image_GL::getNativeTexture() {
 }
 
 void Image_GL::setInitialTexture() {
+    GLenum internalFormat = GL_RGBA8;
+    GLenum format = GL_RGBA;
+    GLenum type = GL_UNSIGNED_BYTE;
+
+    if (imgData.format == ImageFormat::RGBA4) {
+        internalFormat = GL_RGBA4;
+        format = GL_RGBA;
+        type = GL_UNSIGNED_SHORT_4_4_4_4;
+    } else if (imgData.format == ImageFormat::RGB565) {
+        internalFormat = GL_RGB5;
+        format = GL_RGB;
+        type = GL_UNSIGNED_SHORT_5_6_5;
+    }
+
     glGenTextures(1, &textureID);
     glBindTexture(GL_TEXTURE_2D, textureID);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    const bool mipmapped = isSVGImage;
+    const GLint magFilter = smoothScaling ? GL_LINEAR : GL_NEAREST;
+    const GLint minFilter = mipmapped ? GL_LINEAR_MIPMAP_LINEAR : magFilter;
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, minFilter);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, magFilter);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, imgData.width, imgData.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, imgData.pixels);
+#ifndef GL_GENERATE_MIPMAP
+#define GL_GENERATE_MIPMAP 0x8191
+#endif
+    glTexParameteri(GL_TEXTURE_2D, GL_GENERATE_MIPMAP, mipmapped ? GL_TRUE : GL_FALSE);
+
+    glPixelStorei(GL_UNPACK_ALIGNMENT, (type == GL_UNSIGNED_BYTE) ? 4 : 2);
+    glTexImage2D(GL_TEXTURE_2D, 0, internalFormat, imgData.width, imgData.height, 0, format, type, imgData.pixels);
+    if (type != GL_UNSIGNED_BYTE) glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
 
     discardColorData();
 }
@@ -182,7 +206,7 @@ Image_GL::Image_GL(std::string filePath, bool fromScratchProject, bool bitmapHal
     glGetIntegerv(GL_MAX_TEXTURE_SIZE, &glMaxTextureSize);
     maxTextureSize = {glMaxTextureSize, glMaxTextureSize};
 
-    const auto initResult = init(filePath, fromScratchProject, bitmapHalfQuality, scale);
+    const auto initResult = initCached(filePath, fromScratchProject, bitmapHalfQuality, scale);
     if (!initResult.has_value()) {
         error = initResult.error();
         return;
@@ -196,7 +220,7 @@ Image_GL::Image_GL(std::string filePath, ZipArchive *zip, bool bitmapHalfQuality
     glGetIntegerv(GL_MAX_TEXTURE_SIZE, &glMaxTextureSize);
     maxTextureSize = {glMaxTextureSize, glMaxTextureSize};
 
-    const auto initResult = init(filePath, zip, bitmapHalfQuality, scale);
+    const auto initResult = initCached(filePath, zip, bitmapHalfQuality, scale);
     if (!initResult.has_value()) {
         error = initResult.error();
         return;

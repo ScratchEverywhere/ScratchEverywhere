@@ -14,6 +14,17 @@
 #endif
 #endif
 
+#ifndef GL_GENERATE_MIPMAP
+#define GL_GENERATE_MIPMAP 0x8191
+#endif
+
+#ifndef GL_UNSIGNED_SHORT_4_4_4_4
+#define GL_UNSIGNED_SHORT_4_4_4_4 0x8033
+#endif
+#ifndef GL_UNSIGNED_SHORT_5_6_5
+#define GL_UNSIGNED_SHORT_5_6_5 0x8363
+#endif
+
 class SE_EXPORT Renderer_GL : public Renderer {
   public:
     Renderer_GL();
@@ -39,7 +50,12 @@ class SE_EXPORT Renderer_GL : public Renderer {
     void renderPenLayer() override;
 
     void drawBox(int w, int h, int x, int y, uint8_t colorR = 0, uint8_t colorG = 0, uint8_t colorB = 0, uint8_t colorA = 255) override;
-    void drawRoundedBox(int w, int h, int x, int y, int radius, uint8_t colorR = 0, uint8_t colorG = 0, uint8_t colorB = 0, uint8_t colorA = 255) override;
+    void drawRotatedBox(int w, int h, int x, int y, float angleDeg, uint8_t colorR = 0, uint8_t colorG = 0, uint8_t colorB = 0, uint8_t colorA = 255) override;
+    void setEdgeSmoothing(bool enabled) override;
+    void drawRoundedBox(int w, int h, int x, int y, const CornerRadii &radii, uint8_t colorR = 0, uint8_t colorG = 0, uint8_t colorB = 0, uint8_t colorA = 255) override;
+
+    void setClip(int x, int y, int w, int h) override;
+    void clearClip() override;
 
     bool appShouldRun() override;
 
@@ -52,4 +68,6 @@ class SE_EXPORT Renderer_GL : public Renderer {
     void cleanupPen() override;
     void preparePenColorQuery(float minX, float minY, float maxX, float maxY) override;
     bool samplePenColor(float x, float y, uint8_t &r, uint8_t &g, uint8_t &b, uint8_t &a) override;
+    size_t penColorBytes() const override;
+    void releasePenColor() override;
 };

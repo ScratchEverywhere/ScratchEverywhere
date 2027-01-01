@@ -59,6 +59,7 @@ void main() {
     float u_pixelate = u_params1.y;
     float u_mosaic = u_params1.z;
     vec2 u_tex_size = vec2(u_params1.w, u_params2.x);
+    float u_premult = u_params2.y;
 
     vec2 uv = v_uv;
 
@@ -106,6 +107,7 @@ void main() {
 
     vec4 color = texture(u_tex, uv);
     if (color.a < 0.001) discard;
+    if (u_premult > 0.5) color.rgb = clamp(color.rgb / color.a, 0.0, 1.0);
 
     if (abs(u_color) > 0.001) {
         vec3 hsv = rgb2hsv(color.rgb);
@@ -154,6 +156,58 @@ out vec4 frag_color;
 
 void main() {
     frag_color = v_color;
+}
+)glsl";
+
+static const char *kPenLineVert =
+    SE_GX2_GLSL_VERSION
+    R"glsl(
+layout(location = 0) in vec2 a_corner;
+layout(location = 1) in vec4 a_line;
+layout(location = 2) in float a_radius;
+layout(location = 3) in vec4 a_color;
+
+out vec2 v_along;
+flat out float v_length;
+flat out float v_radius;
+flat out vec4 v_color;
+
+uniform mat4 u_projection;
+
+void main() {
+    vec2 diff = a_line.zw;
+    float len = length(diff);
+    if (abs(diff.x) < 1e-3 && abs(diff.y) < 1e-3) diff.x = 1e-3;
+    vec2 dir = diff / max(len, 1e-3);
+    float reach = a_radius + 1.4142135623730951;
+
+    vec2 corner = a_corner;
+    vec2 p = corner * vec2(len + 2.0 * reach, 2.0 * reach) - reach;
+    p = vec2(dir.x * p.x - dir.y * p.y, dir.y * p.x + dir.x * p.y) + a_line.xy;
+
+    gl_Position = u_projection * vec4(p, 0.0, 1.0);
+    v_along = vec2(corner.x * (len + reach * 2.0) - reach, (corner.y - 0.5) * reach + 0.5);
+    v_length = len;
+    v_radius = a_radius;
+    v_color = vec4(a_color.rgb * a_color.a, a_color.a);
+}
+)glsl";
+
+static const char *kPenLineFrag =
+    SE_GX2_GLSL_VERSION
+    R"glsl(
+in vec2 v_along;
+flat in float v_length;
+flat in float v_radius;
+flat in vec4 v_color;
+out vec4 frag_color;
+
+void main() {
+    float d = (v_along.x - clamp(v_along.x, 0.0, v_length)) * 0.5 + 0.5;
+    float line = distance(vec2(0.5), vec2(d, v_along.y)) * 2.0 - (v_radius - 0.5);
+    float cover = clamp(1.0 - line, 0.0, 1.0);
+    if (cover <= 0.0) discard;
+    frag_color = v_color * cover;
 }
 )glsl";
 

@@ -14,3 +14,5 @@ int WindowHeadless::getWidth() const { return 0; }
 int WindowHeadless::getHeight() const { return 0; }
 float WindowHeadless::getPixelDensity() const { return 1.0f; }
 void *WindowHeadless::getHandle() { return nullptr; }
+void WindowHeadless::setVsync(bool enable) {}
+bool WindowHeadless::getVsync() const { return false; }

@@ -1,480 +1,498 @@
 #include "settingsMenu.hpp"
-#include "audio.hpp"
 #include "discord.hpp"
-#include "hasdeps.hpp"
-#include "languageMenu.hpp"
-#include "menuObjects.hpp"
+#include "input.hpp"
+#include "memoryWarning.hpp"
+#include "menuManager.hpp"
+#include "os.hpp"
+#include "projectSettings.hpp"
 #include "renderer.hpp"
-#include "settings.hpp"
-#include "translation.hpp"
-#include "window.hpp"
-#if (defined(_WIN32) || defined(_WIN64) || defined(__APPLE__) || (defined(__linux__) && !defined(__ANDROID__) && !defined(WEBOS) && !defined(LIBRETRO)) || (defined(__FreeBSD__) && !defined(__PS4__)) || defined(__NetBSD__) || defined(__OpenBSD__) || defined(__DragonFly__) || (defined(__sun) && defined(__SVR4))) && !defined(__XBOX__)
-#include <libdlgmod/libdlgmod.h>
-#if defined(_WIN32) || defined(_WIN64)
+#include "theme.hpp"
 #include <algorithm>
-#endif
-#if !defined(USE_LIBDLGMOD)
-#define USE_LIBDLGMOD
-#endif
-#endif
+#include <audiostack.hpp>
 #include <filesystem.hpp>
 #include <log.hpp>
+#include <settings.hpp>
+#include <string>
+#include <translation.hpp>
+#include <unordered_map>
+#include <vector>
 
-SettingsMenu::SettingsMenu() {
-    init();
+bool SettingsMenu::isToggled(const std::string &jsonKey) {
+    return (json.contains(jsonKey) && json[jsonKey].is_boolean() && json[jsonKey].get<bool>());
 }
 
-SettingsMenu::~SettingsMenu() {
-    cleanup();
+bool SettingsMenu::isToggled(const std::string &jsonKey, bool defaultValue) {
+    if (json.contains(jsonKey) && json[jsonKey].is_boolean()) return json[jsonKey].get<bool>();
+    return defaultValue;
 }
 
-std::string SettingsMenu::getDectalkString() {
-    return TranslationManager::getTranslation("ui.settings.dectalk") + ": " + TranslationManager::getTranslation(UseDectalk ? "ui.settings.on" : "ui.settings.off");
+void SettingsMenu::toggle(UI::Builder &b, const std::string &jsonKey, const std::string &name, bool defaultValue, std::function<void(bool)> onChange) {
+
+    bool toggled = defaultValue;
+    if (json.contains(jsonKey) && json[jsonKey].is_boolean()) {
+        toggled = json[jsonKey].get<bool>();
+    }
+
+    const UI::StyleId style = toggled ? UI::StyleId::TogglePressed : UI::StyleId::Toggle;
+
+    b.element({.flags = UI::Flag::Focusable,
+               .w = UI::Size::fit(),
+               .h = UI::Size::fit(),
+               .childDirection = UI::ChildDir::LeftRight,
+               .childGap = 5,
+               .padding = UI::Padding::axis(5, 5),
+               .vAlign = UI::Align::Center,
+               .style = UI::StyleId::TransparentButton,
+               .onClick = [jsonKey, toggled, onChange, &b, this] {
+                   bool newState = !toggled;
+                   this->json[jsonKey] = newState;
+                   if (onChange) {
+                       onChange(newState);
+                   }
+                   b.dirty = true;
+               }},
+              [&] {
+                  b.element({
+                      .w = UI::Size::fixed(48),
+                      .h = UI::Size::fixed(32),
+                      .style = style,
+                      .id = static_cast<uint16_t>(0x8000 | (std::hash<std::string>{}(jsonKey) & 0x7FFF)),
+                  });
+                  b.text({.translation = name,
+                          .color = UI::Theme::palette.text,
+                          .hAlign = UI::Align::Start});
+              });
 }
 
-#ifdef ENABLE_DISCORD_RPC
-std::string SettingsMenu::getDiscordString() {
-    return TranslationManager::getTranslation("ui.settings.discord") + ": " + TranslationManager::getTranslation(UseDiscord ? "ui.settings.on" : "ui.settings.off");
+// for toggles that aren't saved
+void SettingsMenu::flagToggle(UI::Builder &b, const std::string &id, const std::string &name, bool value, std::function<void(bool)> onChange) {
+    b.element({.flags = UI::Flag::Focusable,
+               .w = UI::Size::fit(),
+               .h = UI::Size::fit(),
+               .childDirection = UI::ChildDir::LeftRight,
+               .childGap = 5,
+               .padding = UI::Padding::axis(5, 5),
+               .vAlign = UI::Align::Center,
+               .style = UI::StyleId::TransparentButton,
+               .onClick = [value, onChange, &b] {
+                   if (onChange) onChange(!value);
+                   b.dirty = true;
+               }},
+              [&] {
+                  b.element({
+                      .w = UI::Size::fixed(48),
+                      .h = UI::Size::fixed(32),
+                      .style = value ? UI::StyleId::TogglePressed : UI::StyleId::Toggle,
+                      .id = static_cast<uint16_t>(0x8000 | (std::hash<std::string>{}(id) & 0x7FFF)),
+                  });
+                  b.text({.translation = name,
+                          .color = UI::Theme::palette.text,
+                          .hAlign = UI::Align::Start});
+              });
 }
-#endif
 
-void SettingsMenu::init() {
-    settingsControl = new ControlObject();
+void SettingsMenu::button(UI::Builder &b, const std::string &name, std::function<void()> onClick, bool fullWidth) {
 
-    backButton = new ButtonObject("", "gfx/menu/buttonBack.svg", 375, 20, "gfx/menu/Ubuntu-Bold");
-    backButton->scale = 1.0;
-    backButton->needsToBeSelected = false;
-    // Credits = new ButtonObject("Credits (dummy)", "gfx/menu/genericButton.svg", 200, 80, "gfx/menu/Ubuntu-Bold");
-    // Credits->text->setColor(Math::color(255, 255, 255, 255));
-    // Credits->text->setScale(0.5);
-    EnableUsername = new ButtonObject(TranslationManager::getTranslation("ui.settings.username"), "gfx/menu/genericButton.svg", 200, 20, "gfx/menu/Ubuntu-Bold", true);
-    EnableUsername->text->setColor(Math::color(255, 255, 255, 255));
-    ChangeUsername = new ButtonObject(TranslationManager::getTranslation("ui.settings.name") + ": Player", "gfx/menu/genericButton.svg", 200, 70, "gfx/menu/Ubuntu-Bold", true);
-    ChangeUsername->text->setColor(Math::color(255, 255, 255, 255));
+    b.element({.flags = UI::Flag::Focusable,
+               .w = fullWidth ? UI::Size::grow() : UI::Size::fit(),
+               .h = UI::Size::fit(),
+               .childDirection = UI::ChildDir::LeftRight,
+               .childGap = 5,
+               .padding = UI::Padding::all(8),
+               .vAlign = UI::Align::Center,
+               .style = UI::StyleId::Button,
+               .onClick = [&b, onClick] {
+                   if (onClick) {
+                       onClick();
+                   }
+                   b.dirty = true;
+               }},
+              [&] {
+                  b.text({.translation = name,
+                          .color = UI::Theme::palette.text,
+                          .hAlign = fullWidth ? UI::Align::Start : UI::Align::Center});
+              });
+}
 
-    EnableCustomFolderPath = new ButtonObject(TranslationManager::getTranslation("ui.settings.path"), "gfx/menu/upperButton.svg", 200, 120, "gfx/menu/Ubuntu-Bold", true);
-    EnableCustomFolderPath->text->setColor(Math::color(255, 255, 255, 255));
-    ChangeFolderPath = new ButtonObject(TranslationManager::getTranslation("ui.settings.changePath"), "gfx/menu/lowerButton.svg", 200, 170, "gfx/menu/Ubuntu-Bold", true);
-    ChangeFolderPath->text->setColor(Math::color(255, 255, 255, 255));
+// not really a dropdown beacuse LAAAAAZZZYYY
+void SettingsMenu::dropdown(UI::Builder &b, const std::string &jsonKey, const std::string &name, const std::vector<std::string> &options, const std::string &fallback, const std::string &translationPrefix) {
+    if (options.size() < 2) return;
 
-    EnableMenuMusic = new ButtonObject(TranslationManager::getTranslation("ui.settings.music"), "gfx/menu/genericButton.svg", 200, 220, "gfx/menu/Ubuntu-Bold", true);
-    EnableMenuMusic->text->setColor(Math::color(255, 255, 255, 255));
+    std::string current = fallback;
+    if (json.contains(jsonKey) && json[jsonKey].is_string())
+        current = json[jsonKey].get<std::string>();
 
-    ClearCache = new ButtonObject(TranslationManager::getTranslation("ui.settings.cache"), "gfx/menu/genericButton.svg", 200, 270, "gfx/menu/Ubuntu-Bold", true);
-    ClearCache->text->setColor(Math::color(255, 255, 255, 255));
+    size_t index = 0;
+    const auto it = std::find(options.begin(), options.end(), current);
+    if (it != options.end()) index = it - options.begin();
+    else current = options[0];
 
-    Language = new ButtonObject(TranslationManager::getTranslation("ui.settings.language"), "gfx/menu/genericButton.svg", 200, 320, "gfx/menu/Ubuntu-Bold", true);
-    Language->text->setColor(Math::color(255, 255, 255, 255));
-    Language->textScale = 1.0;
+    const std::string next = options[(index + 1) % options.size()];
 
-#ifdef ENABLE_DECTALK
-    dectalkButton = new ButtonObject(getDectalkString(), "gfx/menu/genericButton.svg", 200, 370, "gfx/menu/Ubuntu-Bold", true);
-    dectalkButton->text->setColor(Math::color(255, 255, 255, 255));
-#endif
+    b.element({.flags = UI::Flag::Focusable,
 
-    RendererButton = new ButtonObject(TranslationManager::getTranslation("ui.settings.renderer"), "gfx/menu/upperButton.svg", 200, 420, "gfx/menu/Ubuntu-Bold", true);
-    RendererButton->text->setColor(Math::color(255, 255, 255, 255));
-    RendererButton->textScale = 1.0;
-    validRenderers = Render::getAvailableRenderers();
+               .childDirection = UI::ChildDir::LeftRight,
+               .childGap = 10,
+               .padding = UI::Padding::axis(5, 5),
+               .vAlign = UI::Align::Center,
+               .style = UI::StyleId::TransparentButton,
+               .onClick = [this, &b, jsonKey, next] {
+                   json[jsonKey] = next;
+                   b.dirty = true;
+               }},
+              [&] {
+                  b.text({.translation = name,
+                          .color = UI::Theme::palette.text});
+                  b.element({
+                                .w = UI::Size::fit(),
+                                .h = UI::Size::fit(),
+                                .padding = UI::Padding::all(5),
+                                .style = UI::StyleId::Button,
+                            },
+                            [&] {
+                                b.text({
+                                    .text = translationPrefix.empty() ? current : TranslationManager::getTranslation(translationPrefix + current),
+                                    .fontId = 1,
+                                    .color = UI::Theme::palette.text,
+                                    .hAlign = UI::Align::Center,
+                                });
+                            });
+                  b.text({
+                      .text = std::to_string(index + 1) + " / " + std::to_string(options.size()),
+                      .fontId = 1,
+                      .scale = 0.95,
+                      .color = UI::Theme::palette.text,
 
-    WindowingButton = new ButtonObject(TranslationManager::getTranslation("ui.settings.windowing"), "gfx/menu/midButton.svg", 200, 470, "gfx/menu/Ubuntu-Bold", true);
-    WindowingButton->text->setColor(Math::color(255, 255, 255, 255));
-    WindowingButton->textScale = 1.0;
-    validWindowingBackends = WindowSE::getAvailableWindowingBackends();
+                  });
+              });
+}
 
-    AudioEngineButton = new ButtonObject(TranslationManager::getTranslation("ui.settings.audioEngine"), "gfx/menu/lowerButton.svg", 200, 520, "gfx/menu/Ubuntu-Bold", true);
-    AudioEngineButton->text->setColor(Math::color(255, 255, 255, 255));
-    AudioEngineButton->textScale = 1.0;
-    validAudioBackends = SoundPlayer::getAvailableAudioBackends();
+void SettingsMenu::section(UI::Builder &b, const std::string &name) {
+    b.element({
+                  .w = UI::Size::grow(),
+                  .h = UI::Size::fit(),
+                  .childDirection = UI::ChildDir::UpDown,
+                  .childGap = 5,
+              },
+              [&] {
+                  b.text({.translation = name, .scale = 1.15, .color = UI::Theme::palette.text});
+                  b.element({
+                      .w = UI::Size::grow(),
+                      .h = UI::Size::fixed(2),
+                      .color = UI::Theme::palette.text,
+                  });
+              });
+}
 
-#ifdef ENABLE_DISCORD_RPC
-    discordButton = new ButtonObject(getDiscordString(), "gfx/menu/genericButton.svg", 200, 570, "gfx/menu/Ubuntu-Bold", true);
-    discordButton->text->setColor(Math::color(255, 255, 255, 255));
-    discordButton->textScale = 1.0;
-#endif
-
-    // initial selected object
-    settingsControl->selectedObject = EnableUsername;
-    EnableUsername->isSelected = true;
-
-    UseCostumeUsername = false;
-    username = "Player";
-
-    nlohmann::json json = SettingsManager::getConfigSettings();
-
-    if (json.contains("UseDectalk") && json["UseDectalk"].is_boolean()) {
-        UseDectalk = json["UseDectalk"].get<bool>();
-    }
-
-    if (json.contains("EnableUsername") && json["EnableUsername"].is_boolean()) {
-        UseCostumeUsername = json["EnableUsername"].get<bool>();
-    }
-    if (json.contains("Username") && json["Username"].is_string()) {
-        if (json["Username"].get<std::string>().length() <= 9) {
-            bool hasNonSpace = false;
-            for (char c : json["Username"].get<std::string>()) {
-                if (std::isalnum(static_cast<unsigned char>(c)) || c == '_') {
-                    hasNonSpace = true;
-                } else if (!std::isspace(static_cast<unsigned char>(c))) {
-                    break;
-                }
-            }
-            if (hasNonSpace) username = json["Username"].get<std::string>();
-            else username = "Player";
-        }
-    }
-    if (json.contains("UseProjectsPath") && json["UseProjectsPath"].is_boolean()) {
-        UseProjectsPath = json["UseProjectsPath"].get<bool>();
-    }
-    if (json.contains("ProjectsPath") && json["ProjectsPath"].is_string()) {
-        projectsPath = json["ProjectsPath"].get<std::string>();
-    }
-    if (json.contains("MenuMusic") && json["MenuMusic"].is_boolean()) {
-        menuMusic = json["MenuMusic"].get<bool>();
-    }
-#ifdef ENABLE_DISCORD_RPC
-    UseDiscord = Discord::isEnabled();
-#endif
-
-    auto getBackendOption = [](std::string_view currentName, const auto &validOptions, auto &outIdx, std::string &outOption) {
-        auto it = std::find_if(validOptions.begin(), validOptions.end(),
-                               [currentName](const auto &info) { return info.name == currentName; });
-
-        if (it != validOptions.end()) {
-            outIdx = std::distance(validOptions.begin(), it);
-            outOption = std::string(currentName);
-        } else {
-            outIdx = 0;
-            outOption = std::string(validOptions.front().name);
-        }
+static bool isWindowingCompatible(const std::string &renderer, const std::string &windowing) {
+    static const std::unordered_map<std::string, std::vector<std::string>> table = {
+        {"Direct3D 9", {"Windows Native"}},
+        {"Metal", {"macOS Native"}},
+        {"GDI", {"Windows Native"}},
+        {"OpenGL Core", {"SDL3", "SDL2", "SDL1", "GLFW", "Windows Native", "macOS Native"}},
+        {"OpenGL Legacy", {"SDL3", "SDL2", "SDL1", "GLFW", "Windows Native"}},
+        {"SDL3", {"SDL3"}},
+        {"SDL2", {"SDL2"}},
+        {"SDL1", {"SDL1"}},
+        {"Xbox", {"Xbox"}},
+        {"Xbox 360", {"Xbox 360"}},
+        {"GX2", {"Wii U"}},
+        {"Citro2D", {"3DS"}},
+        {"GL2D", {"NDS"}},
+        {"Flatland", {"Flatland"}},
     };
-    getBackendOption(RendererNames[static_cast<uint8_t>(Render::currentRenderer)],
-                     validRenderers, rendererIdx, rendererOption);
-    getBackendOption(WindowingBackendNames[static_cast<uint8_t>(WindowSE::currentWindowingBackend)],
-                     validWindowingBackends, windowingIdx, windowingOption);
-    getBackendOption(AudioBackendNames[static_cast<uint8_t>(SoundPlayer::currentSoundBackend)],
-                     validAudioBackends, audioIdx, audioOption);
-
-    updateButtonStates();
-
-    // settingsControl->buttonObjects.push_back(Credits);
-    settingsControl->buttonObjects.push_back(EnableMenuMusic);
-    settingsControl->buttonObjects.push_back(ChangeFolderPath);
-    settingsControl->buttonObjects.push_back(EnableCustomFolderPath);
-    settingsControl->buttonObjects.push_back(ChangeUsername);
-    settingsControl->buttonObjects.push_back(EnableUsername);
-    settingsControl->buttonObjects.push_back(ClearCache);
-    settingsControl->buttonObjects.push_back(Language);
-    settingsControl->buttonObjects.push_back(RendererButton);
-    settingsControl->buttonObjects.push_back(WindowingButton);
-    settingsControl->buttonObjects.push_back(AudioEngineButton);
-#ifdef ENABLE_DECTALK
-    settingsControl->buttonObjects.push_back(dectalkButton);
-#endif
-#ifdef ENABLE_DISCORD_RPC
-    settingsControl->buttonObjects.push_back(discordButton);
-#endif
-
-    settingsControl->enableScrolling = true;
-    settingsControl->setScrollLimits();
-
-    isInitialized = true;
+    const auto it = table.find(renderer);
+    if (it == table.end()) return true;
+    return std::find(it->second.begin(), it->second.end(), windowing) != it->second.end();
 }
 
-void SettingsMenu::updateButtonStates() {
-    ChangeUsername->buttonUp = EnableUsername;
-    ChangeUsername->buttonDown = EnableCustomFolderPath;
-    ChangeFolderPath->buttonUp = EnableCustomFolderPath;
-    ChangeFolderPath->buttonDown = EnableMenuMusic;
-    EnableUsername->buttonUp = WindowingButton;
-    EnableMenuMusic->buttonDown = ClearCache;
-    ClearCache->buttonUp = EnableMenuMusic;
-    ClearCache->buttonDown = Language;
-    Language->buttonUp = ClearCache;
-    Language->buttonDown = RendererButton;
-    RendererButton->buttonUp = Language;
-    RendererButton->buttonDown = WindowingButton;
-    WindowingButton->buttonUp = RendererButton;
-    WindowingButton->buttonDown = AudioEngineButton;
-    AudioEngineButton->buttonUp = WindowingButton;
-
-#ifdef ENABLE_DECTALK
-    Language->buttonDown = dectalkButton;
-    dectalkButton->buttonUp = Language;
-    dectalkButton->buttonDown = RendererButton;
-    RendererButton->buttonUp = dectalkButton;
-#endif
-#ifdef ENABLE_DISCORD_RPC
-    AudioEngineButton->buttonDown = discordButton;
-    discordButton->buttonUp = AudioEngineButton;
-    discordButton->buttonDown = EnableUsername;
-    EnableUsername->buttonUp = discordButton;
-    discordButton->text->setText(getDiscordString());
-#else
-    AudioEngineButton->buttonDown = EnableUsername;
-#endif
-
-    ClearCache->text->setText(TranslationManager::getTranslation("ui.settings.cache"));
-    EnableMenuMusic->text->setText(TranslationManager::getTranslation("ui.settings.music"));
-    ChangeFolderPath->text->setText(TranslationManager::getTranslation("ui.settings.changePath"));
-
-    if (UseCostumeUsername) {
-        EnableUsername->text->setText(TranslationManager::getTranslation("ui.settings.username") + ": " + TranslationManager::getTranslation("ui.settings.on"));
-        ChangeUsername->text->setText(TranslationManager::getTranslation("ui.settings.name") + ": " + username);
-        ChangeUsername->canBeClicked = true;
-        ChangeUsername->hidden = false;
-
-        EnableUsername->buttonDown = ChangeUsername;
-        EnableCustomFolderPath->buttonUp = ChangeUsername;
-    } else {
-        EnableUsername->text->setText(TranslationManager::getTranslation("ui.settings.username") + ": " + TranslationManager::getTranslation("ui.settings.off"));
-        ChangeUsername->canBeClicked = false;
-        ChangeUsername->hidden = true;
-
-        EnableUsername->buttonDown = EnableCustomFolderPath;
-        EnableCustomFolderPath->buttonUp = EnableUsername;
-    }
-
-    if (UseProjectsPath) {
-        EnableCustomFolderPath->text->setText(TranslationManager::getTranslation("ui.settings.path") + ": " + TranslationManager::getTranslation("ui.settings.on"));
-        ChangeFolderPath->canBeClicked = true;
-        ChangeFolderPath->hidden = false;
-
-        EnableCustomFolderPath->buttonDown = ChangeFolderPath;
-        EnableMenuMusic->buttonUp = ChangeFolderPath;
-    } else {
-        EnableCustomFolderPath->text->setText(TranslationManager::getTranslation("ui.settings.path") + ": " + TranslationManager::getTranslation("ui.settings.off"));
-        ChangeFolderPath->canBeClicked = false;
-        ChangeFolderPath->hidden = true;
-
-        EnableCustomFolderPath->buttonDown = EnableMenuMusic;
-        EnableMenuMusic->buttonUp = EnableCustomFolderPath;
-    }
-
-    EnableMenuMusic->text->setText(TranslationManager::getTranslation("ui.settings.music") + ": " + (menuMusic ? TranslationManager::getTranslation("ui.settings.on") : TranslationManager::getTranslation("ui.settings.off")));
-
-#ifdef ENABLE_DECTALK
-    dectalkButton->text->setText(getDectalkString());
-#endif
-
-    RendererButton->text->setText(TranslationManager::getTranslation("ui.settings.renderer") + ": " + std::string(RendererNames[validRenderers[rendererIdx].id]));
-    WindowingButton->text->setText(TranslationManager::getTranslation("ui.settings.windowing") + ": " + std::string(WindowingBackendNames[validWindowingBackends[windowingIdx].id]));
-    AudioEngineButton->text->setText(TranslationManager::getTranslation("ui.settings.audioEngine") + ": " + std::string(AudioBackendNames[validAudioBackends[audioIdx].id]));
+static void removeHeadless(std::vector<std::string> &list) {
+    list.erase(std::remove(list.begin(), list.end(), "Headless"), list.end());
 }
 
-void SettingsMenu::render() {
-    Input::getInput();
-    settingsControl->input();
-    if (backButton->isPressed({"b", "y"})) {
-        MainMenu *mainMenu = new MainMenu();
-        MenuManager::changeMenu(mainMenu);
-        return;
+static long disposableCacheSize(bool *cancel = nullptr) {
+    const std::string cache = OS::getScratchFolderLocation() + "cache/";
+    const long total = FileSystem::getDirectorySize(cache, cancel);
+    if (cancel && *cancel) return total;
+    const long saves = FileSystem::getDirectorySize(cache + "savestates/", cancel);
+    return std::max(0L, total - saves);
+}
+
+GlobalSettingsMenu::GlobalSettingsMenu() {
+    json = SettingsManager::getConfigSettings();
+    loadedJson = json.clone();
+    rendererList = Render::getAvailableRenderers();
+    windowingList = WindowSE::getAvailableWindowingBackends();
+    audioEngineList = SoundPlayer::getAvailableAudioBackends();
+    removeHeadless(rendererList);
+    removeHeadless(windowingList);
+    removeHeadless(audioEngineList);
+}
+
+GlobalSettingsMenu::~GlobalSettingsMenu() {
+    stopCacheScan();
+    SettingsManager::saveConfigChanges(json, loadedJson);
+    Input::reloadControllerDeadzone();
+}
+
+void GlobalSettingsMenu::cacheScanThread(void *arg) {
+    auto *self = static_cast<GlobalSettingsMenu *>(arg);
+    self->cacheBytes = disposableCacheSize(&self->cacheCancel);
+    self->mutex.lock();
+    self->cacheState = 2;
+    self->mutex.unlock();
+}
+
+void GlobalSettingsMenu::startCacheScan() {
+    stopCacheScan();
+    mutex.init();
+    cacheSize = "...";
+    cacheCancel = false;
+    cacheState = 1;
+    if (thread.create(cacheScanThread, this, 0x15000, 0, -1, "CacheSize")) {
+        threadStarted = true;
+    } else {
+        cacheState = 0;
+        cacheSize = FileSystem::formatFilesize(disposableCacheSize());
     }
+}
 
-    Render::beginFrame(0, 88, 58, 88);
-    Render::beginFrame(1, 88, 58, 88);
+void GlobalSettingsMenu::stopCacheScan() {
+    if (!threadStarted) return;
+    cacheCancel = true;
+    thread.join();
+    threadStarted = false;
+    cacheState = 0;
+}
 
-    if (ClearCache->isPressed({"a"})) {
-        const auto rderr = FileSystem::removeDirectory(OS::getScratchFolderLocation() + "cache/");
-        const auto cderr = FileSystem::createDirectory(OS::getScratchFolderLocation() + "cache/");
-        if (!rderr.has_value() || !cderr.has_value()) Log::logCritical("Failed to clear cache.", false);
-    }
-
-    if (EnableMenuMusic->isPressed({"a"})) {
-        menuMusic = !menuMusic;
-        updateButtonStates();
-    }
-
-    if (EnableUsername->isPressed({"a"})) {
-        UseCostumeUsername = !UseCostumeUsername;
-        updateButtonStates();
-    }
-
-    if (EnableCustomFolderPath->isPressed({"a"}) && OS::getScratchFolderLocation() != OS::getConfigFolderLocation()) {
-        UseProjectsPath = !UseProjectsPath;
-        updateButtonStates();
-
-        OS::customProjectsPath = nullptr;
-        OS::loadedSettings = false;
-    }
-
-    if (ChangeUsername->isPressed({"a"})) {
-        std::string newUsername = Input::openSoftwareKeyboard(username.c_str());
-        // You could also use regex here, Idk what would be more sensible
-        // std::regex_match(s, std::regex("(?=.*[A-Za-z0-9_])[A-Za-z0-9_ ]+"))
-        if (newUsername.length() <= 9) {
-            bool hasNonSpace = false;
-            for (char c : newUsername) {
-                if (std::isalnum(static_cast<unsigned char>(c)) || c == '_') {
-                    hasNonSpace = true;
-                } else if (!std::isspace(static_cast<unsigned char>(c))) {
-                    break;
-                }
-            }
-            if (hasNonSpace) username = newUsername;
-
-            updateButtonStates();
-        }
-    }
-
-    if (ChangeFolderPath->isPressed({"a"})) {
+void GlobalSettingsMenu::changeProjectPath() {
+    std::string projectsPath = json.contains("ProjectsPath") && json["ProjectsPath"].is_string() ? json["ProjectsPath"].get<std::string>() : OS::getScratchFolderLocation();
 
 #if defined(USE_LIBDLGMOD)
+    // FIXME: Translate this into every localization supported by SE!
+    const char *folder_picker_dialog_titlebar_caption = "Select a custom path to load *.sb3 Scratch project files...";
 
-        // FIXME: Translate this into every localization supported by SE!
-        const char *folder_picker_dialog_titlebar_caption = "Select a custom path to load *.sb3 Scratch project files...";
+#if (defined(_WIN32) || defined(_WIN64)) && !defined(__XBOX__) || defined(__APPLE__) || (defined(__linux__) && !defined(__ANDROID__) && !defined(WEBOS) && !defined(LIBRETRO)) || defined(__FreeBSD__) || defined(__NetBSD__) || defined(__OpenBSD__) || defined(__DragonFly__) || (defined(__sun) && defined(__SVR4))
 
-#if defined(_WIN32) || defined(_WIN64) || defined(__APPLE__) || (defined(__linux__) && !defined(__ANDROID__) && !defined(WEBOS) && !defined(LIBRETRO)) || defined(__FreeBSD__) || defined(__NetBSD__) || defined(__OpenBSD__) || defined(__DragonFly__) || (defined(__sun) && defined(__SVR4))
+    std::string newPathGui = get_directory_alt(folder_picker_dialog_titlebar_caption, "");
 
-        std::string newPathGui = get_directory_alt(folder_picker_dialog_titlebar_caption, "");
-
-#if defined(_WIN32) || defined(_WIN64)
-        std::replace(newPathGui.begin(), newPathGui.end(), '\\', '/'); // Normalize path separators
+#if (defined(_WIN32) || defined(_WIN64)) && !defined(__XBOX__)
+    std::replace(newPathGui.begin(), newPathGui.end(), '\\', '/'); // Normalize path separators
 #endif
 
-        const std::string newPath = ((newPathGui.empty()) ? ((!hasdeps()) ? Input::openSoftwareKeyboard(projectsPath.c_str()) : projectsPath) : newPathGui);
+    const std::string newPath = ((newPathGui.empty()) ? ((!hasdeps()) ? Input::openSoftwareKeyboard(projectsPath.c_str()) : projectsPath) : newPathGui);
 
 #endif
+
+    applyProjectPath(newPath.empty() ? projectsPath : newPath);
 
 #else
 
-        const std::string newPath = Input::openSoftwareKeyboard(projectsPath.c_str());
+    Input::requestText(projectsPath, [this, projectsPath](const std::string &answer) { applyProjectPath(answer.empty() ? projectsPath : answer); }, projectsPath);
 
 #endif
-
-        if (newPath.length() > 0) {
-            projectsPath = newPath;
-            updateButtonStates();
-        }
-
-        OS::customProjectsPath = nullptr;
-        OS::loadedSettings = false;
-    }
-
-    if (Language->isPressed({"a"})) {
-        LanguageMenu *langMenu = new LanguageMenu();
-        MenuManager::changeMenu(langMenu);
-        return;
-    }
-
-#ifdef ENABLE_DECTALK
-    if (dectalkButton->isPressed({"a"})) {
-        UseDectalk = !UseDectalk;
-        dectalkButton->text->setText(getDectalkString());
-        return;
-    }
-#endif
-
-#ifdef ENABLE_DISCORD_RPC
-    if (discordButton->isPressed({"a"})) {
-        UseDiscord = !UseDiscord;
-        Discord::setEnabled(UseDiscord);
-        updateButtonStates();
-        return;
-    }
-#endif
-
-    if (RendererButton->isPressed({"a"})) {
-        rendererIdx = (rendererIdx + 1) % validRenderers.size();
-        rendererOption = validRenderers[rendererIdx].name;
-        updateButtonStates();
-    }
-
-    if (WindowingButton->isPressed({"a"})) {
-        windowingIdx = (windowingIdx + 1) % validWindowingBackends.size();
-        windowingOption = validWindowingBackends[windowingIdx].name;
-        updateButtonStates();
-    }
-
-    if (AudioEngineButton->isPressed({"a"})) {
-        audioIdx = (audioIdx + 1) % validAudioBackends.size();
-        audioOption = validAudioBackends[audioIdx].name;
-        updateButtonStates();
-    }
-
-    backButton->render();
-    settingsControl->render();
-    Render::endFrame();
 }
 
-void SettingsMenu::cleanup() {
-    if (backButton != nullptr) {
-        delete backButton;
-        backButton = nullptr;
-    }
-    if (Credits != nullptr) {
-        delete Credits;
-        Credits = nullptr;
-    }
-    if (EnableUsername != nullptr) {
-        delete EnableUsername;
-        EnableUsername = nullptr;
-    }
-    if (ChangeUsername != nullptr) {
-        delete ChangeUsername;
-        ChangeUsername = nullptr;
-    }
-    if (EnableCustomFolderPath != nullptr) {
-        delete EnableCustomFolderPath;
-        EnableCustomFolderPath = nullptr;
-    }
-    if (ChangeFolderPath != nullptr) {
-        delete ChangeFolderPath;
-        ChangeFolderPath = nullptr;
-    }
-    if (EnableMenuMusic != nullptr) {
-        delete EnableMenuMusic;
-        EnableMenuMusic = nullptr;
-    }
-    if (ClearCache != nullptr) {
-        delete ClearCache;
-        ClearCache = nullptr;
-    }
-    if (Language != nullptr) {
-        delete Language;
-        Language = nullptr;
-    }
-    if (settingsControl != nullptr) {
-        delete settingsControl;
-        settingsControl = nullptr;
-    }
-    if (dectalkButton != nullptr) {
-        delete dectalkButton;
-        dectalkButton = nullptr;
-    }
-    if (discordButton != nullptr) {
-        delete discordButton;
-        discordButton = nullptr;
-    }
-    if (RendererButton != nullptr) {
-        delete RendererButton;
-        RendererButton = nullptr;
-    }
-    if (WindowingButton != nullptr) {
-        delete WindowingButton;
-        WindowingButton = nullptr;
-    }
-    if (AudioEngineButton != nullptr) {
-        delete AudioEngineButton;
-        AudioEngineButton = nullptr;
-    }
+void GlobalSettingsMenu::applyProjectPath(const std::string &path) {
+    json["ProjectsPath"] = path;
 
-    // save settings
-    nlohmann::json json = SettingsManager::getConfigSettings();
-    json["EnableUsername"] = UseCostumeUsername;
-    json["Username"] = username;
-    json["UseProjectsPath"] = UseProjectsPath;
-    json["ProjectsPath"] = projectsPath;
-    json["MenuMusic"] = menuMusic;
-    json["Language"] = TranslationManager::getLoadedLanguage().key;
-    json["UseDectalk"] = UseDectalk;
-#ifdef ENABLE_DISCORD_RPC
-    json["DiscordPresence"] = UseDiscord;
+    // uhhh what do these do? are these even needed in new UI? err
+    OS::customProjectsPath = nullptr;
+    OS::loadedSettings = false;
+}
+
+void GlobalSettingsMenu::callback(UI::Builder &b) {
+    if (!cacheRequested) {
+        cacheRequested = true;
+        startCacheScan();
+    }
+    mutex.lock();
+    if (cacheState == 2) {
+        thread.join();
+        threadStarted = false;
+        cacheSize = FileSystem::formatFilesize(cacheBytes);
+        cacheState = 0;
+        b.dirty = true;
+    }
+    mutex.unlock();
+}
+
+void GlobalSettingsMenu::build(UI::Builder &b) {
+    b.element({
+                  .w = UI::Size::grow(),
+                  .h = UI::Size::grow(),
+                  .childGap = 15,
+                  .padding = {5, 5, 15, 5},
+              },
+              [&] {
+                  b.text({.translation = "ui.menu.settings", .scale = 1.15, .color = UI::Theme::palette.text, .hAlign = UI::Align::Center});
+
+                  b.element({.flags = UI::Flag::ScrollY,
+                             .w = UI::Size::grow(),
+                             .h = UI::Size::grow(),
+                             .childDirection = UI::ChildDir::UpDown,
+                             .childGap = 20,
+                             .hAlign = UI::Align::Start,
+                             .id = 0xF020},
+                            [&] {
+                                section(b, "ui.menu.menu");
+
+#if !defined(__3DS__) && !defined(__PSP__) && !defined(VITA) && !defined(__SWITCH__) && !defined(__WIIU__)
+
+                                button(b, "ui.menu.exit", [&] {
+                                    OS::toExit = true;
+                                    return;
+                                });
 #endif
-    json["Renderer"] = rendererOption;
-    json["Windowing"] = windowingOption;
-    json["AudioEngine"] = audioOption;
-    SettingsManager::saveConfigSettings(json);
 
-    isInitialized = false;
+                                button(b, "ui.settings.language", [&] {
+                                    MenuManager::changeMenu(MenuId::LanguageMenu);
+                                    return;
+                                });
+
+#if !defined(__3DS__) && !defined(__NDS__) && !defined(VITA) && !defined(__PSP__) && !defined(__PLAYDATE__)
+                                button(b, "ui.settings.safeArea", [&] {
+                                    MenuManager::canChangeTabs = false;
+                                    MenuManager::changeMenu(MenuId::SafeAreaMenu);
+                                    return;
+                                });
+#endif
+
+                                toggle(b, "EnableAudio", "ui.settings.audio", true, [](bool enabled) {
+                                    Mixer::setAudioEnabled(enabled);
+                                    if (enabled) MenuManager::initMenuMusic();
+                                    else MenuManager::deinitMenuMusic();
+                                });
+
+                                toggle(b, "MenuMusic", "ui.settings.music", true, [](bool enabled) {
+                                    if (enabled) MenuManager::initMenuMusic();
+                                    else MenuManager::deinitMenuMusic();
+                                });
+
+                                toggle(b, "SeasonalFeatures", "ui.settings.seasonal", true);
+
+                                if (OS::getScratchFolderLocation() != OS::getConfigFolderLocation()) {
+                                    toggle(b, "UseProjectsPath", "ui.settings.path", false);
+                                    if (isToggled("UseProjectsPath")) {
+                                        button(b, "ui.settings.changePath", [&] {
+                                            changeProjectPath();
+                                        });
+                                    }
+                                }
+
+                                b.element({
+                                              .w = UI::Size::fit(),
+                                              .h = UI::Size::fit(),
+                                          },
+                                          [&] {
+                                              b.text({
+                                                  .text = {"Cache size: " + cacheSize},
+                                                  .fontId = 1,
+                                                  .scale = 0.75,
+                                                  .color = UI::Theme::palette.text,
+                                              });
+
+                                              button(b, "ui.settings.cache", [&] {
+                                                  stopCacheScan();
+                                                  const std::string cachePath = OS::getScratchFolderLocation() + "cache/";
+                                                  const auto entries = FileSystem::listDirectory(cachePath);
+                                                  bool failed = !entries.has_value();
+                                                  if (entries.has_value())
+                                                      for (const std::string &entry : entries.value()) {
+                                                          if (entry == "savestates") continue;
+                                                          const std::string path = cachePath + entry;
+                                                          if (FileSystem::isDirectory(path)) {
+                                                              if (!FileSystem::removeDirectory(path).has_value()) failed = true;
+                                                          } else FileSystem::removeFile(path);
+                                                      }
+                                                  if (!FileSystem::createDirectory(cachePath).has_value() || failed) {
+                                                      Log::logCritical("Failed to clear cache.", false);
+                                                      startCacheScan();
+                                                  } else {
+                                                      startCacheScan();
+                                                  }
+                                              });
+                                          });
+
+                                button(b, "ui.settings.saveStateManager", [] { MenuManager::changeMenu(MenuId::SaveStateManagerMenu); }, true);
+
+                                section(b, "ui.menu.project");
+
+                                button(b, "ui.settings.overlay", [&] {
+                                    MenuManager::changeMenu(MenuId::OverlayMenu);
+                                    return;
+                                });
+
+                                button(b, "ui.settings.projectDefaults", [&] {
+                                    MenuManager::unloadMenu(MenuId::ProjectSettingsMenu);
+                                    MenuManager::loadedMenus[MenuId::ProjectSettingsMenu] = std::make_unique<ProjectSettingsMenu>();
+                                    MenuManager::changeMenu(MenuId::ProjectSettingsMenu);
+                                    return;
+                                });
+
+                                toggle(b, "EnableUsername", "ui.settings.username", false);
+                                if (isToggled("EnableUsername")) {
+                                    button(b, "ui.settings.name", [this] {
+                                        const std::string username = json.contains("Username") && json["Username"].is_string() ? json["Username"].get<std::string>() : "";
+                                        Input::requestText(username, [this, username](const std::string &newUsername) {
+                                            std::string result = username;
+                                            // You could also use regex here, Idk what would be more sensible
+                                            // std::regex_match(s, std::regex("(?=.*[A-Za-z0-9_])[A-Za-z0-9_ ]+"))
+                                            if (newUsername.length() <= 9) {
+                                                bool hasNonSpace = false;
+                                                for (char c : newUsername) {
+                                                    if (std::isalnum(static_cast<unsigned char>(c)) || c == '_') {
+                                                        hasNonSpace = true;
+                                                    } else if (!std::isspace(static_cast<unsigned char>(c))) {
+                                                        break;
+                                                    }
+                                                }
+                                                if (hasNonSpace) result = newUsername;
+                                            }
+                                            json["Username"] = result; }, username);
+                                    });
+                                }
+#ifdef ENABLE_DECTALK
+#ifdef DECTALK_USE_KONTALK
+                                toggle(b, "UseDectalk", "ui.settings.kontalk", false);
+#else
+                                toggle(b, "UseDectalk", "ui.settings.dectalk", false);
+#endif
+#endif
+
+                                if (rendererList.size() >= 2 || windowingList.size() >= 2 || audioEngineList.size() >= 2) {
+                                    section(b, "ui.menu.advanced");
+
+                                    dropdown(b, "Renderer", "ui.settings.renderer", rendererList, RendererNames[static_cast<uint8_t>(Render::currentRenderer)]);
+
+                                    std::string selectedRenderer = RendererNames[static_cast<uint8_t>(Render::currentRenderer)];
+                                    if (json.contains("Renderer") && json["Renderer"].is_string())
+                                        selectedRenderer = json["Renderer"].get<std::string>();
+                                    std::vector<std::string> compatibleWindowing;
+                                    for (const auto &w : windowingList)
+                                        if (isWindowingCompatible(selectedRenderer, w)) compatibleWindowing.push_back(w);
+                                    std::string selectedWindowing = WindowingBackendNames[static_cast<uint8_t>(WindowSE::currentWindowingBackend)];
+                                    if (json.contains("Windowing") && json["Windowing"].is_string())
+                                        selectedWindowing = json["Windowing"].get<std::string>();
+                                    if (!compatibleWindowing.empty() &&
+                                        std::find(compatibleWindowing.begin(), compatibleWindowing.end(), selectedWindowing) == compatibleWindowing.end())
+                                        json["Windowing"] = compatibleWindowing[0];
+                                    dropdown(b, "Windowing", "ui.settings.windowing", compatibleWindowing, WindowingBackendNames[static_cast<uint8_t>(WindowSE::currentWindowingBackend)]);
+                                    dropdown(b, "AudioEngine", "ui.settings.audioEngine", audioEngineList, AudioBackendNames[static_cast<uint8_t>(SoundPlayer::currentSoundBackend)]);
+                                }
+#ifdef PLATFORM_HAS_CONTROLLER
+                                dropdown(b, "ControllerDeadzone", "ui.settings.controllerDeadzone", {"10%", "20%", "30%", "40%", "50%", "60%"}, "30%");
+#endif
+                                section(b, "ui.menu.other");
+
+#ifdef ENABLE_DISCORD_RPC
+                                toggle(b, "DiscordPresence", "ui.settings.discord", true, [](bool newState) {
+                                    Discord::setEnabled(newState);
+                                });
+#endif
+                                toggle(b, "MemoryShowFreeHeap", "ui.settings.memoryFreeHeap", false, [](bool newState) {
+                                    MemoryWarning::setShowFreeHeap(newState);
+                                });
+                            });
+              });
 }

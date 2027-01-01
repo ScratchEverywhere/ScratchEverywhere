@@ -8,6 +8,7 @@
 #include <renderer.hpp>
 #include <string>
 #include <unzip.hpp>
+#include <vector>
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -39,8 +40,8 @@ static void buildModelMatrix(float out[16],
     out[10] = 1.0f;
     out[11] = 0.0f;
 
-    out[12] = tx + pivotX - (c * sx * pivotX - s * sy * pivotY);
-    out[13] = ty + pivotY - (s * sx * pivotX + c * sy * pivotY);
+    out[12] = tx - (c * sx * pivotX - s * sy * pivotY);
+    out[13] = ty - (s * sx * pivotX + c * sy * pivotY);
     out[14] = 0.0f;
     out[15] = 1.0f;
 }
@@ -54,6 +55,31 @@ static void buildOrthoLocal(float out[16], float l, float r, float b, float t) {
     out[12] = -(r + l) / (r - l);
     out[13] = -(t + b) / (t - b);
     out[15] = 1.0f;
+}
+
+static void drawScratchQuad(const float (&verts)[16]) {
+    static GLuint vao = 0, vbo = 0, ebo = 0;
+    if (!vao) {
+        static const GLuint idx[] = {0, 1, 2, 2, 3, 0};
+        glGenVertexArrays(1, &vao);
+        glGenBuffers(1, &vbo);
+        glGenBuffers(1, &ebo);
+        glBindVertexArray(vao);
+        glBindBuffer(GL_ARRAY_BUFFER, vbo);
+        glBufferData(GL_ARRAY_BUFFER, sizeof(float) * 16, nullptr, GL_STREAM_DRAW);
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ebo);
+        glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(idx), idx, GL_STATIC_DRAW);
+        glEnableVertexAttribArray(0);
+        glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), nullptr);
+        glEnableVertexAttribArray(1);
+        glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), (void *)(2 * sizeof(float)));
+    } else {
+        glBindVertexArray(vao);
+        glBindBuffer(GL_ARRAY_BUFFER, vbo);
+    }
+    glBufferSubData(GL_ARRAY_BUFFER, 0, sizeof(float) * 16, verts);
+    glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, nullptr);
+    glBindVertexArray(0);
 }
 
 void Image_GLCore::render(ImageRenderParams &params) {
@@ -71,8 +97,8 @@ void Image_GLCore::render(ImageRenderParams &params) {
     const float pixelateEffect = params.pixelateEffect;
     const float mosaicEffect = params.mosaicEffect;
 
-    const float scaleX = flip ? -std::abs(params.scale) : std::abs(params.scale);
-    const float scaleY = params.scale;
+    const float scaleX = (flip ? -std::abs(params.scale) : std::abs(params.scale)) * params.stretchX;
+    const float scaleY = params.scale * params.stretchY;
 
     float renderWidth, renderHeight;
     float u0 = 0.0f, v0 = 0.0f, u1 = 1.0f, v1 = 1.0f;
@@ -127,19 +153,20 @@ void Image_GLCore::render(ImageRenderParams &params) {
     }
 
     glUseProgram(spriteProgram);
+    const SpriteUniforms &su = getSpriteUniforms();
 
-    glUniformMatrix4fv(glGetUniformLocation(spriteProgram, "u_projection"), 1, GL_FALSE, proj);
-    glUniformMatrix4fv(glGetUniformLocation(spriteProgram, "u_model"), 1, GL_FALSE, model);
+    glUniformMatrix4fv(su.projection, 1, GL_FALSE, proj);
+    glUniformMatrix4fv(su.model, 1, GL_FALSE, model);
 
-    glUniform1i(glGetUniformLocation(spriteProgram, "u_tex"), 0);
-    glUniform1f(glGetUniformLocation(spriteProgram, "u_opacity"), opacity);
-    glUniform1f(glGetUniformLocation(spriteProgram, "u_brightness"), (float)brightness);
-    glUniform1f(glGetUniformLocation(spriteProgram, "u_color"), colorEffect);
-    glUniform1f(glGetUniformLocation(spriteProgram, "u_fisheye"), fisheyeEffect);
-    glUniform1f(glGetUniformLocation(spriteProgram, "u_whirl"), whirlEffect);
-    glUniform1f(glGetUniformLocation(spriteProgram, "u_pixelate"), pixelateEffect);
-    glUniform1f(glGetUniformLocation(spriteProgram, "u_mosaic"), mosaicEffect);
-    glUniform2f(glGetUniformLocation(spriteProgram, "u_tex_size"), getWidth(), getHeight());
+    glUniform1f(su.opacity, opacity);
+    glUniform1f(su.brightness, (float)brightness);
+    glUniform1f(su.color, colorEffect);
+    glUniform1f(su.fisheye, fisheyeEffect);
+    glUniform1f(su.whirl, whirlEffect);
+    glUniform1f(su.pixelate, pixelateEffect);
+    glUniform1f(su.mosaic, mosaicEffect);
+    glUniform2f(su.texSize, getWidth(), getHeight());
+    glUniform1f(su.premult, premultiplied ? 1.0f : 0.0f);
 
     if (params.subrect) {
         float verts[] = {
@@ -160,43 +187,22 @@ void Image_GLCore::render(ImageRenderParams &params) {
             u0,
             v1,
         };
-        static const GLuint idx[] = {0, 1, 2, 2, 3, 0};
-
-        GLuint vao = 0, vbo = 0, ebo = 0;
-        glGenVertexArrays(1, &vao);
-        glGenBuffers(1, &vbo);
-        glGenBuffers(1, &ebo);
-        glBindVertexArray(vao);
-        glBindBuffer(GL_ARRAY_BUFFER, vbo);
-        glBufferData(GL_ARRAY_BUFFER, sizeof(verts), verts, GL_STREAM_DRAW);
-        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ebo);
-        glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(idx), idx, GL_STREAM_DRAW);
-        glEnableVertexAttribArray(0);
-        glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), nullptr);
-        glEnableVertexAttribArray(1);
-        glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), (void *)(2 * sizeof(float)));
-
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, textureID);
         if (params.blend) {
             glEnable(GL_BLEND);
-            glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+            glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
         } else {
             glDisable(GL_BLEND);
         }
 
-        glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, nullptr);
-
-        glBindVertexArray(0);
-        glDeleteVertexArrays(1, &vao);
-        glDeleteBuffers(1, &vbo);
-        glDeleteBuffers(1, &ebo);
+        drawScratchQuad(verts);
     } else {
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, textureID);
         if (params.blend) {
             glEnable(GL_BLEND);
-            glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+            glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
         } else {
             glDisable(GL_BLEND);
         }
@@ -234,22 +240,23 @@ void Image_GLCore::renderNineslice(double xPos, double yPos,
     model[0] = model[5] = model[10] = model[15] = 1.0f;
 
     glUseProgram(spriteProgram);
-    glUniformMatrix4fv(glGetUniformLocation(spriteProgram, "u_projection"), 1, GL_FALSE, proj);
-    glUniformMatrix4fv(glGetUniformLocation(spriteProgram, "u_model"), 1, GL_FALSE, model);
-    glUniform1i(glGetUniformLocation(spriteProgram, "u_tex"), 0);
-    glUniform1f(glGetUniformLocation(spriteProgram, "u_opacity"), 1.0f);
-    glUniform1f(glGetUniformLocation(spriteProgram, "u_brightness"), 0.0f);
-    glUniform1f(glGetUniformLocation(spriteProgram, "u_color"), 0.0f);
-    glUniform1f(glGetUniformLocation(spriteProgram, "u_fisheye"), 0.0f);
-    glUniform1f(glGetUniformLocation(spriteProgram, "u_whirl"), 0.0f);
-    glUniform1f(glGetUniformLocation(spriteProgram, "u_pixelate"), 0.0f);
-    glUniform1f(glGetUniformLocation(spriteProgram, "u_mosaic"), 0.0f);
-    glUniform2f(glGetUniformLocation(spriteProgram, "u_tex_size"), imgW, imgH);
+    const SpriteUniforms &su = getSpriteUniforms();
+    glUniformMatrix4fv(su.projection, 1, GL_FALSE, proj);
+    glUniformMatrix4fv(su.model, 1, GL_FALSE, model);
+    glUniform1f(su.opacity, 1.0f);
+    glUniform1f(su.brightness, 0.0f);
+    glUniform1f(su.color, 0.0f);
+    glUniform1f(su.fisheye, 0.0f);
+    glUniform1f(su.whirl, 0.0f);
+    glUniform1f(su.pixelate, 0.0f);
+    glUniform1f(su.mosaic, 0.0f);
+    glUniform2f(su.texSize, imgW, imgH);
+    glUniform1f(su.premult, premultiplied ? 1.0f : 0.0f);
 
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, textureID);
     glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
 
     auto drawSlice = [&](float sx, float sy, float sw, float sh,
                          float dx, float dy, float dw, float dh) {
@@ -274,26 +281,7 @@ void Image_GLCore::renderNineslice(double xPos, double yPos,
             u0,
             v1,
         };
-        static const GLuint idx[] = {0, 1, 2, 2, 3, 0};
-
-        GLuint vao = 0, vbo = 0, ebo = 0;
-        glGenVertexArrays(1, &vao);
-        glGenBuffers(1, &vbo);
-        glGenBuffers(1, &ebo);
-        glBindVertexArray(vao);
-        glBindBuffer(GL_ARRAY_BUFFER, vbo);
-        glBufferData(GL_ARRAY_BUFFER, sizeof(verts), verts, GL_STREAM_DRAW);
-        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ebo);
-        glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(idx), idx, GL_STREAM_DRAW);
-        glEnableVertexAttribArray(0);
-        glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), nullptr);
-        glEnableVertexAttribArray(1);
-        glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), (void *)(2 * sizeof(float)));
-        glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, nullptr);
-        glBindVertexArray(0);
-        glDeleteVertexArrays(1, &vao);
-        glDeleteBuffers(1, &vbo);
-        glDeleteBuffers(1, &ebo);
+        drawScratchQuad(verts);
     };
 
     drawSlice(0, 0, p, p, destX, destY, p, p);
@@ -316,16 +304,68 @@ void *Image_GLCore::getNativeTexture() {
 }
 
 void Image_GLCore::setInitialTexture() {
+    GLenum internalFormat = GL_RGBA8;
+    GLenum format = GL_RGBA;
+    GLenum type = GL_UNSIGNED_BYTE;
+
+    if (imgData.format == ImageFormat::RGBA4) {
+        internalFormat = GL_RGBA4;
+        format = GL_RGBA;
+        type = GL_UNSIGNED_SHORT_4_4_4_4;
+    } else if (imgData.format == ImageFormat::RGB565) {
+        internalFormat = GL_RGB565;
+        format = GL_RGB;
+        type = GL_UNSIGNED_SHORT_5_6_5;
+    }
+
     glGenTextures(1, &textureID);
     glBindTexture(GL_TEXTURE_2D, textureID);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+
+    // smoothScaling is on for vector costumes by default; those are also mipmapped, for when they're drawn smaller
+    // than they were rasterized (SVGs are only ever re-rasterized larger)
+    const bool mipmapped = isSVGImage;
+    const GLint magFilter = smoothScaling ? GL_LINEAR : GL_NEAREST;
+    const GLint minFilter = mipmapped ? GL_LINEAR_MIPMAP_LINEAR : magFilter;
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, minFilter);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, magFilter);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA,
+
+    glPixelStorei(GL_UNPACK_ALIGNMENT, (type == GL_UNSIGNED_BYTE) ? 4 : 2);
+    const void *uploadPixels = imgData.pixels;
+    std::vector<uint8_t> premultPixels;
+    premultiplied = false;
+    if (imgData.format == ImageFormat::RGBA8 && imgData.pixels && !isOpaque) {
+        const size_t count = static_cast<size_t>(imgData.width) * imgData.height;
+        premultPixels.resize(count * 4);
+        const uint8_t *src = static_cast<const uint8_t *>(imgData.pixels);
+        for (size_t p = 0; p < count; ++p) {
+            const uint32_t a = src[p * 4 + 3];
+            premultPixels[p * 4 + 0] = static_cast<uint8_t>((src[p * 4 + 0] * a + 127) / 255);
+            premultPixels[p * 4 + 1] = static_cast<uint8_t>((src[p * 4 + 1] * a + 127) / 255);
+            premultPixels[p * 4 + 2] = static_cast<uint8_t>((src[p * 4 + 2] * a + 127) / 255);
+            premultPixels[p * 4 + 3] = static_cast<uint8_t>(a);
+        }
+        uploadPixels = premultPixels.data();
+        premultiplied = true;
+    }
+    glTexImage2D(GL_TEXTURE_2D, 0, internalFormat,
                  imgData.width, imgData.height,
-                 0, GL_RGBA, GL_UNSIGNED_BYTE, imgData.pixels);
+                 0, format, type, uploadPixels);
+    if (type != GL_UNSIGNED_BYTE) glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+
+    if (mipmapped) glGenerateMipmap(GL_TEXTURE_2D);
     discardColorData();
+}
+
+bool Image_GLCore::setSmooth(bool on) {
+    smoothScaling = on;
+    if (!textureID) return true;
+    const GLint filter = on ? GL_LINEAR : GL_NEAREST;
+    glBindTexture(GL_TEXTURE_2D, textureID);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
+    return true;
 }
 
 nonstd::expected<void, std::string> Image_GLCore::refreshTexture() {
@@ -339,7 +379,7 @@ Image_GLCore::Image_GLCore(std::string filePath, bool fromScratchProject, bool b
     glGetIntegerv(GL_MAX_TEXTURE_SIZE, &glMaxTextureSize);
     maxTextureSize = {(unsigned)glMaxTextureSize, (unsigned)glMaxTextureSize};
 
-    const auto result = init(filePath, fromScratchProject, bitmapHalfQuality, scale);
+    const auto result = initCached(filePath, fromScratchProject, bitmapHalfQuality, scale);
     if (!result.has_value()) {
         error = result.error();
         return;
@@ -352,7 +392,7 @@ Image_GLCore::Image_GLCore(std::string filePath, ZipArchive *zip, bool bitmapHal
     glGetIntegerv(GL_MAX_TEXTURE_SIZE, &glMaxTextureSize);
     maxTextureSize = {(unsigned)glMaxTextureSize, (unsigned)glMaxTextureSize};
 
-    const auto result = init(filePath, zip, bitmapHalfQuality, scale);
+    const auto result = initCached(filePath, zip, bitmapHalfQuality, scale);
     if (!result.has_value()) {
         error = result.error();
         return;

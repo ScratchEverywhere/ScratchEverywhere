@@ -107,68 +107,7 @@ SCRATCH_BLOCK_POSITIONAL_S_VOID(control, create_clone_of) {
         }
     }
 
-    if (!original || original->isStage) return;
-    Sprite *spriteToClone = new Sprite();
-    spriteToClone->name = original->name;
-    spriteToClone->isStage = false;
-    spriteToClone->draggable = original->draggable;
-    spriteToClone->visible = original->visible;
-    spriteToClone->isClone = true;
-    spriteToClone->toDelete = false;
-    spriteToClone->shouldDoSpriteClick = original->shouldDoSpriteClick;
-    spriteToClone->currentCostume = original->currentCostume;
-    spriteToClone->xPosition = original->xPosition;
-    spriteToClone->yPosition = original->yPosition;
-    spriteToClone->size = original->size;
-    spriteToClone->rotation = original->rotation;
-    spriteToClone->layer = original->layer;
-    spriteToClone->rotationStyle = original->rotationStyle;
-    spriteToClone->spriteWidth = original->spriteWidth;
-    spriteToClone->spriteHeight = original->spriteHeight;
-    spriteToClone->spriteWidthExact = original->spriteWidthExact;
-    spriteToClone->spriteHeightExact = original->spriteHeightExact;
-    spriteToClone->instrument = original->instrument;
-    spriteToClone->ghostEffect = original->ghostEffect;
-    spriteToClone->brightnessEffect = original->brightnessEffect;
-    spriteToClone->colorEffect = original->colorEffect;
-    spriteToClone->fisheyeEffect = original->fisheyeEffect;
-    spriteToClone->whirlEffect = original->whirlEffect;
-    spriteToClone->pixelateEffect = original->pixelateEffect;
-    spriteToClone->mosaicEffect = original->mosaicEffect;
-    spriteToClone->pitch = original->pitch;
-    spriteToClone->pan = original->pan;
-    spriteToClone->penData = original->penData;
-    spriteToClone->textToSpeechData = original->textToSpeechData;
-    spriteToClone->variables = original->variables;
-    spriteToClone->lists = original->lists;
-    spriteToClone->sounds = original->sounds;
-    spriteToClone->costumes = original->costumes;
-    spriteToClone->costumeNameIndex = original->costumeNameIndex;
-    spriteToClone->broadcasts = original->broadcasts;
-    spriteToClone->renderInfo.forceUpdate = true;
-    spriteToClone->hats = original->hats;
-
-    Sprite *trueOriginal = original->isClone ? original->cloneOriginal : original;
-    spriteToClone->cloneOriginal = trueOriginal;
-    BytecodeExecutor::buildCloneLinkTable(spriteToClone, trueOriginal);
-#ifdef ENABLE_CACHING
-    BlockExecutor::linkPointers(spriteToClone);
-#endif
-
-    int sourceIndex = (Scratch::sprites.size() - 1) - original->layer;
-    if (sourceIndex < 0) sourceIndex = 0;
-    if (sourceIndex >= (int)Scratch::sprites.size()) sourceIndex = Scratch::sprites.size() - 1;
-
-    auto it = Scratch::sprites.insert(Scratch::sprites.begin() + sourceIndex + 1, spriteToClone);
-
-    for (size_t i = 0; i < sourceIndex + 1; i++) {
-        Scratch::sprites[i]->layer = (Scratch::sprites.size() - 1) - i;
-    }
-    BlockExecutor::sortSprites = true;
-
-    BlockExecutor::runAllBlocksByOpcodeInSprite("control_start_as_clone", spriteToClone);
-    Scratch::cloneCount++;
-    return;
+    Scratch::createClone(original);
 }
 SCRATCH_BLOCK(control, create_clone_of) {
     if (Scratch::cloneCount >= Scratch::maxClones) return BlockResult::CONTINUE;
@@ -181,14 +120,7 @@ SCRATCH_BLOCK_SIGNATURE(control, create_clone_of, {"CLONE_OPTION", BytecodeStack
 
 SCRATCH_BLOCK(control, delete_this_clone) {
     if (!sprite->isClone) return BlockResult::CONTINUE;
-    sprite->toDelete = true;
-    for (ScriptThread *t : BlockExecutor::threads) {
-        if (t->sprite == sprite) t->finished = true;
-    }
-    for (BytecodeThread *t : BytecodeExecutor::threads) {
-        if (t->sprite == sprite) t->finished = true;
-    }
-    Scratch::cloneCount--;
+    Scratch::deleteClone(sprite);
     return BlockResult::RETURN;
 }
 SCRATCH_BLOCK_SIGNATURE(control, delete_this_clone);
@@ -198,31 +130,33 @@ SCRATCH_BLOCK(control, stop) {
     if (!Scratch::getInputValueAs(block, "STOP_OPTION", thread, sprite, stopType)) return BlockResult::REPEAT;
 
     if (stopType == "all") {
-        BlockExecutor::stopClicked = true;
-        for (Sprite *currentSprite : Scratch::sprites) {
-            for (ScriptThread *t : BlockExecutor::threads) {
-                if (t->sprite->isClone) t->finished = true;
-            }
-        }
-        for (BytecodeThread *t : BytecodeExecutor::threads) {
-            if (t->sprite->isClone) t->finished = true;
-        }
+        Scratch::stopAll();
         return BlockResult::RETURN;
     };
     if (stopType == "this script") {
         thread->finished = true;
+        thread->stoppedItself = true;
         return BlockResult::RETURN;
     };
-    if (stopType == "other scripts in sprite") {
+    if (stopType == "other scripts in sprite" || stopType == "other scripts in stage") {
         for (ScriptThread *t : BlockExecutor::threads) {
             if (thread == t || thread->parentThread == t || t->sprite != sprite) continue;
             t->finished = true;
+            if (!t->waitingSoundName.empty()) {
+                Mixer::stopSound(t->waitingSoundName);
+                t->waitingSoundName.clear();
+            }
         }
         for (BytecodeThread *t : BytecodeExecutor::threads) {
             if (t->sprite != sprite || t->id == thread->id || t->legacyThreadId == thread->id) continue;
             t->finished = true;
+            if (t->isWaitingForSound && !t->soundName.empty()) {
+                Mixer::stopSound(t->soundName);
+                t->soundName.clear();
+                t->isWaitingForSound = false;
+            }
         }
-        for (Sound sound : sprite->sounds)
+        for (const Sound &sound : sprite->sounds)
             Mixer::setAutoClean(sound.fullName, true);
     }
     return BlockResult::CONTINUE;
@@ -232,7 +166,14 @@ SCRATCH_BYTECODE_BLOCK(control, stop) {
     if (Scratch::getFieldValue(*block, "STOP_OPTION") != "this script") return false;
 
     outFirstInstr = compiler.here();
-    compiler.emit(BytecodeOp::Halt);
+    if (compiler.stopReturns()) {
+        const BytecodeIndex stopped = static_cast<BytecodeIndex>(compiler.chunk().constants.size());
+        compiler.chunk().constants.push_back(Value(1));
+        compiler.emit(BytecodeOp::PushConstValue, stopped);
+        compiler.emit(BytecodeOp::Return);
+        return true;
+    }
+    compiler.emit(BytecodeOp::Halt, 1);
     return true;
 }
 
@@ -290,7 +231,7 @@ SCRATCH_BYTECODE_BLOCK(control, wait_until) {
 SCRATCH_BLOCK(control, wait) {
     BlockState *state = thread->getState(block);
     if (state->completedSteps == 1) {
-        if (state->waitTimer.hasElapsed(state->waitDuration)) {
+        if (BlockExecutor::frameClockMs - state->waitStartMs >= state->waitDuration) {
             thread->eraseState(block);
             return BlockResult::CONTINUE;
         }
@@ -301,7 +242,7 @@ SCRATCH_BLOCK(control, wait) {
     if (!Scratch::getInputValueAs(block, "DURATION", thread, sprite, duration)) return BlockResult::REPEAT;
     state->waitDuration = duration * 1000;
 
-    state->waitTimer.start();
+    state->waitStartMs = BlockExecutor::frameClockMs;
     Scratch::forceRedraw = true;
     state->completedSteps = 1;
     return BlockResult::REPEAT;
@@ -330,12 +271,12 @@ SCRATCH_BLOCK(control, repeat) {
     state->repeatTimes--;
 
     const ParsedInput *input = Scratch::getInput(block, "SUBSTACK");
-    if (input == nullptr) return thread->withoutScreenRefresh ? BlockResult::CONTINUE_IMMEDIATELY : BlockResult::REPEAT;
+    if (input == nullptr) return thread->withoutScreenRefresh ? BlockResult::CONTINUE : BlockResult::REPEAT;
 
     Block *substack = input->block;
     if (substack != nullptr)
         thread->nextBlock = substack;
-    else return thread->withoutScreenRefresh ? BlockResult::CONTINUE_IMMEDIATELY : BlockResult::REPEAT;
+    else return thread->withoutScreenRefresh ? BlockResult::CONTINUE : BlockResult::REPEAT;
 
     return BlockResult::CONTINUE_IMMEDIATELY;
 }

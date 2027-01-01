@@ -1,10 +1,16 @@
 #include "window_win32.hpp"
 #include "renderers/d3d9/renderer_d3d9.hpp"
+#include <algorithm>
 #include <input_win32.hpp>
 #include <libdlgmod/libdlgmod.h>
 #include <log.hpp>
 #include <math.hpp>
+#include <os.hpp>
 #include <renderer.hpp>
+#include <shellapi.h>
+#include <string>
+#include <utf8.hpp>
+#include <utility>
 
 #if defined(RENDERER_OPENGL_CORE)
 #include <renderers/opengl_core/renderer_gl_core.hpp>
@@ -17,6 +23,7 @@
 #endif
 
 #include "../../../gfx/windows/resource.h"
+#include "../win32_titlebar.hpp"
 
 /* this beautiful code is not unicode safe but i am not going to care i am so sorry */
 
@@ -24,6 +31,36 @@ typedef HRESULT(WINAPI *PFNDWMSETWINDOWATTRIBUTE)(HWND hWnd, DWORD dwAttribute, 
 
 static PFNDWMSETWINDOWATTRIBUTE _DwmSetWindowAttribute = nullptr;
 static HMODULE dwmapi = nullptr;
+
+static std::string ansiToUtf8(const std::string &s) {
+    if (s.empty()) return s;
+    const int wlen = MultiByteToWideChar(CP_ACP, 0, s.c_str(), (int)s.size(), nullptr, 0);
+    if (wlen <= 0) return s;
+    std::wstring w(wlen, L'\0');
+    MultiByteToWideChar(CP_ACP, 0, s.c_str(), (int)s.size(), w.data(), wlen);
+    const int ulen = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), wlen, nullptr, 0, nullptr, nullptr);
+    if (ulen <= 0) return s;
+    std::string out(ulen, '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w.c_str(), wlen, out.data(), ulen, nullptr, nullptr);
+    return out;
+}
+
+static std::string clipboardText(HWND hWnd) {
+    std::string text;
+    if (!OpenClipboard(hWnd)) return text;
+    if (HANDLE h = GetClipboardData(CF_TEXT)) {
+        if (const char *p = static_cast<const char *>(GlobalLock(h))) text = p;
+        GlobalUnlock(h);
+    }
+    CloseClipboard();
+    text.erase(std::remove(text.begin(), text.end(), '\r'), text.end());
+    text.erase(std::remove(text.begin(), text.end(), '\n'), text.end());
+    return ansiToUtf8(text);
+}
+
+std::string win32ClipboardText(void *window) {
+    return clipboardText(static_cast<HWND>(window));
+}
 
 static bool isDarkTheme() {
     DWORD dw;
@@ -53,6 +90,8 @@ static void setDarkTheme(HWND hWnd, bool dark) {
 }
 
 static LRESULT CALLBACK wndproc(HWND hWnd, UINT msg, WPARAM wp, LPARAM lp) {
+    Input::mouseScrollDelta = 0;
+    Input::mouseScrollPrecise = 0.0f;
     WindowWin32 *self = (WindowWin32 *)GetWindowLongPtr(hWnd, GWLP_USERDATA);
     if (self == nullptr) return DefWindowProc(hWnd, msg, wp, lp);
 
@@ -90,9 +129,116 @@ static LRESULT CALLBACK wndproc(HWND hWnd, UINT msg, WPARAM wp, LPARAM lp) {
         self->resize(LOWORD(lp), HIWORD(lp));
         break;
     }
+#ifdef SE_FILE_DROP
+    case WM_DROPFILES: {
+        HDROP drop = (HDROP)wp;
+        const UINT len = DragQueryFileW(drop, 0, nullptr, 0);
+        if (len > 0 && OS::pendingOpenFile.empty()) {
+            std::wstring wide(len + 1, L'\0');
+            DragQueryFileW(drop, 0, wide.data(), len + 1);
+            wide.resize(len);
+            const int utf8Len = WideCharToMultiByte(CP_UTF8, 0, wide.c_str(), -1, nullptr, 0, nullptr, nullptr);
+            if (utf8Len > 1) {
+                std::string path(utf8Len - 1, '\0');
+                WideCharToMultiByte(CP_UTF8, 0, wide.c_str(), -1, path.data(), utf8Len, nullptr, nullptr);
+                OS::pendingOpenFile = std::move(path);
+            }
+        }
+        DragFinish(drop);
+        break;
+    }
+#endif
     case WM_MOUSEWHEEL: {
         const short delta = static_cast<short>(HIWORD(wp));
         Input::mouseScrollDelta += delta / WHEEL_DELTA;
+        Input::mouseScrollPrecise += static_cast<float>(delta) / WHEEL_DELTA;
+        break;
+    }
+    case WM_KEYDOWN: {
+        if (!Input::textEditorActive || !Input::isTextInputActive()) return DefWindowProc(hWnd, msg, wp, lp);
+        TextKey key;
+        switch (wp) {
+        case VK_LEFT:
+            key = TextKey::Left;
+            break;
+        case VK_RIGHT:
+            key = TextKey::Right;
+            break;
+        case VK_UP:
+            key = TextKey::Up;
+            break;
+        case VK_DOWN:
+            key = TextKey::Down;
+            break;
+        case VK_HOME:
+            key = TextKey::Home;
+            break;
+        case VK_END:
+            key = TextKey::End;
+            break;
+        case VK_DELETE:
+            key = TextKey::Delete;
+            break;
+        default:
+            return DefWindowProc(hWnd, msg, wp, lp);
+        }
+        const bool ctrl = GetKeyState(VK_CONTROL) < 0;
+        Input::sendTextKey(key, (GetKeyState(VK_SHIFT) < 0 ? TextMod::Shift : 0) | (ctrl ? TextMod::Word : 0));
+        break;
+    }
+    case WM_CHAR: {
+        if (!Input::isTextInputActive()) break;
+        if (Input::textEditorActive) {
+            const uint8_t shift = GetKeyState(VK_SHIFT) < 0 ? TextMod::Shift : 0;
+            switch (wp) {
+            case '\b':
+                Input::sendTextKey(TextKey::Backspace, shift);
+                break;
+            case 0x7F:
+                Input::sendTextKey(TextKey::Backspace, shift | TextMod::Word);
+                break; // Ctrl+Backspace
+            case '\r':
+                Input::sendTextKey(TextKey::Enter, shift);
+                break;
+            case '\t':
+                Input::sendTextKey(TextKey::Tab, shift);
+                break;
+            case 27:
+                Input::sendTextKey(TextKey::Escape, shift);
+                break;
+            case 0x01:
+                Input::sendTextKey(TextKey::A, TextMod::Shortcut);
+                break;
+            case 0x03:
+                Input::sendTextKey(TextKey::C, TextMod::Shortcut);
+                break;
+            case 0x16:
+                Input::sendTextKey(TextKey::V, TextMod::Shortcut);
+                break;
+            case 0x18:
+                Input::sendTextKey(TextKey::X, TextMod::Shortcut);
+                break;
+            default:
+                if (wp >= 32) Input::sendTypedText(ansiToUtf8(std::string(1, static_cast<char>(wp))));
+                break;
+            }
+            break;
+        }
+        switch (wp) {
+        case '\b':
+            utf8::eraseLast(Input::inputText, 1);
+            break;
+        case '\r':
+        case 27: // escape
+            Input::endTextInput();
+            break;
+        case 0x16: // Ctrl+V
+            Input::inputText += clipboardText(hWnd);
+            break;
+        default:
+            if (wp >= 32 && wp != 127) Input::inputText += ansiToUtf8(std::string(1, static_cast<char>(wp)));
+            break;
+        }
         break;
     }
     default: {
@@ -108,6 +254,7 @@ typedef BOOL(APIENTRY *PFNWGLSWAPINTERVALEXT)(int);
 
 WindowWin32::WindowWin32(int width, int height, const std::string &title) {
     Input::setGlobalInputDevice(new InputDevice_Win32);
+    Input::textEventsNative = true;
     WNDCLASSEX wc;
 #if defined(RENDERER_OPENGL) || defined(RENDERER_OPENGL_CORE)
     PIXELFORMATDESCRIPTOR pfd;
@@ -152,7 +299,12 @@ WindowWin32::WindowWin32(int width, int height, const std::string &title) {
 
     widget_set_owner(std::to_string((unsigned long long)(void *)this->hWnd).c_str());
 
+#ifdef SE_FILE_DROP
+    DragAcceptFiles(this->hWnd, TRUE);
+#endif
+
     setDarkTheme(this->hWnd, isDarkTheme());
+    applyWindowsTitlebarColor(this->hWnd);
 
     if (Render::currentRenderer == Renderers::GDI) {
 #if defined(RENDERER_GDI)
@@ -338,10 +490,43 @@ int WindowWin32::getHeight() const {
     return this->height;
 }
 
+int WindowWin32::getScreenWidth() const {
+    MONITORINFO info{};
+    info.cbSize = sizeof(info);
+    const HMONITOR monitor = MonitorFromWindow(this->hWnd, MONITOR_DEFAULTTONEAREST);
+    if (monitor && GetMonitorInfo(monitor, &info))
+        return info.rcMonitor.right - info.rcMonitor.left;
+    return GetSystemMetrics(SM_CXSCREEN);
+}
+
+int WindowWin32::getScreenHeight() const {
+    MONITORINFO info{};
+    info.cbSize = sizeof(info);
+    const HMONITOR monitor = MonitorFromWindow(this->hWnd, MONITOR_DEFAULTTONEAREST);
+    if (monitor && GetMonitorInfo(monitor, &info))
+        return info.rcMonitor.bottom - info.rcMonitor.top;
+    return GetSystemMetrics(SM_CYSCREEN);
+}
+
+void WindowWin32::setTitle(const std::string &title) {
+    if (this->hWnd) SetWindowTextA(this->hWnd, title.c_str());
+}
+
 float WindowWin32::getPixelDensity() const {
     return 1.0;
 }
 
 void *WindowWin32::getHandle() {
     return this->hWnd;
+}
+
+void WindowWin32::setVsync(bool enable) {}
+bool WindowWin32::getVsync() const { return false; }
+
+bool WindowWin32::canOpenURL() const {
+    return genericCanOpenURL();
+}
+
+bool WindowWin32::openURL(const std::string &url) {
+    return genericOpenURL(url);
 }

@@ -1,0 +1,31 @@
+--- a/stb_truetype.h
++++ b/stb_truetype.h
+@@ -1,3 +1,4 @@
++#define STBTT_HAS_RECOVERABLE_ALLOCATION_FAILURE 1
+ // stb_truetype.h - v1.28 - public domain
+ // authored from 2009-2021 by Sean Barrett / RAD Game Tools
+ //
+@@ -2949,7 +2950,11 @@
+ {
+    stbtt__active_edge *z = (stbtt__active_edge *) stbtt__hheap_alloc(hh, sizeof(*z), userdata);
+    float dxdy = (e->x1 - e->x0) / (e->y1 - e->y0);
++   // Allocation exhaustion is reported by the caller's allocator; keep all
++   // structural assertions enabled. No edge is published on failure.
++   #ifndef STBTT_RECOVER_ALLOCATION_FAILURE
+    STBTT_assert(z != NULL);
++   #endif
+    if (!z) return z;
+ 
+    // round dx down to avoid overshooting
+@@ -2971,7 +2976,11 @@
+ {
+    stbtt__active_edge *z = (stbtt__active_edge *) stbtt__hheap_alloc(hh, sizeof(*z), userdata);
+    float dxdy = (e->x1 - e->x0) / (e->y1 - e->y0);
++   // Allocation exhaustion is reported by the caller's allocator; keep all
++   // structural assertions enabled. No edge is published on failure.
++   #ifndef STBTT_RECOVER_ALLOCATION_FAILURE
+    STBTT_assert(z != NULL);
++   #endif
+    //STBTT_assert(e->y0 <= start_point);
+    if (!z) return z;
+    z->fdx = dxdy;

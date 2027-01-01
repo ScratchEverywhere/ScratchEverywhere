@@ -3,53 +3,42 @@
 #include <log.hpp>
 
 namespace extensions::json {
-sol::table jsonToTable(const nlohmann::json &json, sol::state_view &luaState) {
+sol::table jsonToTable(const sejson::Value &json, sol::state_view &luaState) {
     sol::table table = luaState.create_table();
 
-    for (const auto &[key, value] : json.items()) {
-        switch (value.type()) {
-        case nlohmann::json::value_t::string:
+    size_t index = 0;
+    for (const auto &[keyView, value] : json.items()) {
+        const std::string key = json.is_array() ? std::to_string(index++) : std::string(keyView);
+        if (value.is_string()) {
             table[key] = value.get<std::string>();
-            break;
-        case nlohmann::json::value_t::number_integer:
-            table[key] = value.get<int>();
-            break;
-        case nlohmann::json::value_t::number_unsigned:
-            table[key] = value.get<unsigned int>();
-            break;
-        case nlohmann::json::value_t::number_float:
+        } else if (value.is_number_integer()) {
+            table[key] = value.get<int64_t>();
+        } else if (value.is_number_float()) {
             table[key] = value.get<double>();
-            break;
-        case nlohmann::json::value_t::boolean:
+        } else if (value.is_boolean()) {
             table[key] = value.get<bool>();
-            break;
-        case nlohmann::json::value_t::array:
-        case nlohmann::json::value_t::object:
+        } else if (value.is_structured()) {
             table[key] = jsonToTable(value, luaState);
-            break;
-        default:
-            break;
         }
     }
 
     return table;
 }
 
-nlohmann::json objectToJson(const sol::object &value) {
-    if (value.is<std::string>()) return value.as<std::string>();
-    else if (value.is<double>()) return value.as<double>();
-    else if (value.is<int>()) return value.as<int>();
-    else if (value.is<bool>()) return value.as<bool>();
+sejson::Mut objectToJson(const sol::object &value) {
+    sejson::Mut out;
+    if (value.is<std::string>()) out = value.as<std::string>();
+    else if (value.is<double>()) out = value.as<double>();
+    else if (value.is<int>()) out = value.as<int>();
+    else if (value.is<bool>()) out = value.as<bool>();
     else if (value.is<sol::table>()) return tableToJson(value.as<sol::table>());
-    else {
-        Log::logWarning("Unknown object type: " + std::to_string(static_cast<uint8_t>(value.get_type())));
-        return nlohmann::json();
-    }
+    else Log::logWarning("Unknown object type: " + std::to_string(static_cast<uint8_t>(value.get_type())));
+    return out;
 }
 
-nlohmann::json tableToJson(const sol::table table) {
-    nlohmann::json jsonObject = nlohmann::json::object();
-    nlohmann::json jsonArray = nlohmann::json::array();
+sejson::Mut tableToJson(const sol::table table) {
+    sejson::Mut jsonObject = sejson::Mut::object();
+    sejson::Mut jsonArray = sejson::Mut::array();
     bool isArray = true;
     size_t expectedIndex = 1;
 
@@ -77,11 +66,11 @@ nlohmann::json tableToJson(const sol::table table) {
 }
 
 sol::table decode(const std::string data, sol::this_state s) {
-    if (!nlohmann::json::accept(data)) return sol::lua_nil;
+    const sejson::Doc doc = sejson::Doc::parse(data, 0);
+    if (!doc) return sol::lua_nil;
 
     sol::state_view luaState = s.lua_state();
-    nlohmann::json json = nlohmann::json::parse(data);
-    return jsonToTable(json, luaState);
+    return jsonToTable(doc.root(), luaState);
 }
 
 std::string encode(const sol::table table) {

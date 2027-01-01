@@ -11,6 +11,7 @@ static retro_environment_t environ_cb;
 #include <cstring>
 
 #include <audiostack.hpp>
+#include <menuManager.hpp>
 #include <renderer.hpp>
 #include <renderers/opengl/renderer_gl.hpp>
 #include <runtime.hpp>
@@ -169,7 +170,7 @@ static void context_reset(void) {
 
     if (!Render::init()) return;
 
-    if (!Unzip::load()) return;
+    if (!MenuManager::loadProject()) return;
 
     Scratch::initializeRuntime();
 
@@ -255,6 +256,7 @@ void retro_cheat_set(unsigned index, bool enabled, const char *code) {
 }
 
 void retro_reset(void) {
+    BlockExecutor::tickFrameClock();
     Scratch::greenFlagClicked();
 }
 }

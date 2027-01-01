@@ -16,15 +16,18 @@
 #include <cstring>
 #include <deque>
 #include <functional>
-#include <sljitLir.h>
 #include <string>
 #include <vector>
 
 namespace BytecodeJitInternal {
 
 void Emitter::emitInstruction(BytecodeIndex pc) {
+    if (pc >= absorbedFrom_ && pc < absorbedEnd_) return;
+    absorbedEnd_ = 0;
     currentPc_ = pc;
+    if (profPcs_) pcLabels_.push_back({pc, lir::emitLabel(c_)});
     const BytecodeInstruction &instr = chunk_.instructions[pc];
+    if (uncheckedNumbers_ != 0 && !allowedWhileUnchecked(instr)) flushUncheckedNumbers();
     switch (instr.op) {
     case BytecodeOp::Nop:
         return;
@@ -51,8 +54,8 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
     case BytecodeOp::PushVarNumber: {
         ensureVariableNumber(instr.a);
         const uint32_t to = numberSlot(state_.numbers);
-        const sljit_s32 reg = destF(to, SLJIT_FR0);
-        if (const int pin = pinOf(variableSlot(promoted(instr.a))); pin >= 0) sljit_emit_fop1(c_, SLJIT_MOV_F64, reg, 0, SLJIT_FR(pin), 0);
+        const lir::Int reg = destF(to, lir::FR0);
+        if (const int pin = pinOf(variableSlot(promoted(instr.a))); pin >= 0) lir::emitFOp1(c_, lir::MOV_F64, reg, 0, lir::FR(pin), 0);
         else loadF(reg, variableSlot(promoted(instr.a)));
         commitF(to, reg);
         state_.numbers++;
@@ -60,10 +63,10 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
     }
     case BytecodeOp::StoreVarNumber: {
         const uint32_t k = promoted(instr.a);
-        const sljit_s32 written = moveF(variableSlot(k), numberSlot(state_.numbers - 1));
-        sljit_emit_op1(c_, SLJIT_MOV, SLJIT_MEM1(SLJIT_S0), dirtyOffset(k), SLJIT_IMM, 1);
+        const lir::Int written = moveF(variableSlot(k), numberSlot(state_.numbers - 1));
+        lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::S0), dirtyOffset(k), lir::IMM, Dirty::RawNumber);
         state_.numbers--;
-        if (!topIsNonNan(pc)) guardNanWrite(written, pc + 1, k);
+        if (!topNumberNonNan(pc)) guardNanWrite(written, pc + 1, k);
         return;
     }
     case BytecodeOp::ChangeVarNumber: {
@@ -71,36 +74,36 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
         const uint32_t k = promoted(instr.a);
         if (shadowSupported && active_ != nullptr && active_->shadowSlot == static_cast<int64_t>(variableSlot(k)) && pinOf(variableSlot(k)) >= 0) {
             const double amount = chunk_.numberConstants[chunk_.instructions[pc - 1].a];
-            const sljit_s32 pin = SLJIT_FR(pinOf(variableSlot(k)));
-            sljit_emit_op2u(c_, SLJIT_SUB | SLJIT_SET_OVERFLOW, SLJIT_S1, 0, SLJIT_IMM, 1);
-            sljit_jump *notInteger = sljit_emit_jump(c_, SLJIT_OVERFLOW);
-            sljit_emit_op2(c_, SLJIT_ADD, SLJIT_S1, 0, SLJIT_S1, 0, SLJIT_IMM, static_cast<sljit_sw>(amount));
-            sljit_emit_fop1(c_, SLJIT_CONV_F64_FROM_SW, pin, 0, SLJIT_S1, 0);
-            sljit_label *stored = sljit_emit_label(c_);
-            sljit_emit_op1(c_, SLJIT_MOV, SLJIT_MEM1(SLJIT_S0), dirtyOffset(k), SLJIT_IMM, 1);
+            const lir::Int pin = lir::FR(pinOf(variableSlot(k)));
+            lir::emitOp2U(c_, lir::SUB | lir::SET_OVERFLOW, lir::S1, 0, lir::IMM, 1);
+            lir::Jump *notInteger = lir::emitJump(c_, lir::OVERFLOW_SET);
+            lir::emitOp2(c_, lir::ADD, lir::S1, 0, lir::S1, 0, lir::IMM, static_cast<lir::Word>(amount));
+            lir::emitFOp1(c_, lir::CONV_F64_FROM_SW, pin, 0, lir::S1, 0);
+            lir::Label *stored = lir::emitLabel(c_);
+            lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::S0), dirtyOffset(k), lir::IMM, Dirty::RawNumber);
             state_.numbers--;
             addCold([this, notInteger, stored, pin, amount]() {
-                sljit_set_label(notInteger, sljit_emit_label(c_));
-                sljit_emit_fset64(c_, SLJIT_FR1, amount);
-                sljit_emit_fop2(c_, SLJIT_ADD_F64, pin, 0, pin, 0, SLJIT_FR1, 0);
-                sljit_set_label(sljit_emit_jump(c_, SLJIT_JUMP), stored);
+                lir::setLabel(notInteger, lir::emitLabel(c_));
+                lir::emitFSet64(c_, lir::FR1, amount);
+                lir::emitFOp2(c_, lir::ADD_F64, pin, 0, pin, 0, lir::FR1, 0);
+                lir::setLabel(lir::emitJump(c_, lir::JUMP), stored);
             });
             return;
         }
-        const sljit_s32 variable = readF(variableSlot(k), SLJIT_FR0);
-        const sljit_s32 amount = readF(numberSlot(state_.numbers - 1), SLJIT_FR1);
-        sljit_emit_fop2(c_, SLJIT_ADD_F64, variable, 0, variable, 0, amount, 0);
-        commitF(variableSlot(k), variable);
-        sljit_emit_op1(c_, SLJIT_MOV, SLJIT_MEM1(SLJIT_S0), dirtyOffset(k), SLJIT_IMM, 1);
-        state_.numbers--;
         const bool finiteConstant = pc >= 1 && !analysis_.isBlockStart(pc) && chunk_.instructions[pc - 1].op == BytecodeOp::PushConstNumber && std::isfinite(chunk_.numberConstants[chunk_.instructions[pc - 1].a]);
+        const lir::Int variable = readF(variableSlot(k), lir::FR0);
+        const lir::Int amount = readF(numberSlot(state_.numbers - 1), lir::FR1);
+        lir::emitFOp2(c_, lir::ADD_F64, variable, 0, variable, 0, amount, 0);
+        commitF(variableSlot(k), variable);
+        lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::S0), dirtyOffset(k), lir::IMM, Dirty::RawNumber);
+        state_.numbers--;
         if (!finiteConstant) guardNanWrite(variable, pc + 1, k);
         return;
     }
 
     case BytecodeOp::PushConstValue: {
         const uint32_t depth = static_cast<uint32_t>(state_.values.size());
-        if (!feedsCompare(pc)) storeImmF(valueSlot(depth), chunk_.constants[instr.a].numberRaw());
+        if (!feedsCompare(pc) && !skipLeafPush(pc)) storeImmF(valueSlot(depth), chunk_.constants[instr.a].numberRaw());
         AbsValue v;
         v.kind = chunk_.constants[instr.a].isRealNumber() ? ValueEntry::Number : ValueEntry::Constant;
         v.constant = instr.a;
@@ -110,9 +113,21 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
     }
     case BytecodeOp::ConvertNumberToValue: {
         const uint32_t depth = static_cast<uint32_t>(state_.values.size());
-        if (!convertFeedsStore(pc) && !feedsIndex(pc) && !feedsCompare(pc)) {
-            loadF(SLJIT_FR0, numberSlot(state_.numbers - 1));
-            storeF(valueSlot(depth), SLJIT_FR0);
+        if (entryOnlyRepeatAt(pc + 1)) {
+            loadF(lir::FR0, numberSlot(state_.numbers - 1));
+            lir::emitFOp1(c_, lir::CONV_SW_FROM_F64, lir::R0, 0, lir::FR0, 0);
+            lir::emitFOp1(c_, lir::CONV_F64_FROM_SW, lir::FR1, 0, lir::R0, 0);
+            lir::Jump *fractional = lir::emitFCmp(c_, lir::UNORDERED_OR_NOT_EQUAL, lir::FR0, 0, lir::FR1, 0);
+            lir::Label *whole = lir::emitLabel(c_);
+            addCold([this, fractional, whole]() {
+                lir::setLabel(fractional, lir::emitLabel(c_));
+                callHelper(reinterpret_cast<void *>(&Runtime::jitRepeatRound), LIR_ARGS1(F64, F64));
+                lir::setLabel(lir::emitJump(c_, lir::JUMP), whole);
+            });
+            storeF(valueSlot(depth), lir::FR0);
+        } else if (!convertFeedsStore(pc) && !feedsIndex(pc) && !feedsCompare(pc)) {
+            loadF(lir::FR0, numberSlot(state_.numbers - 1));
+            storeF(valueSlot(depth), lir::FR0);
         }
         AbsValue v;
         v.kind = ValueEntry::Number;
@@ -123,19 +138,30 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
     }
     case BytecodeOp::StoreVarBoolean: {
         const uint32_t k = promoted(instr.a);
-        sljit_emit_op1(c_, SLJIT_MOV, SLJIT_R0, 0, SLJIT_S0, 0);
-        sljit_emit_op1(c_, SLJIT_MOV, SLJIT_R1, 0, SLJIT_IMM, static_cast<sljit_sw>(k));
-        loadW(SLJIT_R2, booleanSlot(state_.booleans - 1));
-        callHelper(reinterpret_cast<void *>(&Runtime::jitStoreBoolean), SLJIT_ARGS3V(P, W, W));
+        lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::S0, 0);
+        lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::IMM, static_cast<lir::Word>(k));
+        loadW(lir::R2, booleanSlot(state_.booleans - 1));
+        callHelper(reinterpret_cast<void *>(&Runtime::jitStoreBoolean), LIR_ARGS3V(P, W, W));
         state_.booleans--;
+        return;
+    }
+    case BytecodeOp::PushVarBoolean: {
+        const uint32_t k = promoted(instr.a);
+        lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::S0, 0);
+        lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::IMM, static_cast<lir::Word>(k));
+        callHelper(reinterpret_cast<void *>(&Runtime::jitPushVarBoolean), LIR_ARGS2(I32, P, W));
+        lir::emitOp1(c_, lir::MOV_U8, lir::R0, 0, lir::R0, 0);
+        storeW(booleanSlot(state_.booleans), lir::R0);
+        state_.booleans += 1;
+        maxBooleans_ = std::max(maxBooleans_, state_.booleans);
         return;
     }
     case BytecodeOp::ConvertBooleanToValue: {
         const uint32_t depth = static_cast<uint32_t>(state_.values.size());
         const uint32_t boolSlot = booleanSlot(state_.booleans - 1);
-        loadW(SLJIT_R0, boolSlot);
-        sljit_emit_fop1(c_, SLJIT_CONV_F64_FROM_SW, SLJIT_FR0, 0, SLJIT_R0, 0);
-        storeF(valueSlot(depth), SLJIT_FR0);
+        loadW(lir::R0, boolSlot);
+        lir::emitFOp1(c_, lir::CONV_F64_FROM_SW, lir::FR0, 0, lir::R0, 0);
+        storeF(valueSlot(depth), lir::FR0);
         AbsValue v;
         v.kind = ValueEntry::Boolean;
         state_.values.push_back(v);
@@ -150,9 +176,9 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
             storeImmF(numberSlot(state_.numbers), constantNumber(top.constant));
         } else {
             const bool carried = top.kind == ValueEntry::Temp && fr0ItemPc_ + 1 == pc && convertCarries(pc);
-            if (!carried) loadF(SLJIT_FR0, valueSlot(static_cast<uint32_t>(state_.values.size())));
-            nanToZero(SLJIT_FR0);
-            storeF(numberSlot(state_.numbers), SLJIT_FR0);
+            if (!carried) loadF(lir::FR0, valueSlot(static_cast<uint32_t>(state_.values.size())));
+            nanToZero(lir::FR0);
+            storeF(numberSlot(state_.numbers), lir::FR0);
         }
         state_.numbers++;
         maxNumbers_ = std::max(maxNumbers_, state_.numbers);
@@ -168,19 +194,19 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
         if (top.kind == ValueEntry::Constant) {
             const double number = constantNumber(top.constant);
             storeImmF(variableSlot(k), number == number ? number : 0.0);
-            sljit_emit_op1(c_, SLJIT_MOV, SLJIT_MEM1(SLJIT_S0), dirtyOffset(k), SLJIT_IMM, 5 + static_cast<sljit_sw>(top.constant));
+            lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::S0), dirtyOffset(k), lir::IMM, Dirty::Constant + static_cast<lir::Word>(top.constant));
         } else if (top.kind == ValueEntry::Number) {
-            sljit_s32 written;
+            lir::Int written;
             bool clean = false;
             if (numberFedStore(pc)) {
                 written = moveF(variableSlot(k), numberSlot(state_.numbers));
-                clean = pc >= 2 && !analysis_.isBlockStart(pc - 1) && nonNanEnding(pc - 2);
+                clean = boxedNumberNonNan(pc);
             } else {
-                loadF(SLJIT_FR0, valueSlot(position));
-                storeF(variableSlot(k), SLJIT_FR0);
-                written = SLJIT_FR0;
+                loadF(lir::FR0, valueSlot(position));
+                storeF(variableSlot(k), lir::FR0);
+                written = lir::FR0;
             }
-            sljit_emit_op1(c_, SLJIT_MOV, SLJIT_MEM1(SLJIT_S0), dirtyOffset(k), SLJIT_IMM, 2);
+            lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::S0), dirtyOffset(k), lir::IMM, Dirty::ValueNumber);
             if (!clean) guardNanWrite(written, nextPc, k);
         } else {
             ShadowDescriptor &shadow = code_.shadows.emplace_back();
@@ -188,69 +214,45 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
             shadow.entry = describe(top);
             shadow.position = position;
 
-            const bool strict = code_.strictNaN[k] != 0;
-            const auto emitBoxed = [this, k, position, &shadow, exitState, nextPc, strict]() {
-                sljit_emit_op1(c_, SLJIT_MOV, SLJIT_R0, 0, SLJIT_S0, 0);
-                sljit_emit_op1(c_, SLJIT_MOV, SLJIT_R1, 0, SLJIT_IMM, reinterpret_cast<sljit_sw>(&shadow));
-                callHelper(reinterpret_cast<void *>(&Runtime::jitStoreShadow), SLJIT_ARGS2V(P, P));
-                loadF(SLJIT_FR0, valueSlot(position));
-                if (strict) {
-                    storeF(variableSlot(k), SLJIT_FR0);
-                    sljit_emit_op1(c_, SLJIT_MOV, SLJIT_MEM1(SLJIT_S0), dirtyOffset(k), SLJIT_IMM, 3);
-                    sljit_jump *nan = sljit_emit_fcmp(c_, SLJIT_UNORDERED, SLJIT_FR0, 0, SLJIT_FR0, 0);
-                    addCold([this, nan, nextPc, exitState]() {
-                        sljit_set_label(nan, sljit_emit_label(c_));
-                        emitExitAt(nextPc, static_cast<uint32_t>(BytecodeJit::Result::Interpret), exitState);
-                    });
-                } else {
-                    sljit_jump *ordered = sljit_emit_fcmp(c_, SLJIT_ORDERED_EQUAL, SLJIT_FR0, 0, SLJIT_FR0, 0);
-                    sljit_emit_fset64(c_, SLJIT_FR0, 0.0);
-                    sljit_set_label(ordered, sljit_emit_label(c_));
-                    storeF(variableSlot(k), SLJIT_FR0);
-                    sljit_emit_op1(c_, SLJIT_MOV, SLJIT_MEM1(SLJIT_S0), dirtyOffset(k), SLJIT_IMM, 3);
-                }
+            const auto emitBoxed = [this, k, position, &shadow]() {
+                lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::S0, 0);
+                lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::IMM, reinterpret_cast<lir::Word>(&shadow));
+                callHelper(reinterpret_cast<void *>(&Runtime::jitStoreShadow), LIR_ARGS2V(P, P));
+                loadF(lir::FR0, valueSlot(position));
+                lir::Jump *ordered = lir::emitFCmp(c_, lir::ORDERED_EQUAL, lir::FR0, 0, lir::FR0, 0);
+                lir::emitFSet64(c_, lir::FR0, 0.0);
+                lir::setLabel(ordered, lir::emitLabel(c_));
+                storeF(variableSlot(k), lir::FR0);
+                lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::S0), dirtyOffset(k), lir::IMM, Dirty::Shadow);
             };
 
             if (top.kind == ValueEntry::VarValue && top.constant < code_.promoted.size()) {
                 const uint32_t source = top.constant;
-                sljit_emit_op1(c_, SLJIT_MOV, SLJIT_R0, 0, SLJIT_MEM1(SLJIT_S0), dirtyOffset(source));
-                sljit_emit_op2(c_, SLJIT_SUB, SLJIT_R0, 0, SLJIT_R0, 0, SLJIT_IMM, 1);
-                sljit_jump *other = sljit_emit_cmp(c_, SLJIT_GREATER, SLJIT_R0, 0, SLJIT_IMM, 1);
+                lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::MEM1(lir::S0), dirtyOffset(source));
+                lir::Jump *boxed = lir::emitCmp(c_, lir::SIG_LESS, lir::R0, 0, lir::IMM, Dirty::RawNumber);
                 moveF(variableSlot(k), variableSlot(source));
-                sljit_emit_op1(c_, SLJIT_MOV, SLJIT_MEM1(SLJIT_S0), dirtyOffset(k), SLJIT_IMM, 2);
-                sljit_label *done = sljit_emit_label(c_);
+                lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::S0), dirtyOffset(k), lir::R0, 0);
+                lir::Label *done = lir::emitLabel(c_);
 
-                addCold([this, other, done, source, k, position, emitBoxed]() {
-                    sljit_set_label(other, sljit_emit_label(c_));
-                    sljit_emit_op1(c_, SLJIT_MOV, SLJIT_R0, 0, SLJIT_MEM1(SLJIT_S0), dirtyOffset(source));
-                    sljit_jump *boxed0 = sljit_emit_cmp(c_, SLJIT_EQUAL, SLJIT_R0, 0, SLJIT_IMM, 0);
-                    sljit_jump *boxed3 = sljit_emit_cmp(c_, SLJIT_EQUAL, SLJIT_R0, 0, SLJIT_IMM, 3);
-                    sljit_jump *boxed4 = sljit_emit_cmp(c_, SLJIT_EQUAL, SLJIT_R0, 0, SLJIT_IMM, 4);
-                    loadF(SLJIT_FR0, variableSlot(source));
-                    storeF(variableSlot(k), SLJIT_FR0);
-                    sljit_emit_op1(c_, SLJIT_MOV, SLJIT_MEM1(SLJIT_S0), dirtyOffset(k), SLJIT_R0, 0);
-                    sljit_set_label(sljit_emit_jump(c_, SLJIT_JUMP), done);
-                    sljit_label *general = sljit_emit_label(c_);
-                    sljit_set_label(boxed0, general);
-                    sljit_set_label(boxed3, general);
-                    sljit_set_label(boxed4, general);
-                    loadF(SLJIT_FR0, variableSlot(source));
-                    storeF(valueSlot(position), SLJIT_FR0);
+                addCold([this, boxed, done, source, position, emitBoxed]() {
+                    lir::setLabel(boxed, lir::emitLabel(c_));
+                    loadF(lir::FR0, variableSlot(source));
+                    storeF(valueSlot(position), lir::FR0);
                     emitBoxed();
-                    sljit_set_label(sljit_emit_jump(c_, SLJIT_JUMP), done);
+                    lir::setLabel(lir::emitJump(c_, lir::JUMP), done);
                 });
             } else if (top.kind == ValueEntry::Temp) {
-                sljit_emit_op1(c_, SLJIT_MOV_U8, SLJIT_R2, 0, SLJIT_MEM0(), reinterpret_cast<sljit_sw>(&Runtime::tempLazy[position]));
-                sljit_jump *boxedTemp = sljit_emit_cmp(c_, SLJIT_NOT_EQUAL, SLJIT_R2, 0, SLJIT_IMM, 1);
-                loadF(SLJIT_FR0, valueSlot(position));
-                storeF(variableSlot(k), SLJIT_FR0);
-                sljit_emit_op1(c_, SLJIT_MOV, SLJIT_MEM1(SLJIT_S0), dirtyOffset(k), SLJIT_IMM, 2);
-                guardNanWrite(SLJIT_FR0, nextPc, k);
-                sljit_label *done = sljit_emit_label(c_);
+                lir::emitOp1(c_, lir::MOV_U8, lir::R2, 0, lir::MEM0(), reinterpret_cast<lir::Word>(&Runtime::tempLazy[position]));
+                lir::Jump *boxedTemp = lir::emitCmp(c_, lir::NOT_EQUAL, lir::R2, 0, lir::IMM, 1);
+                loadF(lir::FR0, valueSlot(position));
+                storeF(variableSlot(k), lir::FR0);
+                lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::S0), dirtyOffset(k), lir::IMM, Dirty::ValueNumber);
+                guardNanWrite(lir::FR0, nextPc, k);
+                lir::Label *done = lir::emitLabel(c_);
                 addCold([this, boxedTemp, done, emitBoxed]() {
-                    sljit_set_label(boxedTemp, sljit_emit_label(c_));
+                    lir::setLabel(boxedTemp, lir::emitLabel(c_));
                     emitBoxed();
-                    sljit_set_label(sljit_emit_jump(c_, SLJIT_JUMP), done);
+                    lir::setLabel(lir::emitJump(c_, lir::JUMP), done);
                 });
             } else {
                 emitBoxed();
@@ -290,7 +292,7 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
                                                                                                                                                : BytecodeCompareKind::Greater;
         BytecodeAbstractState s;
         analysis_.stateBefore(pc, s);
-        const bool bothNumeric = s.values.size() >= 2 && Planner::numericLike(s.values[s.values.size() - 1]) && Planner::numericLike(s.values[s.values.size() - 2]);
+        const bool bothNumeric = s.values.size() >= 2 && Planner::numericLike(s.values[s.values.size() - 1]) && Planner::numericLike(s.values[s.values.size() - 2]) && !strictVarOperand(pc) && state_.values[depth - 1].kind != ValueEntry::ListItem && state_.values[depth - 2].kind != ValueEntry::ListItem;
         if (bothNumeric) {
             if (bool jumpIfTrue; fusableBranch(pc, jumpIfTrue, fuseEnd_)) {
                 state_.values.pop_back();
@@ -315,28 +317,148 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
             compare.b = describe(state_.values[depth - 1]);
             compare.bPosition = depth - 1;
             const uint32_t result = booleanSlot(state_.booleans);
-            const auto emitHelper = [this, &compare, result]() {
-                sljit_emit_op1(c_, SLJIT_MOV, SLJIT_R0, 0, SLJIT_S0, 0);
-                sljit_emit_op1(c_, SLJIT_MOV, SLJIT_R1, 0, SLJIT_IMM, reinterpret_cast<sljit_sw>(&compare));
-                callHelper(reinterpret_cast<void *>(&Runtime::jitCompareValues), SLJIT_ARGS2(W, P, P));
-                storeW(result, SLJIT_R0);
+            const auto emitHelper = [this, &compare, result, sides = std::array<AbsValue, 2>{state_.values[depth - 2], state_.values[depth - 1]}]() {
+                std::vector<lir::Jump *> isTrue, isFalse, stored;
+                emitCompareGeneral(compare, sides, [&](lir::Jump *jump, bool value) { (value ? isTrue : isFalse).push_back(jump); });
+                storeW(result, lir::R0);
+                for (int value = 0; value < 2; value++) {
+                    const std::vector<lir::Jump *> &jumps = value == 1 ? isTrue : isFalse;
+                    if (jumps.empty()) continue;
+                    stored.push_back(lir::emitJump(c_, lir::JUMP));
+                    lir::Label *at = lir::emitLabel(c_);
+                    for (lir::Jump *jump : jumps)
+                        lir::setLabel(jump, at);
+                    lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::IMM, value);
+                    storeW(result, lir::R0);
+                }
+                lir::Label *end = lir::emitLabel(c_);
+                for (lir::Jump *jump : stored)
+                    lir::setLabel(jump, end);
             };
 
-            std::vector<sljit_jump *> notPlain;
-            const bool inlinable = guardPlainNumber(state_.values[depth - 2], depth - 2, notPlain) && guardPlainNumber(state_.values[depth - 1], depth - 1, notPlain);
-            if (inlinable) {
-                emitCompareValue(kind, valueSlot(depth - 2), valueSlot(depth - 1));
-                sljit_label *compared = sljit_emit_label(c_);
-                addCold([this, notPlain, compared, emitHelper]() {
-                    sljit_label *here = sljit_emit_label(c_);
-                    for (sljit_jump *jump : notPlain)
-                        sljit_set_label(jump, here);
+            if (const int side = textConstantSide(kind, depth); side >= 0) {
+                std::vector<lir::Jump *> general, notEqual;
+                emitTextConstantCompare(depth, side, general, notEqual);
+                lir::Label *at = lir::emitLabel(c_);
+                for (lir::Jump *jump : notEqual)
+                    lir::setLabel(jump, at);
+                lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::IMM, 0);
+                storeW(result, lir::R0);
+                lir::Label *compared = lir::emitLabel(c_);
+                addCold([this, general, compared, emitHelper]() {
+                    lir::Label *here = lir::emitLabel(c_);
+                    for (lir::Jump *jump : general)
+                        lir::setLabel(jump, here);
                     emitHelper();
-                    sljit_set_label(sljit_emit_jump(c_, SLJIT_JUMP), compared);
+                    lir::setLabel(lir::emitJump(c_, lir::JUMP), compared);
+                });
+                state_.values.pop_back();
+                state_.values.pop_back();
+                state_.booleans++;
+                maxBooleans_ = std::max(maxBooleans_, state_.booleans);
+                return;
+            }
+            if (const Value *constant = kind == BytecodeCompareKind::Equals ? itemStringConstant(state_.values[depth - 2], state_.values[depth - 1]) : nullptr) {
+                std::vector<lir::Jump *> general, isTrue, isFalse;
+                emitItemStringChecks(state_.values[depth - 2], depth - 2, *constant, [&](lir::Jump *jump, bool equal) { (equal ? isTrue : isFalse).push_back(jump); }, general);
+                std::vector<lir::Jump *> done;
+                for (int value = 1; value >= 0; value--) {
+                    lir::Label *at = lir::emitLabel(c_);
+                    for (lir::Jump *jump : value == 1 ? isTrue : isFalse)
+                        lir::setLabel(jump, at);
+                    lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::IMM, value);
+                    storeW(result, lir::R0);
+                    if (value == 1) done.push_back(lir::emitJump(c_, lir::JUMP));
+                }
+                lir::Label *compared = lir::emitLabel(c_);
+                for (lir::Jump *jump : done)
+                    lir::setLabel(jump, compared);
+                addCold([this, general, compared, emitHelper]() {
+                    lir::Label *here = lir::emitLabel(c_);
+                    for (lir::Jump *jump : general)
+                        lir::setLabel(jump, here);
+                    emitHelper();
+                    lir::setLabel(lir::emitJump(c_, lir::JUMP), compared);
+                });
+                state_.values.pop_back();
+                state_.values.pop_back();
+                state_.booleans++;
+                maxBooleans_ = std::max(maxBooleans_, state_.booleans);
+                return;
+            }
+            std::vector<lir::Jump *> notPlain;
+            const bool aItem = state_.values[depth - 2].kind == ValueEntry::ListItem, bItem = state_.values[depth - 1].kind == ValueEntry::ListItem;
+            const bool equals = kind == BytecodeCompareKind::Equals;
+            Shortcuts shortcuts;
+            int retryItem = -1;
+            bool inlinable;
+            if (aItem && bItem) {
+                inlinable = false;
+            } else if (aItem || bItem) {
+                const int item = aItem ? 0 : 1;
+                ItemShortcut shortcut;
+                const bool fast = equals && itemShortcutFor(pc, state_.values[depth - 1 - item], item == 0, 1 - item, shortcut);
+                shortcut.retry = itemRetryOk();
+                shortcut.booleanRetry = equals;
+                if (!fast) shortcut.equality = false;
+                retryItem = item;
+                inlinable = guardPlainNumber(state_.values[depth - 1 - item], depth - 1 - item, notPlain) && guardPlainNumber(state_.values[depth - 2 + item], depth - 2 + item, notPlain, fast || shortcut.retry ? &shortcut : nullptr);
+                if (shortcut.active()) shortcuts.push_back(std::move(shortcut));
+            } else {
+                inlinable = true;
+                for (int side = 0; side < 2 && inlinable; side++) {
+                    ItemShortcut shortcut;
+                    const bool fast = (equals && varShortcutFor(pc, depth, side, shortcut)) || tempShortcutFor(depth, side, kind, shortcut);
+                    inlinable = guardPlainNumber(state_.values[depth - 2 + side], depth - 2 + side, notPlain, fast ? &shortcut : nullptr, numericConstantEntry(state_.values[depth - 1 - side]));
+                    if (shortcut.active()) shortcuts.push_back(std::move(shortcut));
+                }
+            }
+            if (!inlinable) {
+                for (ItemShortcut &shortcut : shortcuts) {
+                    if (shortcut.jump != nullptr) notPlain.push_back(shortcut.jump);
+                    for (auto *list : {&shortcut.empty, &shortcut.shadow, &shortcut.constantKind, &shortcut.temp})
+                        notPlain.insert(notPlain.end(), list->begin(), list->end());
+                }
+                shortcuts.clear();
+            }
+            if (inlinable) {
+                bool retries = false;
+                for (const ItemShortcut &shortcut : shortcuts)
+                    retries = retries || (shortcut.retry && shortcut.jump != nullptr) || !shortcut.temp.empty();
+                lir::Label *top = retries ? lir::emitLabel(c_) : nullptr;
+                emitCompareValue(kind, valueSlot(depth - 2), valueSlot(depth - 1));
+                lir::Label *compared = lir::emitLabel(c_);
+                const Operand operands[2] = {{false, valueSlot(depth - 2), 0}, {false, valueSlot(depth - 1), 0}};
+                const uint32_t itemSlot = retryItem >= 0 ? valueSlot(depth - 2 + retryItem) : 0;
+                addCold([this, notPlain, compared, emitHelper, shortcuts, result, operands, top, itemSlot, retryItem]() {
+                    std::vector<lir::Jump *> toGeneral, isTrue, isFalse;
+                    const std::function<void()> retry = [&]() {
+                        storeF(itemSlot, lir::FR3);
+                        lir::setLabel(lir::emitJump(c_, lir::JUMP), top);
+                    };
+                    for (const ItemShortcut &shortcut : shortcuts)
+                        emitShortcutCold(shortcut, operands, [&](lir::Jump *jump, bool equal) { (equal ? isTrue : isFalse).push_back(jump); }, toGeneral, retryItem >= 0 && top != nullptr ? retry : std::function<void()>{}, top != nullptr ? std::function<void()>([&]() { lir::setLabel(lir::emitJump(c_, lir::JUMP), top); }) : std::function<void()>{});
+                    for (int value = 0; value < 2; value++) {
+                        std::vector<lir::Jump *> &jumps = value == 1 ? isTrue : isFalse;
+                        if (jumps.empty()) continue;
+                        lir::Label *at = lir::emitLabel(c_);
+                        for (lir::Jump *jump : jumps)
+                            lir::setLabel(jump, at);
+                        lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::IMM, value);
+                        storeW(result, lir::R0);
+                        lir::setLabel(lir::emitJump(c_, lir::JUMP), compared);
+                    }
+                    lir::Label *here = lir::emitLabel(c_);
+                    for (lir::Jump *jump : toGeneral)
+                        lir::setLabel(jump, here);
+                    for (lir::Jump *jump : notPlain)
+                        lir::setLabel(jump, here);
+                    emitHelper();
+                    lir::setLabel(lir::emitJump(c_, lir::JUMP), compared);
                 });
             } else {
-                for (sljit_jump *jump : notPlain)
-                    sljit_set_label(jump, sljit_emit_label(c_));
+                for (lir::Jump *jump : notPlain)
+                    lir::setLabel(jump, lir::emitLabel(c_));
                 emitHelper();
             }
         }
@@ -349,8 +471,24 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
 
     case BytecodeOp::PushArg: {
         const uint32_t depth = static_cast<uint32_t>(state_.values.size());
-        loadF(SLJIT_FR0, valueSlot(instr.a));
-        storeF(valueSlot(depth), SLJIT_FR0);
+        if (inline_ != nullptr) {
+            const AbsValue &argument = inline_->arguments[instr.a];
+            AbsValue pushed;
+            if (argument.kind == ValueEntry::Constant) {
+                storeImmF(valueSlot(depth), chunk_.constants[argument.constant].numberRaw());
+                pushed = argument;
+            } else {
+                loadF(lir::FR0, valueSlot(inline_->argBase + instr.a));
+                storeF(valueSlot(depth), lir::FR0);
+                if (argument.kind == ValueEntry::Argument) pushed = argument;
+                else pushed.kind = argument.kind == ValueEntry::Boolean ? ValueEntry::Boolean : ValueEntry::Number;
+            }
+            state_.values.push_back(pushed);
+            maxValues_ = std::max(maxValues_, depth + 1);
+            return;
+        }
+        loadF(lir::FR0, valueSlot(instr.a));
+        storeF(valueSlot(depth), lir::FR0);
         AbsValue v;
         v.kind = ValueEntry::Argument;
         v.constant = instr.a;
@@ -371,10 +509,12 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
         call.calleeEntry = static_cast<uint32_t>(plan_.entryOf[proc.entryInstruction]);
         call.leanKinds = state_.strings.empty();
         for (const AbsValue &value : state_.values) {
+            if (value.kind == ValueEntry::Boolean) continue;
             if (value.kind != ValueEntry::Number && value.kind != ValueEntry::Constant && value.kind != ValueEntry::Temp && value.kind != ValueEntry::Argument && value.kind != ValueEntry::VarValue && value.kind != ValueEntry::Opaque && value.kind != ValueEntry::Like) call.leanKinds = false;
         }
         call.proc = &proc;
         call.procWarp = proc.runWithoutScreenRefresh;
+        call.recursive = recursive_[instr.a] != 0;
         call.numbers = state_.numbers;
         call.booleans = state_.booleans;
         call.values = static_cast<uint32_t>(state_.values.size());
@@ -383,80 +523,96 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
             const AbsValue &value = state_.values[i];
             if (value.kind == ValueEntry::Opaque || value.kind == ValueEntry::Like || value.kind == ValueEntry::Temp || value.kind == ValueEntry::Argument || value.kind == ValueEntry::VarValue) call.checks.push_back({i, value.constant, static_cast<uint8_t>(value.kind)});
         }
-        {
-            static const bool disabled = !nativeFrames || std::getenv("SE_JIT_NOFASTCALL") != nullptr;
-            const std::vector<AbsValue> &values = state_.values;
-            call.nativeChecks = !disabled && call.leanKinds && call.values <= 16 && call.numbers <= 16 && call.booleans <= 16;
-            for (const CallCheck &check : call.checks) {
-                if (check.kind == ValueEntry::Argument && check.constant >= Runtime::maxTypedArguments) call.nativeChecks = false;
-                if (check.kind == ValueEntry::VarValue && check.constant >= code_.promoted.size()) call.nativeChecks = false;
-            }
-            call.argInvalid = call.argCount >= 32 ? 0 : ~0u << call.argCount;
-            if (values.size() < call.argCount) call.argInvalid = ~0u;
-            else {
-                for (uint32_t j = 0; j < call.argCount; j++) {
-                    const AbsValue &arg = values[values.size() - call.argCount + j];
-                    if (arg.kind == ValueEntry::Number) continue;
-                    if (arg.kind == ValueEntry::Temp || arg.kind == ValueEntry::Argument || arg.kind == ValueEntry::VarValue) call.argFromFrame |= 1u << j;
-                    else if (arg.kind == ValueEntry::Constant) {
-                        const int how = Runtime::numberKindOf(chunk_.constants[arg.constant]);
-                        if (how == 1) call.argConstTyped |= 1u << j;
-                        else if (how < 0) call.argInvalid |= 1u << j;
-                    } else call.argInvalid |= 1u << j;
-                }
+        const std::vector<AbsValue> &values = state_.values;
+        const uint32_t kept = call.values - call.argCount;
+        if (call.leanKinds) planCall(call);
+        bool direct = call.lean && call.resultNumber && call.argBoxed == 0 && call.values <= 40 && call.numbers <= 16 && call.booleans <= 16;
+        for (const CallCheck &check : call.checks) {
+            if (check.kind == ValueEntry::Argument && check.constant >= Runtime::maxTypedArguments) direct = false;
+            if (check.kind == ValueEntry::VarValue && check.constant >= code_.promoted.size()) direct = false;
+        }
+        for (uint32_t j = 0; call.lean && j < call.argCount; j++) {
+            const AbsValue &arg = values[kept + j];
+            if (arg.kind == ValueEntry::Number) {
+                call.argNumbers |= 1u << j;
+                call.argPlain |= 1u << j;
+            } else if (arg.kind == ValueEntry::Constant && arg.constant < chunk_.constants.size()) {
+                double number;
+                if (chunk_.constants[arg.constant].plainNumber(number)) call.argNumbers |= 1u << j;
+                if (Runtime::numberKindOf(chunk_.constants[arg.constant]) == 0) call.argPlain |= 1u << j;
             }
         }
-        std::vector<sljit_jump *> slowCall;
-        if (call.nativeChecks) {
+        std::vector<lir::Jump *> inlineSlow;
+        bool inlined = false;
+        if (active_ == nullptr && emitInlineCall(pc, instr, call, inlineSlow)) {
+            if (inline_ != nullptr) {
+                if (inlineSlow.empty()) return;
+                call.lean = false;
+                addCold([this, inlineSlow, &call, target = blockStartingAt(proc.entryInstruction)]() {
+                    lir::Label *here = lir::emitLabel(c_);
+                    for (lir::Jump *jump : inlineSlow)
+                        lir::setLabel(jump, here);
+                    emitSlowCall(call, target);
+                });
+                return;
+            }
+            pending_.push_back({lir::emitJump(c_, lir::JUMP), labelFor(pc + 1)});
+            if (inlineSlow.empty()) return;
+            lir::Label *slowHere = lir::emitLabel(c_);
+            for (lir::Jump *jump : inlineSlow)
+                lir::setLabel(jump, slowHere);
+            inlined = true;
+        } else if (inline_ != nullptr) {
+            inlineAbort_ = true;
+            return;
+        }
+        if (wide && call.lean && call.resultNumber) shareRestore(call);
+        std::vector<lir::Jump *> slowCall;
+        if (direct) {
             emitNativeCall(call, proc.entryInstruction, slowCall);
-            sljit_label *slowHere = sljit_emit_label(c_);
-            for (sljit_jump *jump : slowCall)
-                sljit_set_label(jump, slowHere);
+            lir::Label *slowHere = lir::emitLabel(c_);
+            for (lir::Jump *jump : slowCall)
+                lir::setLabel(jump, slowHere);
         }
-        sljit_emit_op1(c_, SLJIT_MOV, SLJIT_R0, 0, SLJIT_S0, 0);
-        sljit_emit_op1(c_, SLJIT_MOV, SLJIT_R1, 0, SLJIT_IMM, reinterpret_cast<sljit_sw>(&call));
-        callHelper(reinterpret_cast<void *>(&Runtime::jitCall), SLJIT_ARGS2(W, P, P));
-        sljit_jump *native = sljit_emit_cmp(c_, SLJIT_EQUAL, SLJIT_R0, 0, SLJIT_IMM, 0);
-        leaveJumps_.push_back(sljit_emit_jump(c_, SLJIT_JUMP));
-        sljit_set_label(native, sljit_emit_label(c_));
-        pending_.push_back({sljit_emit_jump(c_, SLJIT_JUMP), proc.entryInstruction});
+        emitSlowCall(call, labelFor(proc.entryInstruction));
         return;
     }
 
     case BytecodeOp::Return:
     case BytecodeOp::Halt: {
+        if (inline_ != nullptr) {
+            emitInlineReturn(pc, instr.op == BytecodeOp::Return);
+            return;
+        }
         ReturnDescriptor &ret = code_.returns.emplace_back();
         ret.state = &makeExit(pc, 0, state_);
         ret.pc = pc;
         ret.isReturn = instr.op == BytecodeOp::Return;
-        {
-            static const bool disabled = !nativeFrames || std::getenv("SE_JIT_NOFASTCALL") != nullptr;
-            if (ret.isReturn && !state_.values.empty()) {
-                if (state_.values.back().kind == ValueEntry::Number) {
-                    ret.resultMode = 1;
-                    ret.resultPosition = static_cast<uint32_t>(state_.values.size()) - 1;
-                } else {
-                    ret.resultMode = 2;
-                }
-            }
-            if (!disabled) {
-                std::vector<sljit_jump *> slowReturn;
-                emitNativeReturn(ret, slowReturn);
-                sljit_label *slowHere = sljit_emit_label(c_);
-                for (sljit_jump *jump : slowReturn)
-                    sljit_set_label(jump, slowHere);
+        if (ret.isReturn && !state_.values.empty()) {
+            if (state_.values.back().kind == ValueEntry::Number) {
+                ret.resultMode = 1;
+                ret.resultPosition = static_cast<uint32_t>(state_.values.size()) - 1;
+            } else {
+                ret.resultMode = 2;
             }
         }
-        sljit_emit_op1(c_, SLJIT_MOV, SLJIT_R0, 0, SLJIT_S0, 0);
-        sljit_emit_op1(c_, SLJIT_MOV, SLJIT_R1, 0, SLJIT_IMM, reinterpret_cast<sljit_sw>(&ret));
-        callHelper(reinterpret_cast<void *>(&Runtime::jitReturn), SLJIT_ARGS2(W, P, P));
-        sljit_jump *leave = sljit_emit_cmp(c_, SLJIT_SIG_LESS, SLJIT_R0, 0, SLJIT_IMM, 0);
-        sljit_emit_op1(c_, SLJIT_MOV, SLJIT_R1, 0, SLJIT_IMM, reinterpret_cast<sljit_sw>(code_.entryTable.data()));
-        sljit_emit_ijump(c_, SLJIT_JUMP, SLJIT_MEM2(SLJIT_R1, SLJIT_R0), SLJIT_WORD_SHIFT);
+        if (wide) {
+            std::vector<lir::Jump *> slowReturn;
+            emitNativeReturn(ret, slowReturn);
+            lir::Label *slowHere = lir::emitLabel(c_);
+            for (lir::Jump *jump : slowReturn)
+                lir::setLabel(jump, slowHere);
+        }
+        lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::S0, 0);
+        lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::IMM, reinterpret_cast<lir::Word>(&ret));
+        callHelper(reinterpret_cast<void *>(&Runtime::jitReturn), LIR_ARGS2(W, P, P));
+        lir::Jump *leave = lir::emitCmp(c_, lir::SIG_LESS, lir::R0, 0, lir::IMM, 0);
+        lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::IMM, reinterpret_cast<lir::Word>(code_.entryTable.data()));
+        lir::emitIJump(c_, lir::JUMP, lir::MEM2(lir::R1, lir::R0), lir::WORD_SHIFT);
         addCold([this, leave]() {
-            sljit_set_label(leave, sljit_emit_label(c_));
-            sljit_emit_op1(c_, SLJIT_MOV, SLJIT_R0, 0, SLJIT_IMM, 1 + static_cast<sljit_sw>(BytecodeJit::Result::Interpret));
-            leaveJumps_.push_back(sljit_emit_jump(c_, SLJIT_JUMP));
+            lir::setLabel(leave, lir::emitLabel(c_));
+            lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::IMM, 1 + static_cast<lir::Word>(BytecodeJit::Result::Interpret));
+            leaveJumps_.push_back(lir::emitJump(c_, lir::JUMP));
         });
         return;
     }
@@ -469,21 +625,54 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
         if (plan_.topValuesAreNumeric(pc, 1)) {
             Operand source;
             const bool fed = indexFed(pc, state_.numbers, source);
-            if (emitInlineListItem(op, {}, nullptr, fed ? &source : nullptr, convertCarries(pc + 1))) fr0ItemPc_ = pc;
-            else callListHelper(reinterpret_cast<void *>(&Runtime::jitListItem), op, SLJIT_ARGS2V(P, P));
+            if (!fed) source = {false, valueSlot(depth - 1), 0};
+            source.wholeIndex = wholeIndexAt(pc, source.indexOffset);
+            if (listItemConsumedByCompare(pc)) {
+                if (fed) {
+                    loadOperand(lir::FR0, source);
+                    storeF(valueSlot(depth - 1), lir::FR0);
+                }
+                code_.listOps.pop_back();
+                state_.values.back().kind = ValueEntry::ListItem;
+                state_.values.back().constant = instr.a;
+                state_.values.back().wholeIndex = source.wholeIndex;
+                state_.values.back().indexOffset = source.indexOffset;
+                return;
+            }
+            if (emitInlineListItem(op, {}, nullptr, source, fed, convertCarries(pc + 1))) fr0ItemPc_ = pc;
+            else callListHelper(reinterpret_cast<void *>(&Runtime::jitListItem), op, LIR_ARGS2V(P, P));
         } else {
             op.item = describe(state_.values[depth - 1]);
             op.itemPosition = depth - 1;
-            std::vector<sljit_jump *> notPlain;
+            std::vector<lir::Jump *> notPlain;
             const AbsValue &index = state_.values[depth - 1];
-            const bool guardable = index.kind == ValueEntry::Temp || (index.kind == ValueEntry::VarValue && index.constant < code_.promoted.size());
+            const bool argumentIndex = index.kind == ValueEntry::Argument && index.constant < Runtime::maxTypedArguments;
+            if (listItemConsumedByCompare(pc) && Runtime::listLayout().ok && ((index.kind == ValueEntry::VarValue && index.constant < code_.promoted.size()) || index.kind == ValueEntry::Temp || argumentIndex)) {
+                guardPlainNumber(index, depth - 1, notPlain);
+                if (index.kind == ValueEntry::VarValue) moveF(valueSlot(depth - 1), variableSlot(index.constant));
+                lir::Label *resolved = lir::emitLabel(c_);
+                ListOpDescriptor *described = &op;
+                addCold([this, notPlain, resolved, described]() {
+                    lir::Label *here = lir::emitLabel(c_);
+                    for (lir::Jump *jump : notPlain)
+                        lir::setLabel(jump, here);
+                    callListHelper(reinterpret_cast<void *>(&Runtime::jitResolveListIndex), *described, LIR_ARGS2V(P, P));
+                    lir::setLabel(lir::emitJump(c_, lir::JUMP), resolved);
+                });
+                state_.values.back().kind = ValueEntry::ListItem;
+                state_.values.back().constant = instr.a;
+                return;
+            }
+            const bool guardable = index.kind == ValueEntry::Temp || (index.kind == ValueEntry::VarValue && index.constant < code_.promoted.size()) || argumentIndex;
             bool inlined = false;
             if (guardable) {
                 guardPlainNumber(index, depth - 1, notPlain);
-                inlined = emitInlineListItem(op, notPlain, reinterpret_cast<void *>(&Runtime::jitListItemAny), nullptr, convertCarries(pc + 1));
+                Operand source{false, valueSlot(depth - 1), 0};
+                source.wholeIndex = wholeIndexAt(pc, source.indexOffset);
+                inlined = emitInlineListItem(op, notPlain, reinterpret_cast<void *>(&Runtime::jitListItemAny), source, false, convertCarries(pc + 1));
                 if (inlined) fr0ItemPc_ = pc;
             }
-            if (!inlined) callListHelper(reinterpret_cast<void *>(&Runtime::jitListItemAny), op, SLJIT_ARGS2V(P, P));
+            if (!inlined) callListHelper(reinterpret_cast<void *>(&Runtime::jitListItemAny), op, LIR_ARGS2V(P, P));
         }
         state_.values.back().kind = ValueEntry::Temp;
         return;
@@ -496,10 +685,13 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
         op.indexPosition = depth - 1;
         op.itemPosition = depth - 2;
         op.item = describe(state_.values[depth - 2]);
+        op.keepText = instr.b == bytecodeKeepText;
         const bool replace = instr.op == BytecodeOp::ReplaceInList;
         void *helper;
         if (plan_.topValuesAreNumeric(pc, 1)) {
-            if (replace && emitInlineListReplace(op, state_.values[depth - 2])) {
+            Operand index{false, valueSlot(depth - 1), 0};
+            index.wholeIndex = wholeIndexAt(pc, index.indexOffset);
+            if (replace && emitInlineListReplace(op, state_.values[depth - 2], index)) {
                 state_.values.pop_back();
                 state_.values.pop_back();
                 return;
@@ -511,7 +703,21 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
         }
         state_.values.pop_back();
         state_.values.pop_back();
-        callListHelper(helper, op, SLJIT_ARGS2V(P, P));
+        callListHelper(helper, op, LIR_ARGS2V(P, P));
+        return;
+    }
+    case BytecodeOp::InsertThenDelete: {
+        const uint32_t depth = static_cast<uint32_t>(state_.values.size());
+        ListOpDescriptor &op = code_.listOps.emplace_back();
+        op.list = instr.a;
+        op.itemPosition = depth - 3;
+        op.item = describe(state_.values[depth - 3]);
+        op.indexPosition = depth - 2;
+        op.index = describe(state_.values[depth - 2]);
+        op.deleteAt = describe(state_.values[depth - 1]);
+        op.keepText = instr.b == bytecodeKeepText;
+        state_.values.resize(depth - 3);
+        callListHelper(reinterpret_cast<void *>(&Runtime::jitListInsertThenDelete), op, LIR_ARGS2V(P, P));
         return;
     }
     case BytecodeOp::DeleteFromList: {
@@ -522,7 +728,7 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
         const bool numeric = plan_.topValuesAreNumeric(pc, 1);
         if (!numeric) op.index = describe(state_.values[depth - 1]);
         state_.values.pop_back();
-        callListHelper(reinterpret_cast<void *>(numeric ? &Runtime::jitListDelete : &Runtime::jitListDeleteAny), op, SLJIT_ARGS2V(P, P));
+        callListHelper(reinterpret_cast<void *>(numeric ? &Runtime::jitListDelete : &Runtime::jitListDeleteAny), op, LIR_ARGS2V(P, P));
         return;
     }
     case BytecodeOp::AddToList: {
@@ -531,22 +737,23 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
         op.list = instr.a;
         op.itemPosition = depth - 1;
         op.item = describe(state_.values[depth - 1]);
+        op.keepText = instr.b == bytecodeKeepText;
         const bool inlined = emitInlineListAdd(op, state_.values[depth - 1]);
         state_.values.pop_back();
-        if (!inlined) callListHelper(reinterpret_cast<void *>(&Runtime::jitListAdd), op, SLJIT_ARGS2V(P, P));
+        if (!inlined) callListHelper(reinterpret_cast<void *>(&Runtime::jitListAdd), op, LIR_ARGS2V(P, P));
         return;
     }
     case BytecodeOp::DeleteAllOfList: {
         ListOpDescriptor &op = code_.listOps.emplace_back();
         op.list = instr.a;
-        callListHelper(reinterpret_cast<void *>(&Runtime::jitListClear), op, SLJIT_ARGS2V(P, P));
+        callListHelper(reinterpret_cast<void *>(&Runtime::jitListClear), op, LIR_ARGS2V(P, P));
         return;
     }
     case BytecodeOp::LengthOfList: {
         ListOpDescriptor &op = code_.listOps.emplace_back();
         op.list = instr.a;
-        callListHelper(reinterpret_cast<void *>(&Runtime::jitListLength), op, SLJIT_ARGS2(F64, P, P));
-        storeF(numberSlot(state_.numbers), SLJIT_FR0);
+        if (!emitInlineListLength(op)) callListHelper(reinterpret_cast<void *>(&Runtime::jitListLength), op, LIR_ARGS2(F64, P, P));
+        storeF(numberSlot(state_.numbers), lir::FR0);
         state_.numbers++;
         maxNumbers_ = std::max(maxNumbers_, state_.numbers);
         return;
@@ -558,8 +765,8 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
         op.itemPosition = depth - 1;
         op.item = describe(state_.values[depth - 1]);
         state_.values.pop_back();
-        callListHelper(reinterpret_cast<void *>(&Runtime::jitListIndexOf), op, SLJIT_ARGS2(F64, P, P));
-        storeF(numberSlot(state_.numbers), SLJIT_FR0);
+        callListHelper(reinterpret_cast<void *>(&Runtime::jitListIndexOf), op, LIR_ARGS2(F64, P, P));
+        storeF(numberSlot(state_.numbers), lir::FR0);
         state_.numbers++;
         maxNumbers_ = std::max(maxNumbers_, state_.numbers);
         return;
@@ -571,8 +778,8 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
         op.itemPosition = depth - 1;
         op.item = describe(state_.values[depth - 1]);
         state_.values.pop_back();
-        callListHelper(reinterpret_cast<void *>(&Runtime::jitListContains), op, SLJIT_ARGS2(W, P, P));
-        storeW(booleanSlot(state_.booleans), SLJIT_R0);
+        callListHelper(reinterpret_cast<void *>(&Runtime::jitListContains), op, LIR_ARGS2(W, P, P));
+        storeW(booleanSlot(state_.booleans), lir::R0);
         state_.booleans++;
         maxBooleans_ = std::max(maxBooleans_, state_.booleans);
         return;
@@ -582,9 +789,9 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
         ensureVariableNumber(instr.a);
         const uint32_t k = promoted(instr.a);
         const uint32_t depth = static_cast<uint32_t>(state_.values.size());
-        if (!feedsCompare(pc) && !feedsIndex(pc) && !feedsVarStore(pc)) {
-            loadF(SLJIT_FR0, variableSlot(k));
-            storeF(valueSlot(depth), SLJIT_FR0);
+        if (!feedsCompare(pc) && !feedsIndex(pc) && !feedsVarStore(pc) && !skipLeafPush(pc)) {
+            loadF(lir::FR0, variableSlot(k));
+            storeF(valueSlot(depth), lir::FR0);
         }
         AbsValue v;
         v.kind = ValueEntry::VarValue;
@@ -601,10 +808,10 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
 
     case BytecodeOp::JumpIfFalse:
     case BytecodeOp::JumpIfTrue: {
-        loadW(SLJIT_R0, booleanSlot(state_.booleans - 1));
+        loadW(lir::R0, booleanSlot(state_.booleans - 1));
         state_.booleans--;
         const bool backEdge = instr.a <= pc;
-        sljit_jump *j = sljit_emit_cmp(c_, instr.op == BytecodeOp::JumpIfTrue ? SLJIT_NOT_EQUAL : SLJIT_EQUAL, SLJIT_R0, 0, SLJIT_IMM, 0);
+        lir::Jump *j = lir::emitCmp(c_, instr.op == BytecodeOp::JumpIfTrue ? lir::NOT_EQUAL : lir::EQUAL, lir::R0, 0, lir::IMM, 0);
         emitJumpTo(j, instr.a, state_, backEdge);
         return;
     }
@@ -616,39 +823,39 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
     case BytecodeOp::RepeatCheck: {
         const uint32_t counter = valueSlot(static_cast<uint32_t>(state_.values.size()) - 1);
         if (isCounterPin(counter)) {
-            sljit_emit_op2(c_, SLJIT_SUB | SLJIT_SET_SIG_LESS, SLJIT_S3, 0, SLJIT_S3, 0, SLJIT_IMM, 1);
-            sljit_jump *finished = sljit_emit_jump(c_, SLJIT_SIG_LESS);
+            lir::emitOp2(c_, lir::SUB | lir::SET_SIG_LESS, lir::S3, 0, lir::S3, 0, lir::IMM, 1);
+            lir::Jump *finished = lir::emitJump(c_, lir::SIG_LESS);
             state_.values.back().kind = ValueEntry::Number;
             AbsState exited = state_;
             exited.values.pop_back();
             emitJumpTo(finished, instr.a, exited, instr.a <= pc);
             return;
         }
-        loadF(SLJIT_FR0, counter);
+        loadF(lir::FR0, counter);
 
-        const bool wholeCounter = wholeCounterAt(pc);
+        const bool wholeCounter = wholeCounterAt(pc) || entryOnlyRepeatAt(pc);
         if (wholeCounter) {
-            sljit_emit_fset64(c_, SLJIT_FR1, 1.0);
-            sljit_emit_fop2(c_, SLJIT_SUB_F64, SLJIT_FR0, 0, SLJIT_FR0, 0, SLJIT_FR1, 0);
+            lir::emitFSet64(c_, lir::FR1, 1.0);
+            lir::emitFOp2(c_, lir::SUB_F64, lir::FR0, 0, lir::FR0, 0, lir::FR1, 0);
         } else {
-            sljit_emit_fop1(c_, SLJIT_CONV_SW_FROM_F64, SLJIT_R0, 0, SLJIT_FR0, 0);
-            sljit_emit_fop1(c_, SLJIT_CONV_F64_FROM_SW, SLJIT_FR1, 0, SLJIT_R0, 0);
-            sljit_jump *fractional = sljit_emit_fcmp(c_, SLJIT_UNORDERED_OR_NOT_EQUAL, SLJIT_FR0, 0, SLJIT_FR1, 0);
-            sljit_emit_fset64(c_, SLJIT_FR1, 1.0);
-            sljit_emit_fop2(c_, SLJIT_SUB_F64, SLJIT_FR0, 0, SLJIT_FR0, 0, SLJIT_FR1, 0);
-            sljit_label *counted = sljit_emit_label(c_);
+            lir::emitFOp1(c_, lir::CONV_SW_FROM_F64, lir::R0, 0, lir::FR0, 0);
+            lir::emitFOp1(c_, lir::CONV_F64_FROM_SW, lir::FR1, 0, lir::R0, 0);
+            lir::Jump *fractional = lir::emitFCmp(c_, lir::UNORDERED_OR_NOT_EQUAL, lir::FR0, 0, lir::FR1, 0);
+            lir::emitFSet64(c_, lir::FR1, 1.0);
+            lir::emitFOp2(c_, lir::SUB_F64, lir::FR0, 0, lir::FR0, 0, lir::FR1, 0);
+            lir::Label *counted = lir::emitLabel(c_);
             addCold([this, fractional, counted]() {
-                sljit_set_label(fractional, sljit_emit_label(c_));
-                callHelper(reinterpret_cast<void *>(&Runtime::jitRepeatRemaining), SLJIT_ARGS1(F64, F64));
-                sljit_set_label(sljit_emit_jump(c_, SLJIT_JUMP), counted);
+                lir::setLabel(fractional, lir::emitLabel(c_));
+                callHelper(reinterpret_cast<void *>(&Runtime::jitRepeatRemaining), LIR_ARGS1(F64, F64));
+                lir::setLabel(lir::emitJump(c_, lir::JUMP), counted);
             });
         }
-        sljit_emit_fset64(c_, SLJIT_FR1, 0.0);
+        lir::emitFSet64(c_, lir::FR1, 0.0);
         state_.values.back().kind = ValueEntry::Number;
         AbsState exited = state_;
         exited.values.pop_back();
-        sljit_jump *done = sljit_emit_fcmp(c_, SLJIT_ORDERED_LESS, SLJIT_FR0, 0, SLJIT_FR1, 0);
-        storeF(counter, SLJIT_FR0);
+        lir::Jump *done = lir::emitFCmp(c_, lir::ORDERED_LESS, lir::FR0, 0, lir::FR1, 0);
+        storeF(counter, lir::FR0);
         emitJumpTo(done, instr.a, exited, instr.a <= pc);
         return;
     }
@@ -684,6 +891,7 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
         op.aPosition = static_cast<uint32_t>(state_.strings.size()) - 1;
         op.a = state_.strings.back();
         state_.strings.pop_back();
+        if (op.kind == StringOp::AppendVariable && (emitInlineAppend(op) || emitLetterAppend(op))) return;
         callStringOp(op);
         return;
     }
@@ -706,6 +914,7 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
         state_.strings.pop_back();
         state_.booleans++;
         maxBooleans_ = std::max(maxBooleans_, state_.booleans);
+        if (emitLetterTable(op)) return;
         const auto literalChar = [this](const StrEntry &entry) -> int {
             if (entry.kind != StrEntry::Const) return -1;
             const std::string &text = chunk_.stringConstants[entry.constant];
@@ -719,16 +928,16 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
         const int literal = literalChar(varFirst ? op.b : op.a);
         if (op.compare == BytecodeCompareKind::Equals && var.kind == StrEntry::Variable && literal >= 0) {
             const uint32_t k = var.constant;
-            sljit_jump *slow = sljit_emit_cmp(c_, SLJIT_NOT_EQUAL, SLJIT_MEM1(SLJIT_S0), dirtyOffset(k), SLJIT_IMM, 4);
-            sljit_emit_op1(c_, SLJIT_MOV, SLJIT_R0, 0, SLJIT_IMM, reinterpret_cast<sljit_sw>(&Runtime::stringChar[k]));
-            sljit_emit_op1(c_, SLJIT_MOV, SLJIT_R0, 0, SLJIT_MEM1(SLJIT_R0), 0);
-            sljit_emit_op2u(c_, SLJIT_SUB | SLJIT_SET_Z, SLJIT_R0, 0, SLJIT_IMM, literal);
-            storeFlag(op.numberOut, SLJIT_EQUAL);
-            sljit_label *done = sljit_emit_label(c_);
+            lir::Jump *slow = lir::emitCmp(c_, lir::NOT_EQUAL, lir::MEM1(lir::S0), dirtyOffset(k), lir::IMM, Dirty::String);
+            lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::IMM, reinterpret_cast<lir::Word>(&Runtime::stringChar[k]));
+            lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::MEM1(lir::R0), 0);
+            lir::emitOp2U(c_, lir::SUB | lir::SET_Z, lir::R0, 0, lir::IMM, literal);
+            storeFlag(op.numberOut, lir::EQUAL);
+            lir::Label *done = lir::emitLabel(c_);
             addCold([this, slow, done, &op]() {
-                sljit_set_label(slow, sljit_emit_label(c_));
+                lir::setLabel(slow, lir::emitLabel(c_));
                 callStringOp(op);
-                sljit_set_label(sljit_emit_jump(c_, SLJIT_JUMP), done);
+                lir::setLabel(lir::emitJump(c_, lir::JUMP), done);
             });
             return;
         }
@@ -750,13 +959,25 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
         op.numberIn = numberSlot(state_.numbers - 1);
         op.outPosition = static_cast<uint32_t>(state_.strings.size());
         state_.numbers--;
-        callStringOp(op);
+        emitLetter(op);
         StrEntry entry;
-        entry.kind = StrEntry::Temp;
+        entry.kind = StrEntry::Letter;
         state_.strings.push_back(entry);
         return;
     }
     case BytecodeOp::LengthOf: {
+        if (fusedStringToValue_ == pc) {
+            StringOp &op = newStringOp(StringOp::LengthOfString);
+            op.a = state_.strings.back();
+            op.aPosition = static_cast<uint32_t>(state_.strings.size()) - 1;
+            op.numberOut = numberSlot(state_.numbers);
+            state_.strings.pop_back();
+            state_.numbers++;
+            maxNumbers_ = std::max(maxNumbers_, state_.numbers);
+            fusedStringToValue_ = invalidBytecodeIndex;
+            callStringOp(op);
+            return;
+        }
         const uint32_t depth = static_cast<uint32_t>(state_.values.size());
         StringOp &op = newStringOp(StringOp::LengthOf);
         op.value = describe(state_.values[depth - 1]);
@@ -769,6 +990,35 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
         return;
     }
     case BytecodeOp::LetterOf: {
+        if (fusedStringToValue_ == pc) {
+            const bool joined = fusedJoinPc_ == pc;
+            StringOp &op = newStringOp(joined ? StringOp::LetterOfJoin : StringOp::LetterOfString);
+            if (joined) {
+                op.a = pendingJoinA_;
+                if (op.a.kind == StrEntry::ValueRef) {
+                    op.value.kind = static_cast<ValueEntry::Kind>(op.a.valueKind);
+                    op.value.constant = op.a.constant;
+                    op.valuePosition = op.a.valuePosition;
+                }
+                op.aPosition = pendingJoinAPosition_;
+                op.b = pendingJoinB_;
+                op.bPosition = pendingJoinBPosition_;
+                fusedJoinPc_ = invalidBytecodeIndex;
+            } else {
+                op.a = state_.strings.back();
+                op.aPosition = static_cast<uint32_t>(state_.strings.size()) - 1;
+            }
+            op.numberIn = numberSlot(state_.numbers - 1);
+            state_.strings.pop_back();
+            op.outPosition = static_cast<uint32_t>(state_.strings.size());
+            state_.numbers--;
+            fusedStringToValue_ = invalidBytecodeIndex;
+            callStringOp(op);
+            StrEntry entry;
+            entry.kind = StrEntry::Letter;
+            state_.strings.push_back(entry);
+            return;
+        }
         const uint32_t depth = static_cast<uint32_t>(state_.values.size());
         StringOp &op = newStringOp(StringOp::LetterOf);
         op.value = describe(state_.values[depth - 1]);
@@ -777,14 +1027,24 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
         op.outPosition = static_cast<uint32_t>(state_.strings.size());
         state_.values.pop_back();
         state_.numbers--;
-        callStringOp(op);
+        emitLetter(op);
         StrEntry entry;
-        entry.kind = StrEntry::Temp;
+        entry.kind = StrEntry::Letter;
         state_.strings.push_back(entry);
         return;
     }
     case BytecodeOp::ConvertValueToString: {
         const uint32_t depth = static_cast<uint32_t>(state_.values.size());
+        if (state_.values[depth - 1].kind == ValueEntry::Argument || valueToStringFeedsLetterOfJoin(pc)) {
+            StrEntry entry;
+            entry.kind = StrEntry::ValueRef;
+            entry.valueKind = static_cast<uint8_t>(state_.values[depth - 1].kind);
+            entry.constant = state_.values[depth - 1].constant;
+            entry.valuePosition = depth - 1;
+            state_.values.pop_back();
+            state_.strings.push_back(entry);
+            return;
+        }
         StringOp &op = newStringOp(StringOp::ValueToString);
         op.value = describe(state_.values[depth - 1]);
         op.valuePosition = depth - 1;
@@ -797,25 +1057,24 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
         return;
     }
     case BytecodeOp::ConvertStringToValue: {
-        const uint32_t depth = static_cast<uint32_t>(state_.values.size());
+        if (const BytecodeIndex next = pc + 1; next < chunk_.instructions.size() && (chunk_.instructions[next].op == BytecodeOp::LetterOf || chunk_.instructions[next].op == BytecodeOp::LengthOf) &&
+                                               plan_.supported[next] && !analysis_.isBlockStart(next) && plan_.entryOf[next] < 0 && !state_.strings.empty()) {
+            fusedStringToValue_ = next;
+            return;
+        }
         StringOp &op = newStringOp(StringOp::StringToValue);
         op.a = state_.strings.back();
         op.aPosition = static_cast<uint32_t>(state_.strings.size()) - 1;
-        op.outPosition = depth;
         state_.strings.pop_back();
-        callStringOp(op);
-        AbsValue v;
-        v.kind = ValueEntry::Temp;
-        state_.values.push_back(v);
-        maxValues_ = std::max(maxValues_, depth + 1);
+        emitTextResult(op, StringOp::StringToNumber, pc);
         return;
     }
 
     case BytecodeOp::SetForEachBound: {
         const uint32_t depth = static_cast<uint32_t>(state_.values.size());
         const uint32_t boundSlot = valueSlot(depth - 2);
-        loadF(SLJIT_FR0, numberSlot(state_.numbers - 1));
-        storeF(boundSlot, SLJIT_FR0);
+        loadF(lir::FR0, numberSlot(state_.numbers - 1));
+        storeF(boundSlot, lir::FR0);
         state_.numbers--;
         state_.values[depth - 2].kind = ValueEntry::Number;
         return;
@@ -825,18 +1084,17 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
         const uint32_t depth = static_cast<uint32_t>(state_.values.size());
         const uint32_t counter = valueSlot(depth - 1), bound = valueSlot(depth - 2);
         const uint32_t k = promoted(instr.b);
-        const sljit_s32 counterReg = readF(counter, SLJIT_FR0);
-        nanToZero(counterReg);
-        const sljit_s32 boundReg = readF(bound, SLJIT_FR1);
+        const lir::Int counterReg = readF(counter, lir::FR0);
+        const lir::Int boundReg = readF(bound, lir::FR1);
         nanToZero(boundReg);
         AbsState exited = state_;
         exited.values.pop_back();
         exited.values.pop_back();
-        sljit_jump *done = sljit_emit_fcmp(c_, SLJIT_ORDERED_GREATER_EQUAL, counterReg, 0, boundReg, 0);
-        sljit_emit_fop2(c_, SLJIT_ADD_F64, counterReg, 0, counterReg, 0, SLJIT_MEM1(SLJIT_S0), static_cast<sljit_sw>(offsetof(Context, one)));
+        lir::Jump *done = lir::emitFCmp(c_, lir::ORDERED_GREATER_EQUAL, counterReg, 0, boundReg, 0);
+        lir::emitFOp2(c_, lir::ADD_F64, counterReg, 0, counterReg, 0, lir::MEM1(lir::S0), static_cast<lir::Word>(offsetof(Context, one)));
         commitF(counter, counterReg);
         storeF(variableSlot(k), counterReg);
-        sljit_emit_op1(c_, SLJIT_MOV, SLJIT_MEM1(SLJIT_S0), dirtyOffset(k), SLJIT_IMM, 1);
+        lir::emitOp1(c_, lir::MOV, lir::MEM1(lir::S0), dirtyOffset(k), lir::IMM, Dirty::RawNumber);
         state_.values.back().kind = ValueEntry::Number;
         emitJumpTo(done, instr.a, exited, instr.a <= pc);
         return;
@@ -844,17 +1102,62 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
 
     case BytecodeOp::MathOp: {
         const uint32_t slot = numberSlot(state_.numbers - 1);
-        const auto general = [this, slot, op = static_cast<sljit_sw>(instr.b)]() {
-            loadF(SLJIT_FR0, slot);
-            sljit_emit_op1(c_, SLJIT_MOV, SLJIT_R0, 0, SLJIT_IMM, op);
-            callHelper(reinterpret_cast<void *>(&Runtime::jitMathOp), SLJIT_ARGS2(F64, F64, W));
-            storeF(slot, SLJIT_FR0);
+        const auto general = [this, slot, op = static_cast<lir::Word>(instr.b)]() {
+            loadF(lir::FR0, slot);
+            lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::IMM, op);
+            callPureHelper(reinterpret_cast<void *>(&Runtime::jitMathOp), LIR_ARGS2(F64, F64, W));
+            storeF(slot, lir::FR0);
         };
+        if (TrigPair *pair = isSineOrCosine(instr) ? sharedTrig(pc) : nullptr) {
+            loadF(lir::FR0, slot);
+            lir::Label *loaded;
+            lir::Jump *other = emitTrigLoad(pair, static_cast<BytecodeMathOp>(instr.b) == BytecodeMathOp::Cos, loaded);
+            storeF(slot, lir::FR0);
+            addCold([this, pair, other, loaded]() {
+                lir::setLabel(other, lir::emitLabel(c_));
+                callPureHelper(reinterpret_cast<void *>(&Runtime::jitSineCosine), LIR_ARGS2V(P, F64));
+                lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::IMM, reinterpret_cast<lir::Word>(pair));
+                lir::setLabel(lir::emitJump(c_, lir::JUMP), loaded);
+            });
+            return;
+        }
         switch (static_cast<BytecodeMathOp>(instr.b)) {
         case BytecodeMathOp::Abs: {
-            const sljit_s32 reg = readF(slot, SLJIT_FR0);
-            sljit_emit_fop1(c_, SLJIT_ABS_F64, destF(slot, SLJIT_FR0), 0, reg, 0);
-            commitF(slot, destF(slot, SLJIT_FR0));
+            const lir::Int reg = readF(slot, lir::FR0);
+            lir::emitFOp1(c_, lir::ABS_F64, destF(slot, lir::FR0), 0, reg, 0);
+            commitF(slot, destF(slot, lir::FR0));
+            return;
+        }
+        case BytecodeMathOp::Sqrt: {
+            if (!lir::hasSqrt) {
+                general();
+                return;
+            }
+            const lir::Int reg = readF(slot, lir::FR0);
+            lir::emitFOp1(c_, lir::SQRT_F64, destF(slot, lir::FR0), 0, reg, 0);
+            commitF(slot, destF(slot, lir::FR0));
+            return;
+        }
+        case BytecodeMathOp::NanToZero: {
+            if (nanFusedPc_ == pc) {
+                nanFusedPc_ = invalidBytecodeIndex;
+                return;
+            }
+            const lir::Int reg = readF(slot, lir::FR0);
+            lir::Jump *nan = lir::emitFCmp(c_, lir::UNORDERED, reg, 0, reg, 0);
+            lir::Label *back = lir::emitLabel(c_);
+            const int pin = pinOf(slot);
+            const lir::Word offset = pin >= 0 ? 0 : slotOffset(slot);
+            addCold([this, nan, back, pin, offset]() {
+                lir::setLabel(nan, lir::emitLabel(c_));
+                if (pin >= 0) {
+                    lir::emitFSet64(c_, lir::FR(pin), 0.0);
+                } else {
+                    lir::emitFSet64(c_, lir::FR0, 0.0);
+                    lir::emitFOp1(c_, lir::MOV_F64, lir::MEM1(lir::S0), offset, lir::FR0, 0);
+                }
+                lir::setLabel(lir::emitJump(c_, lir::JUMP), back);
+            });
             return;
         }
         case BytecodeMathOp::Floor:
@@ -871,11 +1174,177 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
 
     case BytecodeOp::RandomInt: {
         const uint32_t a = numberSlot(state_.numbers - 2), b = numberSlot(state_.numbers - 1);
-        loadF(SLJIT_FR0, a);
-        loadF(SLJIT_FR1, b);
-        callHelper(reinterpret_cast<void *>(&Runtime::jitRandomInt), SLJIT_ARGS2(F64, F64, F64));
-        storeF(a, SLJIT_FR0);
+        loadF(lir::FR0, a);
+        loadF(lir::FR1, b);
+        callHelper(reinterpret_cast<void *>(&Runtime::jitRandomInt), LIR_ARGS2(F64, F64, F64));
+        storeF(a, lir::FR0);
         state_.numbers -= 1;
+        return;
+    }
+
+    case BytecodeOp::ConvertValueToColor:
+    case BytecodeOp::ConvertValueToBoolean: {
+        const uint32_t depth = static_cast<uint32_t>(state_.values.size());
+        ValueCallDescriptor &call = code_.valueCalls.emplace_back();
+        call.itemPosition = depth - 1;
+        call.item = describe(state_.values[depth - 1]);
+        state_.values.pop_back();
+        lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::S0, 0);
+        lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::IMM, reinterpret_cast<lir::Word>(&call));
+        if (instr.op == BytecodeOp::ConvertValueToColor) {
+            callHelper(reinterpret_cast<void *>(&Runtime::jitConvertValueToColor), LIR_ARGS2V(P, P));
+        } else {
+            callHelper(reinterpret_cast<void *>(&Runtime::jitConvertValueToBoolean), LIR_ARGS2(I32, P, P));
+            lir::emitOp1(c_, lir::MOV_U8, lir::R0, 0, lir::R0, 0);
+            storeW(booleanSlot(state_.booleans), lir::R0);
+            state_.booleans += 1;
+            maxBooleans_ = std::max(maxBooleans_, state_.booleans);
+        }
+        return;
+    }
+
+    case BytecodeOp::Random: {
+        const uint32_t depth = static_cast<uint32_t>(state_.values.size());
+        ValueCallDescriptor &call = code_.valueCalls.emplace_back();
+        call.itemPosition = depth - 2;
+        call.item = describe(state_.values[depth - 2]);
+        call.secondPosition = depth - 1;
+        call.second = describe(state_.values[depth - 1]);
+        state_.values.pop_back();
+        state_.values.pop_back();
+        lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::S0, 0);
+        lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::IMM, reinterpret_cast<lir::Word>(&call));
+        callHelper(reinterpret_cast<void *>(&Runtime::jitRandomValues), LIR_ARGS2(F64, P, P));
+        storeF(numberSlot(state_.numbers), lir::FR0);
+        state_.numbers += 1;
+        maxNumbers_ = std::max(maxNumbers_, state_.numbers);
+        return;
+    }
+
+    case BytecodeOp::CostumeNumberName: {
+        const uint32_t depth = static_cast<uint32_t>(state_.values.size());
+        lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::S0, 0);
+        lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::IMM, static_cast<lir::Word>(depth));
+        lir::emitOp1(c_, lir::MOV, lir::R2, 0, lir::IMM, instr.b == 0 ? 0 : 1);
+        callHelper(reinterpret_cast<void *>(&Runtime::jitCostumeNumberName), LIR_ARGS3V(P, W, W));
+        AbsValue v;
+        v.kind = ValueEntry::Temp;
+        state_.values.push_back(v);
+        maxValues_ = std::max(maxValues_, depth + 1);
+        return;
+    }
+
+    case BytecodeOp::SetEffectTo: {
+        const uint32_t depth = static_cast<uint32_t>(state_.values.size());
+        ValueCallDescriptor &call = code_.valueCalls.emplace_back();
+        call.index = instr.b;
+        call.itemPosition = depth - 1;
+        call.item = describe(state_.values[depth - 1]);
+        state_.values.pop_back();
+        lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::S0, 0);
+        lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::IMM, reinterpret_cast<lir::Word>(&call));
+        callHelper(reinterpret_cast<void *>(&Runtime::jitSetEffectTo), LIR_ARGS2V(P, P));
+        return;
+    }
+    case BytecodeOp::ChangeEffectBy:
+    case BytecodeOp::GoForwardBackwardLayers: {
+        loadF(lir::FR0, numberSlot(state_.numbers - 1));
+        lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::S0, 0);
+        lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::IMM, static_cast<lir::Word>(instr.b));
+        callHelper(reinterpret_cast<void *>(instr.op == BytecodeOp::ChangeEffectBy ? &Runtime::jitChangeEffectBy : &Runtime::jitGoLayers), LIR_ARGS3V(P, F64, W));
+        state_.numbers--;
+        return;
+    }
+    case BytecodeOp::GoToFrontBack:
+    case BytecodeOp::SetRotationStyle:
+    case BytecodeOp::SetDragMode: {
+        lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::S0, 0);
+        lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::IMM, static_cast<lir::Word>(instr.b));
+        void *helper = instr.op == BytecodeOp::GoToFrontBack      ? reinterpret_cast<void *>(&Runtime::jitGoToFrontBack)
+                       : instr.op == BytecodeOp::SetRotationStyle ? reinterpret_cast<void *>(&Runtime::jitSetRotationStyle)
+                                                                  : reinterpret_cast<void *>(&Runtime::jitSetDragMode);
+        callHelper(helper, LIR_ARGS2V(P, W));
+        return;
+    }
+    case BytecodeOp::CurrentDateTime: {
+        lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::IMM, static_cast<lir::Word>(instr.b));
+        callHelper(reinterpret_cast<void *>(&Runtime::jitCurrentDateTime), LIR_ARGS1(F64, W));
+        storeF(numberSlot(state_.numbers), lir::FR0);
+        state_.numbers++;
+        maxNumbers_ = std::max(maxNumbers_, state_.numbers);
+        return;
+    }
+    case BytecodeOp::BackdropNumberName: {
+        const uint32_t depth = static_cast<uint32_t>(state_.values.size());
+        lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::S0, 0);
+        lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::IMM, static_cast<lir::Word>(depth));
+        lir::emitOp1(c_, lir::MOV, lir::R2, 0, lir::IMM, instr.b == 0 ? 0 : 1);
+        callHelper(reinterpret_cast<void *>(&Runtime::jitBackdropNumberName), LIR_ARGS3V(P, W, W));
+        AbsValue v;
+        v.kind = ValueEntry::Temp;
+        state_.values.push_back(v);
+        maxValues_ = std::max(maxValues_, depth + 1);
+        return;
+    }
+    case BytecodeOp::PushList: {
+        const uint32_t depth = static_cast<uint32_t>(state_.values.size());
+        lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::S0, 0);
+        lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::IMM, static_cast<lir::Word>(depth));
+        lir::emitOp1(c_, lir::MOV, lir::R2, 0, lir::IMM, static_cast<lir::Word>(instr.a));
+        callHelper(reinterpret_cast<void *>(&Runtime::jitPushList), LIR_ARGS3V(P, W, W));
+        AbsValue v;
+        v.kind = ValueEntry::Temp;
+        state_.values.push_back(v);
+        maxValues_ = std::max(maxValues_, depth + 1);
+        return;
+    }
+    case BytecodeOp::ShowVariableMonitor:
+    case BytecodeOp::HideVariableMonitor:
+    case BytecodeOp::ShowListMonitor:
+    case BytecodeOp::HideListMonitor: {
+        const lir::Word kind = instr.op == BytecodeOp::ShowVariableMonitor ? 0 : instr.op == BytecodeOp::HideVariableMonitor ? 1
+                                                                             : instr.op == BytecodeOp::ShowListMonitor       ? 2
+                                                                                                                             : 3;
+        lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::S0, 0);
+        lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::IMM, kind);
+        lir::emitOp1(c_, lir::MOV, lir::R2, 0, lir::IMM, static_cast<lir::Word>(instr.a));
+        callHelper(reinterpret_cast<void *>(&Runtime::jitMonitorVisible), LIR_ARGS3V(P, W, W));
+        return;
+    }
+    case BytecodeOp::PopColor:
+        lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::S0, 0);
+        callHelper(reinterpret_cast<void *>(&Runtime::jitPopColor), LIR_ARGS1V(P));
+        return;
+    case BytecodeOp::ConvertColorToValue: {
+        const uint32_t depth = static_cast<uint32_t>(state_.values.size());
+        lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::S0, 0);
+        lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::IMM, static_cast<lir::Word>(depth));
+        callHelper(reinterpret_cast<void *>(&Runtime::jitConvertColorToValue), LIR_ARGS2V(P, W));
+        AbsValue v;
+        v.kind = ValueEntry::Temp;
+        state_.values.push_back(v);
+        maxValues_ = std::max(maxValues_, depth + 1);
+        return;
+    }
+    case BytecodeOp::StoreVarColor: {
+        const uint32_t k = promoted(instr.a);
+        lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::S0, 0);
+        lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::IMM, static_cast<lir::Word>(k));
+        callHelper(reinterpret_cast<void *>(&Runtime::jitStoreVarColor), LIR_ARGS2V(P, W));
+        return;
+    }
+
+    case BytecodeOp::PushConstColor:
+        lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::S0, 0);
+        lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::IMM, static_cast<lir::Word>(instr.a));
+        callHelper(reinterpret_cast<void *>(&Runtime::jitPushColorConst), LIR_ARGS2V(P, W));
+        return;
+
+    case BytecodeOp::PushVarColor: {
+        const int32_t k = instr.a < promotedIndex_.size() ? promotedIndex_[instr.a] : -1;
+        lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::S0, 0);
+        lir::emitOp1(c_, lir::MOV, lir::R1, 0, lir::IMM, static_cast<lir::Word>(k >= 0 ? k : instr.a));
+        callHelper(reinterpret_cast<void *>(k >= 0 ? &Runtime::jitPushColorPromoted : &Runtime::jitPushColorVariable), LIR_ARGS2V(P, W));
         return;
     }
 
@@ -883,18 +1352,45 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
     case BytecodeOp::CallNativeNumber:
     case BytecodeOp::CallNativeString:
     case BytecodeOp::CallNativeBoolean: {
+        if (plan_.nativeShape(instr) == NativeShape::None) {
+            emitIsland(pc, instr);
+            return;
+        }
         emitNative(instr, plan_.nativeShape(instr));
         maxNumbers_ = std::max(maxNumbers_, state_.numbers);
         maxBooleans_ = std::max(maxBooleans_, state_.booleans);
         return;
     }
 
+    case BytecodeOp::Wait:
+    case BytecodeOp::BroadcastAndWait:
+    case BytecodeOp::PlaySoundUntilDone:
+    case BytecodeOp::CallNativeBlocking:
+    case BytecodeOp::CallNativeValue:
+        if (plan_.nativeShape(instr) != NativeShape::None) {
+            emitNative(instr, plan_.nativeShape(instr));
+            return;
+        }
+        emitIsland(pc, instr);
+        return;
+    case BytecodeOp::CallNativeBlockingValue:
+    case BytecodeOp::CallNativeColor:
+    case BytecodeOp::CallLegacyReporter:
+    case BytecodeOp::CallLegacyStatement:
+    case BytecodeOp::EscapeToLegacyThread:
+        emitIsland(pc, instr);
+        return;
+
     case BytecodeOp::Yield: {
-        if (const int procedure = analysis_.procedureAt(pc); procedure >= 0 && static_cast<size_t>(procedure) < chunk_.procedures.size() && chunk_.procedures[procedure].runWithoutScreenRefresh) return;
-        sljit_emit_op1(c_, SLJIT_MOV, SLJIT_R0, 0, SLJIT_MEM1(SLJIT_S0), warpOffset());
-        sljit_jump *warp = sljit_emit_cmp(c_, SLJIT_NOT_EQUAL, SLJIT_R0, 0, SLJIT_IMM, 0);
+        if (runsWithoutRefresh(pc)) return;
+        lir::emitOp1(c_, lir::MOV_U32, lir::R0, 0, lir::MEM1(lir::S0), warpOffset());
+        lir::Jump *warp = lir::emitCmp(c_, lir::NOT_EQUAL, lir::R0, 0, lir::IMM, 0);
+        lir::emitOp1(c_, lir::MOV, lir::R0, 0, lir::S0, 0);
+        callHelper(reinterpret_cast<void *>(&Runtime::jitYieldPass), LIR_ARGS1(W, P));
+        lir::Jump *carryOn = lir::emitCmp(c_, lir::NOT_EQUAL, lir::R0, 0, lir::IMM, 0);
         emitExitAt(pc + 1, static_cast<uint32_t>(BytecodeJit::Result::Yield), state_);
-        sljit_set_label(warp, sljit_emit_label(c_));
+        lir::setLabel(carryOn, lir::emitLabel(c_));
+        lir::setLabel(warp, lir::emitLabel(c_));
         return;
     }
 
@@ -903,6 +1399,22 @@ void Emitter::emitInstruction(BytecodeIndex pc) {
     }
 }
 
+} // namespace BytecodeJitInternal
+
+namespace BytecodeJitInternal {
+bool Emitter::valueToStringFeedsLetterOfJoin(BytecodeIndex pc) const {
+    const auto &code = chunk_.instructions;
+    if (pc + 4 >= code.size() || state_.values.empty()) return false;
+    if (code[pc + 1].op != BytecodeOp::PushConstString || code[pc + 2].op != BytecodeOp::CallNativeString || code[pc + 3].op != BytecodeOp::ConvertStringToValue || code[pc + 4].op != BytecodeOp::LetterOf) return false;
+    for (BytecodeIndex q = pc + 1; q <= pc + 4; q++) {
+        if (!plan_.supported[q] || analysis_.isBlockStart(q) || plan_.entryOf[q] >= 0 || fused_[q]) return false;
+    }
+    const auto &handlers = BlockExecutor::getPositionalHandlers();
+    const auto joinHandler = handlers.find("operator_join");
+    if (joinHandler == handlers.end()) return false;
+    const BytecodePositionalFn &fn = link_.positional[code[pc + 2].a];
+    return plan_.nativeShape(code[pc + 2]) == NativeShape::StringStringString && joinHandler->second.ss_s == fn.ss_s;
+}
 } // namespace BytecodeJitInternal
 
 #endif

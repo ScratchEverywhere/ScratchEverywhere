@@ -11,6 +11,7 @@
 #include "value.hpp"
 #include <filesystem.hpp>
 #include <log.hpp>
+#include <replay.hpp>
 #include <string>
 
 SCRATCH_SHADOW_BLOCK(text2speech_menu_voices, voices)
@@ -20,6 +21,10 @@ SCRATCH_SHADOW_BLOCK(text2speech_menu_languages, languages)
 
 SCRATCH_BLOCK(text2speech, speakAndWait) {
 #ifdef ENABLE_AUDIO
+    if (Replay::soundOff()) {
+        std::string words;
+        return Scratch::getInputValueAs(block, "WORDS", thread, sprite, words) ? BlockResult::CONTINUE : BlockResult::REPEAT;
+    }
 #ifdef ENABLE_DOWNLOAD
     bool forceDectalk = false;
 #elif defined(ENABLE_DECTALK)
@@ -52,7 +57,11 @@ SCRATCH_BLOCK(text2speech, speakAndWait) {
 
             std::string voice = sprite->textToSpeechData.gender;
             std::string language = sprite->textToSpeechData.language;
+#ifdef __EMSCRIPTEN__
+            state->name = "https://synthesis-service.scratch.mit.edu/synth?locale=" + language + "&gender=" + voice + "&text=" + urlEncode(words);
+#else
             state->name = "http://synthesis-service.scratch.mit.edu/synth?locale=" + language + "&gender=" + voice + "&text=" + urlEncode(words);
+#endif
             std::string tempDir = OS::getScratchFolderLocation() + "cache/";
             std::size_t h = std::hash<std::string>{}(state->name);
             std::string safeName = "t2s_temp_" + std::to_string(h) + ".mp3";
@@ -104,6 +113,7 @@ SCRATCH_BLOCK(text2speech, speakAndWait) {
 
         Mixer::setAutoClean(tempFile, true);
         thread->eraseState(block);
+        return BlockResult::CONTINUE_IMMEDIATELY;
 #endif
     }
 #else

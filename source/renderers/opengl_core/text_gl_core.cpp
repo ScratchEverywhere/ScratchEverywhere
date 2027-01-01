@@ -1,5 +1,6 @@
 #include "text_gl_core.hpp"
 #include "renderer_gl_core.hpp"
+#include <cmath>
 #include <cstdint>
 #include <log.hpp>
 #include <vector>
@@ -79,6 +80,7 @@ TextObjectGLCore::TextObjectGLCore(std::string txt, double posX, double posY, st
 }
 
 void TextObjectGLCore::uploadAtlas(FontGeneration &gen) {
+    gen.gpuBitsPerPixel = 8;
     GLuint texId;
     if (gen.backendHandle) {
         texId = (GLuint)(uintptr_t)gen.backendHandle;
@@ -130,14 +132,30 @@ void TextObjectGLCore::render(int xPos, int yPos) {
     const float lineHeight = (gen.ascent - gen.descent + gen.lineGap) * glyphScale;
 
     glUseProgram(textProgram);
-    glUniformMatrix4fv(glGetUniformLocation(textProgram, "u_projection"), 1, GL_FALSE, proj);
-    glUniform1i(glGetUniformLocation(textProgram, "u_tex"), 0);
-    glUniform4f(glGetUniformLocation(textProgram, "u_color"), cr, cg, cb, ca);
+    static GLuint locProgram = 0;
+    static GLint locProjection = -1, locColor = -1;
+    if (locProgram != textProgram) {
+        locProjection = glGetUniformLocation(textProgram, "u_projection");
+        locColor = glGetUniformLocation(textProgram, "u_color");
+        glUniform1i(glGetUniformLocation(textProgram, "u_tex"), 0);
+        locProgram = textProgram;
+    }
+    glUniformMatrix4fv(locProjection, 1, GL_FALSE, proj);
+    glUniform4f(locColor, cr, cg, cb, ca);
 
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, (GLuint)(uintptr_t)gen.backendHandle);
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+
+    const float rotRad = rotation * 3.14159265358979f / 180.0f;
+    const float rotC = std::cos(rotRad), rotS = std::sin(rotRad);
+    const float pivotX = drawX + layoutWidth / 2.0f, pivotY = drawY + layoutHeight / 2.0f;
+    auto rot = [&](float &px, float &py) {
+        const float dx = px - pivotX, dy = py - pivotY;
+        px = pivotX + dx * rotC - dy * rotS;
+        py = pivotY + dx * rotS + dy * rotC;
+    };
 
     for (size_t li = 0; li < layoutLines.size(); ++li) {
         const auto &glyphs = layoutLines[li];
@@ -158,10 +176,17 @@ void TextObjectGLCore::render(int xPos, int yPos) {
             float qx1 = lineX + q.x1 * glyphScale;
             float qy1 = lineY + q.y1 * glyphScale;
 
-            verts.insert(verts.end(), {qx0, qy0, q.s0, q.t0,
-                                       qx1, qy0, q.s1, q.t0,
-                                       qx1, qy1, q.s1, q.t1,
-                                       qx0, qy1, q.s0, q.t1});
+            float ax = qx0, ay = qy0, bx = qx1, by = qy0, cx = qx1, cy = qy1, dx = qx0, dy = qy1;
+            if (rotation != 0.0f) {
+                rot(ax, ay);
+                rot(bx, by);
+                rot(cx, cy);
+                rot(dx, dy);
+            }
+            verts.insert(verts.end(), {ax, ay, q.s0, q.t0,
+                                       bx, by, q.s1, q.t0,
+                                       cx, cy, q.s1, q.t1,
+                                       dx, dy, q.s0, q.t1});
             indices.insert(indices.end(), {vi, vi + 1, vi + 2, vi + 2, vi + 3, vi});
             vi += 4;
         }

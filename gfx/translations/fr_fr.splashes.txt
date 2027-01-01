@@ -53,6 +53,7 @@ Portage SDL1 par Leap!
 Portage OpenGL par Leap!
 Portage libretro par Nishi!
 Portage Xbox par MikeDEV!
+Portage Xbox 360 par MikeDEV!
 Musique du menu par Dogo6647!
 Depuis 2025!
 C++!

@@ -22,18 +22,42 @@
 
 namespace BytecodeJitInternal {
 
+bool Emitter::leavesScript(BytecodeIndex pc, BytecodeIndex tail) const {
+    const BytecodeOp op = chunk_.instructions[pc].op;
+    if (op == BytecodeOp::Return || op == BytecodeOp::Halt) return true;
+    if (op != BytecodeOp::CallProcedure && op != BytecodeOp::CallProcedureValue) return false;
+    for (BytecodeIndex next = pc + 1; next < chunk_.instructions.size() && next <= tail && next < pc + 5; next++) {
+        if (analysis_.isBlockStart(next)) return false;
+        switch (chunk_.instructions[next].op) {
+        case BytecodeOp::Return:
+        case BytecodeOp::Halt:
+            return true;
+        case BytecodeOp::PushConstNumber:
+        case BytecodeOp::PushConstString:
+        case BytecodeOp::PushConstBoolean:
+        case BytecodeOp::PushConstColor:
+        case BytecodeOp::PushConstValue:
+            continue;
+        default:
+            return false;
+        }
+    }
+    return false;
+}
+
 void Emitter::findRegions() {
     const size_t count = chunk_.instructions.size();
     regionOf_.assign(count, -1);
-    if (const char *off = std::getenv("SE_JIT_NOPIN"); off != nullptr && std::string(off) != "0") return;
 
-    std::map<BytecodeIndex, BytecodeIndex> tails;
+    std::set<std::pair<BytecodeIndex, int64_t>> loops; // by head, then longest first
     for (BytecodeIndex pc = 0; pc < count; pc++) {
         const BytecodeInstruction &instr = chunk_.instructions[pc];
-        if (plan_.supported[pc] && isJump(instr.op) && instr.a <= pc && instr.a < count) tails[instr.a] = std::max(tails[instr.a], pc);
+        if (plan_.supported[pc] && isJump(instr.op) && instr.a <= pc && instr.a < count) loops.insert({instr.a, -static_cast<int64_t>(pc)});
     }
 
-    for (const auto &[head, tail] : tails) {
+    for (const auto &[head, negativeTail] : loops) {
+        if (regionOf_[head] >= 0) continue;
+        const BytecodeIndex tail = static_cast<BytecodeIndex>(-negativeTail);
         bool ok = true;
         int hotCalls = 0;
         std::map<uint32_t, int> uses;
@@ -42,6 +66,7 @@ void Emitter::findRegions() {
         std::vector<uint32_t> counters;
         std::vector<uint32_t> wholeCounters;
         std::map<uint32_t, int> listAccesses;
+        bool readsItems = false;
         bool listsChange = false;
 
         for (BytecodeIndex pc = head; pc <= tail && ok; pc++) {
@@ -56,16 +81,21 @@ void Emitter::findRegions() {
             case BytecodeOp::CallProcedureValue:
             case BytecodeOp::Return:
             case BytecodeOp::Halt:
-                ok = false;
+                if (!leavesScript(pc, tail)) ok = false;
                 break;
             case BytecodeOp::ItemOfList:
             case BytecodeOp::ReplaceInList:
+                listAccesses[instr.a] += 2;
+                readsItems = true;
+                break;
+            case BytecodeOp::LengthOfList:
                 listAccesses[instr.a]++;
                 break;
             case BytecodeOp::AddToList:
             case BytecodeOp::DeleteFromList:
             case BytecodeOp::DeleteAllOfList:
             case BytecodeOp::InsertInList:
+            case BytecodeOp::InsertThenDelete:
                 listsChange = true;
                 hotCalls++;
                 break;
@@ -87,7 +117,7 @@ void Emitter::findRegions() {
                 hotCalls++;
                 break;
             case BytecodeOp::MathOp:
-                if (instr.b != static_cast<uint32_t>(BytecodeMathOp::Abs) && instr.b != static_cast<uint32_t>(BytecodeMathOp::Floor) && instr.b != static_cast<uint32_t>(BytecodeMathOp::Ceiling)) hotCalls++;
+                if (!(lir::hasSqrt && instr.b == static_cast<uint32_t>(BytecodeMathOp::Sqrt)) && instr.b != static_cast<uint32_t>(BytecodeMathOp::Abs) && instr.b != static_cast<uint32_t>(BytecodeMathOp::Floor) && instr.b != static_cast<uint32_t>(BytecodeMathOp::Ceiling) && instr.b != static_cast<uint32_t>(BytecodeMathOp::NanToZero)) hotCalls++;
                 break;
             case BytecodeOp::CallNative:
             case BytecodeOp::CallNativeNumber:
@@ -201,7 +231,6 @@ void Emitter::findRegions() {
             if (region.slots.size() >= maxPins) break;
             region.slots.push_back(slot);
         }
-        static const bool noShadow = std::getenv("SE_JIT_NOSHADOW") != nullptr;
         std::set<uint32_t> comparedWithConstant;
         for (BytecodeIndex pc = head; pc <= tail; pc++) {
             const BytecodeOp op = chunk_.instructions[pc].op;
@@ -220,27 +249,41 @@ void Emitter::findRegions() {
             const double divisor = chunk_.numberConstants[chunk_.instructions[pc - 1].a];
             if (divisor >= 2.0 && divisor < 2147483648.0 && divisor == std::floor(divisor)) moddedByConstant.insert(chunk_.instructions[pc - 2].a);
         }
+        std::map<uint32_t, int> indexUses;
+        for (BytecodeIndex pc = head; pc <= tail; pc++) {
+            const BytecodeOp op = chunk_.instructions[pc].op;
+            IndexTerm term;
+            if ((op == BytecodeOp::ItemOfList || op == BytecodeOp::ReplaceInList) && analysis_.isReachable(pc) && parseIndex(pc, term)) indexUses[static_cast<uint32_t>(term.variable)]++;
+        }
         const bool tinyBody = tail - head + 1 <= 12;
-        if (shadowSupported && !noShadow && listAccesses.empty() && hotCalls == 0) {
-            int best = 0;
+        const bool indexShadow = readsItems && !listsChange;
+        if (shadowSupported && (!readsItems || indexShadow) && hotCalls == 0) {
+            std::pair<int, int> best{0, 0};
             bool bestBenefits = false;
             for (const auto &[variable, info] : shadow) {
-                const bool benefits = comparedWithConstant.count(variable) != 0 || moddedByConstant.count(variable) != 0;
+                const bool benefits = comparedWithConstant.count(variable) != 0 || moddedByConstant.count(variable) != 0 || indexShadow;
+                const auto indexed = indexUses.find(variable);
+                const std::pair<int, int> score{indexed != indexUses.end() ? indexed->second : 0, info.second};
                 if (!tinyBody && !benefits) continue;
                 if (bestBenefits && !benefits) continue;
-                if (!info.first || (benefits == bestBenefits && info.second <= best) || disqualified.count(variable) || variable >= promotedIndex_.size() || promotedIndex_[variable] < 0 || stringWritten_[variable]) continue;
+                if (!info.first || (benefits == bestBenefits && score <= best) || disqualified.count(variable) || variable >= promotedIndex_.size() || promotedIndex_[variable] < 0 || stringWritten_[variable]) continue;
                 const uint32_t slot = variableSlot(static_cast<uint32_t>(promotedIndex_[variable]));
                 if (std::find(region.slots.begin(), region.slots.end(), slot) == region.slots.end()) continue;
-                best = info.second;
+                best = score;
                 bestBenefits = benefits;
                 region.shadowSlot = slot;
             }
         }
         if (!listsChange && !listAccesses.empty() && Runtime::listLayout().ok) {
-            const auto hottest = std::max_element(listAccesses.begin(), listAccesses.end(), [](const auto &a, const auto &b) { return a.second < b.second; });
+            const auto fewer = [](const auto &a, const auto &b) { return a.second < b.second; };
+            const auto hottest = std::max_element(listAccesses.begin(), listAccesses.end(), fewer);
             region.hoistList = hottest->first;
+            if (listAccesses.size() > 1) {
+                listAccesses.erase(hottest);
+                region.secondList = std::max_element(listAccesses.begin(), listAccesses.end(), fewer)->first;
+            }
         }
-        if (logRegions) Log::log("[jit region] " + std::to_string(head) + ".." + std::to_string(tail) + " hoist=" + std::to_string(region.hoistList) + " pins=" + std::to_string(region.slots.size()) + " uses=" + std::to_string(uses.size()) + " disq=" + std::to_string(disqualified.size()) + " calls=" + std::to_string(hotCalls));
+        if (logRegions) Log::log("[jit region] " + std::to_string(head) + ".." + std::to_string(tail) + " hoist=" + std::to_string(region.hoistList) + "," + std::to_string(region.secondList) + " pins=" + std::to_string(region.slots.size()) + " uses=" + std::to_string(uses.size()) + " disq=" + std::to_string(disqualified.size()) + " calls=" + std::to_string(hotCalls));
         if (region.slots.empty() && region.counterSlot < 0 && region.hoistList < 0) continue;
 
         regions_.push_back(region);
@@ -248,7 +291,6 @@ void Emitter::findRegions() {
             regionOf_[pc] = static_cast<int32_t>(regions_.size()) - 1;
     }
 
-    if (const char *off = std::getenv("SE_JIT_NOSPAN"); off != nullptr && std::string(off) != "0") return;
     const auto breaksSpan = [&](BytecodeIndex pc) {
         const BytecodeOp op = chunk_.instructions[pc].op;
         return op == BytecodeOp::CallProcedure || op == BytecodeOp::CallProcedureValue || op == BytecodeOp::Return || op == BytecodeOp::Halt;
@@ -288,6 +330,41 @@ void Emitter::findRegions() {
                 regionOf_[pc] = static_cast<int32_t>(regions_.size()) - 1;
         }
         head = next;
+    }
+}
+
+void Emitter::planLoops() {
+    if (!LoopCompiler::enabled()) return;
+    const size_t count = chunk_.instructions.size();
+    std::map<BytecodeIndex, BytecodeIndex> tails;
+    for (BytecodeIndex pc = 0; pc < count; pc++) {
+        const BytecodeInstruction &instr = chunk_.instructions[pc];
+        if (plan_.supported[pc] && isJump(instr.op) && instr.a <= pc && analysis_.isReachable(pc)) tails[instr.a] = pc;
+    }
+    const char *log = std::getenv("SE_JIT_LOG");
+    const bool logLoops = log != nullptr && std::string(log) == "2";
+    for (auto loop = tails.begin(); loop != tails.end();) {
+        std::vector<std::pair<BytecodeIndex, BytecodeIndex>> inner;
+        auto after = std::next(loop);
+        for (; after != tails.end() && after->first <= loop->second; ++after)
+            inner.push_back(*after);
+        auto compiler = loops_.try_emplace(loop->first, *this, loop->first, loop->second, inner).first;
+        bool ok = compiler->second.plan();
+        for (int attempt = 0; !ok && compiler->second.retry() && attempt < 8; attempt++) {
+            const std::set<BytecodeIndex> outlined = compiler->second.outlined();
+            loops_.erase(compiler);
+            compiler = loops_.try_emplace(loop->first, *this, loop->first, loop->second, inner, outlined).first;
+            ok = compiler->second.plan();
+        }
+        if (logLoops) Log::log("[jit loop] " + std::to_string(loop->first) + ".." + std::to_string(loop->second) + (ok ? " compiled: " + compiler->second.describe() : " rejected: " + compiler->second.why()));
+        if (!ok) {
+            loops_.erase(compiler);
+            ++loop;
+            continue;
+        }
+        for (LoopCompiler::Door *door : compiler->second.doors())
+            loopHeads_[door->pc] = door;
+        loop = after;
     }
 }
 

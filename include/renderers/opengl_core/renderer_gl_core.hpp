@@ -19,6 +19,13 @@
 #define SE_GL_FRAG_PRECISION ""
 #endif
 
+struct SpriteUniforms {
+    GLint projection = -1, model = -1, tex = -1, opacity = -1, brightness = -1;
+    GLint color = -1, fisheye = -1, whirl = -1, pixelate = -1, mosaic = -1, texSize = -1, premult = -1;
+};
+
+const SpriteUniforms &getSpriteUniforms();
+
 class SE_EXPORT Renderer_GLCore : public Renderer {
   public:
     Renderer_GLCore();
@@ -44,7 +51,12 @@ class SE_EXPORT Renderer_GLCore : public Renderer {
     void renderPenLayer() override;
 
     void drawBox(int w, int h, int x, int y, uint8_t colorR = 0, uint8_t colorG = 0, uint8_t colorB = 0, uint8_t colorA = 255) override;
-    void drawRoundedBox(int w, int h, int x, int y, int radius, uint8_t colorR = 0, uint8_t colorG = 0, uint8_t colorB = 0, uint8_t colorA = 255) override;
+    void setEdgeSmoothing(bool enabled) override;
+    void drawRotatedBox(int w, int h, int x, int y, float angleDeg, uint8_t colorR = 0, uint8_t colorG = 0, uint8_t colorB = 0, uint8_t colorA = 255) override;
+    void drawRoundedBox(int w, int h, int x, int y, const CornerRadii &radii, uint8_t colorR = 0, uint8_t colorG = 0, uint8_t colorB = 0, uint8_t colorA = 255) override;
+
+    void setClip(int x, int y, int w, int h) override;
+    void clearClip() override;
 
     bool appShouldRun() override;
 
@@ -57,4 +69,6 @@ class SE_EXPORT Renderer_GLCore : public Renderer {
     void cleanupPen() override;
     void preparePenColorQuery(float minX, float minY, float maxX, float maxY) override;
     bool samplePenColor(float x, float y, uint8_t &r, uint8_t &g, uint8_t &b, uint8_t &a) override;
+    size_t penColorBytes() const override;
+    void releasePenColor() override;
 };

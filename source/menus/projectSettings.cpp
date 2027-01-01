@@ -1,410 +1,400 @@
 #include "projectSettings.hpp"
 #include "controlsMenu.hpp"
-#include "projectMenu.hpp"
-#include "renderer.hpp"
+#include "filesystem.hpp"
+#include "groupPickerMenu.hpp"
+#include "menuManager.hpp"
+#include "os.hpp"
+#include "replaysMenu.hpp"
 #include "settings.hpp"
-#include "translation.hpp"
 #include "unpackMenu.hpp"
-#include <log.hpp>
+#include <replay.hpp>
+#include <unzip.hpp>
+#ifdef ENABLE_DOWNLOAD
+#include "downloadSheetMenu.hpp"
+#include <net/http.hpp>
+#include <renderer.hpp>
+#include <window.hpp>
+#endif
 
-ProjectSettings::ProjectSettings(std::string projPath, bool existUnpacked) {
-    Log::log(existUnpacked ? "Project exists Unpacked" : "Project does not exist Unpacked");
-    projectPath = projPath;
-    canUnpacked = !existUnpacked;
-    init();
-}
-ProjectSettings::~ProjectSettings() {
-    cleanup();
-}
-
-enum class SettingType {
-    Accuracy,
-    Boolean
-};
-
-static const std::string createSettingsText(std::string translationKey, bool condition, SettingType type = SettingType::Boolean) {
-    return TranslationManager::getTranslation(translationKey) + ": " + (type == SettingType::Boolean ? (condition ? TranslationManager::getTranslation("ui.settings.on") : TranslationManager::getTranslation("ui.settings.off")) : (condition ? TranslationManager::getTranslation("ui.settings.accurate") : TranslationManager::getTranslation("ui.settings.fast")));
+ProjectSettingsMenu::ProjectSettingsMenu() : editingDefaults(true) {
+    json = SettingsManager::getProjectDefaults();
 }
 
-namespace {
+void ProjectSettingsMenu::saveDefaults() {
+    SettingsManager::saveProjectDefaults(json);
+    const auto it = MenuManager::loadedMenus.find(MenuId::GlobalSettingsMenu);
+    if (it != MenuManager::loadedMenus.end() && it->second) static_cast<GlobalSettingsMenu *>(it->second.get())->json["ProjectDefaults"] = json;
+}
 
-enum class RuntimeMode { Interpreter,
-                         Bytecode,
-                         Jit };
+bool ProjectSettingsMenu::fallbackBool(const std::string &key, bool builtIn) {
+    if (!editingDefaults && userDefaults.contains(key) && userDefaults[key].is_boolean()) return userDefaults[key].get<bool>();
+    return builtIn;
+}
 
-RuntimeMode runtimeModeOf(const nlohmann::json &projectSettings) {
-    if (projectSettings.is_object() && projectSettings.contains("settings") && projectSettings["settings"].is_object()) {
-        const nlohmann::json &values = projectSettings["settings"];
-        if (values.contains("runtime") && values["runtime"].is_string()) {
-            const std::string runtime = values["runtime"].get<std::string>();
-            if (runtime == "interpreter") return RuntimeMode::Interpreter;
-            if (runtime == "jit") return RuntimeMode::Jit;
-            return RuntimeMode::Bytecode;
-        }
-        if (values.contains("useBytecode") && values["useBytecode"].is_boolean()) {
+std::string ProjectSettingsMenu::fallbackString(const std::string &key, const std::string &builtIn) {
+    if (!editingDefaults && userDefaults.contains(key) && userDefaults[key].is_string()) return userDefaults[key].get<std::string>();
+    return builtIn;
+}
+
+ProjectSettingsMenu::ProjectSettingsMenu(const std::string &projectPath) {
+    Replay::armRecording(false);
+    userDefaults = SettingsManager::getProjectDefaults();
+    json = SettingsManager::getProjectSettings(projectPath.substr(0, projectPath.size() - 4));
+    loadedSettings = json.dump();
+    this->projectPath = projectPath;
+    fileSize = FileSystem::formatFilesize(FileSystem::getFileSize(OS::getScratchFolderLocation() + projectPath));
+
+    hasCachedIcon = !Unzip::findCachedIcon(projectPath).empty();
+
+    const std::string unpackedPath = Unzip::unpackedFolderFor(projectPath);
+    hasUnpackedCopy = FileSystem::fileExists(unpackedPath) &&
+                      !FileSystem::fileExists(unpackedPath + "/.unpacking") &&
+                      FileSystem::fileModifiedTime(OS::getScratchFolderLocation() + projectPath) <= FileSystem::fileModifiedTime(unpackedPath);
+}
+
+ProjectSettingsMenu::~ProjectSettingsMenu() {
+#ifdef ENABLE_DOWNLOAD
+    if (originStarted) {
+        originMutex.lock();
+        originClosing = true;
+        originMutex.unlock();
+        originThread.join();
+    }
+#endif
+    if (editingDefaults) {
+        saveDefaults();
+        return;
+    }
+    if (json.dump() != loadedSettings) SettingsManager::saveProjectSettings(json, projectPath.substr(0, projectPath.size() - 4));
+}
+
+static std::vector<std::string> getRuntimeBackends() {
+    std::vector<std::string> backends;
+
 #ifdef SE_JIT
-            return values["useBytecode"].get<bool>() ? RuntimeMode::Jit : RuntimeMode::Interpreter;
-#else
-            return values["useBytecode"].get<bool>() ? RuntimeMode::Bytecode : RuntimeMode::Interpreter;
+    backends.push_back("jit");
 #endif
+
+    backends.push_back("bytecode");
+    backends.push_back("interpreter");
+
+    return backends;
+}
+
+void ProjectSettingsMenu::info(UI::Builder &b, const std::string &text) {
+    b.text({
+        .text = text,
+        .fontId = 1,
+        .scale = 0.8,
+        .color = UI::Theme::palette.text,
+    });
+}
+
+bool ProjectSettingsMenu::unpackByDefault() const {
+    const bool isSb3 = projectPath.size() >= 4 && projectPath.compare(projectPath.size() - 4, 4, ".sb3") == 0;
+#if defined(__PLAYDATE__)
+    return isSb3;
+#else
+    return Unzip::unpacksByDefault() && (editingDefaults || isSb3);
+#endif
+}
+
+void ProjectSettingsMenu::play(const std::string &projectPath) {
+    ProjectSettingsMenu settings(projectPath);
+    settings.launch(settings.fallbackBool("unpack", settings.unpackByDefault()));
+}
+
+void ProjectSettingsMenu::launch(bool unpackDefault) {
+    SettingsManager::addRecentProject(projectPath);
+    if (isToggled("unpack", unpackDefault)) {
+        MenuManager::unloadMenu(MenuId::UnpackMenu);
+        MenuManager::loadedMenus[MenuId::UnpackMenu] = std::make_unique<UnpackMenu>(projectPath);
+        MenuManager::changeMenu(MenuId::UnpackMenu);
+        return;
+    }
+    Unzip::filePath = OS::getScratchFolderLocation() + projectPath;
+    MenuManager::projectPendingLoad = true;
+}
+
+void ProjectSettingsMenu::goBack() {
+    if (editingDefaults) saveDefaults();
+    MenuManager::changeMenu(parent());
+}
+
+#ifdef ENABLE_DOWNLOAD
+void ProjectSettingsMenu::originMain(void *self) { static_cast<ProjectSettingsMenu *>(self)->runOriginCheck(); }
+
+void ProjectSettingsMenu::runOriginCheck() {
+    std::optional<RemoteProject> latest;
+    if (ProjectSource *source = ProjectSources::find(origin->source)) {
+        Http::Session session;
+        NetContext net{session, [this] {
+                           originMutex.lock();
+                           const bool closing = originClosing;
+                           originMutex.unlock();
+                           return closing;
+                       }};
+        latest = source->lookup(origin->id, net);
+    }
+
+    originMutex.lock();
+    originLatest = std::move(latest);
+    originDone = true;
+    originMutex.unlock();
+}
+
+void ProjectSettingsMenu::loadOrigin() {
+    originLoaded = true;
+    if (editingDefaults) return;
+    origin = InstallIndex::findByPath(projectPath);
+    if (!origin || !ProjectSources::find(origin->source)) return;
+
+    originMutex.init();
+    originStarted = true;
+    if (!originThread.create(originMain, this, 128 * 1024, 1, -1, "projectOrigin")) runOriginCheck();
+    MenuManager::builder.dirty = true;
+}
+
+bool ProjectSettingsMenu::updateAvailable() const {
+    return !originStarted && origin && originLatest && InstallIndex::isNewer(originLatest->updated, origin->updated);
+}
+
+void ProjectSettingsMenu::openUpdate() {
+    if (!originLatest) return;
+    if (json.dump() != loadedSettings) {
+        SettingsManager::saveProjectSettings(json, projectPath.substr(0, projectPath.size() - 4));
+        loadedSettings = json.dump();
+    }
+    MenuManager::unloadMenu(MenuId::DownloadSheetMenu);
+    MenuManager::loadedMenus[MenuId::DownloadSheetMenu] = std::make_unique<DownloadSheetMenu>(*originLatest, true);
+    MenuManager::changeMenu(MenuId::DownloadSheetMenu);
+}
+#endif
+
+void ProjectSettingsMenu::callback(UI::Builder &b) {
+#ifdef ENABLE_DOWNLOAD
+    if (!originLoaded) loadOrigin();
+    if (originStarted) {
+        originMutex.lock();
+        const bool finished = originDone;
+        originMutex.unlock();
+        if (finished) {
+            originThread.join();
+            originStarted = false;
+            b.dirty = true;
         }
     }
-#if defined(__NDS__) || defined(__PSP__) || defined(GAMECUBE)
-    return RuntimeMode::Interpreter;
-#elif defined(SE_JIT)
-    return RuntimeMode::Jit;
-#else
-    return RuntimeMode::Bytecode;
 #endif
+    if (MenuManager::backPressed()) goBack();
 }
 
-RuntimeMode nextRuntimeMode(RuntimeMode mode) {
-    switch (mode) {
-    case RuntimeMode::Interpreter:
-        return RuntimeMode::Bytecode;
-    case RuntimeMode::Bytecode:
-#ifdef SE_JIT
-        return RuntimeMode::Jit;
+void ProjectSettingsMenu::build(UI::Builder &b) {
+
+#if defined(__NDS__) || defined(__3DS__) || defined(__PSP__) || defined(__PLAYDATE__)
+    constexpr bool collisionHard = false;
 #else
-        return RuntimeMode::Interpreter;
+    constexpr bool collisionHard = true;
 #endif
-    case RuntimeMode::Jit:
-        break;
-    }
-    return RuntimeMode::Interpreter;
-}
+    const bool unpackHard = unpackByDefault();
+#ifdef __PLAYDATE__
+    constexpr bool svgHard = false;
+#else
+    const bool svgHard = unpackHard;
+#endif
+#if defined(__NDS__) || defined(GAMECUBE) || defined(__PSP__) || defined(__XBOX__)
+    const bool ramHard = false;
+#elif defined(__3DS__)
+    const bool ramHard = OS::isEnhancedPlatform();
+#else
+    const bool ramHard = true;
+#endif
 
-const char *runtimeModeKey(RuntimeMode mode) {
-    switch (mode) {
-    case RuntimeMode::Interpreter:
-        return "interpreter";
-    case RuntimeMode::Bytecode:
-        return "bytecode";
-    case RuntimeMode::Jit:
-        break;
-    }
-    return "jit";
-}
+#if defined(__NDS__) || defined(GAMECUBE)
+    const std::string runtimeHard = "interpreter";
+#elif defined(SE_JIT) && !defined(__PLAYDATE__) && !defined(__PSP__) // bytecode is faster on PD fsr, and JIT crashes on PSP
+    const std::string runtimeHard = "jit";
+#else
+    const std::string runtimeHard = "bytecode";
+#endif
 
-const char *runtimeModeName(RuntimeMode mode) {
-    switch (mode) {
-    case RuntimeMode::Interpreter:
-        return "Interpreter";
-    case RuntimeMode::Bytecode:
-        return "Bytecode";
-    case RuntimeMode::Jit:
-        break;
-    }
-    return "JIT";
-}
+    const bool collisionDefault = fallbackBool("accurateCollision", collisionHard);
+    const bool unpackDefault = fallbackBool("unpack", unpackHard);
+    const bool ramDefault = fallbackBool("sb3InRam", ramHard);
+    const bool svgDefault = fallbackBool("highQualitySvgs", svgHard);
+    const bool penDefault = fallbackBool("accuratePen", true);
+    const bool warpDefault = fallbackBool("warpTimer", true);
+    const bool overlayDefault = fallbackBool("debugVars", false);
+    const std::string runtimeDefault = fallbackString("runtime", runtimeHard);
+    const std::string textureQualDefault = fallbackString("textureQuality", Scratch::defaultTextureQuality);
+    const bool cacheDefault = fallbackBool("imageCache", true);
 
-std::string runtimeText(RuntimeMode mode) {
-    return TranslationManager::getTranslation("ui.settings.runtime") + ": " + runtimeModeName(mode);
-}
+    b.element({
+                  .w = UI::Size::grow(),
+                  .h = UI::Size::grow(),
+                  .childGap = 15,
+                  .padding = {5, 5, 15, 5},
+                  .hAlign = UI::Align::Center,
+                  .vAlign = UI::Align::Center,
+              },
+              [&] {
+                  b.text({.translation = editingDefaults ? "ui.settings.projectDefaults" : "ui.menu.project", .scale = 1.15, .color = UI::Theme::palette.text, .hAlign = UI::Align::Center});
+                  button(b, "ui.action.back", [this] { goBack(); });
 
-} // namespace
+                  b.element({.flags = UI::Flag::ScrollY,
+                             .w = UI::Size::grow(),
+                             .h = UI::Size::grow(),
+                             .childDirection = UI::ChildDir::UpDown,
+                             .childGap = 20,
+                             .hAlign = UI::Align::Start,
+                             .id = 0xF022},
+                            [&] {
+#ifdef ENABLE_DOWNLOAD
+                                if (updateAvailable()) {
+                                    b.element({.w = UI::Size::grow(), .hAlign = UI::Align::Center}, [&] {
+                                        b.element({.w = UI::Size::fit(),
+                                                   .childDirection = UI::ChildDir::LeftRight,
+                                                   .childGap = 12,
+                                                   .padding = UI::Padding::axis(14, 8),
+                                                   .vAlign = UI::Align::Center,
+                                                   .color = UI::Theme::palette.banner},
+                                                  [&] {
+                                                      b.text({.translation = "ui.download.updateAvailable", .fontId = 1, .color = UI::Theme::palette.textOnCard});
+                                                      b.element({.flags = UI::Flag::Focusable,
+                                                                 .w = UI::Size::fit(),
+                                                                 .h = UI::Size::fit(),
+                                                                 .padding = UI::Padding::axis(12, 6),
+                                                                 .hAlign = UI::Align::Center,
+                                                                 .vAlign = UI::Align::Center,
+                                                                 .style = UI::StyleId::BannerButton,
+                                                                 .onClick = [this] { openUpdate(); }},
+                                                                [&] {
+                                                                    b.text({.translation = "ui.download.update", .fontId = 1, .color = UI::Theme::palette.textOnCard});
+                                                                });
+                                                  });
+                                    });
+                                }
+#endif
+                                if (!editingDefaults) {
+                                    b.element({
+                                                  .flags = UI::Flag::Focusable,
+                                                  .w = UI::Size::grow(),
+                                                  .h = UI::Size::fit(),
+                                                  .childDirection = UI::ChildDir::LeftRight,
+                                                  .childGap = 5,
+                                                  .padding = UI::Padding::all(10),
+                                                  .hAlign = UI::Align::Center,
+                                                  .vAlign = UI::Align::Center,
+                                                  .style = UI::StyleId::Button,
+                                                  .onClick = [&, unpackDefault] {
+                                                      Replay::cancelPending();
+                                                      launch(unpackDefault);
+                                                  },
+                                              },
+                                              [&] {
+                                                  b.text({
+                                                      .translation = "ui.menu.play",
+                                                      .color = UI::Theme::palette.text,
+                                                      .hAlign = UI::Align::Center,
+                                                  });
+                                              });
 
-void ProjectSettings::init() {
-    // initialize
+                                    section(b, "ui.menu.info");
 
-    changeControlsButton = new ButtonObject(TranslationManager::getTranslation("ui.settings.controls"), "gfx/menu/submenuButton.svg", 200, 40, "gfx/menu/Ubuntu-Bold");
-    changeControlsButton->text->setColor(Math::color(255, 255, 255, 255));
-    if (canUnpacked) {
-        UnpackProjectButton = new ButtonObject(TranslationManager::getTranslation("ui.settings.unpack"), "gfx/menu/submenuButton.svg", 200, 80, "gfx/menu/Ubuntu-Bold");
-        UnpackProjectButton->text->setColor(Math::color(255, 255, 255, 255));
-    } else {
-        UnpackProjectButton = new ButtonObject(TranslationManager::getTranslation("ui.settings.deleteUnpacked"), "gfx/menu/submenuButton.svg", 200, 80, "gfx/menu/Ubuntu-Bold");
-        UnpackProjectButton->text->setColor(Math::color(255, 0, 0, 255));
-        UnpackProjectButton->text->setScale(0.75);
-    }
+                                    info(b, projectPath);
+                                    info(b, fileSize);
+#ifdef ENABLE_DOWNLOAD
+                                    if (origin) {
+                                        if (ProjectSource *source = ProjectSources::find(origin->source)) {
+                                            const std::string url = source->projectUrl(origin->id);
+                                            info(b, TranslationManager::getTranslation("ui.download.downloadedFrom") + " " + source->name());
+                                            info(b, url);
+                                            const Renderer *renderer = Render::getGlobalRenderer();
+                                            if (renderer && renderer->window && renderer->window->canOpenURL()) button(b, "ui.download.openInBrowser", [url] { Render::getGlobalRenderer()->window->openURL(url); });
+                                        }
+                                    }
+#endif
+                                }
+
+                                if (!editingDefaults) {
+                                    section(b, "ui.groups.group");
+
+                                    {
+                                        const size_t slash = projectPath.find_last_of('/');
+                                        info(b, slash == std::string::npos ? TranslationManager::getTranslation("ui.groups.none") : projectPath.substr(0, slash));
+                                    }
+                                    button(b, "ui.groups.move", [this] {
+                                        MenuManager::unloadMenu(MenuId::GroupPickerMenu);
+                                        MenuManager::loadedMenus[MenuId::GroupPickerMenu] = std::make_unique<GroupPickerMenu>(projectPath);
+                                        MenuManager::changeMenu(MenuId::GroupPickerMenu);
+                                    });
+
+                                    if (hasCachedIcon) {
+                                        button(b, "ui.settings.clearIcon", [this] {
+                                            Unzip::clearCachedIcon(projectPath);
+                                            hasCachedIcon = false;
+                                        });
+                                    }
+
+                                    button(b, "ui.replays.open", [this, unpackHard] {
+                                        MenuManager::unloadMenu(MenuId::ReplaysMenu);
+                                        MenuManager::loadedMenus[MenuId::ReplaysMenu] = std::make_unique<ReplaysMenu>(projectPath, [this, unpackHard] { launch(fallbackBool("unpack", unpackHard)); });
+                                        MenuManager::changeMenu(MenuId::ReplaysMenu);
+                                    });
+
+                                    section(b, "ui.menu.projectSettings"); // no double title
+                                }
+
+                                if (!editingDefaults && Input::hasConnectedGamepad()) {
+                                    button(b, "ui.settings.controls", [&] {
+                                        MenuManager::unloadMenu(MenuId::ControlsMenu);
+                                        MenuManager::loadedMenus[MenuId::ControlsMenu] = std::make_unique<ControlsMenu>(projectPath, json);
+                                        MenuManager::changeMenu(MenuId::ControlsMenu);
+                                        return;
+                                    });
+                                }
+
+#if defined(PLATFORM_HAS_TOUCH) && !defined(PLATFORM_HAS_MOUSE) && !defined(__3DS__) && !defined(__NDS__)
+                                dropdown(b, "onScreenControls", "ui.settings.onScreenControls", {"auto", "on", "off"}, fallbackString("onScreenControls", "auto"));
+#endif
+
+#if !defined(PLATFORM_HAS_MOUSE) && !defined(PLATFORM_HAS_TOUCH)
+                                toggle(b, "mouseMode", "ui.settings.mouseMode", fallbackBool("mouseMode", true));
+#endif
+
+#ifdef __PLAYDATE__
+                                dropdown(b, "crankMode", "ui.settings.crank", {"none", "horizontal", "vertical", "both"}, fallbackString("crankMode", "none"), "ui.settings.crank.");
+                                dropdown(b, "ditherMode", "ui.settings.dither", {"bayer", "bayer4", "diffusion", "threshold"}, fallbackString("ditherMode", "bayer"), "ui.settings.dither.");
+                                dropdown(b, "ditherLevel", "ui.settings.ditherLevel", {"darkest", "darker", "normal", "lighter", "lightest"}, fallbackString("ditherLevel", "normal"), "ui.settings.ditherLevel.");
+#endif
+
+                                toggle(b, "debugVars", "ui.settings.debugOverlay", overlayDefault);
 #if defined(__3DS__) || defined(__NDS__)
-    bottomScreenButton = new ButtonObject(TranslationManager::getTranslation("ui.settings.bottom"), "gfx/menu/submenuButton.svg", 200, 120, "gfx/menu/Ubuntu-Bold");
-    bottomScreenButton->text->setColor(Math::color(255, 255, 255, 255));
-    bottomScreenButton->text->setScale(0.5);
+                                toggle(b, "bottomScreen", "ui.settings.bottom", fallbackBool("bottomScreen", false));
 #endif
-    penModeButton = new ButtonObject(TranslationManager::getTranslation("ui.settings.penMode"), "gfx/menu/submenuButton.svg", 200, 160, "gfx/menu/Ubuntu-Bold");
-    penModeButton->text->setColor(Math::color(255, 255, 255, 255));
-    penModeButton->text->setScale(0.5);
 
-    collisionButton = new ButtonObject(TranslationManager::getTranslation("ui.settings.collisionMode"), "gfx/menu/submenuButton.svg", 200, 200, "gfx/menu/Ubuntu-Bold");
-    collisionButton->text->setColor(Math::color(255, 255, 255, 255));
-    collisionButton->text->setScale(0.5);
-    collisionButton->shouldNineslice = true;
+                                toggle(b, "unpack", hasUnpackedCopy ? "ui.settings.useUnpacked" : "ui.settings.unpack", unpackDefault);
 
-    debugVarsButton = new ButtonObject(TranslationManager::getTranslation("ui.settings.fps"), "gfx/menu/submenuButton.svg", 200, 240, "gfx/menu/Ubuntu-Bold");
-    debugVarsButton->text->setColor(Math::color(255, 255, 255, 255));
-    debugVarsButton->text->setScale(0.5);
-
-    ramButton = new ButtonObject(TranslationManager::getTranslation("ui.settings.keepProjectInRam"), "gfx/menu/submenuButton.svg", 200, 280, "gfx/menu/Ubuntu-Bold");
-    ramButton->text->setColor(Math::color(255, 255, 255, 255));
-    ramButton->text->setScale(0.5);
-    ramButton->shouldNineslice = true;
-
-    refreshLimitButton = new ButtonObject(TranslationManager::getTranslation("ui.settings.warp"), "gfx/menu/submenuButton.svg", 200, 320, "gfx/menu/Ubuntu-Bold");
-    refreshLimitButton->text->setColor(Math::color(255, 255, 255, 255));
-    refreshLimitButton->text->setScale(0.5);
-    refreshLimitButton->shouldNineslice = true;
-
-    runtimeButton = new ButtonObject(TranslationManager::getTranslation("ui.settings.runtime"), "gfx/menu/submenuButton.svg", 200, 360, "gfx/menu/Ubuntu-Bold");
-    runtimeButton->text->setColor(Math::color(255, 255, 255, 255));
-    runtimeButton->text->setScale(0.5);
-    runtimeButton->shouldNineslice = true;
-
-    settingsControl = new ControlObject();
-    backButton = new ButtonObject("", "gfx/menu/buttonBack.svg", 375, 20, "gfx/menu/Ubuntu-Bold");
-    backButton->scale = 1.0;
-    backButton->needsToBeSelected = false;
-
-    // initial selected object
-    settingsControl->selectedObject = changeControlsButton;
-    changeControlsButton->isSelected = true;
-
-    // link buttons
-    changeControlsButton->buttonDown = UnpackProjectButton;
-    changeControlsButton->buttonUp = runtimeButton;
-    UnpackProjectButton->buttonUp = changeControlsButton;
-#if defined(__3DS__) || defined(__NDS__)
-    UnpackProjectButton->buttonDown = bottomScreenButton;
-    bottomScreenButton->buttonDown = penModeButton;
-    bottomScreenButton->buttonUp = UnpackProjectButton;
-#else
-    UnpackProjectButton->buttonDown = penModeButton;
+                                dropdown(b, "runtime", "ui.settings.runtime", getRuntimeBackends(), runtimeDefault);
+#ifdef SE_SLJIT_SOFT_F64
+                                toggle(b, "accurateFloats", "ui.settings.accurateFloats", false);
 #endif
-    penModeButton->buttonDown = collisionButton;
-    collisionButton->buttonDown = debugVarsButton;
-    collisionButton->buttonUp = penModeButton;
-#if defined(__3DS__) || defined(__NDS__)
-    penModeButton->buttonUp = bottomScreenButton;
-#else
-    penModeButton->buttonUp = UnpackProjectButton;
-#endif
-    debugVarsButton->buttonDown = ramButton;
-    debugVarsButton->buttonUp = penModeButton;
-    ramButton->buttonDown = refreshLimitButton;
-    ramButton->buttonUp = debugVarsButton;
-    refreshLimitButton->buttonDown = runtimeButton;
-    refreshLimitButton->buttonUp = ramButton;
-    runtimeButton->buttonDown = changeControlsButton;
-    runtimeButton->buttonUp = refreshLimitButton;
 
-    // add buttons to control
-    settingsControl->buttonObjects.push_back(changeControlsButton);
-    settingsControl->buttonObjects.push_back(UnpackProjectButton);
-#if defined(__3DS__) || defined(__NDS__)
-    settingsControl->buttonObjects.push_back(bottomScreenButton);
-#endif
-    settingsControl->buttonObjects.push_back(penModeButton);
-    settingsControl->buttonObjects.push_back(collisionButton);
-    settingsControl->buttonObjects.push_back(debugVarsButton);
-    settingsControl->buttonObjects.push_back(ramButton);
-    settingsControl->buttonObjects.push_back(refreshLimitButton);
-    settingsControl->buttonObjects.push_back(runtimeButton);
+                                dropdown(b, "textureQuality", "ui.settings.textureQuality", {"Low", "Medium", "High"}, textureQualDefault);
 
-    settingsControl->enableScrolling = true;
-    settingsControl->setScrollLimits();
+                                toggle(b, "imageCache", "ui.settings.imageCache", cacheDefault);
 
-    nlohmann::json settings = SettingsManager::getProjectSettings(projectPath);
+                                toggle(b, "highQualitySvgs", "ui.settings.svg", svgDefault);
 
-    if (Render::currentRenderer == Renderers::Citro2D || Render::currentRenderer == Renderers::GL2D) {
-        bottomScreenButton->text->setText(createSettingsText("ui.settings.bottom", !settings.is_null() && !settings["settings"].is_null() && !settings["settings"]["bottomScreen"].is_null() && settings["settings"]["bottomScreen"].get<bool>()));
-    }
+                                toggle(b, "accuratePen", "ui.settings.penMode", penDefault);
 
-    if (Render::currentRenderer == Renderers::SDL2 || Render::currentRenderer == Renderers::SDL3 || Render::currentRenderer == Renderers::Xbox || Render::currentRenderer == Renderers::NV2A) {
-        penModeButton->text->setText(createSettingsText("ui.settings.penMode", settings["settings"]["accuratePen"].is_null() || settings["settings"]["accuratePen"].get<bool>(), SettingType::Accuracy));
-    } else {
-        penModeButton->text->setText(createSettingsText("ui.settings.penMode", !settings["settings"]["accuratePen"].is_null() && settings["settings"]["accuratePen"].get<bool>(), SettingType::Accuracy));
-    }
+                                toggle(b, "accurateCollision", "ui.settings.collisionMode", collisionDefault);
 
-    if (settings["settings"]["accurateCollision"].is_null()) {
-#if defined(__NDS__)
-        collisionButton->text->setText(createSettingsText("ui.settings.collisionMode", false, SettingType::Accuracy));
-#else
-        collisionButton->text->setText(createSettingsText("ui.settings.collisionMode", true, SettingType::Accuracy));
-#endif
-    } else {
-        collisionButton->text->setText(createSettingsText("ui.settings.collisionMode", settings["settings"]["accurateCollision"].get<bool>(), SettingType::Accuracy));
-    }
+                                toggle(b, "warpTimer", "ui.settings.warp", warpDefault);
 
-    debugVarsButton->text->setText(createSettingsText("ui.settings.fps", !settings["settings"]["debugVars"].is_null() && settings["settings"]["debugVars"].get<bool>()));
+                                if (!editingDefaults) flagToggle(b, "recordReplay", "ui.settings.recordReplay", Replay::recordingArmed(), [](bool on) { Replay::armRecording(on); });
 
-    if (!settings["settings"]["sb3InRam"].is_null()) {
-        ramButton->text->setText(createSettingsText("ui.settings.keepProjectInRam", settings["settings"]["sb3InRam"].get<bool>()));
-    } else {
-#if defined(__NDS__) || defined(__PSP__) || defined(GAMECUBE) || defined(__XBOX__)
-        ramButton->text->setText(createSettingsText("ui.settings.keepProjectInRam", false));
-#else
-        ramButton->text->setText(createSettingsText("ui.settings.keepProjectInRam", true));
-#endif
-    }
-
-    if (!settings["settings"]["warpTimer"].is_null()) {
-        refreshLimitButton->text->setText(createSettingsText("ui.settings.warp", settings["settings"]["warpTimer"].get<bool>()));
-    } else refreshLimitButton->text->setText(createSettingsText("ui.settings.warp", true));
-
-    runtimeButton->text->setText(runtimeText(runtimeModeOf(settings)));
-
-    isInitialized = true;
-}
-void ProjectSettings::render() {
-    Input::getInput();
-    settingsControl->input();
-
-    if (changeControlsButton->isPressed({"a"})) {
-        cleanup();
-        ControlsMenu *controlsMenu = new ControlsMenu(projectPath);
-        MenuManager::changeMenu(controlsMenu);
-        return;
-    }
-#if defined(__3DS__) || defined(__NDS__)
-    if (bottomScreenButton->isPressed()) {
-        nlohmann::json settings = SettingsManager::getProjectSettings(projectPath);
-        settings["settings"]["bottomScreen"] = !settings["settings"].value("bottomScreen", false);
-        SettingsManager::saveProjectSettings(settings, projectPath);
-        bottomScreenButton->text->setText(createSettingsText("ui.settings.bottom", settings["settings"]["bottomScreen"]));
-    }
-#endif
-    if (penModeButton->isPressed()) {
-        nlohmann::json settings = SettingsManager::getProjectSettings(projectPath);
-        settings["settings"]["accuratePen"] = !settings["settings"].value("accuratePen", true);
-        SettingsManager::saveProjectSettings(settings, projectPath);
-        penModeButton->text->setText(createSettingsText("ui.settings.penMode", settings["settings"]["accuratePen"], SettingType::Accuracy));
-    }
-    if (collisionButton->isPressed()) {
-        nlohmann::json settings = SettingsManager::getProjectSettings(projectPath);
-#ifdef __NDS__
-        settings["settings"]["accurateCollision"] = !settings["settings"].value("accurateCollision", false);
-#else
-        settings["settings"]["accurateCollision"] = !settings["settings"].value("accurateCollision", true);
-#endif
-        SettingsManager::saveProjectSettings(settings, projectPath);
-        collisionButton->text->setText(createSettingsText("ui.settings.collisionMode", settings["settings"]["accurateCollision"], SettingType::Accuracy));
-    }
-    if (debugVarsButton->isPressed()) {
-        nlohmann::json settings = SettingsManager::getProjectSettings(projectPath);
-        settings["settings"]["debugVars"] = !settings["settings"].value("debugVars", false);
-        SettingsManager::saveProjectSettings(settings, projectPath);
-        debugVarsButton->text->setText(createSettingsText("ui.settings.fps", settings["settings"]["debugVars"]));
-    }
-    if (ramButton->isPressed()) {
-        nlohmann::json settings = SettingsManager::getProjectSettings(projectPath);
-#if defined(__NDS__) || defined(__PSP__) || defined(GAMECUBE) || defined(__XBOX__)
-        settings["settings"]["sb3InRam"] = !settings["settings"].value("sb3InRam", false);
-#else
-        settings["settings"]["sb3InRam"] = !settings["settings"].value("sb3InRam", true);
-#endif
-        SettingsManager::saveProjectSettings(settings, projectPath);
-        ramButton->text->setText(createSettingsText("ui.settings.keepProjectInRam", settings["settings"]["sb3InRam"]));
-    }
-    if (refreshLimitButton->isPressed()) {
-        nlohmann::json settings = SettingsManager::getProjectSettings(projectPath);
-        settings["settings"]["warpTimer"] = !settings["settings"].value("warpTimer", true);
-        SettingsManager::saveProjectSettings(settings, projectPath);
-        refreshLimitButton->text->setText(createSettingsText("ui.settings.warp", settings["settings"]["warpTimer"]));
-    }
-    if (runtimeButton->isPressed()) {
-        nlohmann::json settings = SettingsManager::getProjectSettings(projectPath);
-        const RuntimeMode mode = nextRuntimeMode(runtimeModeOf(settings));
-        settings["settings"]["runtime"] = runtimeModeKey(mode);
-        settings["settings"]["useBytecode"] = mode != RuntimeMode::Interpreter; // for builds that only know the older setting
-        SettingsManager::saveProjectSettings(settings, projectPath);
-        runtimeButton->text->setText(runtimeText(mode));
-    }
-    if (UnpackProjectButton->isPressed({"a"})) {
-        cleanup();
-        UnpackMenu unpackMenu;
-        unpackMenu.render();
-
-        if (canUnpacked) {
-            ProjectFormat format;
-            std::string sourcePath = Unzip::resolveZipProjectPath(OS::getScratchFolderLocation() + projectPath, format);
-            if (sourcePath.empty()) {
-                Log::logWarning("No zip-based project file found to unpack: " + projectPath);
-            } else if (format == ProjectFormat::SB1) {
-                Log::logWarning("Unpacking is not supported for .sb (Scratch 1.4) projects: " + projectPath);
-            } else if (Unzip::extractProject(sourcePath, OS::getScratchFolderLocation() + projectPath)) {
-                unpackMenu.addToJsonArray(OS::getScratchFolderLocation() + "UnpackedGames.json", projectPath, format);
-            }
-        } else {
-            if (Unzip::deleteProjectFolder(OS::getScratchFolderLocation() + projectPath)) {
-                unpackMenu.removeFromJsonArray(OS::getScratchFolderLocation() + "UnpackedGames.json", projectPath);
-            }
-        }
-
-        unpackMenu.cleanup();
-        ProjectMenu *projectMenu = new ProjectMenu(projectPath);
-        MenuManager::changeMenu(projectMenu);
-        return;
-    }
-
-    if (backButton->isPressed({"b", "y", "back"})) {
-        ProjectMenu *projectMenu = new ProjectMenu(projectPath);
-        MenuManager::changeMenu(projectMenu);
-        return;
-    }
-
-    Render::beginFrame(0, 66, 44, 66);
-    Render::beginFrame(1, 66, 44, 66);
-
-    // changeControlsButton->render();
-    // if (canUnpacked) UnpackProjectButton->render();
-    // if (!canUnpacked) DeleteUnpackProjectButton->render();
-    // bottomScreenButton->render();
-    settingsControl->render();
-    backButton->render();
-
-    Render::endFrame();
-}
-
-void ProjectSettings::cleanup() {
-    if (changeControlsButton != nullptr) {
-        delete changeControlsButton;
-        changeControlsButton = nullptr;
-    }
-    if (UnpackProjectButton != nullptr) {
-        delete UnpackProjectButton;
-        UnpackProjectButton = nullptr;
-    }
-#if defined(__3DS__) || defined(__NDS__)
-    if (bottomScreenButton != nullptr) {
-        delete bottomScreenButton;
-        bottomScreenButton = nullptr;
-    }
-#endif
-    if (settingsControl != nullptr) {
-        delete settingsControl;
-        settingsControl = nullptr;
-    }
-    if (backButton != nullptr) {
-        delete backButton;
-        backButton = nullptr;
-    }
-    if (penModeButton != nullptr) {
-        delete penModeButton;
-        penModeButton = nullptr;
-    }
-    if (debugVarsButton != nullptr) {
-        delete debugVarsButton;
-        debugVarsButton = nullptr;
-    }
-    if (ramButton != nullptr) {
-        delete ramButton;
-        ramButton = nullptr;
-    }
-    if (collisionButton != nullptr) {
-        delete collisionButton;
-        collisionButton = nullptr;
-    }
-    if (refreshLimitButton != nullptr) {
-        delete refreshLimitButton;
-        refreshLimitButton = nullptr;
-    }
-    if (runtimeButton != nullptr) {
-        delete runtimeButton;
-        runtimeButton = nullptr;
-    }
-    // Render::beginFrame(0, 147, 138, 168);
-    // Render::beginFrame(1, 147, 138, 168);
-    // Input::getInput();
-    // Render::endFrame();
-    isInitialized = false;
+                                if (!isToggled("unpack", unpackDefault))
+                                    toggle(b, "sb3InRam", "ui.settings.keepProjectInRam", ramDefault);
+                            });
+              });
 }

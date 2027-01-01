@@ -1,6 +1,8 @@
 #include "../../audiostack.hpp"
 #include "blockUtils.hpp"
 #include "runtime.hpp"
+#include <algorithm>
+#include <replay.hpp>
 
 SCRATCH_SHADOW_BLOCK(music_menu_DRUM, DRUM)
 SCRATCH_SHADOW_BLOCK(music_menu_INSTRUMENT, INSTRUMENT)
@@ -15,7 +17,29 @@ SCRATCH_BLOCK(music, setInstrument) {
 }
 SCRATCH_BLOCK_SIGNATURE(music, setInstrument, {"INSTRUMENT", BytecodeStackKind::Number});
 
+static BlockResult waitSilently(Block *block, ScriptThread *thread, Sprite *sprite, bool skipZeroBeats) {
+    BlockState *state = thread->getState(block);
+    if (state->completedSteps == 0) {
+        double beats;
+        if (!Scratch::getInputValueAs(block, "BEATS", thread, sprite, beats)) return BlockResult::REPEAT;
+        beats = std::clamp(beats, 0.0, 100.0);
+        if (beats > 0 || !skipZeroBeats) {
+            state->waitDuration = Mixer::beatsToSec(beats) * 1000;
+            state->waitTimer.start();
+            state->completedSteps = 1;
+            return BlockResult::REPEAT;
+        }
+    } else if (!state->waitTimer.hasElapsed(state->waitDuration)) {
+        return BlockResult::REPEAT;
+    }
+
+    thread->eraseState(block);
+    return BlockResult::CONTINUE;
+}
+
 SCRATCH_BLOCK(music, playNoteForBeats) {
+    if (Replay::soundOff()) return waitSilently(block, thread, sprite, true);
+
     double note, beats;
     BlockState *state;
     if (!Scratch::getInputValueAs(block, "NOTE", thread, sprite, note)) return BlockResult::REPEAT;
@@ -43,6 +67,8 @@ SCRATCH_BLOCK(music, playNoteForBeats) {
 SCRATCH_BLOCK_BLOCKING_SIGNATURE(music, playNoteForBeats, {"NOTE", BytecodeStackKind::Number}, {"BEATS", BytecodeStackKind::Number});
 
 SCRATCH_BLOCK(music, playDrumForBeats) {
+    if (Replay::soundOff()) return waitSilently(block, thread, sprite, false);
+
     double drum, beats;
     BlockState *state;
     if (!Scratch::getInputValueAs(block, "DRUM", thread, sprite, drum)) return BlockResult::REPEAT;

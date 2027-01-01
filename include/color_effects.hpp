@@ -47,13 +47,34 @@ struct ScratchColorTransform {
             const float chroma = value * saturation;
             const float x = chroma * (1.0f - std::abs(std::fmod(sector, 2.0f) - 1.0f));
             const float m = value - chroma;
-            if (sector < 1.0f) { r = chroma; g = x; b = 0.0f; }
-            else if (sector < 2.0f) { r = x; g = chroma; b = 0.0f; }
-            else if (sector < 3.0f) { r = 0.0f; g = chroma; b = x; }
-            else if (sector < 4.0f) { r = 0.0f; g = x; b = chroma; }
-            else if (sector < 5.0f) { r = x; g = 0.0f; b = chroma; }
-            else { r = chroma; g = 0.0f; b = x; }
-            r += m; g += m; b += m;
+            if (sector < 1.0f) {
+                r = chroma;
+                g = x;
+                b = 0.0f;
+            } else if (sector < 2.0f) {
+                r = x;
+                g = chroma;
+                b = 0.0f;
+            } else if (sector < 3.0f) {
+                r = 0.0f;
+                g = chroma;
+                b = x;
+            } else if (sector < 4.0f) {
+                r = 0.0f;
+                g = x;
+                b = chroma;
+            } else if (sector < 5.0f) {
+                r = x;
+                g = 0.0f;
+                b = chroma;
+            } else {
+                r = chroma;
+                g = 0.0f;
+                b = x;
+            }
+            r += m;
+            g += m;
+            b += m;
         }
         red = static_cast<uint8_t>(std::round(std::clamp(r + brightness, 0.0f, 1.0f) * 255.0f));
         green = static_cast<uint8_t>(std::round(std::clamp(g + brightness, 0.0f, 1.0f) * 255.0f));

@@ -3,6 +3,7 @@
 #include "compiler_hints.hpp"
 #include "conversions.hpp"
 #include "math.hpp"
+#include <algorithm>
 #include <array>
 #include <cassert>
 #include <cstddef>
@@ -11,8 +12,8 @@
 #include <deque>
 #include <memory>
 #include <new>
-#include <nlohmann/json.hpp>
 #include <se_export.hpp>
+#include <se_json.hpp>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -31,17 +32,26 @@ class SE_EXPORT StringPool {
                                           ASCII,
                                           INDEXED };
         Utf16State utf16State = Utf16State::NOT_BUILT;
-        std::vector<uint32_t> utf16Offsets;
+        bool letterRead = false;
 
         enum class NumericState : uint8_t { NOT_COMPUTED,
                                             NUMERIC,
                                             NOT_NUMERIC };
         NumericState numericState = NumericState::NOT_COMPUTED;
         bool hasDot = false;
-        double numericValue = 0.0;
+
+        enum class CanonicalState : uint8_t { NOT_COMPUTED,
+                                              CANONICAL,
+                                              TEXT };
+        CanonicalState canonicalState = CanonicalState::NOT_COMPUTED;
 
         bool deduped = false;
 
+        uint32_t textKey = 0;
+        uint32_t letterCount = 0;
+        const char *letters = nullptr;
+        std::vector<uint32_t> utf16Offsets;
+        double numericValue = 0.0;
         size_t hash = 0;
     };
 
@@ -63,7 +73,51 @@ class SE_EXPORT StringPool {
     static void ensureUtf16(Entry &entry);
     static void computeNumeric(Entry &entry);
 
-    static std::deque<Entry> &storageRef();
+    class EntryStore {
+      public:
+        static constexpr size_t chunkBits = 9;
+        static constexpr size_t chunkSize = size_t{1} << chunkBits;
+        EntryStore() { push_back(Entry{"", 1}); }
+        EntryStore(const EntryStore &) = delete;
+        EntryStore &operator=(const EntryStore &) = delete;
+        Entry &operator[](size_t i) { return chunks_[i >> chunkBits][i & (chunkSize - 1)]; }
+        size_t size() const { return size_; }
+        void push_back(Entry &&e) {
+            const size_t chunk = size_ >> chunkBits;
+            if (chunk >= chunks_.size()) chunks_.emplace_back(new Entry[chunkSize]);
+            directory_ = chunks_.data();
+            chunks_[chunk][size_ & (chunkSize - 1)] = std::move(e);
+            ++size_;
+        }
+        const void *directoryAddress() const { return &directory_; }
+        /// Adds one chunk's memory to bytes and moves on to the next. Returns whether any are left.
+        bool memoryBytes(size_t &nextChunk, size_t &bytes) const {
+            if (nextChunk == 0) bytes += chunks_.capacity() * sizeof(chunks_[0]) + chunks_.size() * chunkSize * sizeof(Entry);
+            const size_t end = std::min(size_, (nextChunk + 1) << chunkBits);
+            for (size_t i = nextChunk << chunkBits; i < end; ++i) {
+                const Entry &e = chunks_[i >> chunkBits][i & (chunkSize - 1)];
+                const char *object = reinterpret_cast<const char *>(&e.data);
+                const bool inlineText = e.data.data() >= object && e.data.data() < object + sizeof(e.data);
+                if (!inlineText) bytes += e.data.capacity() + 1;
+                bytes += e.utf16Offsets.capacity() * sizeof(uint32_t);
+            }
+            ++nextChunk;
+            return end < size_;
+        }
+
+        void clear() {
+            for (size_t i = 0; i < size_; ++i)
+                (*this)[i] = Entry{};
+            size_ = 0;
+        }
+
+      private:
+        std::vector<std::unique_ptr<Entry[]>> chunks_;
+        static_assert(sizeof(std::unique_ptr<Entry[]>) == sizeof(Entry *));
+        const void *directory_ = nullptr;
+        size_t size_ = 0;
+    };
+    static EntryStore &storageRef();
     static std::unordered_map<Key, uint32_t, KeyHash, KeyEqual> &lookupRef();
     static std::vector<uint32_t> &freeListRef();
     static std::array<uint32_t, 128> &asciiIdsRef();
@@ -75,15 +129,44 @@ class SE_EXPORT StringPool {
     static const std::string &get(uint32_t id);
 
     static size_t utf16Length(uint32_t id);
+    static int32_t letterAt(uint32_t id, double index, std::string &out);
+    static const char *letters(uint32_t id, uint32_t &count);
+    static uint32_t knownTextKey(uint32_t id);
     static std::string utf16CharAt(uint32_t id, size_t index);
     static uint32_t utf16CharId(uint32_t id, size_t index);
 
+    static bool isAscii(uint32_t id);
     static bool isNumeric(uint32_t id, bool &hasDot);
     static double toNumber(uint32_t id);
+    static bool canonicalNumber(uint32_t id, double &out);
+    /// Math::textKey of the text
+    static uint32_t textKey(uint32_t id);
+    struct KeyLayout {
+        const void *directory;
+        size_t chunkBits, entrySize, key, letters, letterCount;
+    };
+    static KeyLayout keyLayout();
     static void resetAll();
+
+    static size_t memoryBytes();
+    /// Counts one part of the pool per call, starting with nextChunk = 0. Returns whether any are left.
+    static bool memoryBytes(size_t &nextChunk, size_t &bytes);
+
+    static void ensureConstructed();
 };
 
+struct StringPoolGuard {
+    StringPoolGuard() { StringPool::ensureConstructed(); }
+};
+inline StringPoolGuard stringPoolGuard;
+
 struct SE_EXPORT Undefined {};
+
+class SE_EXPORT ColorPool {
+  public:
+    static uint32_t intern(const Color &color);
+    static const Color &get(uint32_t id);
+};
 
 class SE_EXPORT Value {
   public:
@@ -106,11 +189,11 @@ class SE_EXPORT Value {
     static constexpr uint8_t FLAG_HAS_DOT = 1 << 2;
     static constexpr uint8_t FLAG_STRING_TYPED = 1 << 3;
 
-    union Storage {
+    union alignas(8) Storage {
         double d;
         uint32_t stringId;
         bool b;
-        ::Color c;
+        uint32_t colorId;
 
         Storage() {}
         ~Storage() {}
@@ -135,7 +218,7 @@ class SE_EXPORT Value {
             storage.b = other.storage.b;
             break;
         case Tag::COLOR:
-            storage.c = other.storage.c;
+            storage.colorId = other.storage.colorId;
             break;
         case Tag::UNDEFINED:
             break;
@@ -155,7 +238,7 @@ class SE_EXPORT Value {
             storage.b = other.storage.b;
             break;
         case Tag::COLOR:
-            storage.c = other.storage.c;
+            storage.colorId = other.storage.colorId;
             break;
         case Tag::UNDEFINED:
             break;
@@ -182,6 +265,7 @@ class SE_EXPORT Value {
     struct Layout {
         size_t size, tag, flags, number;
         uint8_t numberTag, stringTag, stringTypedFlag, booleanTag;
+        uint8_t numericComputedFlag, numericFlag;
     };
 #if defined(__clang__) || defined(__GNUC__)
 #pragma GCC diagnostic push
@@ -190,7 +274,7 @@ class SE_EXPORT Value {
     static Layout layout() {
         return {sizeof(Value), offsetof(Value, tag), offsetof(Value, flags), offsetof(Value, storage),
                 static_cast<uint8_t>(Tag::NUMBER), static_cast<uint8_t>(Tag::STRING_ID), FLAG_STRING_TYPED,
-                static_cast<uint8_t>(Tag::BOOLEAN)};
+                static_cast<uint8_t>(Tag::BOOLEAN), FLAG_NUMERIC_COMPUTED, FLAG_IS_NUMERIC};
     }
 #if defined(__clang__) || defined(__GNUC__)
 #pragma GCC diagnostic pop
@@ -200,6 +284,12 @@ class SE_EXPORT Value {
         Value v(d);
         v.flags = FLAG_STRING_TYPED;
         return v;
+    }
+
+    SE_FORCEINLINE void compactText() {
+        double number;
+        if (tag != Tag::STRING_ID || storage.stringId == 0 || !StringPool::canonicalNumber(storage.stringId, number)) return;
+        *this = stringTypedNumber(number);
     }
 
     Value(const Value &other) : tag(other.tag), flags(other.flags) {
@@ -249,6 +339,8 @@ class SE_EXPORT Value {
         return tag == Tag::UNDEFINED;
     }
     bool isNumeric() const;
+    bool numericKnown() const { return (flags & FLAG_NUMERIC_COMPUTED) != 0; }
+    bool numericFast() const { return numericKnown() ? (flags & FLAG_IS_NUMERIC) != 0 : isNumeric(); }
     bool plainNumber(double &out) const;
     static bool compareStrings(int kind, std::string_view a, std::string_view b);
     inline bool isNaN() const {
@@ -273,7 +365,7 @@ class SE_EXPORT Value {
         case Tag::STRING_ID:
             return StringPool::toNumber(storage.stringId);
         case Tag::COLOR:
-            return Conversions::colorToNumber(storage.c);
+            return Conversions::colorToNumber(ColorPool::get(storage.colorId));
         case Tag::BOOLEAN:
             return Conversions::boolToNumber(storage.b);
         case Tag::UNDEFINED:
@@ -293,7 +385,7 @@ class SE_EXPORT Value {
         case Tag::UNDEFINED:
             return "undefined";
         case Tag::COLOR:
-            return Conversions::colorToString(storage.c);
+            return Conversions::colorToString(ColorPool::get(storage.colorId));
         }
         return "";
     }
@@ -307,7 +399,7 @@ class SE_EXPORT Value {
         case Tag::STRING_ID:
             return Conversions::stringToBool(StringPool::get(storage.stringId));
         case Tag::COLOR:
-            return Conversions::colorToBool(storage.c);
+            return Conversions::colorToBool(ColorPool::get(storage.colorId));
         case Tag::UNDEFINED:
             break;
         }
@@ -422,7 +514,7 @@ class SE_EXPORT Value {
         case Tag::BOOLEAN:
             return storage.b == other.storage.b;
         case Tag::COLOR:
-            return storage.c == other.storage.c;
+            return storage.colorId == other.storage.colorId || ColorPool::get(storage.colorId) == ColorPool::get(other.storage.colorId);
         case Tag::UNDEFINED:
             return true;
         }
@@ -430,22 +522,7 @@ class SE_EXPORT Value {
     }
 
     // Used exclusively by the random block
-    bool isScratchInt();
+    bool isScratchInt() const;
 
-    static Value fromJson(const nlohmann::json &jsonVal);
+    static Value fromJson(const sejson::Value &jsonVal);
 };
-
-inline void insertValueAt(std::vector<Value> &values, size_t pos, Value &&value) {
-    values.emplace_back();
-    Value *data = values.data();
-    std::memmove(static_cast<void *>(data + pos + 1), static_cast<const void *>(data + pos), (values.size() - 1 - pos) * sizeof(Value));
-    ::new (static_cast<void *>(data + pos)) Value(std::move(value));
-}
-
-inline void eraseValueAt(std::vector<Value> &values, size_t pos) {
-    Value *data = values.data();
-    data[pos].~Value();
-    std::memmove(static_cast<void *>(data + pos), static_cast<const void *>(data + pos + 1), (values.size() - 1 - pos) * sizeof(Value));
-    ::new (static_cast<void *>(data + values.size() - 1)) Value();
-    values.pop_back();
-}

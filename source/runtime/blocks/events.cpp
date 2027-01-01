@@ -59,11 +59,6 @@ SCRATCH_BLOCK(event, broadcastandwait) {
         if (!Scratch::getInputValueAs(block, "BROADCAST_INPUT", thread, sprite, broadcast)) return BlockResult::REPEAT;
         state->threads = BlockExecutor::startBroadcastHats(broadcast);
 
-        fprintf(stderr, "[BCWAIT] start '%s' threads=%zu ids=", broadcast.c_str(), state->threads.size());
-        for (auto id : state->threads)
-            fprintf(stderr, "%llu,", (unsigned long long)id);
-        fprintf(stderr, "\n");
-
         state->completedSteps = 1;
         if (state->threads.empty()) {
             thread->eraseState(block);
@@ -75,7 +70,6 @@ SCRATCH_BLOCK(event, broadcastandwait) {
     for (auto &stateID : state->threads) {
         if (BlockExecutor::isThreadRunning(stateID)) return BlockResult::REPEAT;
     }
-    fprintf(stderr, "[BCWAIT] done\n");
     thread->eraseState(block);
     return BlockResult::CONTINUE;
 }

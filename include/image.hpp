@@ -6,11 +6,16 @@
 #include "lunasvg.h"
 #endif
 #include <cstddef>
+#include <cstdint>
+#include <cstdio>
 #include <memory.h>
 #include <string>
 #include <types.hpp>
 #include <vector>
 #include <zip_archive.hpp>
+
+constexpr const char *EXTERNAL_IMAGE_PREFIX = "file://";
+inline std::string externalImagePath(const std::string &absolutePath) { return EXTERNAL_IMAGE_PREFIX + absolutePath; }
 
 struct SE_EXPORT ImageSubrect {
     int x = 0;
@@ -23,12 +28,17 @@ struct SE_EXPORT ImageRenderParams {
     float x = 0.0f;
     float y = 0.0f;
     float scale = 1.0f;
+    float stretchX = 1.0f;
+    float stretchY = 1.0f;
+    float rotCos = 1.0f;
+    float rotSin = 0.0f;
     bool centered = true;
     float opacity = 1.0f;
     int brightness = 0;
     float rotation = 0;
     bool flip = false;
     bool blend = true;
+    bool hasRotationTrig = false;
     ImageSubrect *subrect = nullptr;
 
     float colorEffect = 0.0f;
@@ -38,16 +48,18 @@ struct SE_EXPORT ImageRenderParams {
     float mosaicEffect = 0.0f;
 };
 
-enum ImageFormat {
-    IMAGE_FORMAT_NONE,
-    IMAGE_FORMAT_RGBA32, // most platforms use this
-    IMAGE_FORMAT_PAL8,   // used by GL2D (NDS)
+enum class SE_EXPORT ImageFormat {
+    None,
+    RGBA8,
+    RGBA4,
+    RGB565,
+    PAL8, // used by GL2D (NDS)
 };
 
 struct SE_EXPORT ImageData {
     int width = 0;
     int height = 0;
-    ImageFormat format = IMAGE_FORMAT_NONE;
+    ImageFormat format = ImageFormat::None;
     int pitch = 0;
     void *pixels = nullptr;
     float scale = 1.0f;
@@ -70,48 +82,102 @@ class SE_EXPORT Image {
 
     bool loadFont(const std::string &family);
     void releaseSVGDocumentIfFinal(float requestedScale, float renderedScale);
-    inline nonstd::expected<std::vector<unsigned char>, std::string> readFileToBuffer(const std::string &filePath, bool fromScratchProject);
+    inline nonstd::expected<std::vector<unsigned char>, std::string> readFileToBuffer(const std::string &filePath, bool fromScratchProject, bool external = false);
     inline nonstd::expected<unsigned char *, std::string> loadSVGFromMemory(const char *data, size_t size, int &width, int &height, float scale = 1, bool scratch2 = false);
     inline nonstd::expected<unsigned char *, std::string> loadRasterFromMemory(const unsigned char *data, size_t size, int &width, int &height, bool bitmapHalfQuality = false,
                                                                                const unsigned char *textData = nullptr, size_t textSize = 0);
+    void setOpaque();
+    bool rgba8Torgba4();
+    bool rgba8Torgba565();
 
   protected:
     ImageData imgData;
-    std::vector<uint8_t> alpha8;
     struct {
         std::string path;
         ZipArchive *zip = nullptr;
         bool useZip = false;
         bool fromProject = true;
         bool halfQuality = false;
+        float scale = 1.0f;
         bool valid = false;
     } reloadInfo;
-    bool colorDataUnavailable = false;
+    std::vector<uint8_t> alpha8;
     std::pair<float, float> svgViewOffset = {0, 0};
+    std::pair<unsigned int, unsigned int> maxTextureSize = {0, 0};
+    bool colorDataUnavailable = false;
     float logicalWidth = 0.0f;
     bool logicalSizeKnown = false;
     float logicalHeight = 0.0f;
     bool isSVGImage = false;
 
+    void discardColorData();
     virtual nonstd::expected<void, std::string> refreshTexture() = 0;
 
-    void discardColorData();
+    // cache stuff
 
-    std::pair<unsigned int, unsigned int> maxTextureSize = {0, 0};
+    // set by the renderer's constructor before initCached(). if true, the renderer has a custom cache writer/reader.
+    bool nativeCache = false;
+
+    bool loadedFromCache = false;
+    bool cachedNative = false;
+    size_t cachePayloadBytes = 0;
+
+    nonstd::expected<void, std::string> initCached(std::string filePath, bool fromScratchProject, bool bitmapHalfQuality, float scale);
+    nonstd::expected<void, std::string> initCached(std::string filePath, ZipArchive *zip, bool bitmapHalfQuality, float scale);
+
+    // stores imgData.pixels for renderers without a native cache.
+    void addToCache();
+
+    // if the cached image is invalid fsr, this function decodes the image the normal way.
+    bool dropCachedTexture(bool corrupt = true);
+
+    // re-decodes image
+    bool reloadSourcePixels();
+
+    bool willWriteCache() const { return !cacheKey.empty() && !loadedFromCache; }
+    virtual std::string cacheVariant() const { return ""; }
+
+    class CacheWriter {
+      public:
+        CacheWriter(Image &image, int textureWidth, int textureHeight, size_t payloadBytes);
+        ~CacheWriter();
+        CacheWriter(const CacheWriter &) = delete;
+        CacheWriter &operator=(const CacheWriter &) = delete;
+
+        bool ok() const { return file != nullptr; }
+        bool write(const void *data, size_t bytes);
+        bool finish();
+
+      private:
+        void abort();
+        FILE *file = nullptr;
+        std::string path;
+        std::string tempPath;
+        size_t remaining = 0;
+    };
+
+  private:
+    std::string cacheKey;
+    std::string makeCacheKey(const std::string &filePath, bool fromScratchProject, bool bitmapHalfQuality, float scale) const;
+    bool loadFromCache(const std::string &filePath, bool fromScratchProject, ZipArchive *zip, bool useZip, bool bitmapHalfQuality, float scale);
 
   public:
-    static void registerProjectFont(const std::string &family, const std::string &fileName);
-    static void clearProjectFonts();
+    static inline bool textureCacheEnabled = true;
+
+    static std::string textureCacheKey(const std::string &filePath, bool fromScratchProject, bool bitmapHalfQuality, float scale, const std::string &variant);
+    static bool hasTextureCacheFile(const std::string &key);
+    /**
+     * Set if an error occurs in the constructor.
+     */
+    std::optional<std::string> error;
+
+    const unsigned int maxFreeTimer = 540;
+    unsigned int freeTimer = maxFreeTimer;
     bool isOpaque = false;
 
+    static void registerProjectFont(const std::string &family, const std::string &fileName);
+    static void clearProjectFonts();
     static unsigned char *resizeRaster(const unsigned char *srcPixels, int srcW, int srcH, int &outW, int &outH, const Image *keep = nullptr);
-
-#ifdef __XBOX__
-    const unsigned int maxFreeTimer = 30;
-#else
-    const unsigned int maxFreeTimer = 540;
-#endif
-    unsigned int freeTimer = maxFreeTimer;
 
     void freePixels() {
         if (imgData.pixels) {
@@ -119,11 +185,6 @@ class SE_EXPORT Image {
             imgData.pixels = nullptr;
         }
     }
-
-    /**
-     * Set if an error occurs in the constructor.
-     */
-    std::optional<std::string> error;
     Image() {}
     Image(std::string filePath, bool fromScratchProject = true, bool bitmapHalfQuality = false, float scale = 1);
     Image(std::string filePath, ZipArchive *zip, bool bitmapHalfQuality = false, float scale = 1);
@@ -133,6 +194,7 @@ class SE_EXPORT Image {
 
     // Color sensing needs CPU pixels even when a renderer keeps only GPU data.
     virtual bool ensureColorData();
+    void releaseColorData() { discardColorData(); }
 
     virtual ImageData getPixels(ImageSubrect rect);
     inline ImageData getPixels() {
@@ -144,6 +206,15 @@ class SE_EXPORT Image {
     int alphaMaskPitch = 0;
 #endif
 
+    inline size_t cpuBytes() const {
+        return (imgData.pixels ? static_cast<size_t>(imgData.pitch) * imgData.height : 0) + alpha8.capacity()
+#ifdef __XBOX__
+               + alphaMask.capacity()
+#endif
+            ;
+    }
+    virtual size_t gpuBytes() const { return 0; }
+
     inline int getPixelWidth() const { return imgData.width; }
     inline int getPixelHeight() const { return imgData.height; }
     inline bool hasAlphaData() const {
@@ -154,34 +225,8 @@ class SE_EXPORT Image {
             ;
     }
 
-    inline uint8_t getAlphaAt(int x, int y) const {
-        if (x < 0 || x >= imgData.width || y < 0 || y >= imgData.height)
-            return 0;
-        if (isOpaque)
-            return 255;
-#ifdef __XBOX__
-        if (!alphaMask.empty())
-            return ((alphaMask[static_cast<size_t>(y) * alphaMaskPitch + (x >> 3)] >> (x & 7)) & 1) ? 255 : 0;
-#endif
-        if (!imgData.pixels)
-            return alpha8.empty() ? 0 : alpha8[static_cast<size_t>(y) * imgData.width + x];
-        const uint8_t *px =
-            static_cast<const uint8_t *>(imgData.pixels) + y * imgData.pitch + x * 4;
-        return px[3];
-    }
-
-    // Only valid for IMAGE_FORMAT_RGBA32
-    inline void getColorAt(int x, int y, uint8_t &r, uint8_t &g, uint8_t &b) const {
-        if (!imgData.pixels || x < 0 || x >= imgData.width || y < 0 || y >= imgData.height) {
-            r = g = b = 0;
-            return;
-        }
-        const uint8_t *px =
-            static_cast<const uint8_t *>(imgData.pixels) + y * imgData.pitch + x * 4;
-        r = px[0];
-        g = px[1];
-        b = px[2];
-    }
+    uint8_t getAlphaAt(int x, int y) const;
+    void getColorAt(int x, int y, uint8_t &r, uint8_t &g, uint8_t &b) const;
 
     int getWidth();
     int getHeight();
@@ -189,9 +234,19 @@ class SE_EXPORT Image {
     float getExactHeight();
 
     inline float getScale() const { return imgData.scale; }
-    inline std::pair<float, float> getSVGViewOffset() const { return svgViewOffset; }
+    inline const std::pair<float, float> &getSVGViewOffset() const { return svgViewOffset; }
 
     nonstd::expected<void, std::string> resizeSVG(float scale);
+
+    bool rasterizeSVGAlpha(unsigned int step, std::vector<bool> &out, unsigned int &outWidth, unsigned int &outHeight, float &outScale);
+
+    bool silhouetteAlpha(float scale, std::vector<bool> &out, unsigned int &outWidth, unsigned int &outHeight);
+
+    virtual bool setSmooth(bool on) {
+        (void)on;
+        return false;
+    }
+    bool smoothScaling = false;
 
     virtual void *getNativeTexture() = 0;
 

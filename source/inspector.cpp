@@ -3,7 +3,10 @@
 
 #include <blockExecutor.hpp>
 #include <bytecode_disassembler.hpp>
+#include <cerrno>
+#include <climits>
 #include <collision.hpp>
+#include <cstdlib>
 #include <input.hpp>
 #include <iostream>
 #include <queue>
@@ -19,6 +22,7 @@
 namespace Inspector {
 
 bool paused = false;
+bool active = false;
 int stepsRemaining = 0;
 
 struct WatchEntry {
@@ -31,16 +35,34 @@ static SE_Thread cliThread;
 static std::queue<std::string> commandQueue;
 static SE_Mutex queueMutex;
 
+static bool parseInt(const std::string &str, int &out) {
+    if (str.empty()) return false;
+    char *end = nullptr;
+    errno = 0;
+    long v = std::strtol(str.c_str(), &end, 10);
+    if (errno != 0 || end == str.c_str() || v < INT_MIN || v > INT_MAX) return false;
+    out = static_cast<int>(v);
+    return true;
+}
+
+static bool parseFloat(const std::string &str, float &out) {
+    if (str.empty()) return false;
+    char *end = nullptr;
+    float v = std::strtof(str.c_str(), &end);
+    if (end == str.c_str()) return false;
+    out = v;
+    return true;
+}
+
 static Sprite *findSprite(const std::string &name) {
     if (name == "Stage") return Scratch::stageSprite;
     if (!name.empty() && name[0] == '@') {
-        try {
-            int layer = std::stoi(name.substr(1));
+        int layer;
+        if (parseInt(name.substr(1), layer)) {
             for (Sprite *s : Scratch::sprites) {
                 if (s->layer == layer) return s;
             }
             if (Scratch::stageSprite && Scratch::stageSprite->layer == layer) return Scratch::stageSprite;
-        } catch (...) {
         }
     }
     for (Sprite *s : Scratch::sprites) {
@@ -105,6 +127,7 @@ static void loop(void *arg) {
 }
 
 void init() {
+    active = true;
     queueMutex.init();
     cliThread.create(loop, nullptr, 0, 1, -2, "Inspector");
     cliThread.detach();
@@ -187,7 +210,7 @@ void processCommands() {
                       << "Clones: " << Scratch::cloneCount << "/" << Scratch::maxClones << "\n"
                       << "Threads running: " << BlockExecutor::threads.size() << "\n"
                       << "Pools: States=" << Pools::states.size() << ", Threads=" << Pools::threads.size() << "\n"
-                      << "Timer: " << (BlockExecutor::timer.getTimeMs() / 1000.0) << "s\n"
+                      << "Timer: " << BlockExecutor::timerSeconds() << "s\n"
                       << "Turbo mode: " << (Scratch::turbo ? "ON" : "OFF") << "\n";
         } else if (cmd == "inspect" || cmd == "inspectext") {
             bool extended = (cmd == "inspectext");
@@ -228,12 +251,12 @@ void processCommands() {
                     std::cout << "  " << l.name << " (length " << l.items.size() << ")\n";
                     if (!extended && l.items.size() > 10) {
                         for (size_t i = 0; i < 10; i++) {
-                            std::cout << "    [" << i + 1 << "] " << l.items[i].asString() << "\n";
+                            std::cout << "    [" << i + 1 << "] " << l.items.get(i).asString() << "\n";
                         }
                         std::cout << "    ... and " << (l.items.size() - 10) << " more. Use inspectext to see all.\n";
                     } else {
                         for (size_t i = 0; i < l.items.size(); i++) {
-                            std::cout << "    [" << i + 1 << "] " << l.items[i].asString() << "\n";
+                            std::cout << "    [" << i + 1 << "] " << l.items.get(i).asString() << "\n";
                         }
                     }
                 }
@@ -271,11 +294,17 @@ void processCommands() {
                 prop = targetStr.substr(colon + 1);
             }
             for (Sprite *target : findSprites(spriteName)) {
-                if (prop == "x") target->xPosition = std::stof(valStr);
-                else if (prop == "y") target->yPosition = std::stof(valStr);
-                else if (prop == "size") target->size = std::stof(valStr);
-                else if (prop == "rotation") target->rotation = std::stof(valStr);
-                else if (prop == "visible") target->visible = (valStr == "true" || valStr == "1");
+                float num = 0;
+                bool isNum = parseFloat(valStr, num);
+                if (prop == "x") {
+                    if (isNum) target->xPosition = num;
+                } else if (prop == "y") {
+                    if (isNum) target->yPosition = num;
+                } else if (prop == "size") {
+                    if (isNum) target->size = num;
+                } else if (prop == "rotation") {
+                    if (isNum) target->rotation = num;
+                } else if (prop == "visible") target->visible = (valStr == "true" || valStr == "1");
             }
         } else if (cmd == "resizesvgs") {
             Render::resizeSVGs();
@@ -291,10 +320,7 @@ void processCommands() {
         } else if (cmd == "step") {
             std::string countStr = parseArg(ss, false);
             int count = 1;
-            try {
-                if (!countStr.empty()) count = std::stoi(countStr);
-            } catch (...) {
-            }
+            parseInt(countStr, count);
             paused = true;
             stepsRemaining += count;
             std::cout << "Stepping " << count << ".\n";
@@ -302,8 +328,8 @@ void processCommands() {
             std::string name = parseArg(ss, true);
             std::transform(name.begin(), name.end(), name.begin(), ::tolower);
             for (auto &spr : Scratch::sprites) {
-                if (spr->hats["event_whenbroadcastreceived"].empty()) continue;
-                for (Block *hat : spr->hats["event_whenbroadcastreceived"]) {
+                if (spr->hatsFor("event_whenbroadcastreceived").empty()) continue;
+                for (Block *hat : spr->hatsFor("event_whenbroadcastreceived")) {
                     std::string broadcastOption = Scratch::getFieldValue(*hat, "BROADCAST_OPTION");
                     std::transform(broadcastOption.begin(), broadcastOption.end(), broadcastOption.begin(), ::tolower);
                     if (broadcastOption == name) {
@@ -360,12 +386,10 @@ void processCommands() {
             std::cout << "accurateCollision=" << (Scratch::accurateCollision ? "true" : "false") << "\n";
         } else if (cmd == "mouse") {
             std::string xStr = parseArg(ss, false), yStr = parseArg(ss, false), downStr = parseArg(ss, false);
-            try {
-                if (!xStr.empty()) Input::mousePointer.x = std::stoi(xStr);
-                if (!yStr.empty()) Input::mousePointer.y = std::stoi(yStr);
-                if (!downStr.empty()) Input::mousePointer.isPressed = (downStr == "true" || downStr == "1" || downStr == "down");
-            } catch (...) {
-            }
+            int parsed;
+            if (parseInt(xStr, parsed)) Input::mousePointer.x = parsed;
+            if (parseInt(yStr, parsed)) Input::mousePointer.y = parsed;
+            if (!downStr.empty()) Input::mousePointer.isPressed = (downStr == "true" || downStr == "1" || downStr == "down");
             std::cout << "mouse: x=" << Input::mousePointer.x << " y=" << Input::mousePointer.y
                       << " down=" << (Input::mousePointer.isPressed ? "true" : "false") << "\n";
         } else if (cmd == "watch") {

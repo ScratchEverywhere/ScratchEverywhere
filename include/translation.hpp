@@ -18,5 +18,6 @@ const LanguageInfo &getLoadedLanguage();
 SE_EXPORT void loadLanguage(std::string language = "");
 
 SE_EXPORT const std::string getTranslation(const std::string &translationKey);
+SE_EXPORT const std::string getProjectTranslation(const std::string &translationKey);
 SE_EXPORT const std::string getSplashText();
 }; // namespace TranslationManager

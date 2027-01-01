@@ -1,21 +1,55 @@
 #pragma once
 #include "nonstd/expected.hpp"
+#include <algorithm>
+#include <cmath>
+#include <functional>
 #include <input.hpp>
 #include <math.hpp>
+#include <optional>
 #include <runtime.hpp>
 #include <se_export.hpp>
 #include <speech_manager.hpp>
 #include <text.hpp>
 #include <types.hpp>
+#include <unordered_map>
+#include <utility>
+#include <vector>
 #include <window.hpp>
+
+namespace Render {
+struct Point2f {
+    float x;
+    float y;
+};
+
+inline const std::vector<std::pair<double, double>> &penCircleUnitTable(unsigned int segments) {
+    static std::unordered_map<unsigned int, std::vector<std::pair<double, double>>> tables;
+    auto it = tables.find(segments);
+    if (it != tables.end()) return it->second;
+    std::vector<std::pair<double, double>> table;
+    table.reserve(segments + 1);
+    const double angleStep = 2.0 * M_PI / segments;
+    for (unsigned int i = 0; i <= segments; ++i) {
+        const double angle = i * angleStep;
+        table.emplace_back(std::cos(angle), std::sin(angle));
+    }
+    return tables.emplace(segments, std::move(table)).first->second;
+}
+
+inline unsigned int penCapSegments(double radiusPixels, double base, double penSize) {
+    if (radiusPixels <= 1.5) return 4;
+    if (radiusPixels <= 4.0) return 6;
+    return std::max(base, base * (penSize / 150.0));
+}
+} // namespace Render
 
 // note: this is in priority order, so keep that in mind.
 // also make sure the order is the same between Renderers and RendererNames
 enum class SE_EXPORT Renderers : uint8_t {
+    Metal,
     D3D9,
     OpenGLCore,
     OpenGL,
-    NV2A,
     Xbox,
     GX2,
     SDL3,
@@ -24,15 +58,18 @@ enum class SE_EXPORT Renderers : uint8_t {
     GL2D,
     SDL1,
     GDI,
+    Xbox360,
+    Playdate,
     Headless,
+    Flatland,
     _count,
 };
 
 constexpr std::array RendererNames = {
+    "Metal",
     "Direct3D 9",
     "OpenGL Core",
     "OpenGL Legacy",
-    "NV2A",
     "Xbox",
     "GX2",
     "SDL3",
@@ -41,11 +78,35 @@ constexpr std::array RendererNames = {
     "GL2D",
     "SDL1",
     "GDI",
-    "Headless"};
+    "Xbox 360",
+    "Playdate",
+    "Headless",
+    "Flatland"};
 
 struct RendererInfo {
     uint8_t id;
     std::string name;
+};
+
+struct SE_EXPORT CornerRadii {
+    int topLeft = 0;
+    int topRight = 0;
+    int bottomRight = 0;
+    int bottomLeft = 0;
+
+    static constexpr CornerRadii all(int r) { return {r, r, r, r}; }
+    static constexpr CornerRadii top(int r) { return {r, r, 0, 0}; }
+    static constexpr CornerRadii bottom(int r) { return {0, 0, r, r}; }
+    static constexpr CornerRadii left(int r) { return {r, 0, 0, r}; }
+    static constexpr CornerRadii right(int r) { return {0, r, r, 0}; }
+
+    constexpr bool isZero() const {
+        return topLeft <= 0 && topRight <= 0 && bottomRight <= 0 && bottomLeft <= 0;
+    }
+
+    constexpr bool isUniform() const {
+        return topLeft == topRight && topLeft == bottomRight && topLeft == bottomLeft;
+    }
 };
 
 class SE_EXPORT Renderer {
@@ -88,15 +149,27 @@ class SE_EXPORT Renderer {
      */
     virtual void endFrame(bool shouldFlush = true) = 0;
 
+    std::function<void()> overlayRedraw;
+
     virtual int getWidth() = 0;
     virtual int getHeight() = 0;
     virtual float getPixelDensity() = 0;
+
+    virtual void setClip(int x, int y, int w, int h) = 0;
+    virtual void clearClip() = 0;
 
     virtual void renderSprites() = 0;
     virtual void renderPenLayer() = 0;
 
     virtual void drawBox(int w, int h, int x, int y, uint8_t colorR = 0, uint8_t colorG = 0, uint8_t colorB = 0, uint8_t colorA = 255) = 0;
-    virtual void drawRoundedBox(int w, int h, int x, int y, int radius, uint8_t colorR = 0, uint8_t colorG = 0, uint8_t colorB = 0, uint8_t colorA = 255) = 0;
+    virtual void drawRoundedBox(int w, int h, int x, int y, const CornerRadii &radii, uint8_t colorR = 0, uint8_t colorG = 0, uint8_t colorB = 0, uint8_t colorA = 255) = 0;
+    virtual void setEdgeSmoothing(bool enabled) {}
+    virtual void drawRotatedBox(int w, int h, int x, int y, float angleDeg, uint8_t colorR = 0, uint8_t colorG = 0, uint8_t colorB = 0, uint8_t colorA = 255) {
+        drawBox(w, h, x, y, colorR, colorG, colorB, colorA);
+    }
+    void drawRoundedBox(int w, int h, int x, int y, int radius, uint8_t colorR = 0, uint8_t colorG = 0, uint8_t colorB = 0, uint8_t colorA = 255) {
+        drawRoundedBox(w, h, x, y, CornerRadii::all(radius), colorR, colorG, colorB, colorA);
+    }
 
     virtual bool appShouldRun() = 0;
 
@@ -112,6 +185,10 @@ class SE_EXPORT Renderer {
     // in the pen render target. Prepare once for a query, then sample its pixels.
     virtual void preparePenColorQuery(float minX, float minY, float maxX, float maxY) {}
     virtual bool samplePenColor(float x, float y, uint8_t &r, uint8_t &g, uint8_t &b, uint8_t &a) { return false; }
+
+    virtual size_t penColorBytes() const { return 0; }
+    virtual void releasePenColor() {}
+    int penColorIdleFrames = 0;
 };
 
 extern Renderer *globalRenderer;
@@ -119,6 +196,28 @@ extern Renderer *globalRenderer;
 // namespace with legacy stuff because I'm too lazy to change the API too much
 
 namespace Render {
+struct VirtualCursor {
+    bool visible = false;
+    int x = 0;
+    int y = 0;
+    int outer = 7;
+    int inner = 5;
+};
+SE_EXPORT void updateVsync();
+SE_EXPORT double penAlignOffset(const Sprite *sprite);
+
+/**
+ * How many bytes of the pen layer may stay in main memory for color sensing. 0 while memory is low.
+ */
+SE_EXPORT size_t penColorBudget();
+
+/**
+ * Frees the copy of the pen layer once color sensing has not used it for a while. Call once per frame.
+ */
+SE_EXPORT void freeUnusedPenColor();
+SE_EXPORT VirtualCursor getVirtualCursor(float screenWidth, float screenHeight);
+SE_EXPORT void renderVirtualCursor();
+
 extern Renderers currentRenderer;
 extern float renderScale;
 
@@ -131,20 +230,9 @@ enum RenderModes {
 };
 
 extern RenderModes renderMode;
-extern std::unordered_map<std::string, std::pair<std::unique_ptr<TextObject>, std::unique_ptr<TextObject>>> monitorTexts;
-
-struct ListMonitorRenderObjects {
-    std::unique_ptr<TextObject> name;
-    std::unique_ptr<TextObject> length;
-    std::vector<std::unique_ptr<TextObject>> items;
-    std::vector<std::unique_ptr<TextObject>> indices;
-    std::unique_ptr<TextObject> copyLabel;
-};
-extern std::unordered_map<std::string, ListMonitorRenderObjects> listMonitors;
-
 extern std::unordered_map<std::string, Monitor> monitors;
 
-const std::vector<RendererInfo> getAvailableRenderers();
+const std::vector<std::string> getAvailableRenderers();
 Renderer *getGlobalRenderer();
 
 // --- global renderer functions
@@ -200,10 +288,9 @@ std::string getListValueString(Value value);
 ColorRGBA getMonitorValueColor(const std::string &opcode);
 
 /**
- * Renders all visible variable and list monitors
+ * Renders touch-only on-screen controls over the game frame.
  */
-void renderMonitors(const int &offsetX = 0, const int &offsetY = 0);
-bool isPointOverMonitor(int screenX, int screenY);
+void renderTouchControls();
 
 // --- renderer specific render functions
 
@@ -215,11 +302,6 @@ void deInit();
 
 void setRenderTarget(void *renderTarget, int width, int height);
 void clearRenderTarget();
-
-/**
- * [SDL] returns the current renderer.
- */
-// void *getRenderer();
 
 /**
  * Creates a global speech manager instance.
@@ -261,6 +343,22 @@ int getWidth();
 int getHeight();
 
 /**
+ * Gets the physical width of the display the window is shown on.
+ * Falls back to the window width when the backend cannot query it.
+ */
+int getScreenWidth();
+/**
+ * Gets the physical height of the display the window is shown on.
+ * Falls back to the window height when the backend cannot query it.
+ */
+int getScreenHeight();
+
+/**
+ * Sets the window title.
+ */
+void setWindowTitle(const std::string &title);
+
+/**
  * Gets the current display's pixel density (e.g. 1.0, 2.0, etc)
  */
 float getPixelDensity();
@@ -280,6 +378,11 @@ void renderPenLayer();
  */
 void drawBox(int w, int h, int x, int y, uint8_t colorR = 0, uint8_t colorG = 0, uint8_t colorB = 0, uint8_t colorA = 255);
 void drawRoundedBox(int w, int h, int x, int y, int radius, uint8_t colorR = 0, uint8_t colorG = 0, uint8_t colorB = 0, uint8_t colorA = 255);
+void drawRoundedBox(int w, int h, int x, int y, const CornerRadii &radii, uint8_t colorR = 0, uint8_t colorG = 0, uint8_t colorB = 0, uint8_t colorA = 255);
+std::vector<Point2f> roundedBoxOutline(int w, int h, int x, int y, const CornerRadii &radii, int cornerSegments = 4);
+
+void setClip(int x, int y, int w, int h);
+void clearClip();
 
 /**
  * Returns whether or not the app should be running.

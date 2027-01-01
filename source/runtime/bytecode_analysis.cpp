@@ -70,7 +70,7 @@ bool hasPositional(const BytecodePositionalFn &fn) {
     return fn.nn_n || fn.n_n || fn.b_b || fn.bb_b || fn.ss_s || fn.ss_b || fn.s_n || fn.ns_s ||
            fn.voidFn || fn.n_void || fn.nn_void || fn.s_void || fn.sn_void || fn.c_void ||
            fn.spriteS_n || fn.spriteS_b || fn.sprite_n || fn.sprite_b || fn.sprite_s ||
-           fn.v_void || fn.v_b || fn.spriteSS_v;
+           fn.v_void || fn.v_b || fn.spriteV_b || fn.spriteSS_v;
 }
 
 uint32_t *typedCount(State &s, BytecodeStackKind kind) {
@@ -153,13 +153,13 @@ bool isUnconditionalJump(BytecodeOp op) { return op == BytecodeOp::Jump; }
 } // namespace
 
 BytecodeAnalysis::BytecodeAnalysis(const BytecodeChunk &chunk, const BytecodeLinkTable &link, BytecodeAnalysisPolicy policy, std::vector<BytecodeValueType> variableSeed)
-    : chunk_(chunk), link_(link), policy_(policy), seed_(std::move(variableSeed)) {}
-
-bool BytecodeAnalysis::isCanonicalNumericString(const std::string &text) {
-    if (text.empty() || text.find_first_of("eE") != std::string::npos) return false;
-    const auto parsed = Math::parseNumber(text);
-    return parsed.has_value() && std::isfinite(*parsed) && Math::toString(*parsed) == text;
+    : chunk_(chunk), link_(link), policy_(policy), seed_(std::move(variableSeed)) {
+    canonicalConstants_.resize(chunk.constants.size());
+    for (size_t i = 0; i < chunk.constants.size(); i++)
+        canonicalConstants_[i] = isCanonicalNumber(chunk.constants[i]) ? 1 : 0;
 }
+
+bool BytecodeAnalysis::isCanonicalNumericString(const std::string &text) { return Math::canonicalNumber(text).has_value(); }
 
 uint8_t BytecodeAnalysis::typeBit(BytecodeValueType type) {
     switch (type) {
@@ -318,7 +318,7 @@ bool BytecodeAnalysis::step(State &s, const BytecodeInstruction &instr, bool war
         if (instr.a < chunk_.constants.size()) {
             const Value &constant = chunk_.constants[instr.a];
             if (constant.isRealNumber()) type = VType::Number;
-            else if (constant.isStringTyped()) type = isCanonicalNumber(constant) ? VType::NumericString : VType::String;
+            else if (constant.isStringTyped()) type = canonicalConstants_[instr.a] ? VType::NumericString : VType::String;
             else if (constant.isBoolean()) type = VType::Boolean;
             else if (constant.isColor()) type = VType::Color;
         }
@@ -400,6 +400,9 @@ bool BytecodeAnalysis::step(State &s, const BytecodeInstruction &instr, bool war
     case BytecodeOp::InsertInList:
     case BytecodeOp::ReplaceInList:
         if (!popN(K::Value, 2)) return fail("stack underflow (value)");
+        return true;
+    case BytecodeOp::InsertThenDelete:
+        if (!popN(K::Value, 3)) return fail("stack underflow (value)");
         return true;
     case BytecodeOp::ItemOfList:
         if (!pop(s, K::Value)) return fail("stack underflow (value)");
@@ -1399,6 +1402,41 @@ bool BytecodeProgramAnalysis::run() {
         }
     }
     return allOk;
+}
+
+namespace {
+size_t allocBytes(size_t bytes) { return (bytes + 15) & ~size_t(15); }
+template <typename T>
+size_t vectorCapacityBytes(const std::vector<T> &v) { return v.capacity() ? allocBytes(v.capacity() * sizeof(T)) : 0; }
+size_t vectorCapacityBytes(const std::vector<bool> &v) { return v.capacity() ? allocBytes((v.capacity() + 7) / 8) : 0; }
+template <typename T>
+size_t nestedBytes(const std::vector<std::vector<T>> &v) {
+    size_t bytes = vectorCapacityBytes(v);
+    for (const auto &inner : v)
+        bytes += vectorCapacityBytes(inner);
+    return bytes;
+}
+} // namespace
+
+size_t BytecodeAnalysis::memoryBytes() const {
+    size_t bytes = sizeof(*this) + vectorCapacityBytes(blocks_) + vectorCapacityBytes(blockOfInstruction_) + vectorCapacityBytes(entries_) +
+                   vectorCapacityBytes(declared_) + vectorCapacityBytes(seed_) + nestedBytes(params_) + vectorCapacityBytes(returns_) +
+                   vectorCapacityBytes(procedureSuspends_) + nestedBytes(procedureWrites_) + nestedBytes(procedureReaches_) +
+                   vectorCapacityBytes(escapeTaint_) + vectorCapacityBytes(canonicalConstants_) + nestedBytes(nextParams_) +
+                   vectorCapacityBytes(nextReturns_) + vectorCapacityBytes(callSeen_) + vectorCapacityBytes(called_) +
+                   vectorCapacityBytes(written_) + vectorCapacityBytes(readFacts_);
+    for (const Block &block : blocks_)
+        bytes += vectorCapacityBytes(block.in.values) + vectorCapacityBytes(block.in.variables);
+    for (const BytecodeEntryResult &entry : entries_)
+        bytes += entry.error.capacity();
+    return bytes;
+}
+
+size_t BytecodeProgramAnalysis::memoryBytes() const {
+    size_t bytes = sizeof(*this) + vectorCapacityBytes(analyses_);
+    for (const auto &analysis : analyses_)
+        if (analysis) bytes += analysis->memoryBytes();
+    return bytes;
 }
 
 BytecodeAnalysisStats BytecodeProgramAnalysis::totalStats() const {

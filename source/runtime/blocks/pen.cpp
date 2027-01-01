@@ -1,4 +1,6 @@
 #include "blockUtils.hpp"
+#include <algorithm>
+#include <cmath>
 #include <image.hpp>
 #include <log.hpp>
 #include <math.hpp>
@@ -40,129 +42,37 @@ SCRATCH_BLOCK_POSITIONAL_VOID(pen, penUp) {
     sprite->penData.down = false;
 }
 
+static PenColor::Number wrapHue(PenColor::Number value) { return value - std::floor(value / 101) * 101; }
+
+static void setColorParam(Sprite *sprite, const std::string &param, PenColor::Number value, bool change) {
+    PenColor &color = sprite->penData.color;
+    const auto clamped = [&](PenColor::Number current) {
+        return std::clamp<PenColor::Number>(change ? current + value : value, 0, 100);
+    };
+
+    if (param == "color") color.hue = wrapHue(change ? color.hue + value : value);
+    else if (param == "saturation") color.saturation = clamped(color.saturation);
+    else if (param == "brightness") color.brightness = clamped(color.brightness);
+    else if (param == "transparency") color.transparency = clamped(color.transparency);
+    else {
+        Log::log("[Pen] Unknown pen option: " + param);
+        return;
+    }
+    color.changed();
+}
+
 SCRATCH_BLOCK(pen, setPenColorParamTo) {
     std::string option;
     double value;
     if (!Scratch::getInputValueAs(block, "COLOR_PARAM", thread, sprite, option) ||
         !Scratch::getInputValueAs(block, "VALUE", thread, sprite, value)) return BlockResult::REPEAT;
 
-#if defined(__XBOX__)
-    switch (Math::fnv1a_hash(option.data(), option.size())) {
-    case Math::fnv1a_hash("color", 5): {
-        double unwrappedColor = value;
-        sprite->penData.color.hue = unwrappedColor - std::floor(unwrappedColor / 101) * 101;
-        return BlockResult::CONTINUE;
-    }
-    case Math::fnv1a_hash("saturation", 10): {
-        sprite->penData.color.saturation = value;
-        if (sprite->penData.color.saturation < 0) sprite->penData.color.saturation = 0;
-        else if (sprite->penData.color.saturation > 100) sprite->penData.color.saturation = 100;
-        return BlockResult::CONTINUE;
-    }
-    case Math::fnv1a_hash("brightness", 10): {
-        sprite->penData.color.brightness = value;
-        if (sprite->penData.color.brightness < 0) sprite->penData.color.brightness = 0;
-        else if (sprite->penData.color.brightness > 100) sprite->penData.color.brightness = 100;
-        return BlockResult::CONTINUE;
-    }
-    case Math::fnv1a_hash("transparency", 12): {
-        sprite->penData.color.transparency = value;
-        if (sprite->penData.color.transparency < 0) sprite->penData.color.transparency = 0;
-        else if (sprite->penData.color.transparency > 100) sprite->penData.color.transparency = 100;
-        return BlockResult::CONTINUE;
-    }
-    default:
-        Log::log("[Pen] Unknown pen option: " + option);
-        return BlockResult::CONTINUE;
-    }
-#else
-    if (option == "color") {
-        double unwrappedColor = value;
-        sprite->penData.color.hue = unwrappedColor - std::floor(unwrappedColor / 101) * 101;
-        return BlockResult::CONTINUE;
-    }
-    if (option == "saturation") {
-        sprite->penData.color.saturation = value;
-        if (sprite->penData.color.saturation < 0) sprite->penData.color.saturation = 0;
-        else if (sprite->penData.color.saturation > 100) sprite->penData.color.saturation = 100;
-        return BlockResult::CONTINUE;
-    }
-    if (option == "brightness") {
-        sprite->penData.color.brightness = value;
-        if (sprite->penData.color.brightness < 0) sprite->penData.color.brightness = 0;
-        else if (sprite->penData.color.brightness > 100) sprite->penData.color.brightness = 100;
-        return BlockResult::CONTINUE;
-    }
-    if (option == "transparency") {
-        sprite->penData.color.transparency = value;
-        if (sprite->penData.color.transparency < 0) sprite->penData.color.transparency = 0;
-        else if (sprite->penData.color.transparency > 100) sprite->penData.color.transparency = 100;
-        return BlockResult::CONTINUE;
-    }
-
-    Log::log("[Pen] Unknown pen option: " + option);
-
+    setColorParam(sprite, option, value, false);
     return BlockResult::CONTINUE;
-#endif
 }
 SCRATCH_BLOCK_SIGNATURE(pen, setPenColorParamTo, {"COLOR_PARAM", BytecodeStackKind::String}, {"VALUE", BytecodeStackKind::Number});
 SCRATCH_BLOCK_POSITIONAL_SN_VOID(pen, setPenColorParamTo) {
-#if defined(__XBOX__)
-    switch (Math::fnv1a_hash(str.data(), str.size())) {
-    case Math::fnv1a_hash("color", 5): {
-        double unwrappedColor = num;
-        sprite->penData.color.hue = unwrappedColor - std::floor(unwrappedColor / 101) * 101;
-        return;
-    }
-    case Math::fnv1a_hash("saturation", 10): {
-        sprite->penData.color.saturation = num;
-        if (sprite->penData.color.saturation < 0) sprite->penData.color.saturation = 0;
-        else if (sprite->penData.color.saturation > 100) sprite->penData.color.saturation = 100;
-        return;
-    }
-    case Math::fnv1a_hash("brightness", 10): {
-        sprite->penData.color.brightness = num;
-        if (sprite->penData.color.brightness < 0) sprite->penData.color.brightness = 0;
-        else if (sprite->penData.color.brightness > 100) sprite->penData.color.brightness = 100;
-        return;
-    }
-    case Math::fnv1a_hash("transparency", 12): {
-        sprite->penData.color.transparency = num;
-        if (sprite->penData.color.transparency < 0) sprite->penData.color.transparency = 0;
-        else if (sprite->penData.color.transparency > 100) sprite->penData.color.transparency = 100;
-        return;
-    }
-    default:
-        Log::log("[Pen] Unknown pen option: " + str);
-        return;
-    }
-#else
-    if (str == "color") {
-        double unwrappedColor = num;
-        sprite->penData.color.hue = unwrappedColor - std::floor(unwrappedColor / 101) * 101;
-        return;
-    }
-    if (str == "saturation") {
-        sprite->penData.color.saturation = num;
-        if (sprite->penData.color.saturation < 0) sprite->penData.color.saturation = 0;
-        else if (sprite->penData.color.saturation > 100) sprite->penData.color.saturation = 100;
-        return;
-    }
-    if (str == "brightness") {
-        sprite->penData.color.brightness = num;
-        if (sprite->penData.color.brightness < 0) sprite->penData.color.brightness = 0;
-        else if (sprite->penData.color.brightness > 100) sprite->penData.color.brightness = 100;
-        return;
-    }
-    if (str == "transparency") {
-        sprite->penData.color.transparency = num;
-        if (sprite->penData.color.transparency < 0) sprite->penData.color.transparency = 0;
-        else if (sprite->penData.color.transparency > 100) sprite->penData.color.transparency = 100;
-        return;
-    }
-
-    Log::log("[Pen] Unknown pen option: " + str);
-#endif
+    setColorParam(sprite, str, num, false);
 }
 
 SCRATCH_BLOCK(pen, changePenColorParamBy) {
@@ -172,133 +82,24 @@ SCRATCH_BLOCK(pen, changePenColorParamBy) {
     if (!Scratch::getInputValueAs(block, "COLOR_PARAM", thread, sprite, option) ||
         !Scratch::getInputValueAs(block, "VALUE", thread, sprite, value)) return BlockResult::REPEAT;
 
-#if defined(__XBOX__)
-    switch (Math::fnv1a_hash(option.data(), option.size())) {
-    case Math::fnv1a_hash("color", 5): {
-        double unwrappedColor = sprite->penData.color.hue + value;
-        sprite->penData.color.hue = unwrappedColor - std::floor(unwrappedColor / 101) * 101;
-        return BlockResult::CONTINUE;
-    }
-    case Math::fnv1a_hash("saturation", 10): {
-        sprite->penData.color.saturation += value;
-        if (sprite->penData.color.saturation < 0) sprite->penData.color.saturation = 0;
-        else if (sprite->penData.color.saturation > 100) sprite->penData.color.saturation = 100;
-        return BlockResult::CONTINUE;
-    }
-    case Math::fnv1a_hash("brightness", 10): {
-        sprite->penData.color.brightness += value;
-        if (sprite->penData.color.brightness < 0) sprite->penData.color.brightness = 0;
-        else if (sprite->penData.color.brightness > 100) sprite->penData.color.brightness = 100;
-        return BlockResult::CONTINUE;
-    }
-    case Math::fnv1a_hash("transparency", 12): {
-        sprite->penData.color.transparency += value;
-        if (sprite->penData.color.transparency < 0) sprite->penData.color.transparency = 0;
-        else if (sprite->penData.color.transparency > 100) sprite->penData.color.transparency = 100;
-        return BlockResult::CONTINUE;
-    }
-    default:
-        Log::log("[Pen] Unknown pen option: " + option);
-        return BlockResult::CONTINUE;
-    }
-#else
-    if (option == "color") {
-        double unwrappedColor = sprite->penData.color.hue + value;
-        sprite->penData.color.hue = unwrappedColor - std::floor(unwrappedColor / 101) * 101;
-        return BlockResult::CONTINUE;
-    }
-    if (option == "saturation") {
-        sprite->penData.color.saturation += value;
-        if (sprite->penData.color.saturation < 0) sprite->penData.color.saturation = 0;
-        else if (sprite->penData.color.saturation > 100) sprite->penData.color.saturation = 100;
-        return BlockResult::CONTINUE;
-    }
-    if (option == "brightness") {
-        sprite->penData.color.brightness += value;
-        if (sprite->penData.color.brightness < 0) sprite->penData.color.brightness = 0;
-        else if (sprite->penData.color.brightness > 100) sprite->penData.color.brightness = 100;
-        return BlockResult::CONTINUE;
-    }
-    if (option == "transparency") {
-        sprite->penData.color.transparency += value;
-        if (sprite->penData.color.transparency < 0) sprite->penData.color.transparency = 0;
-        else if (sprite->penData.color.transparency > 100) sprite->penData.color.transparency = 100;
-        return BlockResult::CONTINUE;
-    }
-    Log::log("[Pen] Unknown pen option: " + option);
-
+    setColorParam(sprite, option, value, true);
     return BlockResult::CONTINUE;
-#endif
 }
 SCRATCH_BLOCK_SIGNATURE(pen, changePenColorParamBy, {"COLOR_PARAM", BytecodeStackKind::String}, {"VALUE", BytecodeStackKind::Number});
 SCRATCH_BLOCK_POSITIONAL_SN_VOID(pen, changePenColorParamBy) {
-#if defined(__XBOX__)
-    switch (Math::fnv1a_hash(str.data(), str.size())) {
-    case Math::fnv1a_hash("color", 5): {
-        double unwrappedColor = sprite->penData.color.hue + num;
-        sprite->penData.color.hue = unwrappedColor - std::floor(unwrappedColor / 101) * 101;
-        return;
-    }
-    case Math::fnv1a_hash("saturation", 10): {
-        sprite->penData.color.saturation += num;
-        if (sprite->penData.color.saturation < 0) sprite->penData.color.saturation = 0;
-        else if (sprite->penData.color.saturation > 100) sprite->penData.color.saturation = 100;
-        return;
-    }
-    case Math::fnv1a_hash("brightness", 10): {
-        sprite->penData.color.brightness += num;
-        if (sprite->penData.color.brightness < 0) sprite->penData.color.brightness = 0;
-        else if (sprite->penData.color.brightness > 100) sprite->penData.color.brightness = 100;
-        return;
-    }
-    case Math::fnv1a_hash("transparency", 12): {
-        sprite->penData.color.transparency += num;
-        if (sprite->penData.color.transparency < 0) sprite->penData.color.transparency = 0;
-        else if (sprite->penData.color.transparency > 100) sprite->penData.color.transparency = 100;
-        return;
-    }
-    default:
-        Log::log("[Pen] Unknown pen option: " + str);
-        return;
-    }
-#else
-    if (str == "color") {
-        double unwrappedColor = sprite->penData.color.hue + num;
-        sprite->penData.color.hue = unwrappedColor - std::floor(unwrappedColor / 101) * 101;
-        return;
-    }
-    if (str == "saturation") {
-        sprite->penData.color.saturation += num;
-        if (sprite->penData.color.saturation < 0) sprite->penData.color.saturation = 0;
-        else if (sprite->penData.color.saturation > 100) sprite->penData.color.saturation = 100;
-        return;
-    }
-    if (str == "brightness") {
-        sprite->penData.color.brightness += num;
-        if (sprite->penData.color.brightness < 0) sprite->penData.color.brightness = 0;
-        else if (sprite->penData.color.brightness > 100) sprite->penData.color.brightness = 100;
-        return;
-    }
-    if (str == "transparency") {
-        sprite->penData.color.transparency += num;
-        if (sprite->penData.color.transparency < 0) sprite->penData.color.transparency = 0;
-        else if (sprite->penData.color.transparency > 100) sprite->penData.color.transparency = 100;
-        return;
-    }
-    Log::log("[Pen] Unknown pen option: " + str);
-#endif
+    setColorParam(sprite, str, num, true);
 }
 
 SCRATCH_BLOCK(pen, setPenColorToColor) {
-    Color color;
+    Value color;
     if (!Scratch::getInputValueAs(block, "COLOR", thread, sprite, color)) return BlockResult::REPEAT;
-    sprite->penData.color = color;
+    sprite->penData.color.set(color.asRGB());
     sprite->penData.shade = sprite->penData.color.brightness / 2;
     return BlockResult::CONTINUE;
 }
-SCRATCH_BLOCK_SIGNATURE(pen, setPenColorToColor, {"COLOR", BytecodeStackKind::Color});
-SCRATCH_BLOCK_POSITIONAL_C_VOID(pen, setPenColorToColor) {
-    sprite->penData.color = color;
+SCRATCH_BLOCK_SIGNATURE(pen, setPenColorToColor, {"COLOR", BytecodeStackKind::Value});
+SCRATCH_BLOCK_POSITIONAL_V_VOID(pen, setPenColorToColor) {
+    sprite->penData.color.set(value.asRGB());
     sprite->penData.shade = sprite->penData.color.brightness / 2;
 }
 
@@ -373,31 +174,31 @@ SCRATCH_BLOCK(pen, setPenHueToNumber) {
     double hue;
     if (!Scratch::getInputValueAs(block, "HUE", thread, sprite, hue)) return BlockResult::REPEAT;
 
-    double unwrappedColor = hue / 2;
-    sprite->penData.color.hue = unwrappedColor - std::floor(unwrappedColor / 101) * 101;
+    sprite->penData.color.hue = wrapHue(hue / 2);
     sprite->penData.color.transparency = 0;
+    sprite->penData.color.setShade(sprite->penData.shade);
     return BlockResult::CONTINUE;
 }
 SCRATCH_BLOCK_SIGNATURE(pen, setPenHueToNumber, {"HUE", BytecodeStackKind::Number});
 SCRATCH_BLOCK_POSITIONAL_N_VOID(pen, setPenHueToNumber) {
-    double unwrappedColor = num / 2;
-    sprite->penData.color.hue = unwrappedColor - std::floor(unwrappedColor / 101) * 101;
+    sprite->penData.color.hue = wrapHue(num / 2);
     sprite->penData.color.transparency = 0;
+    sprite->penData.color.setShade(sprite->penData.shade);
 }
 
 SCRATCH_BLOCK(pen, changePenHueBy) {
     double hue;
     if (!Scratch::getInputValueAs(block, "HUE", thread, sprite, hue)) return BlockResult::REPEAT;
 
-    double unwrappedColor = sprite->penData.color.hue + hue / 2;
-    sprite->penData.color.hue = unwrappedColor - std::floor(unwrappedColor / 101) * 101;
+    sprite->penData.color.hue = wrapHue(sprite->penData.color.hue + hue / 2);
+    sprite->penData.color.setShade(sprite->penData.shade);
 
     return BlockResult::CONTINUE;
 }
 SCRATCH_BLOCK_SIGNATURE(pen, changePenHueBy, {"HUE", BytecodeStackKind::Number});
 SCRATCH_BLOCK_POSITIONAL_N_VOID(pen, changePenHueBy) {
-    double unwrappedColor = sprite->penData.color.hue + num / 2;
-    sprite->penData.color.hue = unwrappedColor - std::floor(unwrappedColor / 101) * 101;
+    sprite->penData.color.hue = wrapHue(sprite->penData.color.hue + num / 2);
+    sprite->penData.color.setShade(sprite->penData.shade);
 }
 
 SCRATCH_BLOCK(pen, setPenShadeToNumber) {
@@ -407,7 +208,7 @@ SCRATCH_BLOCK(pen, setPenShadeToNumber) {
     sprite->penData.shade = std::fmod(shade, 200);
     if (sprite->penData.shade < 0) sprite->penData.shade += 200;
 
-    sprite->penData.color = legacyUpdatePenColor(sprite->penData.color, sprite->penData.shade);
+    sprite->penData.color.setShade(sprite->penData.shade);
     return BlockResult::CONTINUE;
 }
 SCRATCH_BLOCK_SIGNATURE(pen, setPenShadeToNumber, {"SHADE", BytecodeStackKind::Number});
@@ -415,7 +216,7 @@ SCRATCH_BLOCK_POSITIONAL_N_VOID(pen, setPenShadeToNumber) {
     sprite->penData.shade = std::fmod(num, 200);
     if (sprite->penData.shade < 0) sprite->penData.shade += 200;
 
-    sprite->penData.color = legacyUpdatePenColor(sprite->penData.color, sprite->penData.shade);
+    sprite->penData.color.setShade(sprite->penData.shade);
 }
 
 SCRATCH_BLOCK(pen, changePenShadeBy) {
@@ -426,7 +227,7 @@ SCRATCH_BLOCK(pen, changePenShadeBy) {
     sprite->penData.shade = std::fmod(sprite->penData.shade, 200);
     if (sprite->penData.shade < 0) sprite->penData.shade += 200;
 
-    sprite->penData.color = legacyUpdatePenColor(sprite->penData.color, sprite->penData.shade);
+    sprite->penData.color.setShade(sprite->penData.shade);
     return BlockResult::CONTINUE;
 }
 SCRATCH_BLOCK_SIGNATURE(pen, changePenShadeBy, {"SHADE", BytecodeStackKind::Number});
@@ -435,7 +236,7 @@ SCRATCH_BLOCK_POSITIONAL_N_VOID(pen, changePenShadeBy) {
     sprite->penData.shade = std::fmod(sprite->penData.shade, 200);
     if (sprite->penData.shade < 0) sprite->penData.shade += 200;
 
-    sprite->penData.color = legacyUpdatePenColor(sprite->penData.color, sprite->penData.shade);
+    sprite->penData.color.setShade(sprite->penData.shade);
 }
 
 SCRATCH_SHADOW_BLOCK(pen_menu_colorParam, colorParam)

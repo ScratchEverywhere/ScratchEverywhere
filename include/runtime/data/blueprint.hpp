@@ -1,8 +1,10 @@
 #pragma once
 #include "bytecode.hpp"
 #include "runtime/data/entity_components.hpp"
+#include "shared_map.hpp"
 #include "small_string_map.hpp"
 #include "value.hpp"
+#include "value_list.hpp"
 #include <functional>
 #include <memory>
 #include <se_export.hpp>
@@ -45,6 +47,7 @@ struct SE_EXPORT BlockState {
     int completedSteps = 0;
     double repeatTimes = -1;
     double waitDuration = 0;
+    double waitStartMs = 0;
     double glideStartX = 0, glideStartY = 0;
     double glideEndX = 0, glideEndY = 0;
     int musicChannel = 0;
@@ -63,9 +66,15 @@ struct SE_EXPORT ScriptThread {
     Block *blockHat;
     Block *nextBlock;
     ScriptThread *parentThread;
+
+    uint64_t originId = 0;
     std::unordered_map<Block *, BlockState *> states;
     int finished = true;
     bool withoutScreenRefresh = false;
+    bool checkEdge = false;
+    bool stoppedItself = false;
+
+    std::string waitingSoundName;
 
     SmallStringMap<Value> MyBlocksVariablen;
     Value returnValue;
@@ -114,9 +123,11 @@ struct SE_EXPORT ScriptThread {
 
             curr->finished = true;
             curr->withoutScreenRefresh = false;
+            curr->stoppedItself = false;
             curr->returnValue = Value();
             curr->MyBlocksVariablen.clear();
             curr->callStack.clear();
+            curr->waitingSoundName.clear();
 
             for (auto &pair : curr->states) {
                 BlockState *state = pair.second;
@@ -139,6 +150,7 @@ inline void BlockState::clear() {
     completedSteps = 0;
     repeatTimes = -1;
     waitDuration = 0;
+    waitStartMs = 0;
     glideStartX = glideStartY = glideEndX = glideEndY = 0;
     waitTimer = Timer();
     name = "";
@@ -158,7 +170,7 @@ struct SE_EXPORT Variable {
 struct SE_EXPORT List {
     std::string id;
     std::string name;
-    std::vector<Value> items;
+    ValueList items;
 };
 
 struct SE_EXPORT ParsedInput {
@@ -364,17 +376,20 @@ struct BlockFunc {
     }
 };
 
+struct SE_EXPORT BlockProcedureData {
+    std::string bytecodeCallOpcode;
+    std::vector<std::string> argumentIDs;
+    std::vector<std::string> argumentNames;
+    std::vector<Value> argumentDefaults;
+};
+
 struct SE_EXPORT Block {
     uint32_t bytecodeOrdinal = 0;
 
     Block *nextBlock = nullptr;
     std::string opcode = "";
     BlockFunc blockFunction;
-    std::string bytecodeCallOpcode;
     Block *MyBlockDefinitionID = nullptr;
-    std::vector<std::string> argumentIDs;
-    std::vector<std::string> argumentNames;
-    std::vector<Value> argumentDefaults;
     bool MyBlockWithoutScreenRefresh = false;
     bool hasReturnValue = false;
     bool isEndBlock = false;
@@ -386,7 +401,33 @@ struct SE_EXPORT Block {
     SmallStringMap<ParsedInput *> inputMap;
     SmallStringMap<ParsedField *> fieldMap;
 
-    bool recalculateInputs = false;
+    bool recalculateInputs = true;
+
+    const BlockProcedureData &procedure() const {
+        static const BlockProcedureData none;
+        return procedureData_ ? *procedureData_ : none;
+    }
+    bool hasProcedure() const { return procedureData_ != nullptr; }
+    BlockProcedureData &mutableProcedure() {
+        if (!procedureData_) procedureData_ = std::make_unique<BlockProcedureData>();
+        return *procedureData_;
+    }
+
+  private:
+    std::unique_ptr<BlockProcedureData> procedureData_;
+};
+
+class SoundConfig;
+
+struct SoundConfigEntry {
+    SoundConfig *entry = nullptr;
+
+    SoundConfigEntry() = default;
+    SoundConfigEntry(const SoundConfigEntry &) {}
+    SoundConfigEntry &operator=(const SoundConfigEntry &) {
+        entry = nullptr;
+        return *this;
+    }
 };
 
 struct SE_EXPORT Sound {
@@ -396,6 +437,7 @@ struct SE_EXPORT Sound {
     std::string fullName;
     int sampleRate;
     int sampleCount;
+    mutable SoundConfigEntry config;
 };
 
 struct CollisionMask;
@@ -426,6 +468,17 @@ struct SE_EXPORT BlockChain {
     std::vector<std::string> blocksToRepeat;
 };
 
+class SE_EXPORT Image;
+
+struct SE_EXPORT SpriteInterpolationState {
+    int costume = 0;
+    double x = 0;
+    double y = 0;
+    double rotation = 0;
+    double size = 100;
+    float ghost = 0;
+};
+
 class SE_EXPORT Sprite {
   public:
     std::string name;
@@ -435,7 +488,9 @@ class SE_EXPORT Sprite {
     bool isClone;
     bool toDelete;
     bool shouldDoSpriteClick = false;
+    std::unordered_map<const Block *, bool> edgeHatValues;
     int currentCostume;
+    Image *currentCostumeImage = nullptr;
     double xPosition;
     double yPosition;
     double rotation;
@@ -443,17 +498,19 @@ class SE_EXPORT Sprite {
     int layer;
     RenderInfo renderInfo;
 
+    std::unique_ptr<SpriteInterpolationState> interpolation;
+
     /** Music **/
     int instrument = 1;
 
     /** Costume effects */
-    float ghostEffect;
-    float brightnessEffect;
-    float colorEffect = 0.0f;
-    float fisheyeEffect = 0.0f;
-    float whirlEffect = 0.0f;
-    float pixelateEffect = 0.0f;
-    float mosaicEffect = 0.0f;
+    double ghostEffect;
+    double brightnessEffect;
+    double colorEffect = 0.0;
+    double fisheyeEffect = 0.0;
+    double whirlEffect = 0.0;
+    double pixelateEffect = 0.0;
+    double mosaicEffect = 0.0;
 
     /** Audio effects */
     float volume = 100.0f;
@@ -472,11 +529,12 @@ class SE_EXPORT Sprite {
     int spriteHeight = 0;
     float spriteWidthExact = 0.0f;
     float spriteHeightExact = 0.0f;
+    bool centerOutsideImage = false;
 
     struct {
         bool down = false;
         double size = 1;
-        Color color = {66.66, 100.0, 100.0, 0.0};
+        PenColor color;
         double shade = 50;
     } penData;
 
@@ -487,19 +545,46 @@ class SE_EXPORT Sprite {
     } textToSpeechData;
 
     std::unordered_map<std::string, Variable> variables;
+    std::unordered_map<std::string, Variable *> variablesByName;
+    size_t variablesByNameFor = static_cast<size_t>(-1);
+    std::unordered_map<std::string, std::string> firstVariableIds;
+    Variable *findVariableByName(const std::string &name) {
+        if (variablesByNameFor != variables.size()) {
+            variablesByName.clear();
+            for (auto &entry : variables)
+                variablesByName.emplace(entry.second.name, &entry.second);
+            for (const auto &[sharedName, id] : firstVariableIds) {
+                const auto first = variables.find(id);
+                if (first != variables.end()) variablesByName[sharedName] = &first->second;
+            }
+            variablesByNameFor = variables.size();
+        }
+        const auto it = variablesByName.find(name);
+        return it == variablesByName.end() ? nullptr : it->second;
+    }
     std::unordered_map<std::string, List> lists;
-    std::vector<Sound> sounds;
+    SharedVector<Sound> sounds;
     std::vector<Costume> costumes;
-    std::unordered_map<std::string, size_t> costumeNameIndex;
-    std::unordered_map<std::string, Broadcast> broadcasts;
+    SharedMap<std::string, size_t> costumeNameIndex;
+    SharedMap<std::string, Broadcast> broadcasts;
 
-    std::unordered_map<std::string, std::vector<Block *>> hats;
+    SharedMap<std::string, std::vector<Block *>> hats;
+    const std::vector<Block *> &hatsFor(const std::string &opcode) const {
+        static const std::vector<Block *> none;
+        const auto it = hats.find(opcode);
+        return it == hats.end() ? none : it->second;
+    }
     std::unordered_map<std::string, Block *> customHatBlock;
 
     std::unique_ptr<BytecodeChunk> bytecode;
     std::unique_ptr<BytecodeLinkTable> bytecodeLink;
 
     Sprite *cloneOriginal = nullptr;
+
+    uint64_t spawnOrder = 0;
+
+    float stretchX = 100.0f;
+    float stretchY = 100.0f;
 
     const BytecodeChunk *bytecodeChunk() const {
         return bytecode ? bytecode.get() : (cloneOriginal ? cloneOriginal->bytecode.get() : nullptr);

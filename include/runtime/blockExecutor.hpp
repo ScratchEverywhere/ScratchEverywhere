@@ -65,8 +65,10 @@ class SE_EXPORT BlockExecutor {
     static void linkPointers(Sprite *sprite);
 
     static void executeKeyHats();
-    static void executeWhenGreaterThanHats();
-    static void resetWhenGreaterThanHats();
+    static void executeEdgeHats();
+
+    static bool edgeHatFires(Sprite *sprite, Block *hat);
+    static void resetEdgeHats();
     static void doSpriteClicking();
 
     /**
@@ -79,25 +81,37 @@ class SE_EXPORT BlockExecutor {
     static void runThreads();
     // Reconcile clone deletion and layer ordering after both execution engines have run.
     static void cleanupSprites();
+    static void removeDeletedSprites();
     static BlockResult runThread(ScriptThread &thread, Sprite &sprite);
     static std::vector<ScriptThread *> threads;
 
     static uint64_t nextThreadId();
+    static uint64_t lastThreadId;
+
+    static void stopRunningThreads() { stoppedUpTo = lastThreadId; }
+    static bool startedAfterStop(uint64_t id) { return stoppedUpTo != 0 && id > stoppedUpTo; }
+    static void finishStoppedThreads();
+    static uint64_t stoppedUpTo;
     static bool isThreadRunning(uint64_t id);
 
-    static uint64_t startHat(Sprite *sprite, Block *hat);
+    /**
+     * Starts the script under a hat block.
+     * @param shouldRestart if the hat already has a running thread: true stops it and starts a new one, false leaves it alone.
+     * @return the new thread's id, or 0 if nothing was started.
+     */
+    static uint64_t startHat(Sprite *sprite, Block *hat, bool shouldRestart = true);
 
     /**
      * Starts every "when I receive" hat listening for the given broadcast (case-insensitive).
      * @return the ids of the threads that were started.
      */
-    static std::vector<uint64_t> startBroadcastHats(std::string broadcast);
+    static std::vector<uint64_t> startBroadcastHats(const std::string &broadcast);
+    static void resetBroadcastReceivers();
 
     // If true, all sprites will be sorted at the end of the frame.
     static bool sortSprites;
-
-    // If true, the project will stop at the end of the frame.
-    static bool stopClicked;
+    static bool spritesPendingDelete;
+    static std::vector<Sprite *> deletedSprites;
 
     /**
      * Goes through every `block` in every `sprite` to find and run a block with the specified `opCode`.
@@ -107,6 +121,7 @@ class SE_EXPORT BlockExecutor {
     static void runAllBlocksByOpcodeInSprite(const std::string &opcode, Sprite *sprite, std::vector<ScriptThread *> *out = nullptr);
 
     static Variable *getVariable(const std::string &variableId, Sprite *sprite);
+    static Variable &createVariable(const std::string &variableId, Sprite *sprite);
 
     /**
      * Gets the Value of the specified Scratch variable.
@@ -164,7 +179,12 @@ class SE_EXPORT BlockExecutor {
 #endif
 
     // For the `Timer` Scratch block.
-    static Timer timer;
+    static Timer clock;
+    static double frameClockMs;
+    static double timerStartMs;
+    static void tickFrameClock();
+    static void resetTimer();
+    static double timerSeconds();
 
     static int dragPositionOffsetX;
     static int dragPositionOffsetY;

@@ -6,6 +6,8 @@
 #include "runtime.hpp"
 #include "types.hpp"
 #include <algorithm>
+#include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <memory>
 #include <unordered_set>
@@ -183,21 +185,86 @@ BytecodeIndex BytecodeCompiler::registerProcedure(Block *definitionBlock, const 
 
     BytecodeProcedure proc;
     proc.procCodeIndex = chunk_.internString(proccode);
-    proc.argCount = static_cast<BytecodeIndex>(definitionBlock->argumentIDs.size());
+    proc.argCount = static_cast<BytecodeIndex>(definitionBlock->procedure().argumentIDs.size());
     proc.runWithoutScreenRefresh = definitionBlock->MyBlockWithoutScreenRefresh;
 
     proc.argumentNamesStart = static_cast<BytecodeIndex>(chunk_.strings.size());
-    for (size_t i = 0; i < definitionBlock->argumentIDs.size(); i++) {
-        const std::string &name = (i < definitionBlock->argumentNames.size())
-                                      ? definitionBlock->argumentNames[i]
-                                      : definitionBlock->argumentIDs[i];
+    for (size_t i = 0; i < definitionBlock->procedure().argumentIDs.size(); i++) {
+        const std::string &name = (i < definitionBlock->procedure().argumentNames.size())
+                                      ? definitionBlock->procedure().argumentNames[i]
+                                      : definitionBlock->procedure().argumentIDs[i];
         chunk_.strings.push_back(name);
     }
-    proc.argumentNamesCount = static_cast<BytecodeIndex>(definitionBlock->argumentIDs.size());
+    proc.argumentNamesCount = static_cast<BytecodeIndex>(definitionBlock->procedure().argumentIDs.size());
 
     chunk_.procedures.push_back(proc);
     procedureSlotMap_[definitionBlock] = slot;
     return slot;
+}
+
+bool BytecodeCompiler::drawsRandom(const ParsedInput *input) {
+    bool random = false;
+    std::unordered_set<const Block *> seen;
+    std::vector<const ParsedInput *> pending{input};
+    while (!pending.empty()) {
+        const ParsedInput *next = pending.back();
+        pending.pop_back();
+        if (next == nullptr || next->inputType != ParsedInput::BLOCK || next->block == nullptr) continue;
+
+        const Block *block = next->block;
+        if (!seen.insert(block).second) continue;
+        if (block->opcode == "procedures_call") return false;
+        if (block->opcode == "operator_random") random = true;
+        for (const auto &[name, child] : block->inputs) {
+            if (block->opcode == "data_itemoflist" && name == "INDEX" && child.inputType == ParsedInput::VALUE) {
+                const std::string index = child.value.asString();
+                if (index == "random" || index == "any") random = true;
+            }
+            pending.push_back(&child);
+        }
+    }
+    return random;
+}
+
+template <typename Visit>
+static void visitBlocks(Block *start, std::unordered_set<Block *> &seen, const Visit &visit) {
+    std::vector<Block *> pending{start};
+    while (!pending.empty()) {
+        Block *block = pending.back();
+        pending.pop_back();
+        if (block == nullptr || !seen.insert(block).second) continue;
+        visit(block);
+        pending.push_back(block->nextBlock);
+        for (const auto &[name, input] : block->inputs)
+            if (input.inputType == ParsedInput::BLOCK) pending.push_back(input.block);
+    }
+}
+
+void BytecodeCompiler::findRedrawingCalls(const std::vector<Block *> &roots) {
+    std::vector<Block *> calls;
+    std::unordered_set<Block *> seen;
+    for (Block *root : roots) {
+        visitBlocks(root, seen, [&](Block *block) {
+            if (block->opcode != "procedures_call" || block->MyBlockDefinitionID == nullptr) return;
+            for (const std::string &id : block->procedure().argumentIDs) {
+                if (!drawsRandom(Scratch::getInput(block, id))) continue;
+                calls.push_back(block);
+                break;
+            }
+        });
+    }
+
+    std::unordered_set<Block *> checked;
+    for (Block *call : calls) {
+        Block *definition = call->MyBlockDefinitionID;
+        if (checked.insert(definition).second) {
+            seen.clear();
+            visitBlocks(definition->nextBlock, seen, [&](Block *block) {
+                if (block->opcode == "control_stop" && Scratch::getFieldValue(*block, "STOP_OPTION") == "this script") stopReturningProcedures_.insert(definition);
+            });
+        }
+        if (stopReturningProcedures_.count(definition) != 0) redrawingCalls_.insert(call);
+    }
 }
 
 BytecodeIndex BytecodeCompiler::procedureSlot(Block *definitionBlock) const {
@@ -289,9 +356,8 @@ std::unordered_set<std::string> reservedLiterals;
 Value canonicalLiteral(const Value &value) {
     if (!canonicalizeLiterals || !value.isString()) return value;
     const std::string text = value.asString();
-    if (!BytecodeAnalysis::isCanonicalNumericString(text) || reservedLiterals.count(text) != 0) return value;
-    const auto parsed = Math::parseNumber(text);
-    return parsed.has_value() ? Value::stringTypedNumber(*parsed) : value;
+    const auto number = Math::canonicalNumber(text);
+    return number.has_value() && reservedLiterals.count(text) == 0 ? Value::stringTypedNumber(*number) : value;
 }
 
 void compileConstant(BytecodeCompiler &compiler, const Value &value, BytecodeStackKind wanted) {
@@ -382,6 +448,7 @@ void emitCallNative(BytecodeCompiler &compiler, BytecodeIndex opSlot, BytecodeIn
 }
 
 void compileReporter(BytecodeCompiler &compiler, Block *block, BytecodeStackKind wanted);
+void compileReporterInner(BytecodeCompiler &compiler, Block *block, BytecodeStackKind wanted);
 
 bool tryCompileArgumentReporter(BytecodeCompiler &compiler, Block *block, BytecodeStackKind wanted) {
     if (compiler.currentArgumentNames() == nullptr) return false;
@@ -398,8 +465,20 @@ bool tryCompileArgumentReporter(BytecodeCompiler &compiler, Block *block, Byteco
     return true;
 }
 
-void compileReporter(BytecodeCompiler &compiler, Block *block, BytecodeStackKind wanted) {
+bool isPlatformArgumentName(const std::string &name) {
+    return name == "Scratch Everywhere! platform" || name == "Scratch Everywhere! controller" || name == "is Scratch Everywhere!?" || name == "is New 3DS?" || name == "is DSi?" || name == "is compiled?" || name.find("received data") != std::string::npos;
+}
+
+bool tryCompileUnresolvedArgumentReporter(BytecodeCompiler &compiler, Block *block, BytecodeStackKind wanted) {
+    if (block->opcode != "argument_reporter_string_number" && block->opcode != "argument_reporter_boolean") return false;
+    if (isPlatformArgumentName(Scratch::getFieldValue(*block, "VALUE"))) return false;
+    compileConstant(compiler, Value(0), wanted);
+    return true;
+}
+
+void compileReporterInner(BytecodeCompiler &compiler, Block *block, BytecodeStackKind wanted) {
     if (tryCompileArgumentReporter(compiler, block, wanted)) return;
+    if (tryCompileUnresolvedArgumentReporter(compiler, block, wanted)) return;
 
     const std::string &opcode = block->opcode;
 
@@ -439,6 +518,82 @@ void compileReporter(BytecodeCompiler &compiler, Block *block, BytecodeStackKind
     emitCallNative(compiler, opSlot, static_cast<BytecodeIndex>(sigIt->second.size()), nativeKind);
 
     compiler.convertIfNeeded(nativeKind, wanted);
+}
+
+bool isFiniteConstant(const ParsedInput *input, bool nonZero) {
+    if (input == nullptr) return false;
+    if (input->inputType == ParsedInput::BLOCK) return !nonZero && input->block != nullptr && input->block->blockFunction.type == Type::Boolean;
+    if (input->inputType != ParsedInput::VALUE) return false;
+    const double d = input->value.get<double>();
+    return std::isfinite(d) && (!nonZero || d != 0.0);
+}
+
+bool sameLeaf(const ParsedInput *a, const ParsedInput *b) {
+    if (a == nullptr || b == nullptr || a->inputType != b->inputType) return false;
+    switch (a->inputType) {
+    case ParsedInput::VARIABLE:
+        return !a->list && !b->list && a->variableId == b->variableId;
+    case ParsedInput::BLOCK:
+        return a->block != nullptr && b->block != nullptr && a->block->opcode == "argument_reporter_string_number" && b->block->opcode == "argument_reporter_string_number" && Scratch::getFieldValue(*a->block, "VALUE") == Scratch::getFieldValue(*b->block, "VALUE");
+    default:
+        return false;
+    }
+}
+
+bool isSquare(Block *block) {
+    return block->opcode == "operator_multiply" && sameLeaf(Scratch::getInput(block, "NUM1"), Scratch::getInput(block, "NUM2"));
+}
+
+bool isNonNegative(const ParsedInput *input) {
+    if (input == nullptr) return true;
+    if (input->inputType == ParsedInput::VALUE) return input->value.get<double>() >= 0.0;
+    if (input->inputType != ParsedInput::BLOCK || input->block == nullptr) return false;
+    Block *block = input->block;
+    const std::string &opcode = block->opcode;
+    if (isSquare(block)) return true;
+    if (opcode == "operator_add" || opcode == "operator_multiply") return isNonNegative(Scratch::getInput(block, "NUM1")) && isNonNegative(Scratch::getInput(block, "NUM2"));
+    if (opcode == "operator_round") return isNonNegative(Scratch::getInput(block, "NUM"));
+    if (opcode == "operator_mathop") {
+        const std::string &operation = Scratch::getFieldValue(*block, "OPERATOR");
+        if (operation == "abs" || operation == "sqrt") return true;
+        if (operation == "floor" || operation == "ceiling") return isNonNegative(Scratch::getInput(block, "NUM"));
+    }
+    return false;
+}
+
+} // namespace
+
+bool BytecodeCompiler::mayProduceNaN(Block *block) {
+    const std::string &opcode = block->opcode;
+    if (opcode == "operator_add") {
+        const ParsedInput *a = Scratch::getInput(block, "NUM1"), *b = Scratch::getInput(block, "NUM2");
+        return !isFiniteConstant(a, false) && !isFiniteConstant(b, false) && !(isNonNegative(a) && isNonNegative(b));
+    }
+    if (opcode == "operator_subtract") {
+        return !isFiniteConstant(Scratch::getInput(block, "NUM1"), false) && !isFiniteConstant(Scratch::getInput(block, "NUM2"), false);
+    }
+    if (opcode == "operator_multiply" || opcode == "operator_divide") {
+        return !isFiniteConstant(Scratch::getInput(block, "NUM1"), true) && !isFiniteConstant(Scratch::getInput(block, "NUM2"), true) && !isSquare(block);
+    }
+    if (opcode == "operator_mod") return true;
+    if (opcode == "operator_mathop") {
+        const std::string &operation = Scratch::getFieldValue(*block, "OPERATOR");
+        if (operation == "sqrt" || operation == "ln" || operation == "log") return !isNonNegative(Scratch::getInput(block, "NUM"));
+        return operation == "sin" || operation == "cos" || operation == "tan" || operation == "asin" || operation == "acos";
+    }
+    return false;
+}
+
+namespace {
+
+bool isNumberTyped(const Block *block) { return stackKindForType(block->blockFunction.type) == BytecodeStackKind::Number; }
+
+void compileReporter(BytecodeCompiler &compiler, Block *block, BytecodeStackKind wanted) {
+    const bool keepNaN = compiler.takeKeepNaN();
+    compileReporterInner(compiler, block, wanted);
+    if (wanted == BytecodeStackKind::Number && !keepNaN && isNumberTyped(block) && BytecodeCompiler::mayProduceNaN(block)) {
+        compiler.emit(BytecodeOp::MathOp, invalidBytecodeIndex, static_cast<BytecodeIndex>(BytecodeMathOp::NanToZero));
+    }
 }
 
 } // namespace
@@ -503,6 +658,12 @@ void BytecodeCompiler::compileInput(Block *block, const std::string &inputName, 
     compileSignatureParam(*this, block, inputName, wanted);
 }
 
+void BytecodeCompiler::compileInputKeepNaN(Block *block, const std::string &inputName, BytecodeStackKind wanted) {
+    keepNaN_ = true;
+    compileSignatureParam(*this, block, inputName, wanted);
+    keepNaN_ = false;
+}
+
 BytecodeIndex BytecodeCompiler::compileConditionalJump(Block *block, const std::string &inputName, bool jumpIfTrue) {
     compileInput(block, inputName, BytecodeStackKind::Boolean);
 
@@ -518,6 +679,30 @@ BytecodeIndex BytecodeCompiler::compileConditionalJump(Block *block, const std::
     }
 
     return emit(jumpIfTrue ? BytecodeOp::JumpIfTrue : BytecodeOp::JumpIfFalse);
+}
+
+static bool unaffectedByLists(const ParsedInput *input) {
+    if (input == nullptr) return true;
+    if (input->list) return false;
+    if (input->inputType != ParsedInput::BLOCK || input->block == nullptr) return true;
+    const Block *block = input->block;
+    if (block->opcode == "argument_reporter_string_number") return true;
+    if (block->opcode != "operator_add" && block->opcode != "operator_subtract") return false;
+    for (const auto &[name, child] : block->inputs)
+        if (!unaffectedByLists(&child)) return false;
+    return true;
+}
+
+bool BytecodeCompiler::mergeDelete(Block *insert, Block *stopBlock) {
+    Block *next = insert->nextBlock;
+    if (insert->opcode != "data_insertatlist" || next == nullptr || next == stopBlock || next->opcode != "data_deleteoflist") return false;
+    if (Scratch::getInput(next, "LIST") || Scratch::getFieldId(*insert, "LIST") != Scratch::getFieldId(*next, "LIST")) return false;
+    const BytecodeInstruction inserted = chunk_.instructions.back();
+    if (inserted.op != BytecodeOp::InsertInList || !unaffectedByLists(Scratch::getInput(next, "INDEX"))) return false;
+    chunk_.instructions.pop_back();
+    compileInput(next, "INDEX", BytecodeStackKind::Value);
+    emit(BytecodeOp::InsertThenDelete, inserted.a, inserted.b);
+    return true;
 }
 
 bool BytecodeCompiler::compileBlockChain(Block *start, Block *stopBlock, BytecodeIndex &outFirstInstr) {
@@ -536,6 +721,7 @@ bool BytecodeCompiler::compileBlockChain(Block *start, Block *stopBlock, Bytecod
 
             if (ok) {
                 if (firstInstruction == invalidBytecodeIndex) firstInstruction = customInstr;
+                if (mergeDelete(block, stopBlock)) block = block->nextBlock;
                 block = block->nextBlock;
                 continue;
             }
@@ -589,9 +775,46 @@ void BytecodeCompiler::setReservedLiterals(std::unordered_set<std::string> names
     canonicalizeLiterals = std::getenv("SE_NOCANON") == nullptr;
 }
 
+const std::unordered_set<std::string> &BytecodeCompiler::getReservedLiterals() { return reservedLiterals; }
+
+Value BytecodeCompiler::savedListItem(const sejson::Value &item, const std::unordered_set<std::string> &reserved) {
+    if (!Scratch::useBytecode || !item.is_string()) return Value::fromJson(item);
+    const std::string_view text = item.get<std::string_view>();
+    const auto number = Math::canonicalNumber(text);
+    return number.has_value() && reserved.count(std::string(text)) == 0 ? Value::stringTypedNumber(*number) : Value(text);
+}
+
 void BytecodeCompiler::clearReservedLiterals() {
     reservedLiterals.clear();
     canonicalizeLiterals = false;
+}
+
+bool Parser::usesExtensionBranchBlocks(Block *start) {
+    const auto &branchBlocks = getBranchBlocks();
+    if (branchBlocks.empty() || start == nullptr) return false;
+
+    std::unordered_set<Block *> seen;
+    std::vector<Block *> pending{start};
+    while (!pending.empty()) {
+        Block *block = pending.back();
+        pending.pop_back();
+        if (block == nullptr || !seen.insert(block).second) continue;
+
+        if (branchBlocks.count(block->opcode) != 0) return true;
+        pending.push_back(block->nextBlock);
+        for (const auto &input : block->inputs)
+            if (input.second.block != nullptr) pending.push_back(input.second.block);
+        if (block->MyBlockDefinitionID != nullptr) pending.push_back(block->MyBlockDefinitionID);
+    }
+    return false;
+}
+
+bool Parser::spriteUsesExtensionBranchBlocks(Sprite *sprite) {
+    if (getBranchBlocks().empty()) return false;
+    for (const auto &[opcode, hatBlocks] : sprite->hats)
+        for (Block *hat : hatBlocks)
+            if (usesExtensionBranchBlocks(hat)) return true;
+    return false;
 }
 
 void Parser::compileBytecode(Sprite *sprite) {
@@ -602,9 +825,18 @@ void Parser::compileBytecode(Sprite *sprite) {
         compiler.registerProcedure(definitionBlock, proccode);
     }
 
+    std::vector<Block *> roots;
+    for (const auto &[opcode, hatBlocks] : sprite->hats)
+        roots.insert(roots.end(), hatBlocks.begin(), hatBlocks.end());
+    for (const auto &[proccode, definitionBlock] : sprite->customHatBlock)
+        if (definitionBlock != nullptr) roots.push_back(definitionBlock->nextBlock);
+    compiler.findRedrawingCalls(roots);
+
     for (const auto &[opcode, hatBlocks] : sprite->hats) {
         for (Block *hat : hatBlocks) {
             if (hat == nullptr) continue;
+
+            if (usesExtensionBranchBlocks(hat)) continue;
 
             BytecodeScript script;
             script.opcodeIndex = compiler.chunk().internString(opcode);
@@ -620,9 +852,11 @@ void Parser::compileBytecode(Sprite *sprite) {
 
         BytecodeIndex slot = compiler.procedureSlot(definitionBlock);
 
-        compiler.setCurrentArgumentNames(&definitionBlock->argumentNames);
+        compiler.setCurrentArgumentNames(&definitionBlock->procedure().argumentNames);
+        compiler.setCurrentProcedure(definitionBlock);
         BytecodeIndex entry = compileStatementChain(compiler, definitionBlock->nextBlock);
         compiler.setCurrentArgumentNames(nullptr);
+        compiler.setCurrentProcedure(nullptr);
 
         compiler.chunk().procedures[slot].entryInstruction = entry;
     }

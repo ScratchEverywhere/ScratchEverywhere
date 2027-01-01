@@ -12,16 +12,16 @@ class SE_EXPORT Image_GL2D : public Image {
     void RGBAToPAL8();
     void *resizeRGBAImage(uint16_t newWidth, uint16_t newHeight);
 
-    unsigned char *textureData;
-    unsigned short *paletteData;
-    int paletteSize;
-    int paletteID;
+    unsigned char *textureData = nullptr;
+    unsigned short *paletteData = nullptr;
+    int paletteSize = 0;
+    int paletteID = -1;
     int resizedWidth = 0;
     int resizedHeight = 0;
 
   public:
-    int textureID;
-    glImage texture;
+    int textureID = -1;
+    glImage texture = {};
 
     Image_GL2D(std::string filePath, bool fromScratchProject = true, bool bitmapHalfQuality = false, float scale = 1);
 
@@ -35,6 +35,7 @@ class SE_EXPORT Image_GL2D : public Image {
     void renderNineslice(double xPos, double yPos, double width, double height, double padding, bool centered = false) override;
 
     void *getNativeTexture() override;
+    size_t gpuBytes() const override;
 
     nonstd::expected<void, std::string> refreshTexture() override;
 };
