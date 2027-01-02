@@ -5,6 +5,10 @@
 #ifdef __SWITCH__
 #include <switch.h>
 #endif
+#ifdef __VFLASH__
+#include <platforms/vflash/save_states.hpp>
+#include <vflash/input.h>
+#endif
 #include <algorithm>
 #include <blockExecutor.hpp>
 #include <cctype>
@@ -230,7 +234,33 @@ void InputDevice_SDL2::getInput() {
     }
 #endif
 
-#ifdef PLATFORM_HAS_CONTROLLER
+#ifdef __VFLASH__
+    vflash_input_poll();
+    const vflash_input_state_t *vf = vflash_input_get_state();
+    if (vf && vf->connected) {
+        const uint32_t buttons = VFlashSaveStates::filterButtons(vf->buttons);
+        if (buttons & VFLASH_BTN_UP) Input::buttonPress("dpadUp");
+        if (buttons & VFLASH_BTN_DOWN) Input::buttonPress("dpadDown");
+        if (buttons & VFLASH_BTN_LEFT) Input::buttonPress("dpadLeft");
+        if (buttons & VFLASH_BTN_RIGHT) Input::buttonPress("dpadRight");
+        if (buttons & VFLASH_BTN_RED) Input::buttonPress("A");
+        if (buttons & VFLASH_BTN_YELLOW) Input::buttonPress("B");
+        if (buttons & VFLASH_BTN_GREEN) Input::buttonPress("X");
+        if (buttons & VFLASH_BTN_BLUE) Input::buttonPress("Y");
+        if (buttons & VFLASH_BTN_OK) {
+            Input::buttonPress("start");
+            Input::inputKeys.push_back("space");
+        }
+        if (buttons & VFLASH_BTN_EXIT) Input::buttonPress("back");
+        if (buttons & VFLASH_BTN_STICK) Input::buttonPress("shoulderL");
+
+        constexpr int16_t deadzone = 8192;
+        if (vf->axis_x > deadzone) Input::buttonPress("LeftStickRight");
+        else if (vf->axis_x < -deadzone) Input::buttonPress("LeftStickLeft");
+        if (vf->axis_y > deadzone) Input::buttonPress("LeftStickDown");
+        else if (vf->axis_y < -deadzone) Input::buttonPress("LeftStickUp");
+    }
+#elif defined(PLATFORM_HAS_CONTROLLER)
 
     const bool isWiimote = getControllerType() == ControllerType::Wiimote;
     const bool isNunchuck = getControllerType() == ControllerType::WiimoteNunchuk;

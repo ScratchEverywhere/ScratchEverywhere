@@ -20,6 +20,9 @@
 #ifdef RENDERER_SDL2
 #include <renderers/sdl2/renderer_sdl2.hpp>
 #endif
+#ifdef RENDERER_VFLASH
+#include <renderers/vflash/renderer_vflash.hpp>
+#endif
 #include <algorithm>
 #include <optional>
 #include <utf8.hpp>
@@ -496,9 +499,18 @@ bool WindowSDL2::getVsync() const {
 }
 
 bool WindowSDL2::canOpenURL() const {
+#ifdef __VFLASH__
+    return false;
+#else
     return true;
+#endif
 }
 
 bool WindowSDL2::openURL(const std::string &url) {
+#ifdef __VFLASH__
+    (void)url;
+    return false;
+#else
     return !url.empty() && SDL_OpenURL(url.c_str()) == 0;
+#endif
 }

@@ -4,6 +4,10 @@
 #include <cstddef>
 #include <ctime>
 
+#ifdef __VFLASH__
+#include <SDL.h>
+#endif
+
 namespace {
 double virtualUnixMs = -1;
 
@@ -53,8 +57,10 @@ int TimeSE::getYear() {
 
 double TimeSE::getDaysSince2000() {
     if (virtualUnixMs >= 0) return (std::floor(virtualUnixMs) - 946684800000.0) / 86400000.0;
+#if defined(__VFLASH__)
+    return (static_cast<double>(SDL_GetPerformanceCounter()) * 0.1) / 86400000.0;
+#else
     const auto now = std::chrono::system_clock::now();
-
     static const auto start = [] {
         struct tm start_tm = {.tm_sec = 0, .tm_min = 0, .tm_hour = 0, .tm_mday = 1, .tm_mon = 0, .tm_year = 2000 - 1900};
         return std::chrono::system_clock::from_time_t(mktime(&start_tm));
@@ -63,6 +69,7 @@ double TimeSE::getDaysSince2000() {
     const auto millis = std::chrono::duration_cast<std::chrono::milliseconds>(now - start).count();
 
     return millis / 86400000.0;
+#endif
 }
 
 int64_t TimeSE::getUnixSeconds() {

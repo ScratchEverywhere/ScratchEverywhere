@@ -109,6 +109,7 @@ class SE_EXPORT Image {
         float scale = 1.0f;
         bool valid = false;
     } reloadInfo;
+    float svgRasterScale = 0.0f;
     std::vector<uint8_t> alpha8;
     std::pair<float, float> svgViewOffset = {0, 0};
     std::pair<unsigned int, unsigned int> maxTextureSize = {0, 0};
@@ -186,7 +187,11 @@ class SE_EXPORT Image {
      */
     std::optional<std::string> error;
 
+#ifdef __VFLASH__
+    const unsigned int maxFreeTimer = 30;
+#else
     const unsigned int maxFreeTimer = 540;
+#endif
     unsigned int freeTimer = maxFreeTimer;
     bool isOpaque = false;
 

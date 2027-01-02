@@ -39,11 +39,35 @@
 #ifdef RENDERER_XBOX
 #include <renderers/xbox/image_xbox.hpp>
 #endif
+#ifdef __VFLASH__
+#include <vflash/draw.h>
+#include <vflash/loading.h>
+#include <vflash/video.h>
+static bool s_vflashLoadingActive = false;
+static unsigned s_vflashLoadingProgress = 0;
+
+// The V.Flash build has no menu to fall back to, so a disc without a project stops here.
+[[noreturn]] static void showNoProjectScreen() {
+    const auto drawCentered = [](vflash_framebuffer_t &fb, const std::string &text, int y, uint32_t rgb, int scale) {
+        constexpr int glyphAdvance = 6;
+        draw_text(&fb, (VFLASH_WIDTH - static_cast<int>(text.size()) * glyphAdvance * scale) / 2, y, text.c_str(), rgb, scale);
+    };
+    vflash_framebuffer_t fb;
+    if (vflash_video_init(&fb)) {
+        draw_clear(&fb, 0x00184A);
+        drawCentered(fb, "No project on this disc", 100, 0xFFFFFF, 2);
+        drawCentered(fb, "Set SE_VFLASH_PROJECT when building it", 128, 0x90B0D0, 1);
+        vflash_video_present(&fb);
+    }
+    while (true) {
+    }
+}
+#endif
 
 #if defined(_WIN32) && !defined(__XBOX__)
 #define NOMINMAX
 #include <windows.h>
-#else
+#elif !defined(__VFLASH__)
 #include <dirent.h>
 #endif
 
@@ -68,6 +92,20 @@ void Unzip::setLoadingState(const std::string &state) {
     unzipStateMutex().lock();
     s_loadingState = state;
     unzipStateMutex().unlock();
+#ifdef __VFLASH__
+    if (s_vflashLoadingActive && vflash_video_tiled_address() == 0) {
+        s_vflashLoadingProgress = std::min(60u, s_vflashLoadingProgress + 15u);
+        vflash_loading_set_progress(s_vflashLoadingProgress);
+        const char *label = state.c_str();
+        if (state == "ui.loading.opening") label = "Opening project...";
+        else if (state == "ui.loading.unzipping") label = "Unzipping project...";
+        else if (state == "ui.loading.sprites") label = "Loading sprites...";
+        else if (state == "ui.loading.images") label = "Loading images...";
+        else if (state == "ui.loading.finish") label = "Ready";
+        vflash_loading_set_status(label);
+        vflash_loading_render();
+    }
+#endif
 }
 
 std::string Unzip::getLoadingState() {
@@ -253,8 +291,19 @@ void projectLoaderThread(void *data) {
 
 void loadInitialImages() {
     Unzip::setLoadingState(TranslationManager::getTranslation("ui.loading.images"));
+#ifdef __VFLASH__
+    const size_t totalSprites = Scratch::sprites.size();
+    size_t spriteIdx = 0;
+#endif
     for (auto &currentSprite : Scratch::sprites) {
         Scratch::loadCurrentCostumeImage(currentSprite);
+#ifdef __VFLASH__
+        spriteIdx++;
+        if (s_vflashLoadingActive && vflash_video_tiled_address() == 0 && (spriteIdx % 4 == 0 || spriteIdx == totalSprites)) {
+            vflash_loading_set_progress(60u + static_cast<unsigned>((spriteIdx * 35u) / totalSprites));
+            vflash_loading_render();
+        }
+#endif
     }
 }
 
@@ -483,11 +532,36 @@ bool Unzip::load() {
 
 #else
     // Non-threaded loading fallback
+#ifdef __VFLASH__
+    if (vflash_video_tiled_address() == 0) {
+        vflash_loading_config_t cfg = {
+            "ScratchEverywhere!",
+            "V.Flash Port",
+            "Loading Scratch Project",
+            nullptr};
+        s_vflashLoadingProgress = 5u;
+        vflash_loading_init_ex(&cfg);
+        s_vflashLoadingActive = true;
+    }
+#endif
     Unzip::openScratchProject(nullptr);
     if (Unzip::projectOpened != 1) {
+#ifdef __VFLASH__
+        if (s_vflashLoadingActive && vflash_video_tiled_address() == 0) {
+            vflash_loading_finish();
+            s_vflashLoadingActive = false;
+        }
+        if (Unzip::projectOpened == -3) showNoProjectScreen();
+#endif
         return false;
     }
     loadInitialImages();
+#ifdef __VFLASH__
+    if (s_vflashLoadingActive && vflash_video_tiled_address() == 0) {
+        vflash_loading_finish();
+        s_vflashLoadingActive = false;
+    }
+#endif
 #endif
 
 #ifdef __3DS__

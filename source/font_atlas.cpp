@@ -34,18 +34,50 @@ static void *fontAllocate(size_t size, void *context) {
 #define STB_TRUETYPE_IMPLEMENTATION
 #include <stb_truetype.h>
 
-#if defined(__3DS__) || defined(__NDS__) || defined(VITA) || defined(__PSP__) || defined(__WII__) || defined(__GAMECUBE__) || defined(__XBOX__)
+#if defined(__3DS__) || defined(__NDS__) || defined(VITA) || defined(__PSP__) || defined(__WII__) || defined(__GAMECUBE__) || defined(__XBOX__) || defined(__VFLASH__)
 static constexpr int exactSizeLimit = 0;
 #else
 static constexpr int exactSizeLimit = 64;
 #endif
 
+#ifdef __VFLASH__
+static constexpr int bucketSteps[] = {12, 24, 36, 48, 60, 72, 96, 120, 144, 192, 240};
+#else
 static constexpr int bucketSteps[] = {12, 16, 20, 24, 32, 40, 50, 64, 80, 100, 128, 160, 200, 256};
-#if defined(__XBOX__) || defined(__PSP__)
+#endif
+#if defined(__VFLASH__)
+static constexpr int maxAtlasDim = 128;
+#elif defined(__XBOX__) || defined(__PSP__)
 static constexpr int maxAtlasDim = 512;
 #else
 static constexpr int maxAtlasDim = 2048;
 #endif
+
+// V.Flash textures share a small video atlas, so its glyph pages are narrow strips.
+static int atlasWidthFor(int dim) {
+#ifdef __VFLASH__
+    return std::min(dim, 32);
+#else
+    return dim;
+#endif
+}
+
+static int initialAtlasDim(int bucket) {
+#ifdef __VFLASH__
+    return 32;
+#else
+    return std::min(bucket <= 64 ? 256 : (bucket <= 128 ? 512 : 1024), maxAtlasDim);
+#endif
+}
+
+static int oversampleFor(int pixelSize) {
+#ifdef __VFLASH__
+    return 1;
+#else
+    return (pixelSize <= 24 && pixelSize > exactSizeLimit) ? 2 : 1;
+#endif
+}
+
 static constexpr unsigned int evictAfterTicks = 5000;
 
 FontGeneration::~FontGeneration() {
@@ -163,21 +195,22 @@ static void deferFontRetry(FontGeneration &gen) {
 }
 
 bool FontAtlas::growAndRepackAll(FontGeneration &gen) {
-    if (gen.atlasWidth >= maxAtlasDim || gen.atlasHeight >= maxAtlasDim) {
+    if (gen.atlasHeight >= maxAtlasDim) {
         Log::logWarning("FontAtlas: hit max atlas size, some glyphs may not render");
         return false;
     }
     // Build a replacement before releasing any live CPU atlas or packing context.
-    for (int dim = std::min(gen.atlasWidth * 2, maxAtlasDim);; dim = std::min(dim * 2, maxAtlasDim)) {
+    for (int dim = std::min(gen.atlasHeight * 2, maxAtlasDim);; dim = std::min(dim * 2, maxAtlasDim)) {
         FontGeneration next;
         next.pixelSize = gen.pixelSize;
-        next.atlasWidth = next.atlasHeight = dim;
-        next.pixels.assign(size_t(dim) * dim, 0);
-        if (!stbtt_PackBegin(&next.packCtx, next.pixels.data(), dim, dim, 0, 1, nullptr)) {
+        next.atlasWidth = atlasWidthFor(dim);
+        next.atlasHeight = dim;
+        next.pixels.assign(size_t(next.atlasWidth) * dim, 0);
+        if (!stbtt_PackBegin(&next.packCtx, next.pixels.data(), next.atlasWidth, dim, 0, 1, nullptr)) {
             reportMemoryFailure();
             return false;
         }
-        const int oversample = (gen.pixelSize <= 24 && gen.pixelSize > exactSizeLimit) ? 2 : 1;
+        const int oversample = oversampleFor(gen.pixelSize);
         stbtt_PackSetOversampling(&next.packCtx, oversample, oversample);
         std::vector<int> allCodepoints(gen.bakedCodepoints.begin(), gen.bakedCodepoints.end());
         next.packedChars.resize(allCodepoints.size());
@@ -191,7 +224,8 @@ bool FontAtlas::growAndRepackAll(FontGeneration &gen) {
             std::swap(gen.packCtx, next.packCtx);
             gen.pixels.swap(next.pixels);
             gen.packedChars.swap(next.packedChars);
-            gen.atlasWidth = gen.atlasHeight = dim;
+            gen.atlasWidth = next.atlasWidth;
+            gen.atlasHeight = dim;
             gen.dirty = true;
             gen.packVersion++;
             return true;
@@ -277,16 +311,18 @@ FontGeneration &FontAtlas::ensureGeneration(int bucket, const std::vector<uint32
             gen.descent = float(descent) * scale;
             gen.lineGap = float(lineGap) * scale;
             FontGeneration next;
-            int dim = std::min(bucket <= 64 ? 256 : (bucket <= 128 ? 512 : 1024), maxAtlasDim);
-            next.pixels.assign(size_t(dim) * dim, 0);
-            if (!stbtt_PackBegin(&next.packCtx, next.pixels.data(), dim, dim, 0, 1, nullptr)) {
+            const int dim = initialAtlasDim(bucket);
+            const int width = atlasWidthFor(dim);
+            next.pixels.assign(size_t(width) * dim, 0);
+            if (!stbtt_PackBegin(&next.packCtx, next.pixels.data(), width, dim, 0, 1, nullptr)) {
                 deferFontRetry(gen); reportMemoryFailure(); return gen;
             }
-            const int oversample = (bucket <= 24 && bucket > exactSizeLimit) ? 2 : 1;
+            const int oversample = oversampleFor(bucket);
             stbtt_PackSetOversampling(&next.packCtx, oversample, oversample);
             gen.pixels.swap(next.pixels);
             std::swap(gen.packCtx, next.packCtx);
-            gen.atlasWidth = gen.atlasHeight = dim;
+            gen.atlasWidth = width;
+            gen.atlasHeight = dim;
         }
         bakeCodepoints(gen, codepoints);
         return gen;

@@ -1,7 +1,7 @@
 #include <renderer.hpp>
 #include <se_export.hpp>
 
-#if defined(__WIIU__) || defined(__OGC__)
+#if defined(__WIIU__) || defined(__OGC__) || defined(__VFLASH__)
 #define SDL2_NO_TEXT_INPUT
 #endif
 
