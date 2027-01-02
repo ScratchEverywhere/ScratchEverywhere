@@ -131,7 +131,7 @@ Value materializeVariableSlow(Context *ctx, uint32_t k) {
         return BlockExecutor::getVariableValueAs<Value>(variableAt(*ctx->thread, code.promoted[k]));
     }
     if (kind == Dirty::Shadow) return shadowValues[k];
-    if (kind == Dirty::String) return Value(stringVariables[k]);
+    if (kind == Dirty::String) return Value(textVariables[k].text);
     return ctx->chunk->constants[kind - Dirty::Constant];
 }
 
@@ -286,9 +286,8 @@ BytecodeJitLir::Word LIR_FUNC jitEnter(Context *ctx, BytecodeJitLir::Word entryI
     std::memset(ctx->plainLoaded, 0, code.promoted.size());
     std::memset(ctx->numericTagged, 0, code.promoted.size());
     for (size_t word = 0; word < promotedWords; word++) {
-        if (variableKeyUsed[word] == 0) continue;
-        std::memset(variableKeys + word * 64, 0, std::min<size_t>(64, maxPromoted - word * 64) * sizeof(uint32_t));
-        variableKeyUsed[word] = 0;
+        for (size_t k = word * 64; variableKeyUsed[word] != 0; k++, variableKeyUsed[word] >>= 1)
+            if ((variableKeyUsed[word] & 1) != 0) textVariables[k].key = 0;
     }
     for (uint32_t k : entry.loadVariables) {
         const Variable *var = variableAt(thread, code.promoted[k]);
@@ -403,7 +402,7 @@ void commitVariables(Context *ctx, bool keepStrings) {
         if (kind == Dirty::RawNumber) var->value = value;
         else if (kind == Dirty::ValueNumber) var->value = Value(value);
         else if (kind == Dirty::Shadow) var->value = shadowValues[k];
-        else if (kind == Dirty::String) var->value = keepStrings ? std::make_shared<std::string>(stringVariables[k]) : std::make_shared<std::string>(std::move(stringVariables[k]));
+        else if (kind == Dirty::String) var->value = keepStrings ? std::make_shared<std::string>(textVariables[k].text) : std::make_shared<std::string>(std::move(textVariables[k].text));
         else var->value = ctx->chunk->constants[kind - Dirty::Constant];
         if (keepStrings && ctx->plainLoaded[k] && Dirty::plainNumber(kind)) ctx->loadedNumber[k] = value;
     }
@@ -887,7 +886,7 @@ void LIR_FUNC jitStoreVarColor(Context *ctx, BytecodeJitLir::Word k) {
     const Color color = ctx->thread->colorStack.back();
     ctx->thread->colorStack.pop_back();
     shadowValues[k] = Value(color);
-    variableKeys[k] = 0;
+    textVariables[k].key = 0;
     const double number = shadowValues[k].numberRaw();
     ctx->slots[ctx->code->slotVariables + k] = number == number ? number : 0.0;
     ctx->numericTagged[k] = 0;

@@ -48,14 +48,15 @@ const StringLayout &stringLayout() {
             found.sizeInLastByte = little && small.data() == base && base[23] == 3 && small.capacity() == 22 &&
                                    word(&large, 0) == reinterpret_cast<size_t>(large.data()) && word(&large, 8) == large.size() && word(&large, 16) == ((large.capacity() + 1) | top);
         }
-        if (sizeof(std::string) != 32 || sizeof(void *) != 8) return found;
-        const bool smallOk = word(&small, 0) == reinterpret_cast<size_t>(small.data()) && reinterpret_cast<const char *>(word(&small, 0)) == base + 16 && word(&small, 8) == small.size() && small.capacity() == 15;
-        const bool largeOk = word(&large, 0) == reinterpret_cast<size_t>(large.data()) && word(&large, 8) == large.size() && word(&large, 16) == large.capacity() && large.capacity() > 15;
+        constexpr size_t wordSize = sizeof(size_t);
+        if (sizeof(std::string) != 16 + 2 * wordSize || sizeof(void *) != wordSize) return found;
+        const bool smallOk = word(&small, 0) == reinterpret_cast<size_t>(small.data()) && reinterpret_cast<const char *>(word(&small, 0)) == base + 2 * wordSize && word(&small, wordSize) == small.size() && small.capacity() == 15;
+        const bool largeOk = word(&large, 0) == reinterpret_cast<size_t>(large.data()) && word(&large, wordSize) == large.size() && word(&large, 2 * wordSize) == large.capacity() && large.capacity() > 15;
         if (!smallOk || !largeOk) return found;
         found.pointer = 0;
-        found.size = 8;
-        found.capacity = 16;
-        found.buffer = 16;
+        found.size = wordSize;
+        found.capacity = 2 * wordSize;
+        found.buffer = 2 * wordSize;
         found.smallCapacity = 15;
         found.ok = true;
         return found;
@@ -92,33 +93,29 @@ bool allAscii(const char *data, size_t n) {
 bool allAscii(const std::string &text) { return allAscii(text.data(), text.size()); }
 } // namespace
 
-void refreshStringChar(uint32_t k) {
-    const std::string &text = stringVariables[k];
-    if (text == "\u212A") { // KELVIN SIGN
-        stringChar[k] = 'k';
-        return;
-    }
+BytecodeJitLir::Word singleLetter(std::string_view text) {
+    if (text == "\u212A") return 'k'; // KELVIN SIGN
     const unsigned char c = text.size() == 1 ? static_cast<unsigned char>(text[0]) : 0x80;
-    stringChar[k] = c < 0x80 ? static_cast<BytecodeJitLir::Word>(c >= 'A' && c <= 'Z' ? c + 32 : c) : -1;
+    return c < 0x80 ? static_cast<BytecodeJitLir::Word>(c >= 'A' && c <= 'Z' ? c + 32 : c) : -1;
 }
 
 bool stringVariableIsAscii(uint32_t k) {
-    if (stringAscii[k] < 0) {
+    if (textVariables[k].ascii < 0) {
         bool ascii = true;
-        for (unsigned char ch : stringVariables[k]) {
+        for (unsigned char ch : textVariables[k].text) {
             if (ch >= 0x80) {
                 ascii = false;
                 break;
             }
         }
-        stringAscii[k] = ascii ? 1 : 0;
+        textVariables[k].ascii = ascii ? 1 : 0;
     }
-    return stringAscii[k] == 1;
+    return textVariables[k].ascii == 1;
 }
 
 const std::string &stringOfVariable(Context *ctx, uint32_t k, uint32_t position) {
     const int64_t kind = ctx->dirty[k];
-    if (kind == Dirty::String) return stringVariables[k];
+    if (kind == Dirty::String) return textVariables[k].text;
     if (kind == Dirty::Untouched) {
         const Variable *var = variableAt(*ctx->thread, ctx->code->promoted[k]);
         if (var != nullptr) {
@@ -178,7 +175,7 @@ std::string readVariableString(Context *ctx, uint32_t k) {
     case Dirty::Shadow:
         return shadowValues[k].asString();
     case Dirty::String:
-        return stringVariables[k];
+        return textVariables[k].text;
     default:
         return ctx->chunk->constants[kind - Dirty::Constant].asString();
     }
@@ -190,19 +187,20 @@ void setString(Context *ctx, uint32_t position, std::string &&value) {
 }
 
 void setStringVariable(Context *ctx, uint32_t k, std::string &&value) {
-    stringVariables[k] = std::move(value);
-    stringAscii[k] = -1;
-    stringNumberValid[k] = 0;
-    variableKeys[k] = 0;
-    refreshStringChar(k);
+    textVariables[k].text = std::move(value);
+    textVariables[k].ascii = -1;
+    textVariables[k].numberValid = 0;
+    textVariables[k].key = 0;
+    textVariables[k].letter = singleLetter(textVariables[k].text);
     ctx->stringVariableUsed[k >> 6] |= uint64_t(1) << (k & 63);
+    variableKeyUsed[k >> 6] |= uint64_t(1) << (k & 63);
     ctx->dirty[k] = Dirty::String;
 }
 
 void LIR_FUNC jitEnsureStringNumber(Context *ctx, BytecodeJitLir::Word k) {
-    const double number = Conversions::stringToNumber(stringVariables[k]);
+    const double number = Conversions::stringToNumber(textVariables[k].text);
     ctx->slots[ctx->code->slotVariables + k] = number == number ? number : 0.0;
-    stringNumberValid[k] = 1;
+    textVariables[k].numberValid = 1;
 }
 
 void LIR_FUNC jitStringCompare(Context *ctx, const StringOp *op) {
@@ -236,15 +234,15 @@ void LIR_FUNC jitStringAppend(Context *ctx, const StringOp *op) {
     const uint32_t k = op->variable;
     if (ctx->dirty[k] == Dirty::String) {
         const std::string &suffix = stringOf(ctx, op->a, op->aPosition);
-        std::string &text = stringVariables[k];
+        std::string &text = textVariables[k].text;
         const bool wasEmpty = text.empty();
         Math::appendString(text, suffix);
-        stringNumberValid[k] = 0;
-        variableKeys[k] = 0;
+        textVariables[k].numberValid = 0;
+        textVariables[k].key = 0;
         if (!suffix.empty()) {
-            if (stringAscii[k] == 1 && !allAscii(suffix)) stringAscii[k] = 0;
-            if (wasEmpty) refreshStringChar(k);
-            else stringChar[k] = -1;
+            if (textVariables[k].ascii == 1 && !allAscii(suffix)) textVariables[k].ascii = 0;
+            if (wasEmpty) textVariables[k].letter = singleLetter(textVariables[k].text);
+            else textVariables[k].letter = -1;
         }
         return;
     }
@@ -361,7 +359,7 @@ void LIR_FUNC jitLetterOfVariable(Context *ctx, const StringOp *op) {
     const double index = letterIndex(ctx->slots[op->numberIn]);
     const int64_t kind = ctx->dirty[k];
     if (kind == Dirty::String) {
-        letterOfText(ctx, position, stringVariables[k], index, stringVariableIsAscii(k));
+        letterOfText(ctx, position, textVariables[k].text, index, stringVariableIsAscii(k));
         return;
     }
     if (kind == Dirty::Untouched) {
@@ -415,6 +413,7 @@ static double numberOfText(std::string_view text) {
 static void setTemp(Context *ctx, uint32_t position, std::string_view text) {
     Value value{text};
     ctx->slots[ctx->code->slotValues + position] = value.numberRaw();
+    value.numericFast();
     temps[position] = std::move(value);
     tempLazy[position] = 0;
     ctx->tempHigh = std::max(ctx->tempHigh, position + 1);
@@ -522,7 +521,7 @@ void LIR_FUNC jitStringOp(Context *ctx, const StringOp *op) {
             setStringVariable(ctx, op->variable, std::move(strs[op->aPosition]));
         } else {
             const std::string &text = stringOf(ctx, op->a, op->aPosition);
-            if (ctx->dirty[op->variable] == Dirty::String && stringVariables[op->variable] == text) return;
+            if (ctx->dirty[op->variable] == Dirty::String && textVariables[op->variable].text == text) return;
             setStringVariable(ctx, op->variable, std::string(text));
         }
         return;
@@ -617,7 +616,7 @@ void LIR_FUNC jitStringOp(Context *ctx, const StringOp *op) {
                 else units = materializeVariable(ctx, op->variable).utf16Length();
             }
         } else if (kind == Dirty::String) {
-            units = stringVariableIsAscii(op->variable) ? stringVariables[op->variable].size() : Math::utf16Length(std::string_view(stringVariables[op->variable]));
+            units = stringVariableIsAscii(op->variable) ? textVariables[op->variable].text.size() : Math::utf16Length(std::string_view(textVariables[op->variable].text));
         } else {
             units = materializeVariable(ctx, op->variable).utf16Length();
         }
