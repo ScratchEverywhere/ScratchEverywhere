@@ -500,7 +500,7 @@ std::string Input::convertToKey(const Value keyName, const bool uppercaseKeys) {
 
     static constexpr const char *namedKeys[] = {"space", "left arrow", "up arrow", "right arrow", "down arrow", "enter", "any",
                                                 "backspace", "delete", "shift", "caps lock", "scroll lock", "control", "escape",
-                                                "insert", "home", "end", "page up", "page down"};
+                                                "insert", "home", "end", "page up", "page down", "back"};
     for (const char *named : namedKeys)
         if (key == named) return key;
     if (key == "\r") return "enter";

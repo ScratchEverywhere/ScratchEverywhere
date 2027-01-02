@@ -13,6 +13,9 @@
 
 #ifdef USE_BUNDLE
 #include <bundle_archives.hpp>
+#elif defined(__ANDROID__)
+#include <android/asset_manager.h>
+extern AAssetManager *g_assetManager;
 #endif
 
 static constexpr const char *defaultLanguage = "en_us";
@@ -27,6 +30,14 @@ static bool readAsset(const std::string &path, std::string &out) {
     auto found = assets.find(path);
     if (!found) return false;
     out = assets.load_text(found.value());
+    return true;
+#elif defined(__ANDROID__)
+    AAsset *asset = AAssetManager_open(g_assetManager, path.c_str(), AASSET_MODE_BUFFER);
+    if (!asset) return false;
+    size_t length = AAsset_getLength(asset);
+    out.resize(length);
+    AAsset_read(asset, out.data(), length);
+    AAsset_close(asset);
     return true;
 #else
     std::ifstream file(path);

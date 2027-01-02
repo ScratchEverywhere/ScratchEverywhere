@@ -312,6 +312,9 @@ std::pair<bool, bool> Scratch::stepScratchProject(ScriptThread &monitorDisplayTh
 #elif defined(WII)
         if (Input::getControllerType() == ControllerType::Wiimote || Input::getControllerType() == ControllerType::WiimoteNunchuk)
             pauseRequested = pauseRequested || Input::keyHeldDuration["l"] > 0;
+
+#elif defined(__ANDROID__)
+        pauseRequested = pauseRequested || Input::keyHeldDuration["back"] > 0;
 #endif
         if (pauseRequested) {
             MenuManager::changeMenu(MenuId::PauseMenu);
