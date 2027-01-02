@@ -223,8 +223,15 @@ bool IconSnapshot::save(const std::string &pngPath) {
 
     struct QualityScope {
         uint8_t previous = Scratch::textureQuality;
-        QualityScope() { Scratch::textureQuality = 2; }
-        ~QualityScope() { Scratch::textureQuality = previous; }
+        bool previousSmart = Scratch::smartQuality;
+        QualityScope() {
+            Scratch::textureQuality = 2;
+            Scratch::smartQuality = false;
+        }
+        ~QualityScope() {
+            Scratch::textureQuality = previous;
+            Scratch::smartQuality = previousSmart;
+        }
     } qualityScope;
 
     Canvas canvas;

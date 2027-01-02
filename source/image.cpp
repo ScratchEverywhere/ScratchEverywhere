@@ -11,8 +11,10 @@
 #include <extension_assets.hpp>
 #include <filesystem.hpp>
 #include <log.hpp>
+#include <memory_monitor.hpp>
 #include <replay.hpp>
 #include <runtime.hpp>
+#include <runtime/smart_quality.hpp>
 #include <sb2_bitmap_layers.hpp>
 #include <stdexcept>
 #include <string_view>
@@ -432,6 +434,60 @@ void Image::setOpaque() {
     }
 
     isOpaque = true;
+}
+
+uint8_t Image::lowestUsefulQuality() {
+#if defined(__XBOX__)
+    return SmartQuality::Low;
+#elif defined(__NDS__) || defined(__XBOX360__) || defined(__PLAYDATE__)
+    return SmartQuality::High;
+#else
+    const bool only32Bit = Render::currentRenderer == Renderers::Metal || Render::currentRenderer == Renderers::GDI || Render::currentRenderer == Renderers::Flatland;
+    return only32Bit ? SmartQuality::High : SmartQuality::Medium;
+#endif
+}
+
+// `heldBytes` is memory the image already holds, such as its decoded pixels, that also counts towards its size.
+static uint8_t smartQualityFor(int width, int height, size_t heldBytes) {
+    const auto lowest = static_cast<SmartQuality::Level>(Image::lowestUsefulQuality());
+    OS::MemoryStats stats;
+    if (lowest == SmartQuality::High || !OS::getMemoryStats(stats) || stats.totalBytes == 0) return SmartQuality::High;
+    const auto thresholds = MemoryMonitor::defaultThresholds();
+#ifdef __XBOX__
+    constexpr size_t lowFreeBytes = 0; // the reclaimer's mark is too low to decode another large image
+#else
+    const size_t lowFreeBytes = thresholds.lowFreeBytes;
+#endif
+    SmartQuality::Level level = SmartQuality::pick(width, height, {stats.availableBytes + heldBytes, stats.totalBytes}, {stats.secondaryAvailable, stats.secondaryTotal},
+                                                   {thresholds.lowRatio, lowFreeBytes}, lowest);
+#ifdef __XBOX__
+    // Leaves room for one more texture of the largest size.
+    constexpr size_t largestTexture = 1024 * 1024 * 4;
+    while (level > lowest && !Renderer_Xbox::hasTextureMemory(SmartQuality::textureBytes(width, height, level) + largestTexture))
+        level = static_cast<SmartQuality::Level>(level - 1);
+#endif
+    return std::min<uint8_t>(level, Scratch::textureQuality);
+}
+
+uint8_t Image::decodeQuality() {
+    if (!qualityChosen) {
+        qualityChosen = true;
+        quality = Scratch::smartQuality ? smartQualityFor(imgData.width, imgData.height, cpuBytes()) : Scratch::textureQuality;
+    }
+    // Decoding again for color data has to give the same pixels as before, whatever memory is free by then.
+    return Scratch::smartQuality ? quality : Scratch::textureQuality;
+}
+
+nonstd::expected<void, std::string> Image::reducePixels(uint8_t quality) {
+#ifndef __XBOX__ // Image_Xbox encodes from the full pixels
+    if (quality >= SmartQuality::High || lowestUsefulQuality() == SmartQuality::High) return {};
+    if (isOpaque) {
+        if (!rgba8Torgba565()) return nonstd::make_unexpected("No memory to convert RGBA8 to RGBA565");
+    } else if (!rgba8Torgba4()) {
+        return nonstd::make_unexpected("No memory to convert RGBA8 to RGBA4");
+    }
+#endif
+    return {};
 }
 
 bool Image::rgba8Torgba4() {
@@ -860,10 +916,15 @@ nonstd::expected<void, std::string> Image::resizeSVG(float scale) {
     imgData.pixels = dst;
     imgData.format = ImageFormat::RGBA8;
 
+    // A sharper SVG can outgrow the memory its first size fit in.
+    if (Scratch::smartQuality) quality = std::min(quality, smartQualityFor(width, height, cpuBytes()));
+
     if (wasRGBA4) {
         if (!rgba8Torgba4()) return nonstd::make_unexpected("No memory to convert RGBA8 to RGBA4");
     } else if (wasRGB565) {
         if (!rgba8Torgba565()) return nonstd::make_unexpected("No memory to convert RGBA8 to RGB565");
+    } else if (Scratch::smartQuality && !reducePixels(quality).has_value()) {
+        quality = SmartQuality::High; // keeps the full pixels
     }
 
     cacheKey.clear();
@@ -1164,21 +1225,7 @@ nonstd::expected<void, std::string> Image::init(std::string filePath, bool fromS
 
     if (!imgData.pixels) return nonstd::make_unexpected("Failed to load image: " + filePath);
     setOpaque();
-#if !defined(__NDS__) && !defined(__XBOX__) && !defined(__XBOX360__) && !defined(__PLAYDATE__)
-    if (Scratch::textureQuality < 2 && Render::currentRenderer != Renderers::Metal && Render::currentRenderer != Renderers::GDI && Render::currentRenderer != Renderers::Flatland) {
-        if (isOpaque) {
-            if (!rgba8Torgba565()) {
-                return nonstd::make_unexpected("No memory to convert RGBA8 to RGBA565");
-            }
-        } else {
-            if (!rgba8Torgba4()) {
-                return nonstd::make_unexpected("No memory to convert RGBA8 to RGBA4");
-            }
-        }
-    }
-#endif
-
-    return {};
+    return reducePixels(decodeQuality());
 }
 
 nonstd::expected<void, std::string> Image::init(std::string filePath, ZipArchive *zip, bool bitmapHalfQuality, float scale) {
@@ -1265,21 +1312,7 @@ nonstd::expected<void, std::string> Image::init(std::string filePath, ZipArchive
 
     if (!imgData.pixels) return nonstd::make_unexpected("Failed to load image from zip: " + filePath);
     setOpaque();
-#if !defined(__NDS__) && !defined(__XBOX__) && !defined(__XBOX360__) && !defined(__PLAYDATE__)
-    if (Scratch::textureQuality < 2 && Render::currentRenderer != Renderers::Metal && Render::currentRenderer != Renderers::GDI && Render::currentRenderer != Renderers::Flatland) {
-        if (isOpaque) {
-            if (!rgba8Torgba565()) {
-                return nonstd::make_unexpected("No memory to convert RGBA8 to RGBA565");
-            }
-        } else {
-            if (!rgba8Torgba4()) {
-                return nonstd::make_unexpected("No memory to convert RGBA8 to RGBA4");
-            }
-        }
-    }
-#endif
-
-    return {};
+    return reducePixels(decodeQuality());
 }
 
 void Image::discardColorData() {
@@ -1539,6 +1572,11 @@ std::string cacheFilePath(const std::string &key) {
 }
 } // namespace
 
+// Whether a cache file of this quality can be used, as it is or reduced.
+static bool cacheQualityFits(uint8_t quality) {
+    return Scratch::smartQuality || quality == Scratch::textureQuality || (Scratch::qualityLowered && quality > Scratch::textureQuality);
+}
+
 std::string Image::textureCacheKey(const std::string &filePath, bool fromScratchProject, bool bitmapHalfQuality, float scale, const std::string &variant) {
     if (!textureCacheEnabled || !fromScratchProject) return "";
     if (Render::currentRenderer == Renderers::Headless || Render::currentRenderer == Renderers::Flatland) return "";
@@ -1565,6 +1603,10 @@ bool Image::hasTextureCacheFile(const std::string &key) {
     return !key.empty() && FileSystem::fileExists(cacheFilePath(key));
 }
 
+size_t Image::textureCacheFileSize(const std::string &key) {
+    return hasTextureCacheFile(key) ? static_cast<size_t>(std::max(0L, FileSystem::getFileSize(cacheFilePath(key)))) : 0;
+}
+
 std::string Image::makeCacheKey(const std::string &filePath, bool fromScratchProject, bool bitmapHalfQuality, float scale) const {
     return textureCacheKey(filePath, fromScratchProject, bitmapHalfQuality, scale, cacheVariant());
 }
@@ -1587,7 +1629,7 @@ bool Image::loadFromCache(const std::string &filePath, bool fromScratchProject, 
     const bool native = (header.flags & CacheNative) != 0;
     valid = valid && std::memcmp(header.magic, "ITCH", 4) == 0 && header.version == kCacheVersion &&
             header.renderer == static_cast<uint8_t>(Render::currentRenderer) &&
-            header.textureQuality == static_cast<uint8_t>(Scratch::textureQuality) &&
+            header.textureQuality <= 2 && cacheQualityFits(header.textureQuality) &&
             header.maxTextureSide == currentMaxTextureSide(maxTextureSize) && native == nativeCache &&
             header.imageWidth > 0 && header.imageHeight > 0 && bpp > 0 &&
             std::isfinite(header.scale) && header.scale > 0.0f &&
@@ -1601,6 +1643,35 @@ bool Image::loadFromCache(const std::string &filePath, bool fromScratchProject, 
     if (valid && !native) {
         valid = header.textureWidth == storedWidth && header.textureHeight == storedHeight &&
                 header.payloadBytes == static_cast<size_t>(storedWidth) * storedHeight * bpp;
+    }
+
+    if (valid && (Scratch::smartQuality || Scratch::qualityLowered)) {
+        // One file is kept per image, at the best quality it has been loaded at so far.
+        const uint8_t wanted = Scratch::smartQuality ? smartQualityFor(header.imageWidth, header.imageHeight, 0) : Scratch::textureQuality;
+#ifdef __XBOX__
+        constexpr bool canReduce = true; // uploadCachedPayload() transcodes
+#else
+        const bool canReduce = !native;
+#endif
+        if (wanted > header.textureQuality || (wanted < header.textureQuality && !canReduce)) {
+            fclose(f);
+            if (wanted < header.textureQuality) cacheKey.clear(); // don't replace it with a worse one
+            return false;
+        }
+        header.textureQuality = wanted;
+    }
+
+    if (valid && prefersCompactCache(header.imageWidth, header.imageHeight, header.payloadBytes, header.textureQuality)) {
+        CacheHeader compact{};
+        FILE *compactFile = fopen(cacheFilePath(compactCacheKey(cacheKey)).c_str(), "rb");
+        if (compactFile && fread(&compact, sizeof(compact), 1, compactFile) == 1 && std::memcmp(compact.magic, "ITCH", 4) == 0 &&
+            compact.version == header.version && compact.renderer == header.renderer && compact.imageFormat == header.imageFormat &&
+            compact.flags == header.flags && compact.imageWidth == header.imageWidth && compact.imageHeight == header.imageHeight &&
+            compact.maxTextureSide == header.maxTextureSide && compact.payloadBytes > 0 && compact.payloadBytes < header.payloadBytes) {
+            header.payloadBytes = compact.payloadBytes;
+            std::swap(f, compactFile);
+        }
+        if (compactFile) fclose(compactFile);
     }
 
     void *payload = nullptr;
@@ -1618,6 +1689,7 @@ bool Image::loadFromCache(const std::string &filePath, bool fromScratchProject, 
     if (!valid) {
         free(payload);
         FileSystem::removeFile(path);
+        FileSystem::removeFile(cacheFilePath(compactCacheKey(cacheKey)));
         Log::logWarning("Cached image is invalid: " + filePath + ": re-caching...");
         return false;
     }
@@ -1655,6 +1727,9 @@ bool Image::loadFromCache(const std::string &filePath, bool fromScratchProject, 
     loadedFromCache = true;
     cachedNative = native;
     cachePayloadBytes = header.payloadBytes;
+    quality = header.textureQuality;
+    qualityChosen = true;
+    if (!native && imgData.format == ImageFormat::RGBA8 && !reducePixels(quality).has_value()) quality = SmartQuality::High;
     return true;
 }
 
@@ -1693,7 +1768,10 @@ void Image::addToCache() {
 }
 
 bool Image::dropCachedTexture(bool corrupt) {
-    if (corrupt && !cacheKey.empty()) FileSystem::removeFile(cacheFilePath(cacheKey));
+    if (corrupt && !cacheKey.empty()) {
+        FileSystem::removeFile(cacheFilePath(cacheKey));
+        FileSystem::removeFile(cacheFilePath(compactCacheKey(cacheKey)));
+    }
     if (!corrupt) cacheKey.clear();
     loadedFromCache = cachedNative = false;
     cachePayloadBytes = 0;
@@ -1736,7 +1814,7 @@ Image::CacheWriter::CacheWriter(Image &image, int textureWidth, int textureHeigh
     header.version = kCacheVersion;
     header.renderer = static_cast<uint8_t>(Render::currentRenderer);
     header.imageFormat = static_cast<uint8_t>(data.format);
-    header.textureQuality = static_cast<uint8_t>(Scratch::textureQuality);
+    header.textureQuality = image.quality;
     header.imageWidth = static_cast<uint16_t>(data.width);
     header.imageHeight = static_cast<uint16_t>(data.height);
     header.textureWidth = static_cast<uint16_t>(textureWidth);

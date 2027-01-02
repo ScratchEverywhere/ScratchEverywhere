@@ -33,6 +33,7 @@
 #include <string>
 #include <translation.hpp>
 #include <unordered_map>
+#include <unordered_set>
 #include <unzip.hpp>
 #include <utility>
 #include <vector>
@@ -273,45 +274,54 @@ static size_t textureMemoryReserve() {
     return std::max(size_t(2 * 1024 * 1024), xodk::runtime::memory::GetTotalMemoryBytes() / 20);
 }
 
+static bool s_buildCompactCache = false; // while precaching: load large images compressed, whatever memory is free
+
 static bool textureModeFits(int w, int h, XboxTextureBudget::Format format, bool tiled, bool cache, bool cachedInput = false) {
-    return XboxTextureBudget::fits(XboxTextureBudget::project(w, h, format, tiled, cache, cachedInput),
-                                   getAvailablePhysicalMemory(), textureMemoryReserve());
+    if (s_buildCompactCache && (format == XboxTextureBudget::Format::RGBA32 || format == XboxTextureBudget::Format::Raw16)) return false;
+    const auto projection = XboxTextureBudget::project(w, h, format, tiled, cache, cachedInput);
+    if (!XboxTextureBudget::fits(projection, getAvailablePhysicalMemory(), textureMemoryReserve())) return false;
+
+    // Uncompressed textures leave part of the memory alone, so that the images after this one still fit when compressed.
+    // Asking for the block also covers 128 MB consoles, where textures only get the first 64 MB of what is free.
+    const bool compressed = format == XboxTextureBudget::Format::DXT1 || format == XboxTextureBudget::Format::DXT5;
+    if (compressed) return Renderer_Xbox::hasTextureMemory(projection.resident);
+    return Renderer_Xbox::hasTextureMemory(projection.resident * (OS::isEnhancedPlatform() ? 5 : 8));
 }
 
 // Small sprites/pixel art suffer visible block artifacts under 4x4 DXT quantization even when
 // global Texture Quality is Low (0); keep small assets eligible for raw formats when RAM allows.
 static constexpr size_t SMALL_SPRITE_RAW_PIXELS = 128u * 128u;
 
-static inline bool qualityAllows32Bit(size_t area) {
-    if (Scratch::textureQuality >= 2) return true;
-    if (Scratch::textureQuality == 1) return area <= SMALL_SPRITE_RAW_PIXELS || OS::isEnhancedPlatform();
+static inline bool qualityAllows32Bit(uint8_t quality, size_t area) {
+    if (quality >= 2) return true;
+    if (quality == 1) return area <= SMALL_SPRITE_RAW_PIXELS || OS::isEnhancedPlatform();
     return area <= 64u * 64u;
 }
 
-static inline bool qualityAllows16Bit(size_t area) {
-    return Scratch::textureQuality >= 1 || area <= SMALL_SPRITE_RAW_PIXELS;
+static inline bool qualityAllows16Bit(uint8_t quality, size_t area) {
+    return quality >= 1 || area <= SMALL_SPRITE_RAW_PIXELS;
 }
 
-static inline bool qualityPrefers32Bit(size_t area) {
-    if (Scratch::textureQuality >= 2) {
+static inline bool qualityPrefers32Bit(uint8_t quality, size_t area) {
+    if (quality >= 2) {
         // textureModeFits() still gates actual allocation against available RAM.
         return OS::isEnhancedPlatform() || area <= 512u * 512u;
     }
-    if (Scratch::textureQuality == 1) {
+    if (quality == 1) {
         return area <= SMALL_SPRITE_RAW_PIXELS || OS::isEnhancedPlatform();
     }
     return area <= 64u * 64u;
 }
 
-static inline bool qualityPrefers16Bit(size_t area, bool isSVGImage, float scale) {
-    if (Scratch::textureQuality >= 2) return true;
-    if (Scratch::textureQuality == 1) return isSVGImage || scale <= 1.0f;
+static inline bool qualityPrefers16Bit(uint8_t quality, size_t area, bool isSVGImage, float scale) {
+    if (quality >= 2) return true;
+    if (quality == 1) return isSVGImage || scale <= 1.0f;
     return area <= SMALL_SPRITE_RAW_PIXELS && (isSVGImage || scale <= 1.0f);
 }
 
-static inline bool qualityHighDxt(bool isSVGImage, float scale) {
-    if (Scratch::textureQuality == 0) return false;
-    return Scratch::textureQuality >= 2 || scale <= 1.0f || isSVGImage;
+static inline bool qualityHighDxt(uint8_t quality, bool isSVGImage, float scale) {
+    if (quality == 0) return false;
+    return quality >= 2 || scale <= 1.0f || isSVGImage;
 }
 
 static void populateAlphaMaskFromRgba(const uint8_t *pixels, int width, int height, int pitch,
@@ -505,15 +515,15 @@ nonstd::expected<void, std::string> Image_Xbox::buildTiles() {
     const int tileSize = TILE_SIZE;
     const size_t area = static_cast<size_t>(imgData.width) * imgData.height;
     // Budget the complete image, not just one tile, before selecting raw formats,
-    // and honor the runtime's Scratch::textureQuality setting (0=Low, 1=Medium, 2=High).
+    // and honor this image's texture quality (0=Low, 1=Medium, 2=High).
     const bool keepEncoded = willWriteCache() && !compactUpload;
-    const bool allow32Bit = !compactUpload && qualityAllows32Bit(area) &&
+    const bool allow32Bit = !compactUpload && qualityAllows32Bit(quality, area) &&
                             textureModeFits(imgData.width, imgData.height, XboxTextureBudget::Format::RGBA32, true, keepEncoded);
-    const bool allow16Bit = !compactUpload && qualityAllows16Bit(area) &&
+    const bool allow16Bit = !compactUpload && qualityAllows16Bit(quality, area) &&
                             textureModeFits(imgData.width, imgData.height, XboxTextureBudget::Format::Raw16, true, keepEncoded);
-    const bool prefer32Bit = allow32Bit && qualityPrefers32Bit(area);
-    const bool prefer16Bit = allow16Bit && qualityPrefers16Bit(area, isSVGImage, imgData.scale);
-    const bool highQualDxt = qualityHighDxt(isSVGImage, imgData.scale);
+    const bool prefer32Bit = allow32Bit && qualityPrefers32Bit(quality, area);
+    const bool prefer16Bit = allow16Bit && qualityPrefers16Bit(quality, area, isSVGImage, imgData.scale);
+    const bool highQualDxt = qualityHighDxt(quality, isSVGImage, imgData.scale);
     std::vector<EncodedTile> encoded;
     const size_t tileCount = size_t((imgData.width + TILE_SIZE - 1) / TILE_SIZE) *
                              ((imgData.height + TILE_SIZE - 1) / TILE_SIZE);
@@ -1972,7 +1982,7 @@ NV2ATexture *Image_Xbox::acquireEffectTexture(const ImageRenderParams &params, b
     const int capW = linearQuality ? ((effW + 15) & ~15) : toPowerOfTwo(effW);
     const int capH = linearQuality ? effH : toPowerOfTwo(effH);
     const bool compactColor = hasColor && !OS::isEnhancedPlatform() &&
-                              (Scratch::textureQuality < 2 || getAvailablePhysicalMemory() < 8u * 1024u * 1024u)
+                              (quality < 2 || getAvailablePhysicalMemory() < 8u * 1024u * 1024u)
 #ifdef SE_XBOX_NV2A_HYBRID_HUE
                               && !sourceQuality
 #endif
@@ -3254,7 +3264,8 @@ nonstd::expected<void, std::string> Image_Xbox::loadTextureWithRetry() {
             Log::logWarning("Texture allocation retry: reclaiming unused costumes and selecting compressed storage for " + cachedAssetPath);
         }
     }
-    return nonstd::make_unexpected(failure);
+    // The image itself decoded fine, so it can still load once there is room.
+    return nonstd::make_unexpected("No memory for texture: " + failure);
 }
 
 nonstd::expected<void, std::string> Image_Xbox::setInitialTexture() {
@@ -3310,13 +3321,13 @@ nonstd::expected<void, std::string> Image_Xbox::setInitialTexture() {
     const uint32_t codecDXT = (isOpaqueImg || isBinaryAlpha) ? CODEC_DXT1 : CODEC_DXT5;
     const auto dxtFormat = codecDXT == CODEC_DXT1 ? XboxTextureBudget::Format::DXT1 : XboxTextureBudget::Format::DXT5;
     const bool cache = willWriteCache() && !compactUpload;
-    const bool allow32Bit = !compactUpload && qualityAllows32Bit(area) &&
+    const bool allow32Bit = !compactUpload && qualityAllows32Bit(quality, area) &&
                             textureModeFits(imgData.width, imgData.height, XboxTextureBudget::Format::RGBA32, false, cache);
-    const bool allow16Bit = !compactUpload && qualityAllows16Bit(area) &&
+    const bool allow16Bit = !compactUpload && qualityAllows16Bit(quality, area) &&
                             textureModeFits(imgData.width, imgData.height, XboxTextureBudget::Format::Raw16, false, cache);
-    const bool prefer32Bit = allow32Bit && qualityPrefers32Bit(area);
-    const bool prefer16Bit = allow16Bit && qualityPrefers16Bit(area, isSVGImage, imgData.scale);
-    const bool highQualDxt = qualityHighDxt(isSVGImage, imgData.scale);
+    const bool prefer32Bit = allow32Bit && qualityPrefers32Bit(quality, area);
+    const bool prefer16Bit = allow16Bit && qualityPrefers16Bit(quality, area, isSVGImage, imgData.scale);
+    const bool highQualDxt = qualityHighDxt(quality, isSVGImage, imgData.scale);
     const auto single = XboxTextureBudget::project(imgData.width, imgData.height, dxtFormat, false, cache);
     const auto tiled = XboxTextureBudget::project(imgData.width, imgData.height, dxtFormat, true, cache);
     const bool pressure = compactUpload || !textureModeFits(imgData.width, imgData.height, XboxTextureBudget::Format::Raw16, false, cache) ||
@@ -3400,6 +3411,38 @@ std::string Image_Xbox::cacheVariant() const {
     return xboxCacheVariant();
 }
 
+bool Image_Xbox::prefersCompactCache(int width, int height, size_t payloadBytes, uint8_t quality) const {
+    const size_t area = static_cast<size_t>(width) * height;
+    if (payloadBytes >= area * 4) return !qualityAllows32Bit(quality, area) || !textureModeFits(width, height, XboxTextureBudget::Format::RGBA32, false, false, true);
+    if (payloadBytes >= area * 2) return !qualityAllows16Bit(quality, area) || !textureModeFits(width, height, XboxTextureBudget::Format::Raw16, false, false, true);
+    return false; // already compressed
+}
+
+// Compressing an uncompressed cache file takes longer than reading it, so the result is kept next to it.
+void Image_Xbox::storeCompactCache(const std::vector<uint8_t> &mask, const std::vector<EncodedTile> &encoded) {
+    if (cacheKey.empty() || hasTextureCacheFile(compactCacheKey(cacheKey))) return;
+    size_t total = sizeof(XboxCacheInfo) + mask.size();
+    for (const EncodedTile &enc : encoded)
+        total += sizeof(XBTTileHeader) + enc.data.size();
+
+    // CacheWriter names the file after the image's key, and leaves images alone that came from the cache.
+    const std::string key = cacheKey;
+    cacheKey = compactCacheKey(key);
+    loadedFromCache = false;
+    {
+        CacheWriter cache(*this, imgData.width, imgData.height, total);
+        const XboxCacheInfo info{1u, static_cast<uint32_t>(encoded.size()), static_cast<uint32_t>(mask.size())};
+        bool ok = cache.ok() && cache.write(&info, sizeof(info)) && (mask.empty() || cache.write(mask.data(), mask.size()));
+        for (const EncodedTile &enc : encoded) {
+            const XBTTileHeader th{enc.x, enc.y, enc.w, enc.h, static_cast<uint32_t>(enc.data.size()), enc.codec};
+            ok = ok && cache.write(&th, sizeof(th)) && cache.write(enc.data.data(), enc.data.size());
+        }
+        if (ok) cache.finish();
+    }
+    cacheKey = key;
+    loadedFromCache = true;
+}
+
 void Image_Xbox::storeInCache(bool tiled, const std::vector<EncodedTile> &encoded) {
     if (!willWriteCache() || encoded.empty() || !imgData.pixels) return;
 
@@ -3472,9 +3515,9 @@ nonstd::expected<void, std::string> Image_Xbox::uploadCachedPayload(bool &corrup
     // Raw formats are higher quality but can fragment the 64MB contiguous heap. If the current memory budget or
     // runtime texture quality setting no longer permits one, transcode to DXT in bounded tiles.
     const size_t area = static_cast<size_t>(width) * height;
-    const bool allowRGBA32 = !compactUpload && qualityAllows32Bit(area) &&
+    const bool allowRGBA32 = !compactUpload && qualityAllows32Bit(quality, area) &&
                              textureModeFits(width, height, XboxTextureBudget::Format::RGBA32, info.isTiled != 0, false, true);
-    const bool allowRaw16 = !compactUpload && qualityAllows16Bit(area) &&
+    const bool allowRaw16 = !compactUpload && qualityAllows16Bit(quality, area) &&
                             textureModeFits(width, height, XboxTextureBudget::Format::Raw16, info.isTiled != 0, false, true);
 
     NV2ATexture *loadedTexture = nullptr;
@@ -3495,6 +3538,7 @@ nonstd::expected<void, std::string> Image_Xbox::uploadCachedPayload(bool &corrup
         return nonstd::make_unexpected(why);
     };
 
+    std::vector<EncodedTile> compressed;
     const int columns = info.isTiled ? (width + TILE_SIZE - 1) / TILE_SIZE : 1;
     for (uint32_t i = 0; i < info.numTiles; ++i) {
         XBTTileHeader th{};
@@ -3533,6 +3577,7 @@ nonstd::expected<void, std::string> Image_Xbox::uploadCachedPayload(bool &corrup
                         const uint32_t codec = binary ? CODEC_DXT1 : CODEC_DXT5;
                         auto packed = encodeRegionDXT(rgba.data(), w * 4, w, h, 0, 0, w, h, codec, opaque, false);
                         if (!packed.empty()) t = createDXTTexture(nv2aRenderer, w, h, codec, packed.data(), this);
+                        if (!compactUpload) compressed.push_back({th.x + x, th.y + y, w, h, codec, std::move(packed)});
                     }
                     if (!t) return fail(false, "compact cached tile allocation failed");
                     loadedTiles.push_back(Tile{t, th.x + x, th.y + y, w, h});
@@ -3563,6 +3608,9 @@ nonstd::expected<void, std::string> Image_Xbox::uploadCachedPayload(bool &corrup
         }
     }
     if (left != 0) return fail(true, "trailing data");
+    const size_t gridTiles = size_t((width + TILE_SIZE - 1) / TILE_SIZE) * ((height + TILE_SIZE - 1) / TILE_SIZE);
+    if (compressed.size() == gridTiles) storeCompactCache(mask, compressed);
+    compressed = {};
 
     freePixels(); // the payload
     cachedNative = false;
@@ -3623,13 +3671,22 @@ void Image_Xbox::precacheProjectTextures() {
     // Builds every bitmap costume once so its cache file exists before the project starts. Images that are already
     // cached are skipped without being read. SVGs are left out: their size depends on the sprite when it loads.
     const std::string variant = xboxCacheVariant();
+    constexpr size_t largeFile = 512 * 1024;
+    std::unordered_set<std::string> counted;
+    size_t totalBytes = 0;
     bool cachingStateSet = false;
 
     auto precacheCostume = [&](const Costume &costume) {
         if (costume.isSVG || costume.fullName.empty()) return;
         const bool halfQuality = Scratch::bitmapHalfQuality && costume.bitmapResolution == 2; // as loadCurrentCostumeImage()
         const std::string key = Image::textureCacheKey(costume.fullName, true, halfQuality, 1.0f, variant);
-        if (key.empty() || Image::hasTextureCacheFile(key)) return;
+        if (key.empty()) return;
+        if (s_buildCompactCache) {
+            if (Image::textureCacheFileSize(key) < largeFile || Image::hasTextureCacheFile(Image::compactCacheKey(key))) return;
+        } else if (Image::hasTextureCacheFile(key)) {
+            if (counted.insert(key).second) totalBytes += Image::textureCacheFileSize(key);
+            return;
+        }
 
         if (!cachingStateSet) {
             Unzip::setLoadingState(TranslationManager::getTranslation("ui.loading.caching"));
@@ -3640,16 +3697,27 @@ void Image_Xbox::precacheProjectTextures() {
                                ? createImageFromFile(costume.fullName, true, halfQuality, 1.0f)
                                : createImageFromZip(costume.fullName, Unzip::zipArchive ? Unzip::zipArchive.get() : nullptr, halfQuality, 1.0f);
         if (!image.has_value()) NV2A_LOG("Precaching " + costume.fullName + " failed: " + image.error());
+        if (!s_buildCompactCache && counted.insert(key).second) totalBytes += Image::textureCacheFileSize(key);
+    };
+    auto precacheAll = [&] {
+        if (Scratch::stageSprite) {
+            for (const auto &costume : Scratch::stageSprite->costumes)
+                precacheCostume(costume);
+        }
+        for (auto *sprite : Scratch::sprites) {
+            if (sprite == Scratch::stageSprite) continue;
+            for (const auto &costume : sprite->costumes)
+                precacheCostume(costume);
+        }
     };
 
-    if (Scratch::stageSprite) {
-        for (const auto &costume : Scratch::stageSprite->costumes)
-            precacheCostume(costume);
-    }
-    for (auto *sprite : Scratch::sprites) {
-        if (sprite == Scratch::stageSprite) continue;
-        for (const auto &costume : sprite->costumes)
-            precacheCostume(costume);
+    precacheAll();
+    // The images may not all fit uncompressed. Compressing them is slow, so that is done here and not while playing.
+    const size_t textureMemory = OS::isEnhancedPlatform() ? 40 * 1024 * 1024 : 24 * 1024 * 1024;
+    if (totalBytes > textureMemory) {
+        s_buildCompactCache = true;
+        precacheAll();
+        s_buildCompactCache = false;
     }
     if (auto *r = static_cast<Renderer_Xbox *>(Render::getGlobalRenderer())) {
         r->reclaimRetiredTextures();

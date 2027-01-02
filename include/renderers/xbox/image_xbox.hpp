@@ -45,6 +45,8 @@ class SE_EXPORT Image_Xbox : public Image {
     // should be deleted) or just can't be used right now (e.g. not enough memory for its format).
     nonstd::expected<void, std::string> uploadCachedPayload(bool &corrupt);
     std::string cacheVariant() const override;
+    bool prefersCompactCache(int width, int height, size_t payloadBytes, uint8_t quality) const override;
+    void storeCompactCache(const std::vector<uint8_t> &mask, const std::vector<EncodedTile> &encoded);
 
     void renderTiled(ImageRenderParams &params, bool gpuHue = false);
     void renderMosaic(ImageRenderParams &params, NV2ATexture *activeTex);

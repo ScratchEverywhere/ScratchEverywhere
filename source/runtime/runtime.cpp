@@ -32,6 +32,7 @@
 #include <set>
 #include <speech_manager.hpp>
 #include <string>
+#include <string_view>
 #include <touch_controls.hpp>
 #include <type_traits>
 #include <unordered_map>
@@ -100,6 +101,8 @@ int Scratch::cloneCount;
 int Scratch::maxClones = 300;
 int Scratch::FPS = 30;
 uint8_t Scratch::textureQuality = 2;
+bool Scratch::qualityLowered = false;
+bool Scratch::smartQuality = false;
 bool Scratch::turbo = false;
 bool Scratch::interpolation = false;
 bool Scratch::hqpen = false;
@@ -136,6 +139,7 @@ std::string Scratch::customUsername;
 std::unordered_map<std::string, std::shared_ptr<Image>> Scratch::costumeImages;
 uint64_t Scratch::costumeImagesGeneration = 1;
 std::set<std::string> Scratch::failedCostumeImages;
+std::unordered_map<std::string, Scratch::CostumeRetry> Scratch::costumeRetries;
 
 namespace {
 template <class F>
@@ -334,6 +338,20 @@ bool Scratch::startScratchProject() {
 #endif
 }
 
+void Scratch::setTextureQuality(const std::string &name) {
+    qualityLowered = false;
+    smartQuality = name == "Smart";
+    if (smartQuality) {
+        // Halving bitmaps also changes the project's geometry, so unlike the pixel format it can't vary by image.
+        textureQuality = 2;
+        bitmapHalfQuality = std::string_view(defaultTextureQuality) == "Low" && !OS::isEnhancedPlatform();
+        return;
+    }
+    textureQuality = name == "Low" ? 0 : name == "Medium" ? 1
+                                                          : 2;
+    bitmapHalfQuality = textureQuality == 0;
+}
+
 void Scratch::cleanupScratchProject() {
     MemoryMonitor::logStats("cleanup:start");
 
@@ -362,6 +380,7 @@ void Scratch::cleanupScratchProject() {
     costumeImages.clear();
     costumeImagesGeneration++;
     failedCostumeImages.clear();
+    costumeRetries.clear();
     MemoryMonitor::logStats("cleanup:after_sprites_images");
 
     Mixer::cleanupAudio();
@@ -457,8 +476,7 @@ void Scratch::cleanupScratchProject() {
     warpTimer = true;
     bytecodeCacheTooNew = false;
     projectType = ProjectType::UNEMBEDDED;
-    textureQuality = 2;
-    Scratch::bitmapHalfQuality = false;
+    setTextureQuality("High");
     Render::renderMode = Render::TOP_SCREEN_ONLY;
     Unzip::UnpackedInSD = false;
     if (!Scratch::nextProject) Unzip::filePath.clear();

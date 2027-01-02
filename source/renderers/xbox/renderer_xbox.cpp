@@ -720,6 +720,17 @@ static void flushRetiredTextures(bool syncGpu) {
     s_retiredTextures.resize(write);
 }
 
+// The kernel only gives out contiguous memory from the first 64 MB, also on a 128 MB console.
+static uint8_t *allocateTextureStorage(size_t bytes) {
+    return static_cast<uint8_t *>(MmAllocateContiguousMemoryEx(bytes, 0, MAXRAM, 0, PAGE_WRITECOMBINE | PAGE_READWRITE));
+}
+
+bool Renderer_Xbox::hasTextureMemory(size_t bytes) {
+    uint8_t *storage = allocateTextureStorage(bytes);
+    if (storage) MmFreeContiguousMemory(storage);
+    return storage != nullptr;
+}
+
 NV2ATexture *Renderer_Xbox::createTexture(int width, int height, uint32_t format, bool swizzled, bool clearStorage) {
     if (width <= 0 || height <= 0) return nullptr;
 
@@ -765,17 +776,17 @@ NV2ATexture *Renderer_Xbox::createTexture(int width, int height, uint32_t format
     }
 
 
-    tex->data = static_cast<uint8_t *>(MmAllocateContiguousMemoryEx(tex->allocationSize, 0, MAXRAM, 0, PAGE_WRITECOMBINE | PAGE_READWRITE));
+    tex->data = allocateTextureStorage(tex->allocationSize);
     if (!tex->data && !s_retiredTextures.empty()) {
         flushRetiredTextures(true); // reclaim memory held by deferred frees
-        tex->data = static_cast<uint8_t *>(MmAllocateContiguousMemoryEx(tex->allocationSize, 0, MAXRAM, 0, PAGE_WRITECOMBINE | PAGE_READWRITE));
+        tex->data = allocateTextureStorage(tex->allocationSize);
     }
     if (!tex->data) {
         // Eviction belongs at the image-level caller: this allocator cannot know whether
         // its source pixels belong to an image being evicted. Retired GPU textures are safe
         // to reclaim here, so retry that path without touching CPU-side costume ownership.
         flushRetiredTextures(true);
-        tex->data = static_cast<uint8_t *>(MmAllocateContiguousMemoryEx(tex->allocationSize, 0, MAXRAM, 0, PAGE_WRITECOMBINE | PAGE_READWRITE));
+        tex->data = allocateTextureStorage(tex->allocationSize);
     }
     if (!tex->data) {
         delete tex;

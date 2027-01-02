@@ -118,9 +118,23 @@ class SE_EXPORT Scratch {
     /** Raised whenever costumeImages gains, loses or replaces an image */
     static uint64_t costumeImagesGeneration;
     static std::set<std::string> failedCostumeImages;
+
+    // Costumes there was no memory for. Failing to load one is slow, and a script can switch to it any number of times
+    // a frame, so each has to wait before it is tried again, for longer every time.
+    struct CostumeRetry {
+        uint32_t frame = 0;
+        uint32_t delay = 30;
+    };
+    static std::unordered_map<std::string, CostumeRetry> costumeRetries;
     static void loadCurrentCostumeImage(Sprite *sprite);
     static void flushCostumeImages();
     static void freeUnusedCostumeImages(const Image *keep = nullptr, bool evictHidden = false);
+    /** Drops unused costume images, the least useful first, until `bytes` are freed. Returns how much was.
+     *  Leaves alone the ones used in the last `minIdleFrames`. */
+    static size_t freeCostumeImages(size_t bytes, bool evictHidden = false, uint32_t minIdleFrames = 0);
+    /** Loads images again at a lower quality, the largest first and also the ones in use, until `bytes` are freed.
+     *  New images get that quality too, until the project stops. Returns how much was freed. */
+    static size_t lowerImageQuality(size_t bytes);
     static void reclaimMemory(bool hard);
 
     static bool releaseProjectArchive();
@@ -147,6 +161,9 @@ class SE_EXPORT Scratch {
     static int cloneCount;
     static int maxClones;
     static uint8_t textureQuality; // 0 = low, 1 = med, 2 = high
+    static bool qualityLowered;    // textureQuality is below the setting, because the images did not fit
+    static bool smartQuality;      // each image picks its own quality by free memory, up to textureQuality
+    static void setTextureQuality(const std::string &name);
 #if defined(__PSP__) || defined(__NDS__) || defined(GAMECUBE) || defined(__PLAYDATE__) || defined(__3DS__) || defined(__XBOX__)
     static constexpr const char *defaultTextureQuality = "Low";
 #elif defined(WII) || defined(VITA)

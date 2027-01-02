@@ -38,7 +38,7 @@ Thresholds defaultThresholds() {
     const size_t reserveFloor = warningReserveBytes() * 2;
 #if defined(__NDS__)
     return {0.85f, 0.95f, 256 * 1024, 96 * 1024, reserveFloor};
-#elif defined(__3DS__) || defined(WII) || defined(GAMECUBE) || defined(PSP) || defined(__PSP__) || defined(VITA)
+#elif defined(__3DS__) || defined(WII) || defined(GAMECUBE) || defined(PSP) || defined(__PSP__) || defined(VITA) || defined(__XBOX__)
     return {0.85f, 0.95f, 4 * 1024 * 1024, 2 * 1024 * 1024, reserveFloor};
 #else
     return {0.85f, 0.95f, 0, 0, reserveFloor};
@@ -63,6 +63,16 @@ Pressure evaluate(const OS::MemoryStats &s, const Thresholds &t) {
         result = std::max(result, evaluate(secondary, t));
     }
     return result;
+}
+
+size_t bytesOverLimit(const OS::MemoryStats &s, const Thresholds &t) {
+    const auto over = [&t](size_t available, size_t total) -> size_t {
+        if (total == 0) return 0;
+        const size_t low = t.lowFreeBytes ? t.lowFreeBytes : static_cast<size_t>(static_cast<double>(total) * (1.0 - t.lowRatio));
+        const size_t limit = std::max(low, t.reserveFloor);
+        return available <= limit ? limit - available + limit / 8 : 0;
+    };
+    return std::max(over(s.availableBytes, s.totalBytes), over(s.secondaryAvailable, s.secondaryTotal));
 }
 
 bool isSupported() { return supported; }

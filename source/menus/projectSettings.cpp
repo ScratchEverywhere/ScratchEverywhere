@@ -401,7 +401,11 @@ void ProjectSettingsMenu::build(UI::Builder &b) {
                                 toggle(b, "accurateFloats", "ui.settings.accurateFloats", false);
 #endif
 
+#if defined(__NDS__) || defined(__PLAYDATE__) || defined(__XBOX360__) // only one pixel format to pick from
                                 dropdown(b, "textureQuality", "ui.settings.textureQuality", {"Low", "Medium", "High"}, textureQualDefault);
+#else
+                                dropdown(b, "textureQuality", "ui.settings.textureQuality", {"Low", "Medium", "High", "Smart"}, textureQualDefault);
+#endif
 
                                 toggle(b, "imageCache", "ui.settings.imageCache", cacheDefault);
 

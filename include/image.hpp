@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <memory.h>
+#include <runtime/costume_ranking.hpp>
 #include <string>
 #include <types.hpp>
 #include <vector>
@@ -97,6 +98,9 @@ class SE_EXPORT Image {
 #endif
     bool rgba8Torgba4();
     bool rgba8Torgba565();
+    uint8_t decodeQuality();
+    nonstd::expected<void, std::string> reducePixels(uint8_t quality);
+    bool qualityChosen = false;
 
   protected:
     ImageData imgData;
@@ -117,6 +121,8 @@ class SE_EXPORT Image {
     bool logicalSizeKnown = false;
     float logicalHeight = 0.0f;
     bool isSVGImage = false;
+    // This image's own Scratch::textureQuality; they only differ with the Smart setting.
+    uint8_t quality = 2;
 
     int cropAlignment = 0;
 
@@ -151,6 +157,9 @@ class SE_EXPORT Image {
 
     bool willWriteCache() const { return !cacheKey.empty() && !loadedFromCache; }
     virtual std::string cacheVariant() const { return ""; }
+    /** Whether an image cached at this size should load from its compact cache file, if it has one */
+    virtual bool prefersCompactCache(int width, int height, size_t payloadBytes, uint8_t quality) const { return false; }
+    static std::string compactCacheKey(const std::string &key) { return key + "_c"; }
 
     class CacheWriter {
       public:
@@ -171,8 +180,9 @@ class SE_EXPORT Image {
         size_t remaining = 0;
     };
 
-  private:
     std::string cacheKey;
+
+  private:
     std::string makeCacheKey(const std::string &filePath, bool fromScratchProject, bool bitmapHalfQuality, float scale) const;
     bool loadFromCache(const std::string &filePath, bool fromScratchProject, ZipArchive *zip, bool useZip, bool bitmapHalfQuality, float scale);
 
@@ -181,6 +191,7 @@ class SE_EXPORT Image {
 
     static std::string textureCacheKey(const std::string &filePath, bool fromScratchProject, bool bitmapHalfQuality, float scale, const std::string &variant);
     static bool hasTextureCacheFile(const std::string &key);
+    static size_t textureCacheFileSize(const std::string &key); // 0 without a file
     /**
      * Set if an error occurs in the constructor.
      */
@@ -188,6 +199,7 @@ class SE_EXPORT Image {
 
     const unsigned int maxFreeTimer = 540;
     unsigned int freeTimer = maxFreeTimer;
+    CostumeRanking::Usage usage;
     bool isOpaque = false;
 
     static void registerProjectFont(const std::string &family, const std::string &fileName);
@@ -229,6 +241,11 @@ class SE_EXPORT Image {
             ;
     }
     virtual size_t gpuBytes() const { return 0; }
+    bool slowToReload() const { return cacheKey.empty(); }
+
+    uint8_t getQuality() const { return quality; }
+    /** The lowest quality that makes the current renderer store images in fewer bytes */
+    static uint8_t lowestUsefulQuality();
 
     inline int getPixelWidth() const { return imgData.width; }
     inline int getPixelHeight() const { return imgData.height; }

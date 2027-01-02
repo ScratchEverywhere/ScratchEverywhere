@@ -122,6 +122,9 @@ class SE_EXPORT Renderer_Xbox : public Renderer {
     NV2ATexture *createTexture(int width, int height, uint32_t format, bool swizzled, bool clearStorage = true);
     void destroyTexture(NV2ATexture *&texture);
     void reclaimRetiredTextures();
+
+    /** Whether a texture this big can be allocated right now. It needs one contiguous block. */
+    static bool hasTextureMemory(size_t bytes);
     bool updateTexture(NV2ATexture *texture, const void *pixels, int pitch);
     // Complete CPU writes to fresh or GPU-idle storage; does not wait for readers.
     void commitTextureUpload(NV2ATexture *texture);
