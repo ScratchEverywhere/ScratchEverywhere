@@ -59,7 +59,7 @@ struct Program {
 
 struct SpriteProgram : Program {
     uint32_t uModel = 0, uProjection = 0;
-    uint32_t uParams0 = 0, uParams1 = 0, uParams2 = 0;
+    uint32_t uParams0 = 0, uParams1 = 0, uParams2 = 0, uCrop = 0;
     uint32_t samplerLocation = 0;
 };
 
@@ -134,6 +134,7 @@ struct SpriteParams {
     float texWidth = 1.0f;
     float texHeight = 1.0f;
     float premult = 0.0f;
+    float crop[4] = {0.0f, 0.0f, 1.0f, 1.0f};
 };
 void setSpriteUniforms(const float model[16], const float projection[16], const SpriteParams &params);
 

@@ -38,6 +38,7 @@ float u_pixelate;
 float u_mosaic;
 float u_premult;
 float2 u_tex_size;
+float4 u_crop;
 
 struct PS_INPUT {
     float2 v_uv : TEXCOORD0;
@@ -101,12 +102,21 @@ float4 main(PS_INPUT input) : COLOR0 {
 
     uv = centered + kCenter;
 
+    float2 cropSize = u_crop.zw - u_crop.xy;
     float2 uvDx = ddx(uv);
     float2 uvDy = ddy(uv);
+    if (abs(u_mosaic) > 0.001) {
+        // uv jumps by 1 between tiles
+        uvDx -= round(uvDx);
+        uvDy -= round(uvDy);
+    }
+    uvDx /= cropSize;
+    uvDy /= cropSize;
 
-    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
+    if (any(uv < u_crop.xy) || any(uv > u_crop.zw)) {
         discard;
     }
+    uv = (uv - u_crop.xy) / cropSize;
 
     float4 color = tex2Dgrad(u_tex, uv, uvDx, uvDy);
     if (color.a < 0.001) discard;

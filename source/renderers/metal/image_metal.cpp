@@ -17,6 +17,7 @@ static Renderer_Metal *metalRenderer() {
 
 Image_Metal::Image_Metal(std::string filePath, bool fromScratchProject, bool bitmapHalfQuality, float scale) {
     maxTextureSize = {maxMetalTextureSize, maxMetalTextureSize};
+    cropAlignment = 64;
 
     const auto result = initCached(filePath, fromScratchProject, bitmapHalfQuality, scale);
     if (!result.has_value()) {
@@ -28,6 +29,7 @@ Image_Metal::Image_Metal(std::string filePath, bool fromScratchProject, bool bit
 
 Image_Metal::Image_Metal(std::string filePath, ZipArchive *zip, bool bitmapHalfQuality, float scale) {
     maxTextureSize = {maxMetalTextureSize, maxMetalTextureSize};
+    cropAlignment = 64;
 
     const auto result = initCached(filePath, zip, bitmapHalfQuality, scale);
     if (!result.has_value()) {
@@ -59,15 +61,15 @@ bool Image_Metal::setInitialTexture() {
     const bool mipmapped = isSVGImage && imgData.pixels && imgData.format == ImageFormat::RGBA8;
     premultiplied = imgData.pixels && imgData.format == ImageFormat::RGBA8 && !isOpaque;
 
-    MTL::TextureDescriptor *descriptor = MTL::TextureDescriptor::texture2DDescriptor(MTL::PixelFormatRGBA8Unorm, imgData.width, imgData.height, mipmapped);
+    MTL::TextureDescriptor *descriptor = MTL::TextureDescriptor::texture2DDescriptor(MTL::PixelFormatRGBA8Unorm, imgData.storedWidth(), imgData.storedHeight(), mipmapped);
     descriptor->setUsage(MTL::TextureUsageShaderRead);
     texture = renderer->getDevice()->newTexture(descriptor);
 
     if (texture && imgData.pixels) {
         if (!premultiplied && !mipmapped) {
-            texture->replaceRegion(MTL::Region::Make2D(0, 0, imgData.width, imgData.height), 0, imgData.pixels, imgData.pitch);
+            texture->replaceRegion(MTL::Region::Make2D(0, 0, imgData.storedWidth(), imgData.storedHeight()), 0, imgData.pixels, imgData.pitch);
         } else {
-            size_t w = static_cast<size_t>(imgData.width), h = static_cast<size_t>(imgData.height);
+            size_t w = static_cast<size_t>(imgData.storedWidth()), h = static_cast<size_t>(imgData.storedHeight());
             const uint8_t *src = static_cast<const uint8_t *>(imgData.pixels);
             const size_t srcPitch = imgData.pitch > 0 ? static_cast<size_t>(imgData.pitch) : w * 4;
             std::vector<uint8_t> level(w * h * 4);
@@ -214,6 +216,11 @@ void Image_Metal::render(ImageRenderParams &params) {
     shaderParams.premult = premultiplied ? 1.0f : 0.0f;
     shaderParams.texWidth = static_cast<float>(getWidth());
     shaderParams.texHeight = static_cast<float>(getHeight());
+    const CropBounds crop = cropBounds();
+    shaderParams.cropLeft = crop.left;
+    shaderParams.cropTop = crop.top;
+    shaderParams.cropRight = crop.right;
+    shaderParams.cropBottom = crop.bottom;
 
     renderer->drawTexturedQuad(texture, smoothScaling, params.blend ? SpriteBlend::Alpha : SpriteBlend::Opaque, quad, shaderParams);
 }

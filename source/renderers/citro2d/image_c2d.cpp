@@ -96,6 +96,15 @@ void Image_C2D::render(ImageRenderParams &params) {
         finalScaleY = (finalScaleY < 0 ? -snappedH : snappedH) / drawH;
     }
 
+    if (imgData.isCropped()) {
+        const ImageSubrect &crop = imgData.crop;
+        const float offsetX = (crop.x + (crop.w - imgData.width) / 2.0f) * finalScaleX;
+        const float offsetY = (crop.y + (crop.h - imgData.height) / 2.0f) * finalScaleY;
+        const float c = std::cos(params.rotation), s = std::sin(params.rotation);
+        x += offsetX * c - offsetY * s;
+        y += offsetX * s + offsetY * c;
+    }
+
     C2D_DrawImageAtRotated({texture.tex, &subtex}, x, y, 1, rotation, &tinty, finalScaleX, finalScaleY);
     freeTimer = maxFreeTimer;
 }
@@ -161,13 +170,13 @@ void Image_C2D::setFrameActive(bool active) {
 }
 
 void Image_C2D::swizzleTileRows(uint32_t *dst, uint32_t texW, uint32_t texH, uint32_t firstTileRow, uint32_t tileRows) {
-    const uint32_t srcW = std::min<uint32_t>(imgData.width, texW);
-    const uint32_t srcH = std::min<uint32_t>(imgData.height, texH);
+    const uint32_t srcW = std::min<uint32_t>(imgData.storedWidth(), texW);
+    const uint32_t srcH = std::min<uint32_t>(imgData.storedHeight(), texH);
     const uint32_t tilesPerRow = texW >> 3;
 
     if (imgData.format == ImageFormat::RGBA4 || imgData.format == ImageFormat::RGB565) {
         const uint8_t *srcBytes = static_cast<const uint8_t *>(imgData.pixels);
-        const size_t srcPitch = imgData.pitch > 0 ? static_cast<size_t>(imgData.pitch) : static_cast<size_t>(imgData.width) * 2;
+        const size_t srcPitch = imgData.pitch > 0 ? static_cast<size_t>(imgData.pitch) : static_cast<size_t>(imgData.storedWidth()) * 2;
         uint16_t *dst16 = reinterpret_cast<uint16_t *>(dst);
 
         for (uint32_t tileRow = 0; tileRow < tileRows; tileRow++) {
@@ -198,7 +207,7 @@ void Image_C2D::swizzleTileRows(uint32_t *dst, uint32_t texW, uint32_t texH, uin
             const uint32_t j = ((firstTileRow + tileRow) << 3) | ty;
             const bool rowHasPixels = j < srcH;
             for (uint32_t i = 0; i < texW; i++) {
-                const uint32_t abgr = (rowHasPixels && i < srcW) ? rgbaToAgbr(src[j * imgData.width + i]) : 0;
+                const uint32_t abgr = (rowHasPixels && i < srcW) ? rgbaToAgbr(src[j * imgData.storedWidth() + i]) : 0;
 
                 // Swizzle magic to convert into a t3x format
                 const uint32_t offset = (((tileRow * tilesPerRow + (i >> 3)) << 6) +
@@ -242,8 +251,8 @@ bool Image_C2D::uploadToVram(C3D_Tex *tex, CacheWriter &cache) {
 }
 
 nonstd::expected<void, std::string> Image_C2D::setInitialTexture() {
-    const int texWidth = imgData.width;
-    const int texHeight = imgData.height;
+    const int texWidth = imgData.storedWidth();
+    const int texHeight = imgData.storedHeight();
 
     GPU_TEXCOLOR gpuFormat = GPU_RGBA8;
     size_t bpp = 4;
@@ -363,7 +372,7 @@ ImageData Image_C2D::getPixels(ImageSubrect rect) {
     const int bytesPerPixel = 4;
     const int dstPitch = rect.w * bytesPerPixel;
 
-    uint32_t *dstPixels = (uint32_t *)malloc(rect.w * rect.h * sizeof(uint32_t));
+    uint32_t *dstPixels = (uint32_t *)calloc(static_cast<size_t>(rect.w) * rect.h, sizeof(uint32_t));
     if (!dstPixels) {
         Log::logError("[C2D] Failed to allocate " + std::to_string(rect.w * rect.h * 4) + " bytes in getPixels");
         out.format = ImageFormat::None;
@@ -371,14 +380,18 @@ ImageData Image_C2D::getPixels(ImageSubrect rect) {
     }
 
     const int texWidth = texture.tex->width;
+    const ImageSubrect &crop = imgData.crop;
+    const int firstX = std::max(0, crop.x - rect.x), lastX = std::min(rect.w, crop.x + imgData.storedWidth() - rect.x);
+    const int firstY = std::max(0, crop.y - rect.y), lastY = std::min(rect.h, crop.y + imgData.storedHeight() - rect.y);
+    const int storedX = rect.x - crop.x, storedY = rect.y - crop.y;
 
     if (texture.tex->fmt == GPU_RGBA4) {
         const uint16_t *src = static_cast<const uint16_t *>(texture.tex->data);
         uint8_t *dstBytes = reinterpret_cast<uint8_t *>(dstPixels);
-        for (int y = 0; y < rect.h; ++y) {
+        for (int y = firstY; y < lastY; ++y) {
             uint8_t *dstRow = dstBytes + static_cast<size_t>(y) * dstPitch;
-            for (int x = 0; x < rect.w; ++x) {
-                const uint16_t px = src[unswizzleTileOffset(texWidth, rect.x + x, rect.y + y)];
+            for (int x = firstX; x < lastX; ++x) {
+                const uint16_t px = src[unswizzleTileOffset(texWidth, storedX + x, storedY + y)];
                 dstRow[x * 4 + 0] = static_cast<uint8_t>(((px >> 12) & 0xF) * 17);
                 dstRow[x * 4 + 1] = static_cast<uint8_t>(((px >> 8) & 0xF) * 17);
                 dstRow[x * 4 + 2] = static_cast<uint8_t>(((px >> 4) & 0xF) * 17);
@@ -388,10 +401,10 @@ ImageData Image_C2D::getPixels(ImageSubrect rect) {
     } else if (texture.tex->fmt == GPU_RGB565) {
         const uint16_t *src = static_cast<const uint16_t *>(texture.tex->data);
         uint8_t *dstBytes = reinterpret_cast<uint8_t *>(dstPixels);
-        for (int y = 0; y < rect.h; ++y) {
+        for (int y = firstY; y < lastY; ++y) {
             uint8_t *dstRow = dstBytes + static_cast<size_t>(y) * dstPitch;
-            for (int x = 0; x < rect.w; ++x) {
-                const uint16_t px = src[unswizzleTileOffset(texWidth, rect.x + x, rect.y + y)];
+            for (int x = firstX; x < lastX; ++x) {
+                const uint16_t px = src[unswizzleTileOffset(texWidth, storedX + x, storedY + y)];
                 const uint8_t r5 = (px >> 11) & 0x1F;
                 const uint8_t g6 = (px >> 5) & 0x3F;
                 const uint8_t b5 = px & 0x1F;
@@ -403,9 +416,9 @@ ImageData Image_C2D::getPixels(ImageSubrect rect) {
         }
     } else {
         const uint32_t *src = static_cast<const uint32_t *>(texture.tex->data);
-        for (int y = 0; y < rect.h; ++y) {
-            for (int x = 0; x < rect.w; ++x) {
-                const uint32_t abgr = src[unswizzleTileOffset(texWidth, rect.x + x, rect.y + y)];
+        for (int y = firstY; y < lastY; ++y) {
+            for (int x = firstX; x < lastX; ++x) {
+                const uint32_t abgr = src[unswizzleTileOffset(texWidth, storedX + x, storedY + y)];
                 dstPixels[y * rect.w + x] = rgbaToAgbr(abgr);
             }
         }
@@ -445,6 +458,7 @@ nonstd::expected<void, std::string> Image_C2D::refreshTexture() {
 
 Image_C2D::Image_C2D(std::string filePath, bool fromScratchProject, bool bitmapHalfQuality, float scale) {
     maxTextureSize = {1024, 1024};
+    cropAlignment = 8;
     nativeCache = true;
 
     const auto initResult = initCached(filePath, fromScratchProject, bitmapHalfQuality, scale);
@@ -460,6 +474,7 @@ Image_C2D::Image_C2D(std::string filePath, bool fromScratchProject, bool bitmapH
 
 Image_C2D::Image_C2D(std::string filePath, ZipArchive *zip, bool bitmapHalfQuality, float scale) {
     maxTextureSize = {1024, 1024};
+    cropAlignment = 8;
     nativeCache = true;
     const auto initResult = initCached(filePath, zip, bitmapHalfQuality, scale);
 

@@ -103,6 +103,7 @@ struct SpriteParams {
     float mosaic;
     float premult;
     float2 texSize;
+    packed_float4 crop;
 };
 
 struct SpriteOut {
@@ -184,12 +185,22 @@ fragment float4 sprite_fragment(SpriteOut in [[stage_in]],
 
     uv = centered + kCenter;
 
-    const float2 uvDx = dfdx(uv);
-    const float2 uvDy = dfdy(uv);
+    const float4 crop = float4(u.crop);
+    const float2 cropSize = crop.zw - crop.xy;
+    float2 uvDx = dfdx(uv);
+    float2 uvDy = dfdy(uv);
+    if (abs(u.mosaic) > 0.001) {
+        // uv jumps by 1 between tiles
+        uvDx -= round(uvDx);
+        uvDy -= round(uvDy);
+    }
+    uvDx /= cropSize;
+    uvDy /= cropSize;
 
-    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
+    if (any(uv < crop.xy) || any(uv > crop.zw)) {
         discard_fragment();
     }
+    uv = (uv - crop.xy) / cropSize;
 
     float4 color = tex.sample(smp, uv, gradient2d(uvDx, uvDy));
     if (color.a < 0.001) {

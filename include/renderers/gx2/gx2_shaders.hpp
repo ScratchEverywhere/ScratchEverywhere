@@ -31,6 +31,7 @@ uniform sampler2D u_tex;
 uniform vec4 u_params0;
 uniform vec4 u_params1;
 uniform vec4 u_params2;
+uniform vec4 u_crop;
 
 const float epsilon = 1e-3;
 const vec2 kCenter = vec2(0.5, 0.5);
@@ -101,9 +102,10 @@ void main() {
 
     uv = centered + kCenter;
 
-    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
+    if (uv.x < u_crop.x || uv.x > u_crop.z || uv.y < u_crop.y || uv.y > u_crop.w) {
         discard;
     }
+    uv = (uv - u_crop.xy) / (u_crop.zw - u_crop.xy);
 
     vec4 color = texture(u_tex, uv);
     if (color.a < 0.001) discard;

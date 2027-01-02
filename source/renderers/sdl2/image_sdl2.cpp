@@ -54,29 +54,34 @@ void Image_SDL2::render(ImageRenderParams &params) {
         subRect = {
             .x = 0,
             .y = 0,
-            .w = imgData.width,
-            .h = imgData.height};
+            .w = imgData.storedWidth(),
+            .h = imgData.storedHeight()};
     }
 
     Uint8 alpha = static_cast<Uint8>(opacity * 255);
     SDL_SetTextureAlphaMod(texture, alpha);
 
-    const SDL_Point center = {renderRect.w / 2, renderRect.h / 2};
-
-    auto renderCopy = [&](SDL_Rect *src, SDL_Rect *dst) {
-        SDL_RenderCopyEx(sdlRenderer, texture, src, dst, rotation, &center, flip);
-    };
+    SDL_FRect drawRect = {static_cast<float>(renderRect.x), static_cast<float>(renderRect.y), static_cast<float>(renderRect.w), static_cast<float>(renderRect.h)};
+    SDL_FPoint center = {static_cast<float>(renderRect.w / 2), static_cast<float>(renderRect.h / 2)};
+    if (imgData.isCropped()) {
+        CropBounds crop = cropBounds();
+        if (params.flip) crop = {1.0f - crop.right, crop.top, 1.0f - crop.left, crop.bottom};
+        const float offsetX = crop.left * renderRect.w, offsetY = crop.top * renderRect.h;
+        drawRect = {drawRect.x + offsetX, drawRect.y + offsetY, (crop.right - crop.left) * renderRect.w, (crop.bottom - crop.top) * renderRect.h};
+        center.x -= offsetX;
+        center.y -= offsetY;
+    }
 
     if (brightness != 0) {
         float b = brightness * 0.01f;
         if (brightness > 0.0f) {
             // render the normal image first
-            renderCopy(&subRect, &renderRect);
+            SDL_RenderCopyExF(sdlRenderer, texture, &subRect, &drawRect, rotation, &center, flip);
 
             // render another, blended image on top
             SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_ADD);
             SDL_SetTextureAlphaMod(texture, Uint8(255 * b * opacity));
-            renderCopy(&subRect, &renderRect);
+            SDL_RenderCopyExF(sdlRenderer, texture, &subRect, &drawRect, rotation, &center, flip);
 
             // reset for next frame
             SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_BLEND);
@@ -84,14 +89,14 @@ void Image_SDL2::render(ImageRenderParams &params) {
             Uint8 col = Uint8(255 * std::clamp(1.0f + b, 0.0f, 1.0f));
             SDL_SetTextureColorMod(texture, col, col, col);
 
-            renderCopy(&subRect, &renderRect);
+            SDL_RenderCopyExF(sdlRenderer, texture, &subRect, &drawRect, rotation, &center, flip);
             // reset for next frame
             SDL_SetTextureColorMod(texture, 255, 255, 255);
         }
     } else {
         // if no brightness just render normal image
         SDL_SetTextureColorMod(texture, 255, 255, 255);
-        renderCopy(&subRect, &renderRect);
+        SDL_RenderCopyExF(sdlRenderer, texture, &subRect, &drawRect, rotation, &center, flip);
     }
     freeTimer = maxFreeTimer;
 }
@@ -164,7 +169,7 @@ nonstd::expected<void, std::string> Image_SDL2::setInitialTexture() {
 
 #ifdef __PS4__ // PS4 magic to prevent white everywhere
                // errr i hope this works with the new image formats, though PS4 doesn't use SDL2 anymore so ig it's fine if it doesn't?
-    SDL_Surface *surface = SDL_CreateRGBSurfaceWithFormatFrom(imgData.pixels, imgData.width, imgData.height, 32, imgData.pitch, format);
+    SDL_Surface *surface = SDL_CreateRGBSurfaceWithFormatFrom(imgData.pixels, imgData.storedWidth(), imgData.storedHeight(), 32, imgData.pitch, format);
 
     if (!surface) {
         return nonstd::make_unexpected("Failed to create surface: " + std::string(SDL_GetError()));
@@ -182,7 +187,7 @@ nonstd::expected<void, std::string> Image_SDL2::setInitialTexture() {
     texture = SDL_CreateTextureFromSurface(sdlRenderer, surface);
     SDL_FreeSurface(surface);
 #else
-    int texW = imgData.width, texH = imgData.height, texPitch = imgData.pitch;
+    int texW = imgData.storedWidth(), texH = imgData.storedHeight(), texPitch = imgData.pitch;
     const void *texPixels = imgData.pixels;
 #ifdef __OGC__
     // current bug in OGC port of SDL2 where images get decoded wrong if dimensions
@@ -195,9 +200,9 @@ nonstd::expected<void, std::string> Image_SDL2::setInitialTexture() {
         padded.resize(static_cast<size_t>(texW) * texH);
         for (int y = 0; y < texH; y++) {
             const auto *src = reinterpret_cast<const uint16_t *>(
-                static_cast<const uint8_t *>(imgData.pixels) + std::min(y, imgData.height - 1) * imgData.pitch);
+                static_cast<const uint8_t *>(imgData.pixels) + std::min(y, imgData.storedHeight() - 1) * imgData.pitch);
             for (int x = 0; x < texW; x++)
-                padded[static_cast<size_t>(y) * texW + x] = src[std::min(x, imgData.width - 1)];
+                padded[static_cast<size_t>(y) * texW + x] = src[std::min(x, imgData.storedWidth() - 1)];
         }
         texPixels = padded.data();
     }
@@ -243,6 +248,7 @@ Image_SDL2::Image_SDL2(std::string filePath, ZipArchive *zip, bool bitmapHalfQua
     if (SDL_GetRendererInfo(sdlRenderer, &info) == 0) {
         maxTextureSize = {info.max_texture_width, info.max_texture_height};
     }
+    cropAlignment = 8;
 
     const auto initResult = initCached(filePath, zip, bitmapHalfQuality, scale);
     if (!initResult.has_value()) {
@@ -261,6 +267,7 @@ Image_SDL2::Image_SDL2(std::string filePath, bool fromScratchProject, bool bitma
     if (SDL_GetRendererInfo(sdlRenderer, &info) == 0) {
         maxTextureSize = {info.max_texture_width, info.max_texture_height};
     }
+    cropAlignment = 8;
 
     const auto initResult = initCached(filePath, fromScratchProject, bitmapHalfQuality, scale);
     if (!initResult.has_value()) {

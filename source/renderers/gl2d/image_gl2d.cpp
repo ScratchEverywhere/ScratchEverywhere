@@ -7,8 +7,8 @@
 
 nonstd::expected<void, std::string> Image_GL2D::setInitialTexture(bool fromScratchProject) {
     (void)fromScratchProject;
-    const int pow2Width = Math::next_pow2(imgData.width);
-    const int pow2Height = Math::next_pow2(imgData.height);
+    const int pow2Width = Math::next_pow2(imgData.storedWidth());
+    const int pow2Height = Math::next_pow2(imgData.storedHeight());
     const size_t paletteBytes = 256 * sizeof(u16);
     const size_t indexBytes = static_cast<size_t>(pow2Width) * pow2Height;
 
@@ -32,8 +32,8 @@ nonstd::expected<void, std::string> Image_GL2D::setInitialTexture(bool fromScrat
 
     int texID = glLoadTileSet(
         &texture,
-        imgData.width,
-        imgData.height,
+        imgData.storedWidth(),
+        imgData.storedHeight(),
         pow2Width,
         pow2Height,
         GL_RGB256,
@@ -67,7 +67,7 @@ nonstd::expected<void, std::string> Image_GL2D::setInitialTexture(bool fromScrat
 }
 
 size_t Image_GL2D::gpuBytes() const {
-    return static_cast<size_t>(Math::next_pow2(imgData.width)) * Math::next_pow2(imgData.height) + 256 * 2;
+    return static_cast<size_t>(Math::next_pow2(imgData.storedWidth())) * Math::next_pow2(imgData.storedHeight()) + 256 * 2;
 }
 
 nonstd::expected<void, std::string> Image_GL2D::refreshTexture() {
@@ -77,6 +77,7 @@ nonstd::expected<void, std::string> Image_GL2D::refreshTexture() {
 
 Image_GL2D::Image_GL2D(std::string filePath, bool fromScratchProject, bool bitmapHalfQuality, float scale) {
     maxTextureSize = {1024, 1024};
+    cropAlignment = 8;
     nativeCache = true;
     auto initResult = initCached(filePath, fromScratchProject, bitmapHalfQuality, scale);
 
@@ -91,6 +92,7 @@ Image_GL2D::Image_GL2D(std::string filePath, bool fromScratchProject, bool bitma
 
 Image_GL2D::Image_GL2D(std::string filePath, ZipArchive *zip, bool bitmapHalfQuality, float scale) {
     maxTextureSize = {1024, 1024};
+    cropAlignment = 8;
     nativeCache = true;
     auto initResult = initCached(filePath, zip, bitmapHalfQuality, scale);
 
@@ -126,6 +128,16 @@ void Image_GL2D::render(ImageRenderParams &params) {
     if (!centered) {
         x += imgData.width / 2;
         y += imgData.height / 2;
+    }
+
+    if (imgData.isCropped()) {
+        const ImageSubrect &crop = imgData.crop;
+        float offsetX = (crop.x + (crop.w - imgData.width) / 2.0f) * scale * stretchX / imgData.scale;
+        const float offsetY = (crop.y + (crop.h - imgData.height) / 2.0f) * scale * stretchY / imgData.scale;
+        if (flip) offsetX = -offsetX;
+        const float c = std::cos(params.rotation), s = std::sin(params.rotation);
+        x = static_cast<int>(std::lround(params.x + offsetX * c - offsetY * s));
+        y = static_cast<int>(std::lround(params.y + offsetX * s + offsetY * c));
     }
 
     int renderScale = static_cast<int>(std::round(scale * (1 << 12)));
@@ -185,7 +197,7 @@ ImageData Image_GL2D::getPixels(ImageSubrect rect) {
 
     const uint8_t *vramData = (const uint8_t *)glGetTexturePointer(textureID);
 
-    const int pow2Width = Math::next_pow2(imgData.width);
+    const int pow2Width = Math::next_pow2(imgData.storedWidth());
 
     // 5. De-quantize VRAM (PAL8 -> RGBA32)
     for (int y = 0; y < targetHeight; ++y) {
@@ -193,7 +205,10 @@ ImageData Image_GL2D::getPixels(ImageSubrect rect) {
             int srcX = xStart + x;
             int srcY = yStart + y;
 
-            uint8_t index = vramData[srcY * pow2Width + srcX];
+            uint8_t index = 0;
+            if (srcX >= imgData.crop.x && srcX < imgData.crop.x + imgData.storedWidth() &&
+                srcY >= imgData.crop.y && srcY < imgData.crop.y + imgData.storedHeight())
+                index = vramData[(srcY - imgData.crop.y) * pow2Width + (srcX - imgData.crop.x)];
 
             int dstIdx = (y * targetWidth + x) * 4;
 
@@ -238,13 +253,13 @@ void *Image_GL2D::resizeRGBAImage(uint16_t newWidth, uint16_t newHeight) {
 }
 
 void Image_GL2D::RGBAToPAL8() {
-    const int imgW = imgData.width;
-    const int imgH = imgData.height;
-    const int texW = Math::next_pow2(imgData.width);
-    const int texH = Math::next_pow2(imgData.height);
+    const int imgW = imgData.storedWidth();
+    const int imgH = imgData.storedHeight();
+    const int texW = Math::next_pow2(imgW);
+    const int texH = Math::next_pow2(imgH);
     const int totalPixels = texW * texH;
     imgData.format = ImageFormat::PAL8;
-    imgData.pitch = imgData.width;
+    imgData.pitch = imgW;
 
     textureData = new unsigned char[totalPixels];
 

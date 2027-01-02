@@ -77,14 +77,18 @@ void Image_GL::render(ImageRenderParams &params) {
         glTexCoord2f(u0, v1);
         glVertex2f(0.0f, params.subrect->h);
     } else {
+        const CropBounds crop = cropBounds();
+        const float left = crop.left * renderWidth, right = crop.right * renderWidth;
+        const float top = crop.top * renderHeight, bottom = crop.bottom * renderHeight;
+
         glTexCoord2f(0.0f, 0.0f);
-        glVertex2f(0.0f, 0.0f);
+        glVertex2f(left, top);
         glTexCoord2f(1.0f, 0.0f);
-        glVertex2f(renderWidth, 0.0f);
+        glVertex2f(right, top);
         glTexCoord2f(1.0f, 1.0f);
-        glVertex2f(renderWidth, renderHeight);
+        glVertex2f(right, bottom);
         glTexCoord2f(0.0f, 1.0f);
-        glVertex2f(0.0f, renderHeight);
+        glVertex2f(left, bottom);
     }
 
     glEnd();
@@ -188,7 +192,7 @@ void Image_GL::setInitialTexture() {
     glTexParameteri(GL_TEXTURE_2D, GL_GENERATE_MIPMAP, mipmapped ? GL_TRUE : GL_FALSE);
 
     glPixelStorei(GL_UNPACK_ALIGNMENT, (type == GL_UNSIGNED_BYTE) ? 4 : 2);
-    glTexImage2D(GL_TEXTURE_2D, 0, internalFormat, imgData.width, imgData.height, 0, format, type, imgData.pixels);
+    glTexImage2D(GL_TEXTURE_2D, 0, internalFormat, imgData.storedWidth(), imgData.storedHeight(), 0, format, type, imgData.pixels);
     if (type != GL_UNSIGNED_BYTE) glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
 
     discardColorData();
@@ -205,6 +209,7 @@ Image_GL::Image_GL(std::string filePath, bool fromScratchProject, bool bitmapHal
     GLint glMaxTextureSize;
     glGetIntegerv(GL_MAX_TEXTURE_SIZE, &glMaxTextureSize);
     maxTextureSize = {glMaxTextureSize, glMaxTextureSize};
+    cropAlignment = 64;
 
     const auto initResult = initCached(filePath, fromScratchProject, bitmapHalfQuality, scale);
     if (!initResult.has_value()) {
@@ -219,6 +224,7 @@ Image_GL::Image_GL(std::string filePath, ZipArchive *zip, bool bitmapHalfQuality
     GLint glMaxTextureSize;
     glGetIntegerv(GL_MAX_TEXTURE_SIZE, &glMaxTextureSize);
     maxTextureSize = {glMaxTextureSize, glMaxTextureSize};
+    cropAlignment = 64;
 
     const auto initResult = initCached(filePath, zip, bitmapHalfQuality, scale);
     if (!initResult.has_value()) {

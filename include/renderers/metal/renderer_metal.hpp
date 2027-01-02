@@ -55,8 +55,12 @@ struct SpriteParams {
     float premult = 0.0f;
     float texWidth = 0.0f;
     float texHeight = 0.0f;
+    float cropLeft = 0.0f;
+    float cropTop = 0.0f;
+    float cropRight = 1.0f;
+    float cropBottom = 1.0f;
 };
-static_assert(sizeof(SpriteParams) == 40, "SpriteParams has to match the Metal shader's layout");
+static_assert(sizeof(SpriteParams) == 56, "SpriteParams has to match the Metal shader's layout");
 
 class SE_EXPORT Renderer_Metal : public Renderer {
   private:

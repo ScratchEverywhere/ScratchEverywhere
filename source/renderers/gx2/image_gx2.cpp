@@ -104,6 +104,11 @@ void Image_GX2::render(ImageRenderParams &params) {
     sprite.texWidth = static_cast<float>(getWidth());
     sprite.texHeight = static_cast<float>(getHeight());
     sprite.premult = premultiplied ? 1.0f : 0.0f;
+    const CropBounds crop = cropBounds();
+    sprite.crop[0] = crop.left;
+    sprite.crop[1] = crop.top;
+    sprite.crop[2] = crop.right;
+    sprite.crop[3] = crop.bottom;
 
     const GX2Gfx::SpriteProgram &program = GX2Gfx::spriteProgram();
     GX2Gfx::bindProgram(program);
@@ -221,7 +226,7 @@ const void *Image_GX2::uploadPixels(std::vector<uint8_t> &storage, int &pitch) {
     pitch = imgData.pitch;
     if (imgData.format != ImageFormat::RGBA8 || !imgData.pixels || isOpaque) return imgData.pixels;
 
-    const size_t w = static_cast<size_t>(imgData.width), h = static_cast<size_t>(imgData.height);
+    const size_t w = static_cast<size_t>(imgData.storedWidth()), h = static_cast<size_t>(imgData.storedHeight());
     const size_t srcPitch = imgData.pitch > 0 ? static_cast<size_t>(imgData.pitch) : w * 4;
     storage.resize(w * h * 4);
     const uint8_t *src = static_cast<const uint8_t *>(imgData.pixels);
@@ -245,7 +250,7 @@ void Image_GX2::setInitialTexture() {
     std::vector<uint8_t> storage;
     int pitch = imgData.pitch;
     const void *pixels = uploadPixels(storage, pitch);
-    if (!GX2Gfx::createTexture(texture, imgData.width, imgData.height, toGX2Format(imgData.format),
+    if (!GX2Gfx::createTexture(texture, imgData.storedWidth(), imgData.storedHeight(), toGX2Format(imgData.format),
                                pixels, pitch)) {
         error = "Failed to create GX2 texture";
         return;
@@ -257,7 +262,7 @@ nonstd::expected<void, std::string> Image_GX2::refreshTexture() {
     std::vector<uint8_t> storage;
     int pitch = imgData.pitch;
     const void *pixels = uploadPixels(storage, pitch);
-    if (!GX2Gfx::replaceTexture(texture, imgData.width, imgData.height, toGX2Format(imgData.format),
+    if (!GX2Gfx::replaceTexture(texture, imgData.storedWidth(), imgData.storedHeight(), toGX2Format(imgData.format),
                                 pixels, pitch)) {
         return nonstd::make_unexpected(std::string("Failed to refresh GX2 texture"));
     }
@@ -267,6 +272,7 @@ nonstd::expected<void, std::string> Image_GX2::refreshTexture() {
 
 Image_GX2::Image_GX2(std::string filePath, bool fromScratchProject, bool bitmapHalfQuality, float scale) {
     maxTextureSize = {kMaxTextureSize, kMaxTextureSize};
+    cropAlignment = 8;
 
     const auto result = initCached(filePath, fromScratchProject, bitmapHalfQuality, scale);
     if (!result.has_value()) {
@@ -278,6 +284,7 @@ Image_GX2::Image_GX2(std::string filePath, bool fromScratchProject, bool bitmapH
 
 Image_GX2::Image_GX2(std::string filePath, ZipArchive *zip, bool bitmapHalfQuality, float scale) {
     maxTextureSize = {kMaxTextureSize, kMaxTextureSize};
+    cropAlignment = 8;
 
     const auto result = initCached(filePath, zip, bitmapHalfQuality, scale);
     if (!result.has_value()) {

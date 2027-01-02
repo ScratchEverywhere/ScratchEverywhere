@@ -57,8 +57,8 @@ void Image_SDL1::render(ImageRenderParams &params) {
         sourceSurface = formattedSurface;
     }
 
-    const double baseX = static_cast<double>(getWidth()) / texture->w;
-    const double baseY = static_cast<double>(getHeight()) / texture->h;
+    const double baseX = static_cast<double>(getWidth()) / imgData.width;
+    const double baseY = static_cast<double>(getHeight()) / imgData.height;
 
     SDL_Surface *finalSurface = rotozoomSurfaceXY(sourceSurface, rotation, scale * params.stretchX * baseX, scale * params.stretchY * baseY, smoothScaling ? SMOOTHING_ON : SMOOTHING_OFF);
 
@@ -84,9 +84,20 @@ void Image_SDL1::render(ImageRenderParams &params) {
     dest.x = x;
     dest.y = y;
 
+    double offsetX = 0, offsetY = 0;
+    if (imgData.isCropped()) {
+        const ImageSubrect &crop = imgData.crop;
+        const double middleX = (crop.x + (crop.w - imgData.width) / 2.0) * scale * params.stretchX * baseX;
+        const double middleY = (crop.y + (crop.h - imgData.height) / 2.0) * scale * params.stretchY * baseY;
+        const double cosine = std::cos(params.rotation), sine = std::sin(params.rotation);
+        offsetX = middleX * cosine - middleY * sine;
+        offsetY = middleX * sine + middleY * cosine;
+        if (flip) offsetX = -offsetX;
+    }
+
     if (centered) {
-        dest.x -= finalSurface->w / 2;
-        dest.y -= finalSurface->h / 2;
+        dest.x += static_cast<int>(std::floor(offsetX - finalSurface->w / 2.0 + 0.5));
+        dest.y += static_cast<int>(std::floor(offsetY - finalSurface->h / 2.0 + 0.5));
     }
 
     SDL_BlitSurface(finalSurface, NULL, mainSurface, &dest);
@@ -197,7 +208,7 @@ nonstd::expected<void, std::string> Image_SDL1::setInitialTexture() {
         return nonstd::make_unexpected("Unsupported image format for SDL1");
     }
 
-    texture = SDL_CreateRGBSurfaceFrom(imgData.pixels, imgData.width, imgData.height, depth, imgData.pitch, rMask, gMask, bMask, aMask);
+    texture = SDL_CreateRGBSurfaceFrom(imgData.pixels, imgData.storedWidth(), imgData.storedHeight(), depth, imgData.pitch, rMask, gMask, bMask, aMask);
 
     if (!texture) {
         return nonstd::make_unexpected(std::string("Texture creation failed: ") + SDL_GetError());
@@ -215,12 +226,28 @@ nonstd::expected<void, std::string> Image_SDL1::refreshTexture() {
     return setInitialTexture();
 }
 
-Image_SDL1::Image_SDL1(std::string filePath, bool fromScratchProject, bool bitmapHalfQuality, float scale) : Image(filePath, fromScratchProject, bitmapHalfQuality, scale) {
+Image_SDL1::Image_SDL1(std::string filePath, bool fromScratchProject, bool bitmapHalfQuality, float scale) {
+    cropAlignment = 8;
+
+    const auto initResult = init(filePath, fromScratchProject, bitmapHalfQuality, scale);
+    if (!initResult.has_value()) {
+        error = initResult.error();
+        return;
+    }
+
     const auto potentialError = setInitialTexture();
     if (!potentialError.has_value()) error = potentialError.error();
 }
 
-Image_SDL1::Image_SDL1(std::string filePath, ZipArchive *zip, bool bitmapHalfQuality, float scale) : Image(filePath, zip, bitmapHalfQuality, scale) {
+Image_SDL1::Image_SDL1(std::string filePath, ZipArchive *zip, bool bitmapHalfQuality, float scale) {
+    cropAlignment = 8;
+
+    const auto initResult = init(filePath, zip, bitmapHalfQuality, scale);
+    if (!initResult.has_value()) {
+        error = initResult.error();
+        return;
+    }
+
     const auto potentialError = setInitialTexture();
     if (!potentialError.has_value()) error = potentialError.error();
 }

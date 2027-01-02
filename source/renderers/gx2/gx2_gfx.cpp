@@ -216,6 +216,7 @@ bool buildSpriteProgram() {
     ok &= findPixelUniform(p.pixelShader, "u_params0", p.uParams0);
     ok &= findPixelUniform(p.pixelShader, "u_params1", p.uParams1);
     ok &= findPixelUniform(p.pixelShader, "u_params2", p.uParams2);
+    ok &= findPixelUniform(p.pixelShader, "u_crop", p.uCrop);
     ok &= findSampler(p.pixelShader, "u_tex", p.samplerLocation);
     return ok;
 }
@@ -730,6 +731,7 @@ void setSpriteUniforms(const float model[16], const float projection[16], const 
     setPixelUniform(p.uParams0, params0, 4);
     setPixelUniform(p.uParams1, params1, 4);
     setPixelUniform(p.uParams2, params2, 4);
+    setPixelUniform(p.uCrop, params.crop, 4);
 }
 
 void *streamAllocate(size_t bytes) {

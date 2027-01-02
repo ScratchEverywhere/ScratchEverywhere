@@ -2,6 +2,7 @@
 #include "nonstd/expected.hpp"
 #include "renderer_gdi.hpp"
 #include <algorithm>
+#include <cmath>
 #include <pixel_snap.hpp>
 #include <stdexcept>
 #include <string>
@@ -58,7 +59,19 @@ void Image_GDI::render(ImageRenderParams &params, HDC hDC) {
         p[i].y = x * s + y * c + sy;
     }
 
-    Image_GDI::PlgAlphaBlt(hDC, p, this->hDC, params.subrect ? params.subrect->x : 0, params.subrect ? params.subrect->y : 0, params.subrect ? params.subrect->w : this->imgData.width, params.subrect ? params.subrect->h : this->imgData.height, params.opacity * 255);
+    if (this->imgData.isCropped()) {
+        const CropBounds crop = cropBounds();
+        const POINT full[3] = {p[0], p[1], p[2]};
+        const auto at = [&](float across, float down) -> POINT {
+            return {std::lround(full[0].x + (full[1].x - full[0].x) * across + (full[2].x - full[0].x) * down),
+                    std::lround(full[0].y + (full[1].y - full[0].y) * across + (full[2].y - full[0].y) * down)};
+        };
+        p[0] = at(crop.left, crop.top);
+        p[1] = at(crop.right, crop.top);
+        p[2] = at(crop.left, crop.bottom);
+    }
+
+    Image_GDI::PlgAlphaBlt(hDC, p, this->hDC, params.subrect ? params.subrect->x : 0, params.subrect ? params.subrect->y : 0, params.subrect ? params.subrect->w : this->imgData.storedWidth(), params.subrect ? params.subrect->h : this->imgData.storedHeight(), params.opacity * 255);
 
     this->freeTimer = this->maxFreeTimer;
 }
@@ -120,8 +133,8 @@ void Image_GDI::setInitialTexture() {
     int i;
 
     this->hDC = CreateCompatibleDC(renderer);
-    this->hBitmap = Image_GDI::NewBitmap(renderer, this->imgData.width, this->imgData.height, &this->quad);
-    for (i = 0; i < this->imgData.width * this->imgData.height; i++) {
+    this->hBitmap = Image_GDI::NewBitmap(renderer, this->imgData.storedWidth(), this->imgData.storedHeight(), &this->quad);
+    for (i = 0; i < this->imgData.storedWidth() * this->imgData.storedHeight(); i++) {
         DWORD d = ((DWORD *)this->imgData.pixels)[i];
         int a = ((d >> 24) & 0xff);
 
@@ -146,6 +159,7 @@ nonstd::expected<void, std::string> Image_GDI::refreshTexture() {
 
 Image_GDI::Image_GDI(std::string filePath, ZipArchive *zip, bool bitmapHalfQuality, float scale) {
     maxTextureSize = {32767, 32767};
+    cropAlignment = 8;
 
     const auto initResult = this->initCached(filePath, zip, bitmapHalfQuality, scale);
     if (!initResult.has_value()) {
@@ -158,6 +172,7 @@ Image_GDI::Image_GDI(std::string filePath, ZipArchive *zip, bool bitmapHalfQuali
 
 Image_GDI::Image_GDI(std::string filePath, bool fromScratchProject, bool bitmapHalfQuality, float scale) {
     maxTextureSize = {32767, 32767};
+    cropAlignment = 8;
 
     const auto initResult = this->initCached(filePath, fromScratchProject, bitmapHalfQuality, scale);
     if (!initResult.has_value()) {

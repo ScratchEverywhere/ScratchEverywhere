@@ -49,7 +49,12 @@ void Image_SDL3::render(ImageRenderParams &params) {
     float u1 = (srcX + srcW) / texW, v1 = (srcY + srcH) / texH;
     if (params.flip) std::swap(u0, u1);
 
-    SDL_FPoint pos[4] = {{left, top}, {right, top}, {right, bottom}, {left, bottom}};
+    CropBounds crop = cropBounds();
+    if (params.flip) crop = {1.0f - crop.right, crop.top, 1.0f - crop.left, crop.bottom};
+    const float cropLeft = left + (right - left) * crop.left, cropRight = left + (right - left) * crop.right;
+    const float cropTop = top + (bottom - top) * crop.top, cropBottom = top + (bottom - top) * crop.bottom;
+
+    SDL_FPoint pos[4] = {{cropLeft, cropTop}, {cropRight, cropTop}, {cropRight, cropBottom}, {cropLeft, cropBottom}};
     if (params.rotation != 0.0f) {
         float c, s;
         if (params.hasRotationTrig) {
@@ -148,7 +153,7 @@ nonstd::expected<void, std::string> Image_SDL3::setInitialTexture() {
     SDL_PixelFormat format = imgData.format == ImageFormat::RGBA4 ? SDL_PIXELFORMAT_RGBA4444 : imgData.format == ImageFormat::RGB565 ? SDL_PIXELFORMAT_RGB565
                                                                                                                                      : SDL_PIXELFORMAT_RGBA32;
 
-    texture = SDL_CreateTexture(sdlRenderer, format, SDL_TEXTUREACCESS_STATIC, imgData.width, imgData.height);
+    texture = SDL_CreateTexture(sdlRenderer, format, SDL_TEXTUREACCESS_STATIC, imgData.storedWidth(), imgData.storedHeight());
 
     if (!texture) {
         const std::string err = "Failed to create texture: " + std::string(SDL_GetError());
@@ -184,6 +189,7 @@ Image_SDL3::Image_SDL3(std::string filePath, ZipArchive *zip, bool bitmapHalfQua
 
     const unsigned int maxTextureSizeSquare = SDL_GetNumberProperty(SDL_GetRendererProperties(sdlRenderer), SDL_PROP_RENDERER_MAX_TEXTURE_SIZE_NUMBER, 0);
     maxTextureSize = {maxTextureSizeSquare, maxTextureSizeSquare};
+    cropAlignment = 8;
 
     const auto initResult = initCached(filePath, zip, bitmapHalfQuality, scale);
     if (!initResult.has_value()) {
@@ -200,6 +206,7 @@ Image_SDL3::Image_SDL3(std::string filePath, bool fromScratchProject, bool bitma
 
     const unsigned int maxTextureSizeSquare = SDL_GetNumberProperty(SDL_GetRendererProperties(sdlRenderer), SDL_PROP_RENDERER_MAX_TEXTURE_SIZE_NUMBER, 0);
     maxTextureSize = {maxTextureSizeSquare, maxTextureSizeSquare};
+    cropAlignment = 8;
 
     const auto initResult = initCached(filePath, fromScratchProject, bitmapHalfQuality, scale);
     if (!initResult.has_value()) {
