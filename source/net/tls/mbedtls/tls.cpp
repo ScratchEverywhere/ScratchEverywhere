@@ -1,3 +1,4 @@
+#if defined(ENABLE_DOWNLOAD) || defined(ENABLE_CLOUDVARS)
 #include <cstdio>
 #include <mbedtls/ctr_drbg.h>
 #include <mbedtls/entropy.h>
@@ -210,3 +211,4 @@ void TlsStream::close() {
     impl->bio.begin(1000);
     mbedtls_ssl_close_notify(&impl->ssl);
 }
+#endif

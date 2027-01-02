@@ -1,3 +1,4 @@
+#if defined(ENABLE_DOWNLOAD) || defined(ENABLE_CLOUDVARS)
 #include <net/http.hpp>
 #include <net/stream.hpp>
 #include <socket.hpp>
@@ -436,3 +437,4 @@ bool Http::get(const std::string &url, std::string &body, HttpResponse &response
         },
         response, options);
 }
+#endif

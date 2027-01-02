@@ -1,4 +1,5 @@
 #pragma once
+#if defined(ENABLE_DOWNLOAD) || defined(ENABLE_CLOUDVARS)
 #include <cstddef>
 #include <se_export.hpp>
 #include <socket.hpp>
@@ -28,3 +29,4 @@ class SE_EXPORT TlsStream {
     struct Impl;
     Impl *impl;
 };
+#endif

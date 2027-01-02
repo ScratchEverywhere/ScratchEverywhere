@@ -1,4 +1,5 @@
 #pragma once
+#if defined(ENABLE_DOWNLOAD) || defined(ENABLE_CLOUDVARS)
 #include "version_config.h"
 #include <cstddef>
 #include <cstdint>
@@ -69,3 +70,4 @@ SE_EXPORT bool get(const std::string &url, const HttpSink &sink, HttpResponse &r
 SE_EXPORT bool get(const std::string &url, std::string &body, HttpResponse &response, const HttpOptions &options = {});
 
 } // namespace Http
+#endif

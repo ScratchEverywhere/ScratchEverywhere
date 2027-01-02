@@ -781,7 +781,7 @@ if(SE_BUNDLE)
     )
 
     # Translate bundle symbols to a format compatible with xbox
-    if(XBOX)
+    if(XBOX OR (WIN32 AND CMAKE_SIZEOF_VOID_P EQUAL 4))
         foreach(_b se_assets se_project)
             set(_s "${CMAKE_CURRENT_BINARY_DIR}/bundle/${_b}/${_b}_data.S")
             file(READ "${_s}" _src)

@@ -1,4 +1,5 @@
 #pragma once
+#if defined(ENABLE_DOWNLOAD) || defined(ENABLE_CLOUDVARS)
 #include <cstring>
 #include <ctime>
 #include <os.hpp>
@@ -377,3 +378,4 @@ void SE_Socket::close() {
     SE_NET_CLOSE(impl->fd);
     impl->fd = SE_SOCK_INVALID;
 }
+#endif

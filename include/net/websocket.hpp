@@ -1,4 +1,5 @@
 #pragma once
+#if defined(ENABLE_DOWNLOAD) || defined(ENABLE_CLOUDVARS)
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -43,3 +44,4 @@ class SE_EXPORT WebSocket {
   private:
     std::unique_ptr<net_detail::WebSocketState> state;
 };
+#endif

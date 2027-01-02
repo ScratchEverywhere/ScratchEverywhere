@@ -2,36 +2,53 @@ FROM debian:trixie AS main_builder
 ENV CATALOG_NON_INTERACTIVE=1
 WORKDIR /app
 
-ARG RENDERER=opengl_core
-ARG WINDOWING=win32
-ARG AUDIO_ENGINE=all
-ARG LLVM_INSTALLER=ON
-
 RUN apt-get update && apt-get install -y mingw-w64 mingw-w64-tools wget ca-certificates unzip git pkg-config zip cmake python3 python3-jinja2 nsis libarchive-tools
 
+ARG BUILD_32BIT=OFF
+ARG LLVM_INSTALLER=ON
+
 COPY docker/windows-llvm.sh /usr/local/bin/windows-llvm.sh
-RUN if [ "$LLVM_INSTALLER" = "ON" ]; then windows-llvm.sh /opt/msys; fi
+RUN if [ "$BUILD_32BIT" != "ON" ] && [ "$LLVM_INSTALLER" = "ON" ]; then windows-llvm.sh /opt/msys; fi
 
 COPY . .
 
+ARG RENDERER=
+ARG WINDOWING=win32
+ARG AUDIO_ENGINE=
+
 RUN --mount=type=secret,id=discord_app_id \
-    DISCORD_ARGS=""; \
-    if [ -s /run/secrets/discord_app_id ]; then \
-        DISCORD_ARGS="-DSE_DISCORD_RPC=ON -DSE_DISCORD_APP_ID=$(tr -d '[:space:]' < /run/secrets/discord_app_id)"; \
-    fi; \
-    COMMON="${DISCORD_ARGS} -DCMAKE_SYSTEM_NAME=Windows -DCMAKE_SYSTEM_PROCESSOR=x86_64 -DSE_CLOUDVARS=ON -DSE_DOWNLOAD=ON -DCMAKE_BUILD_TYPE=Release -DSE_RENDERER=${RENDERER} -DSE_WINDOWING=${WINDOWING} -DSE_AUDIO_ENGINE=${AUDIO_ENGINE}"; \
-    mkdir -p /out && \
-    mkdir build && cd build && \
-    cmake ${COMMON} -DCMAKE_C_COMPILER=x86_64-w64-mingw32-gcc -DCMAKE_CXX_COMPILER=x86_64-w64-mingw32-g++ -DSE_JIT_OPT_BACKEND=none .. && cmake --build . -j 2 && \
-    cp scratch-pc.exe /out/ && \
-    if [ "$LLVM_INSTALLER" = "ON" ]; then \
-        cd .. && mkdir build-llvm && cd build-llvm && \
-        cmake ${COMMON} -DCMAKE_C_COMPILER=x86_64-w64-mingw32-gcc-posix -DCMAKE_CXX_COMPILER=x86_64-w64-mingw32-g++-posix -DSE_JIT_OPT_BACKEND=llvm -DSE_LLVM_PREFIX=/opt/msys/mingw64 "-DSE_RUNTIME_DLLS=$(cat /opt/msys/runtime-dlls.txt)" .. && \
-        cmake --build . -j 2 && cpack && \
-        cp scratch-pc-installer.exe /out/; \
+    set -e; \
+    if [ "$BUILD_32BIT" = "ON" ]; then \
+        LLVM_INSTALLER=OFF; \
+        RENDERER="${RENDERER:-opengl,gdi}"; \
+        AUDIO_ENGINE="${AUDIO_ENGINE:-winmm}"; \
+        TOOLCHAIN="-DCMAKE_C_COMPILER=i686-w64-mingw32-gcc-posix -DCMAKE_CXX_COMPILER=i686-w64-mingw32-g++-posix -DCMAKE_RC_COMPILER=i686-w64-mingw32-windres"; \
+        ARCH_ARGS="-DCMAKE_SYSTEM_PROCESSOR=x86 -DSE_CLOUDVARS=OFF -DSE_DOWNLOAD=OFF -DSE_CUSTOM_EXTENSIONS=OFF -DSE_JS_EXTENSIONS=OFF"; \
     else \
-        cpack && cp scratch-pc-installer.exe /out/; \
-    fi
+        RENDERER="${RENDERER:-opengl_core}"; \
+        AUDIO_ENGINE="${AUDIO_ENGINE:-all}"; \
+        TOOLCHAIN="-DCMAKE_C_COMPILER=x86_64-w64-mingw32-gcc -DCMAKE_CXX_COMPILER=x86_64-w64-mingw32-g++"; \
+        ARCH_ARGS="-DCMAKE_SYSTEM_PROCESSOR=x86_64 -DSE_CLOUDVARS=ON -DSE_DOWNLOAD=ON"; \
+        if [ -s /run/secrets/discord_app_id ]; then \
+            ARCH_ARGS="${ARCH_ARGS} -DSE_DISCORD_RPC=ON -DSE_DISCORD_APP_ID=$(tr -d '[:space:]' < /run/secrets/discord_app_id)"; \
+        fi; \
+    fi; \
+    COMMON="-DCMAKE_SYSTEM_NAME=Windows -DCMAKE_BUILD_TYPE=Release ${ARCH_ARGS} -DSE_RENDERER=${RENDERER} -DSE_WINDOWING=${WINDOWING} -DSE_AUDIO_ENGINE=${AUDIO_ENGINE}"; \
+    mkdir -p /out; \
+    mkdir build; \
+    cd build; \
+    cmake ${COMMON} ${TOOLCHAIN} -DSE_JIT_OPT_BACKEND=none ..; \
+    cmake --build . -j 2; \
+    cp scratch-pc.exe /out/; \
+    if [ "$LLVM_INSTALLER" = "ON" ]; then \
+        cd ..; \
+        mkdir build-llvm; \
+        cd build-llvm; \
+        cmake ${COMMON} -DCMAKE_C_COMPILER=x86_64-w64-mingw32-gcc-posix -DCMAKE_CXX_COMPILER=x86_64-w64-mingw32-g++-posix -DSE_JIT_OPT_BACKEND=llvm -DSE_LLVM_PREFIX=/opt/msys/mingw64 "-DSE_RUNTIME_DLLS=$(cat /opt/msys/runtime-dlls.txt)" ..; \
+        cmake --build . -j 2 \
+    fi; \
+    cpack; \
+    cp scratch-pc-installer.exe /out/
 
 FROM scratch AS exporter
 COPY --from=main_builder /out/ /
